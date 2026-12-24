@@ -1,6 +1,7 @@
 mod apply;
 mod order;
 mod pricing;
+mod runs;
 
 use std::collections::BTreeMap;
 
@@ -130,10 +131,11 @@ fn contents(store: &Store) -> Contents {
     contents
 }
 
+/// Every table but `write_run`, whose rows are random.
 fn dump(store: &Store) -> Vec<(String, Vec<Value>)> {
     let tables: Vec<String> = column(
         store,
-        "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name",
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name <> 'write_run' ORDER BY name",
     );
     let mut rows = Vec::new();
     for table in tables {
@@ -181,6 +183,7 @@ fn empty_store() -> Store {
     let mut store = Store {
         connection,
         caches: Caches::default(),
+        has_write_run: false,
     };
     for name in ["home", "work"] {
         store.register_source(&source(name)).unwrap();

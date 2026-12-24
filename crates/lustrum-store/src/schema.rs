@@ -162,7 +162,7 @@ mod tests {
                  WHERE name = 'change_number' AND \"notnull\"
              )",
         );
-        assert_eq!(without, ["meta", "session_part"]);
+        assert_eq!(without, ["meta", "write_run", "session_part"]);
     }
 
     #[test]

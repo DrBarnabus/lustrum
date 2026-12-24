@@ -33,8 +33,19 @@ impl Changes {
         if changed { self.next() } else { current }
     }
 
+    pub fn any(&self) -> bool {
+        self.latest.get() != self.saved
+    }
+
+    pub fn start_write_run(&self, connection: &Connection) -> Result<(), WriteError> {
+        connection
+            .prepare_cached("INSERT INTO write_run (previous_change_number) VALUES (?1)")?
+            .execute([self.saved])?;
+        Ok(())
+    }
+
     pub fn save(&self, connection: &Connection) -> Result<(), WriteError> {
-        if self.latest.get() != self.saved {
+        if self.any() {
             connection
                 .prepare_cached(
                     "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT DO UPDATE SET value = excluded.value",

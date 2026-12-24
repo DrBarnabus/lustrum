@@ -8,6 +8,15 @@ CREATE TABLE meta (
     value ANY NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+-- One row for each time the database was opened and then changed. A restored backup lacks the rows added since, or has
+-- others in their place, so whoever copied changes from it can tell that they no longer belong to it.
+CREATE TABLE write_run (
+    id INTEGER PRIMARY KEY,
+    random_id INTEGER NOT NULL UNIQUE DEFAULT (random()),
+    -- The last one given out before this run, and so the last one of the run before.
+    previous_change_number INTEGER NOT NULL
+) STRICT;
+
 CREATE TABLE source (
     id INTEGER PRIMARY KEY,
     change_number INTEGER NOT NULL,

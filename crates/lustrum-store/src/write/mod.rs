@@ -59,8 +59,13 @@ impl Store {
             changes: Changes::load(&transaction)?,
         };
         work(&mut writer)?;
+        let has_changes = writer.changes.any();
+        if has_changes && !self.has_write_run {
+            writer.changes.start_write_run(&transaction)?;
+        }
         writer.changes.save(&transaction)?;
         transaction.commit()?;
+        self.has_write_run |= has_changes;
         self.caches = caches;
         Ok(())
     }

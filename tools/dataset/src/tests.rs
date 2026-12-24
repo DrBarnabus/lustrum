@@ -35,7 +35,7 @@ fn number(connection: &Connection, sql: &str) -> i64 {
     connection.query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
-/// Every row of every table.
+/// Every row of every table, without `write_run.random_id`, which no seed decides.
 fn contents(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
     let tables: Vec<String> = connection
         .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
@@ -47,8 +47,19 @@ fn contents(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
     tables
         .into_iter()
         .map(|table| {
+            let columns: Vec<String> = connection
+                .prepare("SELECT name FROM pragma_table_info(?1)")
+                .unwrap()
+                .query_map([&table], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let columns: Vec<_> = columns
+                .into_iter()
+                .filter(|column| (table.as_str(), column.as_str()) != ("write_run", "random_id"))
+                .collect();
             let mut statement = connection
-                .prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2"))
+                .prepare(&format!("SELECT {} FROM {table} ORDER BY 1, 2", columns.join(", ")))
                 .unwrap();
             let columns = statement.column_count();
             let rows = statement

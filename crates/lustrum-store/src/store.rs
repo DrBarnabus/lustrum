@@ -11,6 +11,7 @@ const WAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
 pub struct Store {
     pub(crate) connection: Connection,
     pub(crate) caches: Caches,
+    pub(crate) has_write_run: bool,
 }
 
 impl Store {
@@ -32,6 +33,7 @@ impl Store {
         Ok(Self {
             connection,
             caches: Caches::default(),
+            has_write_run: false,
         })
     }
 
