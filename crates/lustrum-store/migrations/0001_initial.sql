@@ -1,0 +1,264 @@
+PRAGMA application_id = 0x4C737472;
+
+CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value ANY NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE source (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    path TEXT NOT NULL,
+    agent_type TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('auto', 'watch', 'poll')),
+    state TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE source_item (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    source_id INTEGER NOT NULL REFERENCES source (id),
+    name TEXT NOT NULL,
+    checkpoint BLOB,
+    parser_version INTEGER NOT NULL,
+    expired INTEGER NOT NULL DEFAULT 0 CHECK (expired IN (0, 1)),
+    UNIQUE (source_id, name)
+) STRICT;
+
+CREATE TABLE project (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    root_path TEXT NOT NULL,
+    -- Empty for this machine, because a unique key treats every NULL as different.
+    host TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    UNIQUE (root_path, host)
+) STRICT;
+
+CREATE TABLE model (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    name TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE tool (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    mcp_server TEXT
+) STRICT;
+
+CREATE TABLE descriptor (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    value TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE location (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    -- Empty for this machine, because a unique key treats every NULL as different.
+    host TEXT NOT NULL,
+    directory TEXT NOT NULL,
+    -- Empty when there is no branch, for the same reason.
+    branch TEXT NOT NULL,
+    worktree TEXT,
+    UNIQUE (directory, branch, host)
+) STRICT;
+
+-- A NULL price means the rate isn't known, never that it is free.
+CREATE TABLE price (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    model_id INTEGER NOT NULL REFERENCES model (id),
+    starts_at INTEGER NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN ('bundled', 'downloaded', 'override')),
+    withdrawn INTEGER NOT NULL DEFAULT 0 CHECK (withdrawn IN (0, 1)),
+    input_nanodollars_per_million INTEGER NOT NULL,
+    output_nanodollars_per_million INTEGER NOT NULL,
+    cache_read_nanodollars_per_million INTEGER,
+    cache_write_5m_nanodollars_per_million INTEGER,
+    cache_write_1h_nanodollars_per_million INTEGER,
+    web_search_nanodollars INTEGER,
+    long_context_threshold_tokens INTEGER,
+    long_input_nanodollars_per_million INTEGER,
+    long_output_nanodollars_per_million INTEGER,
+    long_cache_read_nanodollars_per_million INTEGER,
+    long_cache_write_5m_nanodollars_per_million INTEGER,
+    long_cache_write_1h_nanodollars_per_million INTEGER,
+    UNIQUE (model_id, starts_at, origin),
+    CHECK ((long_context_threshold_tokens IS NULL) = (long_input_nanodollars_per_million IS NULL)),
+    CHECK ((long_context_threshold_tokens IS NULL) = (long_output_nanodollars_per_million IS NULL))
+) STRICT;
+
+CREATE TABLE price_multiplier (
+    price_id INTEGER NOT NULL REFERENCES price (id),
+    applies_to TEXT NOT NULL CHECK (applies_to IN ('speed', 'inference_region')),
+    value TEXT NOT NULL,
+    change_number INTEGER NOT NULL,
+    multiplier_millionths INTEGER NOT NULL,
+    PRIMARY KEY (price_id, applies_to, value)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE session (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    agent_type TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    project_id INTEGER REFERENCES project (id),
+    start_directory TEXT,
+    title TEXT,
+    client_version TEXT,
+    entrypoint TEXT,
+    first_event_at INTEGER,
+    last_event_at INTEGER,
+    UNIQUE (agent_type, external_id)
+) STRICT;
+
+CREATE TABLE thread (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    session_id INTEGER NOT NULL REFERENCES session (id),
+    -- Empty for the main thread, because a unique key treats every NULL as different.
+    external_id TEXT NOT NULL,
+    subagent_type TEXT,
+    model_id INTEGER REFERENCES model (id),
+    effort TEXT,
+    depth INTEGER,
+    parent_thread_id INTEGER REFERENCES thread (id),
+    spawning_tool_call_id INTEGER REFERENCES tool_call (id),
+    UNIQUE (session_id, external_id)
+) STRICT;
+
+CREATE TABLE turn (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    thread_id INTEGER NOT NULL REFERENCES thread (id),
+    external_id TEXT NOT NULL,
+    started_at INTEGER,
+    started_by TEXT,
+    UNIQUE (thread_id, external_id)
+) STRICT;
+
+CREATE TABLE turn_span (
+    turn_id INTEGER NOT NULL REFERENCES turn (id),
+    external_id TEXT NOT NULL,
+    change_number INTEGER NOT NULL,
+    ended_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    PRIMARY KEY (turn_id, external_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE message (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    external_id TEXT NOT NULL UNIQUE,
+    thread_id INTEGER NOT NULL REFERENCES thread (id),
+    turn_id INTEGER REFERENCES turn (id),
+    location_id INTEGER REFERENCES location (id),
+    occurred_at INTEGER NOT NULL,
+    ended_at INTEGER NOT NULL,
+    stop_reason TEXT,
+    skill_id INTEGER REFERENCES descriptor (id),
+    effort TEXT,
+    context_tokens INTEGER,
+    source_item_id INTEGER NOT NULL REFERENCES source_item (id),
+    source_position INTEGER NOT NULL
+) STRICT;
+
+-- One row per internal step, so that each step can be priced again from its own input size.
+CREATE TABLE model_call (
+    message_id INTEGER NOT NULL REFERENCES message (id),
+    position INTEGER NOT NULL,
+    change_number INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'advisor')),
+    model_id INTEGER REFERENCES model (id),
+    speed TEXT,
+    inference_region TEXT,
+    web_searches INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    -- Already counted in output_tokens.
+    thinking_tokens INTEGER,
+    cache_read_tokens INTEGER NOT NULL,
+    cache_write_5m_tokens INTEGER NOT NULL,
+    cache_write_1h_tokens INTEGER NOT NULL,
+    cost_nanodollars INTEGER,
+    price_id INTEGER REFERENCES price (id),
+    PRIMARY KEY (message_id, position),
+    CHECK ((cost_nanodollars IS NULL) = (price_id IS NULL)),
+    CHECK (model_id IS NOT NULL OR price_id IS NULL)
+) STRICT, WITHOUT ROWID;
+
+-- The message and tool are NULL while only the call's ID, start or result has been seen.
+CREATE TABLE tool_call (
+    id INTEGER PRIMARY KEY,
+    change_number INTEGER NOT NULL,
+    external_id TEXT NOT NULL UNIQUE,
+    message_id INTEGER REFERENCES message (id),
+    tool_id INTEGER REFERENCES tool (id),
+    descriptor_id INTEGER REFERENCES descriptor (id),
+    started_at INTEGER,
+    ended_at INTEGER,
+    timing_source TEXT CHECK (timing_source IN ('exact', 'derived')),
+    outcome TEXT CHECK (outcome IN ('succeeded', 'failed', 'denied')),
+    input_bytes INTEGER,
+    result_bytes INTEGER,
+    source_item_id INTEGER REFERENCES source_item (id),
+    source_position INTEGER,
+    CHECK ((message_id IS NULL) = (tool_id IS NULL)),
+    CHECK ((started_at IS NULL) = (timing_source IS NULL)),
+    CHECK ((source_item_id IS NULL) = (source_position IS NULL))
+) STRICT;
+
+CREATE TABLE compaction (
+    thread_id INTEGER NOT NULL REFERENCES thread (id),
+    external_id TEXT NOT NULL,
+    change_number INTEGER NOT NULL,
+    occurred_at INTEGER NOT NULL,
+    triggered_by TEXT,
+    tokens_before INTEGER,
+    tokens_after INTEGER,
+    duration_ms INTEGER,
+    PRIMARY KEY (thread_id, external_id)
+) STRICT, WITHOUT ROWID;
+
+-- Every record is kept. Only the rows of a session's newest record are its current total.
+CREATE TABLE recorded_total (
+    session_id INTEGER NOT NULL REFERENCES session (id),
+    source_item_id INTEGER NOT NULL REFERENCES source_item (id),
+    source_position INTEGER NOT NULL,
+    model_id INTEGER NOT NULL REFERENCES model (id),
+    change_number INTEGER NOT NULL,
+    latest_message_at INTEGER,
+    web_searches INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    -- Already counted in output_tokens.
+    thinking_tokens INTEGER,
+    cache_read_tokens INTEGER NOT NULL,
+    cache_write_tokens INTEGER NOT NULL,
+    -- Already counted in cache_write_tokens, and NULL when the record doesn't split it.
+    cache_write_5m_tokens INTEGER,
+    cache_write_1h_tokens INTEGER,
+    cost_nanodollars INTEGER,
+    PRIMARY KEY (session_id, source_item_id, source_position, model_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX source_item_by_change ON source_item (change_number);
+CREATE INDEX descriptor_by_change ON descriptor (change_number);
+CREATE INDEX location_by_change ON location (change_number);
+CREATE INDEX session_by_change ON session (change_number);
+CREATE INDEX thread_by_change ON thread (change_number);
+CREATE INDEX turn_by_change ON turn (change_number);
+CREATE INDEX turn_span_by_change ON turn_span (change_number);
+CREATE INDEX message_by_change ON message (change_number);
+CREATE INDEX model_call_by_change ON model_call (change_number);
+CREATE INDEX tool_call_by_change ON tool_call (change_number);
+CREATE INDEX compaction_by_change ON compaction (change_number);
+CREATE INDEX recorded_total_by_change ON recorded_total (change_number);
+
+CREATE INDEX message_by_thread ON message (thread_id, occurred_at);
+CREATE INDEX tool_call_by_message ON tool_call (message_id);

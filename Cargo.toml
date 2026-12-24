@@ -12,6 +12,9 @@ publish = false
 [workspace.dependencies]
 duckdb = { version = "1.20001.0", default-features = false }
 gpui-kit = { version = "=1.1.0", default-features = false }
+rusqlite = { version = "0.43.0", default-features = false }
+rusqlite_migration = "2.9.0"
+tempfile = "3.27.0"
 thiserror = "2.0.24"
 tracing = { version = "0.1.45", default-features = false }
 tracing-subscriber = { version = "0.3.24", default-features = false }
