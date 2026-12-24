@@ -1,0 +1,246 @@
+use serde::{Deserialize, Serialize};
+
+use crate::Timestamp;
+
+/// What was read from one source item since its last checkpoint.
+///
+/// `None` always means "not seen in this batch". Anything may be described again, in the same batch or a later one,
+/// and what is known about it is combined. Describing each thing once per batch saves work for the store and its readers.
+/// A collector must make message and tool call IDs unique across all sessions and agents, even if an agent's own aren't.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Batch {
+    pub source: String,
+    pub item: String,
+    /// The newest version that knows a value counts. An older one only fills in what is missing.
+    pub parser_version: u32,
+    /// Raised each time the item is read from the start because its content was replaced or the parser is newer, and
+    /// kept when it is read again for any other reason. What an earlier reading said about sessions and messages is
+    /// replaced, so the first batch of a new reading must cover the whole item as it is then.
+    pub reading: u32,
+    pub checkpoint: Vec<u8>,
+    pub sessions: Vec<Session>,
+    pub threads: Vec<Thread>,
+    pub turns: Vec<Turn>,
+    pub turn_spans: Vec<TurnSpan>,
+    pub messages: Vec<Message>,
+    pub tool_starts: Vec<ToolStart>,
+    pub tool_results: Vec<ToolResult>,
+    pub compactions: Vec<Compaction>,
+    pub recorded_totals: Vec<RecordedTotal>,
+}
+
+/// The first and last record that a description was read from. Positions rise in the order an item is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Positions {
+    pub first: u64,
+    pub last: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadId {
+    Main,
+    /// Never empty.
+    Subagent(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ThreadKey {
+    pub session: String,
+    pub thread: ThreadId,
+}
+
+/// Where records disagree, the first known directory and entrypoint count, and the last known project, title and client
+/// version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    pub id: String,
+    pub last_position: u64,
+    pub first_event_at: Option<Timestamp>,
+    pub last_event_at: Option<Timestamp>,
+    /// The project of the directory it started in, or `None` if that can't be resolved now, for example because the
+    /// directory has been deleted. A later batch leaves it `None` unless it is known to be that one.
+    pub project: Option<Project>,
+    pub start_directory: Option<String>,
+    pub entrypoint: Option<String>,
+    pub title: Option<String>,
+    pub client_version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Project {
+    pub root_path: String,
+    /// `None` for this machine.
+    pub host: Option<String>,
+    pub display_name: String,
+}
+
+/// Holds only facts fixed at creation: what can change later, such as the model in use, comes from the model calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Thread {
+    pub key: ThreadKey,
+    pub subagent_type: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub depth: Option<u32>,
+    /// Always in the same session.
+    pub parent: Option<ThreadId>,
+    pub spawning_tool_call: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turn {
+    pub thread: ThreadKey,
+    pub id: String,
+    pub started_at: Option<Timestamp>,
+    pub started_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnSpan {
+    pub thread: ThreadKey,
+    pub turn: String,
+    pub id: String,
+    pub ended_at: Timestamp,
+    pub duration_ms: u64,
+}
+
+/// One or more records of a message. Where records disagree, the last one that knows a value counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: String,
+    pub thread: ThreadKey,
+    pub positions: Positions,
+    /// The earliest time of any described record.
+    pub occurred_at: Timestamp,
+    /// The latest time of any described record.
+    pub ended_at: Timestamp,
+    pub turn: Option<String>,
+    pub location: Option<Location>,
+    pub stop_reason: Option<String>,
+    pub skill: Option<String>,
+    pub effort: Option<String>,
+    pub context_tokens: Option<u64>,
+    /// Either every call known so far, in order, or empty if the described records name none.
+    pub model_calls: Vec<ModelCall>,
+    /// Each call once, as the first record that holds it describes it.
+    pub tool_calls: Vec<ToolCall>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Location {
+    /// `None` for this machine.
+    pub host: Option<String>,
+    pub directory: String,
+    pub branch: Option<String>,
+    /// `None` if there is none, or if it can't be resolved now.
+    pub worktree: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCall {
+    pub kind: ModelCallKind,
+    pub model: Option<String>,
+    /// `None` for the standard speed. A named speed can only be priced if the price has a multiplier for it.
+    pub speed: Option<String>,
+    /// `None` for standard routing. A named region can only be priced if the price has a multiplier for it.
+    pub inference_region: Option<String>,
+    pub web_searches: u64,
+    pub tokens: Tokens,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelCallKind {
+    Message,
+    Advisor,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    /// Already counted in `output`.
+    pub thinking: Option<u64>,
+    pub cache_read: u64,
+    pub cache_write_5m: u64,
+    pub cache_write_1h: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub position: u64,
+    /// The time of the record holding the call, which is its start until an exact one is known.
+    pub called_at: Timestamp,
+    pub tool: Tool,
+    pub descriptor: Option<String>,
+    pub input_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    pub kind: String,
+    pub mcp_server: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolStart {
+    pub tool_call: String,
+    pub started_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolResult {
+    pub tool_call: String,
+    pub ended_at: Timestamp,
+    pub outcome: Outcome,
+    pub result_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Succeeded,
+    Failed,
+    Denied,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Compaction {
+    pub thread: ThreadKey,
+    pub id: String,
+    pub occurred_at: Timestamp,
+    pub triggered_by: Option<String>,
+    pub tokens_before: Option<u64>,
+    pub tokens_after: Option<u64>,
+    pub duration_ms: Option<u64>,
+}
+
+/// The totals an agent recorded for a session at one moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedTotal {
+    pub session: String,
+    pub position: u64,
+    /// The highest `ended_at` of any message seen so far in the source item, or `None` if there is no earlier message.
+    /// The newest record is the one with the highest value, then the highest position. `None` counts as the oldest.
+    pub latest_message_at: Option<Timestamp>,
+    /// Every model the record names. Entries for the same model are added up.
+    pub usage: Vec<RecordedUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedUsage {
+    pub model: String,
+    pub web_searches: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Already counted in `output_tokens`.
+    pub thinking_tokens: Option<u64>,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// Already counted in `cache_write_tokens`.
+    pub cache_write_5m_tokens: Option<u64>,
+    pub cache_write_1h_tokens: Option<u64>,
+    pub cost_nanodollars: Option<u64>,
+}

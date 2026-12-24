@@ -4420,6 +4420,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lustrum-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "lustrum-query"
 version = "0.1.0"
 dependencies = [
