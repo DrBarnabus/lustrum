@@ -28,15 +28,15 @@ fn names_in_copy(copy: &Connection, query: &str) -> Vec<String> {
 
 /// A store and the place for its copy, both in a temporary folder.
 struct Fixture {
-    folder: TempDir,
     store: Store,
+    folder: TempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(folder.path().join("store.db")).unwrap();
-        let mut fixture = Self { folder, store };
+        let mut fixture = Self { store, folder };
         fixture.register_sources();
         fixture
     }

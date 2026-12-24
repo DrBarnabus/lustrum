@@ -14,9 +14,9 @@ use crate::{Batches, Error, Spec, Summary, plan::Plan, prices, proportions};
 const EVENTS: u64 = 20_000;
 
 struct Written {
-    _folder: TempDir,
     connection: Connection,
     summary: Summary,
+    _folder: TempDir,
 }
 
 fn write(spec: Spec) -> Written {
@@ -25,9 +25,9 @@ fn write(spec: Spec) -> Written {
     let summary = crate::write(&path, spec).unwrap();
     let connection = Connection::open(&path).unwrap();
     Written {
-        _folder: folder,
         connection,
         summary,
+        _folder: folder,
     }
 }
 
