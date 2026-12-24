@@ -1,5 +1,8 @@
 PRAGMA application_id = 0x4C737472;
 
+-- Readings, last positions, and parser versions outside source_item only decide how a later description is combined
+-- with a row. Changing them alone doesn't raise its change number.
+
 CREATE TABLE meta (
     key TEXT PRIMARY KEY,
     value ANY NOT NULL
@@ -21,6 +24,8 @@ CREATE TABLE source_item (
     source_id INTEGER NOT NULL REFERENCES source (id),
     name TEXT NOT NULL,
     checkpoint BLOB,
+    reading INTEGER NOT NULL,
+    -- The newest that has read the item.
     parser_version INTEGER NOT NULL,
     expired INTEGER NOT NULL DEFAULT 0 CHECK (expired IN (0, 1)),
     UNIQUE (source_id, name)
@@ -33,6 +38,7 @@ CREATE TABLE project (
     -- Empty for this machine, because a unique key treats every NULL as different.
     host TEXT NOT NULL,
     display_name TEXT NOT NULL,
+    parser_version INTEGER NOT NULL,
     UNIQUE (root_path, host)
 ) STRICT;
 
@@ -47,7 +53,8 @@ CREATE TABLE tool (
     change_number INTEGER NOT NULL,
     name TEXT NOT NULL UNIQUE,
     kind TEXT NOT NULL,
-    mcp_server TEXT
+    mcp_server TEXT,
+    parser_version INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE descriptor (
@@ -65,6 +72,7 @@ CREATE TABLE location (
     -- Empty when there is no branch, for the same reason.
     branch TEXT NOT NULL,
     worktree TEXT,
+    parser_version INTEGER NOT NULL,
     UNIQUE (directory, branch, host)
 ) STRICT;
 
@@ -99,6 +107,7 @@ CREATE TABLE price_multiplier (
     value TEXT NOT NULL,
     change_number INTEGER NOT NULL,
     multiplier_millionths INTEGER NOT NULL,
+    withdrawn INTEGER NOT NULL DEFAULT 0 CHECK (withdrawn IN (0, 1)),
     PRIMARY KEY (price_id, applies_to, value)
 ) STRICT, WITHOUT ROWID;
 
@@ -117,6 +126,22 @@ CREATE TABLE session (
     UNIQUE (agent_type, external_id)
 ) STRICT;
 
+-- What one source item says about a session, kept so that the session is the same whichever item is read first.
+CREATE TABLE session_part (
+    session_id INTEGER NOT NULL REFERENCES session (id),
+    source_item_id INTEGER NOT NULL REFERENCES source_item (id),
+    reading INTEGER NOT NULL,
+    last_position INTEGER NOT NULL,
+    first_event_at INTEGER,
+    last_event_at INTEGER,
+    project_id INTEGER REFERENCES project (id),
+    start_directory TEXT,
+    entrypoint TEXT,
+    title TEXT,
+    client_version TEXT,
+    PRIMARY KEY (session_id, source_item_id)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE thread (
     id INTEGER PRIMARY KEY,
     change_number INTEGER NOT NULL,
@@ -129,6 +154,13 @@ CREATE TABLE thread (
     depth INTEGER,
     parent_thread_id INTEGER REFERENCES thread (id),
     spawning_tool_call_id INTEGER REFERENCES tool_call (id),
+    -- Kept for each value, because different source items know different ones.
+    subagent_type_parser_version INTEGER,
+    model_parser_version INTEGER,
+    effort_parser_version INTEGER,
+    depth_parser_version INTEGER,
+    parent_parser_version INTEGER,
+    spawning_parser_version INTEGER,
     UNIQUE (session_id, external_id)
 ) STRICT;
 
@@ -139,6 +171,7 @@ CREATE TABLE turn (
     external_id TEXT NOT NULL,
     started_at INTEGER,
     started_by TEXT,
+    parser_version INTEGER NOT NULL DEFAULT 0,
     UNIQUE (thread_id, external_id)
 ) STRICT;
 
@@ -148,6 +181,7 @@ CREATE TABLE turn_span (
     change_number INTEGER NOT NULL,
     ended_at INTEGER NOT NULL,
     duration_ms INTEGER NOT NULL,
+    parser_version INTEGER NOT NULL,
     PRIMARY KEY (turn_id, external_id)
 ) STRICT, WITHOUT ROWID;
 
@@ -165,7 +199,9 @@ CREATE TABLE message (
     effort TEXT,
     context_tokens INTEGER,
     source_item_id INTEGER NOT NULL REFERENCES source_item (id),
-    source_position INTEGER NOT NULL
+    source_position INTEGER NOT NULL,
+    last_source_position INTEGER NOT NULL,
+    reading INTEGER NOT NULL
 ) STRICT;
 
 -- One row per internal step, so that each step can be priced again from its own input size.
@@ -187,6 +223,8 @@ CREATE TABLE model_call (
     cache_write_1h_tokens INTEGER NOT NULL,
     cost_nanodollars INTEGER,
     price_id INTEGER REFERENCES price (id),
+    -- The message turned out not to have this call. Its numbers are zero, but it must not be counted as a call.
+    withdrawn INTEGER NOT NULL DEFAULT 0 CHECK (withdrawn IN (0, 1)),
     PRIMARY KEY (message_id, position),
     CHECK ((cost_nanodollars IS NULL) = (price_id IS NULL)),
     CHECK (model_id IS NOT NULL OR price_id IS NULL)
@@ -200,6 +238,7 @@ CREATE TABLE tool_call (
     message_id INTEGER REFERENCES message (id),
     tool_id INTEGER REFERENCES tool (id),
     descriptor_id INTEGER REFERENCES descriptor (id),
+    called_at INTEGER,
     started_at INTEGER,
     ended_at INTEGER,
     timing_source TEXT CHECK (timing_source IN ('exact', 'derived')),
@@ -208,7 +247,10 @@ CREATE TABLE tool_call (
     result_bytes INTEGER,
     source_item_id INTEGER REFERENCES source_item (id),
     source_position INTEGER,
+    start_parser_version INTEGER NOT NULL DEFAULT 0,
+    result_parser_version INTEGER NOT NULL DEFAULT 0,
     CHECK ((message_id IS NULL) = (tool_id IS NULL)),
+    CHECK ((message_id IS NULL) = (called_at IS NULL)),
     CHECK ((started_at IS NULL) = (timing_source IS NULL)),
     CHECK ((source_item_id IS NULL) = (source_position IS NULL))
 ) STRICT;
@@ -222,6 +264,7 @@ CREATE TABLE compaction (
     tokens_before INTEGER,
     tokens_after INTEGER,
     duration_ms INTEGER,
+    parser_version INTEGER NOT NULL,
     PRIMARY KEY (thread_id, external_id)
 ) STRICT, WITHOUT ROWID;
 

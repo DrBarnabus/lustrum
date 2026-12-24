@@ -2,13 +2,15 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 
-use crate::{OpenError, schema};
+use crate::{OpenError, schema, write::Caches};
 
+const PREPARED_STATEMENTS: usize = 128;
 const WAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Store {
-    connection: Connection,
+    pub(crate) connection: Connection,
+    pub(crate) caches: Caches,
 }
 
 impl Store {
@@ -26,7 +28,11 @@ impl Store {
 
         configure_for_writing(&connection)?;
         schema::migrate(&mut connection)?;
-        Ok(Self { connection })
+        connection.set_prepared_statement_cache_capacity(PREPARED_STATEMENTS);
+        Ok(Self {
+            connection,
+            caches: Caches::default(),
+        })
     }
 
     pub fn schema_version(&self) -> Result<u32, OpenError> {

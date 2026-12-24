@@ -1,0 +1,162 @@
+use lustrum_model::{Batch, Source, SourceMode, SourceState};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::Writer;
+use crate::WriteError;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SourceItem {
+    pub checkpoint: Vec<u8>,
+    pub reading: u32,
+    /// The newest that has read the item.
+    pub parser_version: u32,
+    pub expired: bool,
+}
+
+pub struct Item<'a> {
+    pub id: i64,
+    pub source: &'a str,
+    pub name: &'a str,
+    pub agent_type: String,
+    pub reading: u32,
+    pub parser_version: u32,
+    pub has_newer_parser: bool,
+}
+
+const FIND: &str = "
+    SELECT source_item.id, source_item.change_number, checkpoint, reading, parser_version, expired
+    FROM source_item JOIN source ON source.id = source_id
+    WHERE source.name = ?1 AND source_item.name = ?2";
+
+pub fn find(connection: &Connection, source: &str, item: &str) -> Result<Option<SourceItem>, WriteError> {
+    let found = connection
+        .prepare_cached(FIND)?
+        .query_row([source, item], read)
+        .optional()?;
+    Ok(found.map(|(_, _, item)| item))
+}
+
+fn read(row: &Row<'_>) -> rusqlite::Result<(i64, i64, SourceItem)> {
+    let item = SourceItem {
+        checkpoint: row.get::<_, Option<_>>(2)?.unwrap_or_default(),
+        reading: row.get(3)?,
+        parser_version: row.get(4)?,
+        expired: row.get(5)?,
+    };
+    Ok((row.get(0)?, row.get(1)?, item))
+}
+
+impl Writer<'_> {
+    pub fn register_source(&mut self, source: &Source) -> Result<(), WriteError> {
+        let mode = match source.mode {
+            SourceMode::Auto => "auto",
+            SourceMode::Watch => "watch",
+            SourceMode::Poll => "poll",
+        };
+        let state = match source.state {
+            SourceState::Online => "online",
+            SourceState::Offline => "offline",
+        };
+        let is_stored = self.find(
+            "SELECT 1 FROM source WHERE (name, path, agent_type, mode, state) = (?1, ?2, ?3, ?4, ?5)",
+            params![source.name, source.path, source.agent_type, mode, state],
+            |_| Ok(()),
+        )?;
+        if is_stored.is_some() {
+            return Ok(());
+        }
+        self.execute(
+            "INSERT INTO source (change_number, name, path, agent_type, mode, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (name) DO UPDATE SET
+                 change_number = excluded.change_number, path = excluded.path, agent_type = excluded.agent_type,
+                 mode = excluded.mode, state = excluded.state",
+            params![
+                self.changes.next(),
+                source.name,
+                source.path,
+                source.agent_type,
+                mode,
+                state
+            ],
+        )
+    }
+
+    pub fn store_item<'a>(&mut self, batch: &'a Batch) -> Result<Item<'a>, WriteError> {
+        let (source_id, agent_type) = self
+            .find(
+                "SELECT id, agent_type FROM source WHERE name = ?1",
+                [&batch.source],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .ok_or(WriteError::UnknownSource)?;
+        let stored = self.find(FIND, [&batch.source, &batch.item], read)?;
+        let newest_parser = stored.as_ref().map_or(0, |(_, _, stored)| stored.parser_version);
+        let read_now = SourceItem {
+            checkpoint: batch.checkpoint.clone(),
+            reading: batch.reading,
+            parser_version: batch.parser_version.max(newest_parser),
+            expired: false,
+        };
+        let id = match stored {
+            Some((id, change_number, stored)) => {
+                if stored != read_now {
+                    let changed = stored.expired || stored.parser_version != read_now.parser_version;
+                    self.save_item(
+                        source_id,
+                        &batch.item,
+                        self.changes.next_if(changed, change_number),
+                        &read_now,
+                    )?;
+                }
+                id
+            }
+            None => {
+                self.save_item(source_id, &batch.item, self.changes.next(), &read_now)?;
+                self.connection.last_insert_rowid()
+            }
+        };
+        Ok(Item {
+            id,
+            source: &batch.source,
+            name: &batch.item,
+            agent_type,
+            reading: batch.reading,
+            parser_version: batch.parser_version,
+            has_newer_parser: newest_parser > batch.parser_version,
+        })
+    }
+
+    pub fn mark_expired(&mut self, source: &str, item: &str) -> Result<(), WriteError> {
+        let (id, _, stored) = self
+            .find(FIND, [source, item], read)?
+            .ok_or(WriteError::UnknownSourceItem)?;
+        if stored.expired {
+            return Ok(());
+        }
+        self.execute(
+            "UPDATE source_item SET expired = 1, change_number = ?2 WHERE id = ?1",
+            [id, self.changes.next()],
+        )
+    }
+
+    fn save_item(&self, source_id: i64, name: &str, change_number: i64, item: &SourceItem) -> Result<(), WriteError> {
+        self.execute(
+            "INSERT INTO source_item (change_number, source_id, name, checkpoint, reading, parser_version, expired)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (source_id, name) DO UPDATE SET
+                 change_number = excluded.change_number, checkpoint = excluded.checkpoint,
+                 reading = excluded.reading,
+                 parser_version = excluded.parser_version, expired = excluded.expired",
+            params![
+                change_number,
+                source_id,
+                name,
+                item.checkpoint,
+                item.reading,
+                item.parser_version,
+                item.expired
+            ],
+        )
+    }
+}

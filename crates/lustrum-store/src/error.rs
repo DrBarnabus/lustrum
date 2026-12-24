@@ -14,3 +14,31 @@ pub enum OpenError {
     #[error("the database could not be migrated")]
     Migration(#[source] rusqlite_migration::Error),
 }
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum WriteError {
+    #[error("the source isn't registered")]
+    UnknownSource,
+    #[error("the source item has never been stored")]
+    UnknownSourceItem,
+    #[error("a subagent's thread has no ID")]
+    MissingThreadId,
+    #[error("a number is too large to store")]
+    NumberTooLarge,
+    #[error("a stored value isn't of the expected type")]
+    UnexpectedValue,
+    #[error("the database could not be read or written")]
+    Sqlite(#[source] rusqlite::ffi::Error),
+}
+
+impl From<rusqlite::Error> for WriteError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error {
+            rusqlite::Error::SqliteFailure(error, _) | rusqlite::Error::SqlInputError { error, .. } => {
+                Self::Sqlite(error)
+            }
+            _ => Self::UnexpectedValue,
+        }
+    }
+}

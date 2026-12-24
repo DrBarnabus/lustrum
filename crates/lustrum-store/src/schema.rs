@@ -84,26 +84,27 @@ mod tests {
 
     const FACTS: &str = "
         INSERT INTO source VALUES (1, 1, 'work', '/home/sam/agent', 'agent-a', 'auto', 'online');
-        INSERT INTO source_item VALUES (1, 1, 1, 'item-1', x'00ff', 1, 0);
-        INSERT INTO project VALUES (1, 1, '/home/sam/shop', '', 'shop');
+        INSERT INTO source_item VALUES (1, 1, 1, 'item-1', x'00ff', 1, 1, 0);
+        INSERT INTO project VALUES (1, 1, '/home/sam/shop', '', 'shop', 1);
         INSERT INTO model VALUES (1, 1, 'model-a');
-        INSERT INTO tool VALUES (1, 1, 'Shell', 'shell', NULL);
+        INSERT INTO tool VALUES (1, 1, 'Shell', 'shell', NULL, 1);
         INSERT INTO descriptor VALUES (1, 1, 'cargo build');
-        INSERT INTO location VALUES (1, 1, '', '/home/sam/shop', 'main', NULL);
+        INSERT INTO location VALUES (1, 1, '', '/home/sam/shop', 'main', NULL, 1);
         INSERT INTO price (id, change_number, model_id, starts_at, origin,
                            input_nanodollars_per_million, output_nanodollars_per_million)
             VALUES (1, 1, 1, 0, 'bundled', 3000000000, 15000000000);
-        INSERT INTO price_multiplier VALUES (1, 'speed', 'fast', 1, 6000000);
+        INSERT INTO price_multiplier VALUES (1, 'speed', 'fast', 1, 6000000, 0);
         INSERT INTO session (id, change_number, agent_type, external_id, project_id)
             VALUES (1, 1, 'agent-a', 'session-1', 1);
+        INSERT INTO session_part VALUES (1, 1, 1, 0, 1000, 9000, 1, NULL, NULL, NULL, NULL);
         INSERT INTO thread (id, change_number, session_id, external_id) VALUES (1, 1, 1, '');
-        INSERT INTO turn VALUES (1, 1, 1, 'turn-1', 1000, 'person');
-        INSERT INTO turn_span VALUES (1, 'span-1', 1, 9000, 8000);
-        INSERT INTO message VALUES (1, 1, 'message-1', 1, 1, 1, 2000, 2500, 'tool_use', NULL, NULL, 1200, 1, 0);
-        INSERT INTO model_call VALUES (1, 0, 1, 'message', 1, NULL, NULL, 0, 200, 50, 10, 1000, 0, 0, 1350000, 1);
+        INSERT INTO turn VALUES (1, 1, 1, 'turn-1', 1000, 'person', 1);
+        INSERT INTO turn_span VALUES (1, 'span-1', 1, 9000, 8000, 1);
+        INSERT INTO message VALUES (1, 1, 'message-1', 1, 1, 1, 2000, 2500, 'tool_use', NULL, NULL, 1200, 1, 0, 0, 1);
+        INSERT INTO model_call VALUES (1, 0, 1, 'message', 1, NULL, NULL, 0, 200, 50, 10, 1000, 0, 0, 1350000, 1, 0);
         INSERT INTO tool_call VALUES
-            (1, 1, 'call-1', 1, 1, 1, 2000, 5000, 'derived', 'succeeded', 40, 900, 1, 512);
-        INSERT INTO compaction VALUES (1, 'compaction-1', 1, 8000, 'auto', 150000, 20000, 3000);
+            (1, 1, 'call-1', 1, 1, 1, 2000, 2000, 5000, 'derived', 'succeeded', 40, 900, 1, 512, 1, 1);
+        INSERT INTO compaction VALUES (1, 'compaction-1', 1, 8000, 'auto', 150000, 20000, 3000, 1);
         INSERT INTO recorded_total VALUES (1, 1, 4096, 1, 1, 2000, 0, 200, 50, 10, 1000, 0, 0, 0, 1350000);
     ";
 
@@ -151,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn every_table_but_meta_has_a_change_number() {
+    fn every_table_that_others_copy_has_a_change_number() {
         let connection = database_with_facts();
         let without = names(
             &connection,
@@ -161,7 +162,7 @@ mod tests {
                  WHERE name = 'change_number' AND \"notnull\"
              )",
         );
-        assert_eq!(without, ["meta"]);
+        assert_eq!(without, ["meta", "session_part"]);
     }
 
     #[test]
@@ -169,7 +170,8 @@ mod tests {
         let connection = database_with_facts();
         let scanned: Vec<_> = names(
             &connection,
-            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name <> 'meta' ORDER BY name",
+            "SELECT tables.name FROM sqlite_schema AS tables, pragma_table_info(tables.name) AS columns
+             WHERE tables.type = 'table' AND columns.name = 'change_number' ORDER BY tables.name",
         )
         .into_iter()
         .filter(|table| {
@@ -194,30 +196,30 @@ mod tests {
         let connection = database_with_facts();
         for statement in [
             "INSERT INTO source SELECT NULL, 2, name, 'elsewhere', agent_type, mode, state FROM source",
-            "INSERT INTO source_item SELECT NULL, 2, source_id, name, NULL, 2, 1 FROM source_item",
-            "INSERT INTO project SELECT NULL, 2, root_path, host, 'other' FROM project",
+            "INSERT INTO source_item SELECT NULL, 2, source_id, name, NULL, 1, 2, 1 FROM source_item",
+            "INSERT INTO project SELECT NULL, 2, root_path, host, 'other', 1 FROM project",
             "INSERT INTO model SELECT NULL, 2, name FROM model",
-            "INSERT INTO tool SELECT NULL, 2, name, 'other', 'server' FROM tool",
+            "INSERT INTO tool SELECT NULL, 2, name, 'other', 'server', 1 FROM tool",
             "INSERT INTO descriptor SELECT NULL, 2, value FROM descriptor",
-            "INSERT INTO location SELECT NULL, 2, host, directory, branch, 'worktree' FROM location",
+            "INSERT INTO location SELECT NULL, 2, host, directory, branch, 'worktree', 1 FROM location",
             "INSERT INTO price (change_number, model_id, starts_at, origin,
                                 input_nanodollars_per_million, output_nanodollars_per_million)
                  SELECT 2, model_id, starts_at, origin, 1, 1 FROM price",
-            "INSERT INTO price_multiplier SELECT price_id, applies_to, value, 2, 1 FROM price_multiplier",
+            "INSERT INTO price_multiplier SELECT price_id, applies_to, value, 2, 1, 0 FROM price_multiplier",
             "INSERT INTO session (change_number, agent_type, external_id)
                  SELECT 2, agent_type, external_id FROM session",
             "INSERT INTO thread (change_number, session_id, external_id)
                  SELECT 2, session_id, external_id FROM thread",
-            "INSERT INTO turn SELECT NULL, 2, thread_id, external_id, 5, NULL FROM turn",
-            "INSERT INTO turn_span SELECT turn_id, external_id, 2, 5, 5 FROM turn_span",
+            "INSERT INTO turn SELECT NULL, 2, thread_id, external_id, 5, NULL, 1 FROM turn",
+            "INSERT INTO turn_span SELECT turn_id, external_id, 2, 5, 5, 1 FROM turn_span",
             "INSERT INTO message (change_number, external_id, thread_id, occurred_at, ended_at,
-                                  source_item_id, source_position)
-                 SELECT 2, external_id, thread_id, 5, 5, source_item_id, 5 FROM message",
+                                  source_item_id, source_position, last_source_position, reading)
+                 SELECT 2, external_id, thread_id, 5, 5, source_item_id, 5, 5, 1 FROM message",
             "INSERT INTO model_call
-                 SELECT message_id, position, 2, 'advisor', model_id, NULL, NULL, 0, 1, 1, 1, 1, 1, 1, NULL, NULL
+                 SELECT message_id, position, 2, 'advisor', model_id, NULL, NULL, 0, 1, 1, 1, 1, 1, 1, NULL, NULL, 0
                  FROM model_call",
             "INSERT INTO tool_call (change_number, external_id) SELECT 2, external_id FROM tool_call",
-            "INSERT INTO compaction SELECT thread_id, external_id, 2, 5, NULL, NULL, NULL, NULL FROM compaction",
+            "INSERT INTO compaction SELECT thread_id, external_id, 2, 5, NULL, NULL, NULL, NULL, 1 FROM compaction",
             "INSERT INTO recorded_total
                  SELECT session_id, source_item_id, source_position, model_id, 2, NULL, 0, 0, 0, 0, 0, 0, 0, 0, NULL
                  FROM recorded_total",
@@ -256,6 +258,8 @@ mod tests {
             "UPDATE model_call SET model_id = NULL",
             "UPDATE model_call SET kind = 'other'",
             "UPDATE tool_call SET message_id = NULL",
+            "UPDATE tool_call SET called_at = NULL",
+            "UPDATE model_call SET withdrawn = 2",
             "UPDATE tool_call SET timing_source = NULL",
             "UPDATE tool_call SET timing_source = 'guessed'",
             "UPDATE tool_call SET outcome = 'other'",
@@ -277,8 +281,9 @@ mod tests {
                  UPDATE model_call SET model_id = NULL;
                  INSERT INTO tool_call (id, change_number, external_id, ended_at, outcome, result_bytes)
                      VALUES (2, 2, 'result-before-call', 9000, 'denied', 12);
-                 INSERT INTO tool_call (id, change_number, external_id, message_id, tool_id, started_at, timing_source)
-                     VALUES (3, 2, 'unfinished', 1, 1, 2000, 'exact');
+                 INSERT INTO tool_call (id, change_number, external_id, message_id, tool_id, called_at, started_at,
+                                        timing_source)
+                     VALUES (3, 2, 'unfinished', 1, 1, 2000, 2000, 'exact');
                  INSERT INTO tool_call (id, change_number, external_id) VALUES (4, 2, 'spawning-call');
                  INSERT INTO thread (change_number, session_id, external_id) VALUES (2, 1, 'no-known-parent');
                  INSERT INTO thread (change_number, session_id, external_id, spawning_tool_call_id)
@@ -293,7 +298,7 @@ mod tests {
         let connection = database_with_facts();
         connection
             .execute(
-                "INSERT INTO location SELECT NULL, 2, 'other-host', directory, branch, NULL FROM location",
+                "INSERT INTO location SELECT NULL, 2, 'other-host', directory, branch, NULL, 1 FROM location",
                 [],
             )
             .unwrap();
@@ -354,11 +359,7 @@ mod tests {
     fn a_later_migration_that_breaks_a_reference_is_refused() {
         let mut connection = database_with_facts();
 
-        let error = migrate_with(
-            &mut connection,
-            &migrations(&[SCRIPTS, &["DELETE FROM tool"]].concat()),
-        )
-        .unwrap_err();
+        let error = migrate_with(&mut connection, &migrations(&[SCRIPTS, &["DELETE FROM tool"]].concat())).unwrap_err();
 
         assert!(matches!(
             error,
