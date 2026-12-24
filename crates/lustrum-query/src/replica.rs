@@ -13,6 +13,8 @@ const SCHEMA: &str = include_str!("schema.sql");
 /// A copy made by another version is rebuilt, because what that version put in a column may differ.
 const LAYOUT: &str = concat!("-- ", env!("CARGO_PKG_VERSION"), "\n", include_str!("schema.sql"));
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
+/// The standard library has no [`io::ErrorKind`] for it.
+const WINDOWS_SHARING_VIOLATION: i32 = 32;
 
 /// A disposable copy of the main database, arranged for analytics.
 ///
@@ -59,6 +61,9 @@ impl Replica {
         let path = path.as_ref();
         let lock = lock(path)?;
         refuse_sqlite_database(path)?;
+        for log in ["wal", "wal.checkpoint"] {
+            open_unless_in_use(&path.with_added_extension(log))?;
+        }
         let snapshot = store.snapshot()?;
         let mark = path.with_added_extension("damaged");
         let existing = if mark.try_exists()? {
@@ -127,9 +132,8 @@ fn lock(path: &Path) -> Result<File, ReplicaError> {
 }
 
 fn refuse_sqlite_database(path: &Path) -> Result<(), ReplicaError> {
-    let file = match File::open(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        file => file?,
+    let Some(file) = open_unless_in_use(path)? else {
+        return Ok(());
     };
     let mut start = Vec::new();
     file.take(SQLITE_HEADER.len() as u64).read_to_end(&mut start)?;
@@ -137,6 +141,21 @@ fn refuse_sqlite_database(path: &Path) -> Result<(), ReplicaError> {
         return Err(ReplicaError::SqliteDatabase);
     }
     Ok(())
+}
+
+/// `None` if there is no such file.
+///
+/// On Windows, nobody else can read a file that DuckDB has open, and a process that is ending may let go of the lock
+/// before DuckDB's files.
+fn open_unless_in_use(path: &Path) -> Result<Option<File>, ReplicaError> {
+    match File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) if cfg!(windows) && error.raw_os_error() == Some(WINDOWS_SHARING_VIOLATION) => {
+            Err(ReplicaError::InUse)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The only way a DuckDB database may be opened. By default, a query that needs an extension would download it.

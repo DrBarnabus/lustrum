@@ -492,6 +492,48 @@ fn a_copy_that_no_longer_reaches_outside_still_checkpoints_and_spills() {
     assert_eq!(rows_in_copy(&replica.connection, spilled), [["1"]]);
 }
 
+#[track_caller]
+#[cfg(windows)]
+fn assert_waited_for_and_kept<T>(fixture: &Fixture, holder: T) {
+    let error = fixture.try_open().unwrap_err();
+    assert!(matches!(error, ReplicaError::InUse), "{error:?}");
+    drop(holder);
+
+    let opened = fixture.try_open().unwrap();
+    assert!(opened.rebuilt.is_none(), "{:?}", opened.rebuilt);
+    fixture.assert_same_facts(&opened.replica);
+}
+
+/// As a process that is ending may, after it has let go of the lock.
+#[cfg(windows)]
+#[test]
+fn a_copy_that_duckdb_still_holds_is_in_use_rather_than_damaged() {
+    let fixture = Fixture::copied();
+    let holder = Connection::open_with_flags(fixture.copy(), config().unwrap()).unwrap();
+
+    assert_waited_for_and_kept(&fixture, holder);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_log_that_duckdb_still_holds_is_in_use_rather_than_damaged() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const SHARE_ONLY_DELETION: u32 = 4;
+    let fixture = Fixture::copied();
+
+    for name in ["wal", "wal.checkpoint"] {
+        let holder = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(SHARE_ONLY_DELETION)
+            .open(fixture.copy().with_added_extension(name))
+            .unwrap();
+
+        assert_waited_for_and_kept(&fixture, holder);
+    }
+}
+
 #[test]
 fn only_one_process_can_have_the_copy_open() {
     let fixture = Fixture::copied();
