@@ -4,16 +4,19 @@ use rusqlite_migration::{Error as MigrationError, M, Migrations};
 use crate::OpenError;
 
 const APPLICATION_ID: i32 = 0x4C73_7472;
-const STEPS: &[M<'_>] = &[M::up(include_str!("../migrations/0001_initial.sql")).foreign_key_check()];
-const MIGRATIONS: Migrations<'_> = Migrations::from_slice(STEPS);
-const SUPPORTED_VERSION: u32 = STEPS.len() as u32;
+const SCRIPTS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
+const SUPPORTED_VERSION: u32 = SCRIPTS.len() as u32;
+
+fn migrations<'a>(scripts: &[&'a str]) -> Migrations<'a> {
+    Migrations::new(scripts.iter().map(|script| M::up(script).foreign_key_check()).collect())
+}
 
 pub fn version(connection: &Connection) -> Result<u32, OpenError> {
     Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
 }
 
 pub fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
-    migrate_with(connection, &MIGRATIONS)
+    migrate_with(connection, &migrations(SCRIPTS))
 }
 
 fn migrate_with(connection: &mut Connection, migrations: &Migrations<'_>) -> Result<(), OpenError> {
@@ -28,7 +31,10 @@ fn migrate_with(connection: &mut Connection, migrations: &Migrations<'_>) -> Res
 
 fn without_sql(error: MigrationError) -> MigrationError {
     match error {
-        MigrationError::RusqliteError { err, .. } => err.into(),
+        MigrationError::RusqliteError { err, .. } => match err {
+            rusqlite::Error::SqlInputError { error, .. } => rusqlite::Error::SqliteFailure(error, None).into(),
+            err => err.into(),
+        },
         other => other,
     }
 }
@@ -130,7 +136,7 @@ mod tests {
 
     #[test]
     fn migrations_are_valid() {
-        MIGRATIONS.validate().unwrap();
+        migrations(SCRIPTS).validate().unwrap();
     }
 
     #[test]
@@ -294,26 +300,37 @@ mod tests {
     }
 
     #[test]
-    fn a_model_missing_from_the_newest_record_is_not_in_the_current_total() {
+    fn the_current_total_is_the_newest_record_and_older_ones_are_kept() {
         let connection = database_with_facts();
         connection
             .execute_batch(
                 "INSERT INTO model VALUES (2, 2, 'model-b');
                  INSERT INTO recorded_total VALUES
-                     (1, 1, 8192, 2, 2, 2000, 0, 300, 60, NULL, 1000, 70, NULL, NULL, 1500000);",
+                     (1, 1, 8192, 1, 2, 2000, 0, 250, 55, NULL, 1000, 0, NULL, NULL, 1400000),
+                     (1, 1, 8192, 2, 2, 2000, 0, 300, 60, NULL, 1000, 70, NULL, NULL, 1500000),
+                     (1, 1, 12288, 2, 2, 2500, 0, 400, 70, NULL, 1000, 70, NULL, NULL, 1600000),
+                     (1, 1, 16384, 1, 2, NULL, 0, 1, 1, NULL, 0, 0, NULL, NULL, 100);",
             )
             .unwrap();
 
         let current = names(
             &connection,
-            "SELECT model.name FROM recorded_total JOIN model ON model.id = model_id
+            "SELECT model.name || ' ' || input_tokens FROM recorded_total JOIN model ON model.id = model_id
              WHERE (session_id, source_item_id, source_position) = (
                  SELECT session_id, source_item_id, source_position FROM recorded_total
                  WHERE session_id = 1 ORDER BY latest_message_at DESC, source_position DESC LIMIT 1
              )",
         );
 
-        assert_eq!(current, ["model-b"]);
+        assert_eq!(current, ["model-b 400"]);
+        assert_eq!(
+            names(
+                &connection,
+                "SELECT source_position || ' ' || input_tokens FROM recorded_total WHERE model_id = 1
+                 ORDER BY source_position"
+            ),
+            ["4096 200", "8192 250", "16384 1"]
+        );
     }
 
     #[test]
@@ -325,14 +342,46 @@ mod tests {
                        INSERT INTO rebuilt SELECT * FROM model;
                        DROP TABLE model;
                        ALTER TABLE rebuilt RENAME TO model;";
-        let mut steps = STEPS.to_vec();
-        steps.push(M::up(rebuild).foreign_key_check());
 
-        migrate_with(&mut connection, &Migrations::new(steps)).unwrap();
+        migrate_with(&mut connection, &migrations(&[SCRIPTS, &[rebuild]].concat())).unwrap();
 
         assert_eq!(version(&connection).unwrap(), SUPPORTED_VERSION + 1);
         assert_rejected(&connection, "UPDATE message SET thread_id = 999");
         assert_rejected(&connection, "DELETE FROM model");
+    }
+
+    #[test]
+    fn a_later_migration_that_breaks_a_reference_is_refused() {
+        let mut connection = database_with_facts();
+
+        let error = migrate_with(
+            &mut connection,
+            &migrations(&[SCRIPTS, &["DELETE FROM tool"]].concat()),
+        )
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            OpenError::Migration(MigrationError::ForeignKeyCheck(_))
+        ));
+        assert_eq!(version(&connection).unwrap(), SUPPORTED_VERSION);
+        assert_eq!(names(&connection, "SELECT name FROM tool"), ["Shell"]);
+    }
+
+    #[test]
+    fn a_statement_that_fails_in_a_migration_is_left_out_of_the_error() {
+        let mut connection = database_with_facts();
+        let clash = "CREATE TABLE model (secret TEXT);";
+
+        let error = migrate_with(&mut connection, &migrations(&[SCRIPTS, &[clash]].concat())).unwrap_err();
+
+        let OpenError::Migration(source) = &error else {
+            panic!("{error:?}");
+        };
+        assert!(matches!(source, MigrationError::RusqliteError { .. }));
+        for text in [format!("{error:?}"), source.to_string()] {
+            assert!(!text.contains("CREATE") && !text.contains("secret"), "{text}");
+        }
     }
 
     #[test]
