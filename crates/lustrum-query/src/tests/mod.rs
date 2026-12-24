@@ -43,7 +43,7 @@ const FACTS: &[(&str, &str)] = &[
     ),
     (
         "message",
-        "SELECT id, thread_id, turn_id, location_id, occurred_at, ended_at,
+        "SELECT id, thread_id, turn_id, location_id, skill_id, occurred_at, ended_at,
                 (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id,
                 (SELECT source_id FROM source_item WHERE source_item.id = source_item_id) AS source_id
          FROM message",
@@ -60,7 +60,8 @@ const FACTS: &[(&str, &str)] = &[
     (
         "tool_call",
         "SELECT tool_call.id, message_id, tool_id, descriptor_id, started_at, tool_call.ended_at, outcome,
-                result_bytes, timing_source = 'exact' AS has_exact_start, thread_id, location_id,
+                result_bytes, timing_source = 'exact' AS has_exact_start, thread_id, turn_id, location_id,
+                skill_id,
                 (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id,
                 (SELECT source_id FROM source_item WHERE source_item.id = message.source_item_id) AS source_id
          FROM tool_call, message WHERE message.id = message_id",

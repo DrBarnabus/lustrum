@@ -89,7 +89,7 @@ copied_rows! {
         turn_id, external_id, session_id, thread_id, ended_at, duration_ms,
     }
     Message as "message" by (id) => {
-        id, session_id, thread_id, turn_id, location_id, source_id, occurred_at, ended_at,
+        id, session_id, thread_id, turn_id, location_id, source_id, skill_id, occurred_at, ended_at,
     }
     ModelCall as "model_call" by (message_id, position) if |call| !call.withdrawn => {
         message_id, position, session_id, thread_id, location_id, source_id, skill_id, occurred_at, model_id,
@@ -97,8 +97,8 @@ copied_rows! {
         cache_write_1h_tokens, cost_nanodollars,
     }
     ToolCall as "tool_call" by (id) if |call| call.message_id.is_some() => {
-        id, message_id, session_id, thread_id, location_id, source_id, tool_id, descriptor_id, started_at,
-        has_exact_start, ended_at, outcome, result_bytes,
+        id, message_id, session_id, thread_id, turn_id, location_id, source_id, skill_id, tool_id, descriptor_id,
+        started_at, has_exact_start, ended_at, outcome, result_bytes,
     }
     Compaction as "compaction" by (thread_id, external_id) => {
         thread_id, external_id, session_id, occurred_at, tokens_before,

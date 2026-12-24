@@ -141,6 +141,7 @@ rows! {
         turn_id: Option<i64> = "message.turn_id",
         location_id: Option<i64> = "message.location_id",
         source_id: i64 = "source_item.source_id",
+        skill_id: Option<i64> = "message.skill_id",
         occurred_at: Timestamp = "message.occurred_at",
         ended_at: Timestamp = "message.ended_at",
     }
@@ -183,8 +184,10 @@ rows! {
         message_id: Option<i64> = "tool_call.message_id",
         session_id: Option<i64> = "thread.session_id",
         thread_id: Option<i64> = "message.thread_id",
+        turn_id: Option<i64> = "message.turn_id",
         location_id: Option<i64> = "message.location_id",
         source_id: Option<i64> = "source_item.source_id",
+        skill_id: Option<i64> = "message.skill_id",
         tool_id: Option<i64> = "tool_call.tool_id",
         descriptor_id: Option<i64> = "tool_call.descriptor_id",
         started_at: Option<Timestamp> = "tool_call.started_at",

@@ -61,6 +61,7 @@ CREATE TABLE message (
     turn_id BIGINT,
     location_id BIGINT,
     source_id BIGINT NOT NULL,
+    skill_id BIGINT,
     occurred_at BIGINT NOT NULL,
     ended_at BIGINT NOT NULL
 );
@@ -93,8 +94,10 @@ CREATE TABLE tool_call (
     message_id BIGINT NOT NULL,
     session_id BIGINT NOT NULL,
     thread_id BIGINT NOT NULL,
+    turn_id BIGINT,
     location_id BIGINT,
     source_id BIGINT NOT NULL,
+    skill_id BIGINT,
     tool_id BIGINT NOT NULL,
     descriptor_id BIGINT,
     started_at BIGINT NOT NULL,
