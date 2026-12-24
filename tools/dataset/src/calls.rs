@@ -183,7 +183,7 @@ pub fn invocation(
         described = Some(format!("{server} {name}"));
     }
     let input_bytes = Some(rng.draw(profile.input_bytes));
-    let started_at = rng
+    let exact_start = rng
         .chance(profile.exact_percent / 100.0)
         .then(|| called_at + rng.spread(10.0, 800.0) as i64);
     let duration = rng.draw(profile.milliseconds) as i64;
@@ -194,6 +194,8 @@ pub fn invocation(
     } else {
         Outcome::Failed
     };
+    // A start is only recorded once permission has been given.
+    let started_at = exact_start.filter(|_| outcome != Outcome::Denied);
     let result = (!rng.chance(proportions::UNFINISHED_CALLS)).then(|| ToolResult {
         tool_call: id.clone(),
         ended_at: started_at.unwrap_or(called_at) + duration,

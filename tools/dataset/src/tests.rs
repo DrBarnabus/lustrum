@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lustrum_model::{
-    Batch, LongContext, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, ThreadId, ThreadKey,
+    Batch, LongContext, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, ThreadId, ThreadKey,
     TokenRates, Tokens,
 };
 use lustrum_store::Store;
@@ -258,6 +258,7 @@ struct Seen {
     messages: BTreeMap<String, (u64, i64, usize, ThreadKey)>,
     extended: usize,
     open_calls: BTreeMap<String, (String, i64)>,
+    exact_starts: BTreeSet<String>,
     finished_later: usize,
     threads: HashMap<ThreadKey, i64>,
 }
@@ -312,12 +313,15 @@ impl Seen {
             let (file, called_at) = &self.open_calls[&start.tool_call];
             assert_eq!(file, &batch.item);
             assert!(start.started_at >= *called_at);
+            self.exact_starts.insert(start.tool_call.clone());
         }
         for result in &batch.tool_results {
             let call = self.open_calls.remove(&result.tool_call);
             let (file, called_at) = call.expect("a result follows its call");
             assert_eq!(file, batch.item);
             assert!(result.ended_at >= called_at);
+            let was_started = self.exact_starts.remove(&result.tool_call);
+            assert!(!(was_started && result.outcome == Outcome::Denied));
             self.finished_later += usize::from(known_calls.contains(&result.tool_call));
         }
         for session in &batch.sessions {
@@ -729,6 +733,6 @@ fn every_platform_generates_the_same_data() {
     let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(
         digest,
-        "f760d8ee2a37f1db204beaf1f068784bc6773a35324cdee3bdb5996eae9285fa"
+        "edc01b5da5805b99c72189f09deac272e44403925ee12729d75eb4030e62c0e7"
     );
 }
