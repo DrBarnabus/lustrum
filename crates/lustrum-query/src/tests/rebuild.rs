@@ -89,6 +89,24 @@ fn a_damaged_copy_is_rebuilt() {
 }
 
 #[test]
+fn a_build_that_fails_leaves_no_files_but_the_mark() {
+    let fixture = Fixture::copied();
+    let mark = fixture.copy().with_added_extension("damaged");
+    fs::write(&mark, "").unwrap();
+    rusqlite::Connection::open(fixture.database())
+        .unwrap()
+        .execute_batch("DROP TABLE recorded_total")
+        .unwrap();
+
+    let error = fixture.try_open().unwrap_err();
+
+    assert!(matches!(error, ReplicaError::Store(_)), "{error:?}");
+    assert!(!fixture.copy().exists());
+    assert!(!fixture.copy().with_added_extension("wal").exists());
+    assert!(mark.exists());
+}
+
+#[test]
 fn what_an_older_copy_left_behind_is_not_mistaken_for_part_of_a_new_one() {
     let fixture = Fixture::with(&busy_batch());
     let left_behind = ["wal", "wal.checkpoint", "wal.recovery"].map(|name| fixture.copy().with_added_extension(name));

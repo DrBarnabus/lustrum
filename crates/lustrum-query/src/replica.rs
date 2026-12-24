@@ -214,6 +214,14 @@ fn apply_changes(connection: &Connection, snapshot: &Snapshot<'_>, from: Positio
 /// Commits once, at the end, so a build that was cut short leaves a file without any tables.
 pub fn build(path: &Path, snapshot: &Snapshot<'_>) -> Result<Connection, ReplicaError> {
     remove_files(path)?;
+    // What was written so far could keep a full disk full.
+    create(path, snapshot).inspect_err(|_| {
+        let _ = remove_files(path);
+    })
+}
+
+/// Closes the file again if it fails.
+fn create(path: &Path, snapshot: &Snapshot<'_>) -> Result<Connection, ReplicaError> {
     let mut connection = Connection::open_with_flags(path, config()?)?;
     let transaction = connection.transaction()?;
     fill(&transaction, snapshot)?;
