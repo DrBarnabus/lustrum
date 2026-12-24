@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", LICENSE-APACHE, LICENSE-MIT]
+  pull_request:
+    paths-ignore: ["**/*.md", LICENSE-APACHE, LICENSE-MIT]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-26.04
+            tools: just,cargo-nextest,cargo-deny
+            recipes: check
+          - name: Windows
+            runner: windows-2025
+            tools: just,cargo-nextest
+            recipes: lint nextest
+          - name: macOS
+            runner: macos-26
+            tools: just,cargo-nextest
+            recipes: lint nextest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.runner }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ matrix.tools }}
+
+      - run: cargo fetch --locked
+
+      - run: just ${{ matrix.recipes }}
