@@ -61,6 +61,7 @@ jobs:
         with:
           tool: ${{ matrix.tools }}
 
-      - run: cargo fetch --locked
+      - name: Check that the lockfile is up to date
+        run: cargo update --workspace --locked
 
       - run: just ${{ matrix.recipes }}
