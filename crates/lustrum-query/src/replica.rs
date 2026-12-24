@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    fs::{self, File, TryLockError},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read},
     path::{Path, PathBuf},
 };
@@ -62,8 +62,12 @@ impl Replica {
         let path = path.as_ref();
         let lock = lock(path)?;
         refuse_sqlite_database(path)?;
-        for log in ["wal", "wal.checkpoint"] {
-            open_unless_in_use(&path.with_added_extension(log))?;
+        for file in [
+            path.to_owned(),
+            path.with_added_extension("wal"),
+            path.with_added_extension("wal.checkpoint"),
+        ] {
+            open_unless_in_use(&file, &exclusively())?;
         }
         let snapshot = store.snapshot()?;
         let mark = path.with_added_extension("damaged");
@@ -136,7 +140,8 @@ fn lock(path: &Path) -> Result<File, ReplicaError> {
 }
 
 fn refuse_sqlite_database(path: &Path) -> Result<(), ReplicaError> {
-    let Some(file) = open_unless_in_use(path)? else {
+    // Shared, because SQLite may have it open.
+    let Some(file) = open_unless_in_use(path, OpenOptions::new().read(true))? else {
         return Ok(());
     };
     let mut start = Vec::new();
@@ -151,8 +156,8 @@ fn refuse_sqlite_database(path: &Path) -> Result<(), ReplicaError> {
 ///
 /// On Windows, nobody else can read a file that DuckDB has open, and a process that is ending may let go of the lock
 /// before DuckDB's files.
-fn open_unless_in_use(path: &Path) -> Result<Option<File>, ReplicaError> {
-    match File::open(path) {
+fn open_unless_in_use(path: &Path, options: &OpenOptions) -> Result<Option<File>, ReplicaError> {
+    match options.open(path) {
         Ok(file) => Ok(Some(file)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) if cfg!(windows) && error.raw_os_error() == Some(WINDOWS_SHARING_VIOLATION) => {
@@ -160,6 +165,15 @@ fn open_unless_in_use(path: &Path) -> Result<Option<File>, ReplicaError> {
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// On Windows, DuckDB can't open or replace a file that anyone else has open, even if they only read it.
+fn exclusively() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    options
 }
 
 /// The only way a DuckDB database may be opened. By default, a query that needs an extension would download it.

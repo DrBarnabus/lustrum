@@ -270,7 +270,8 @@ impl Supervision {
         }
     }
 
-    /// Ends a worker that can't be relied on any more, then tells everyone who was waiting for it.
+    /// Ends a worker that can't be relied on any more. Whoever was waiting for it is told, unless their request is tried
+    /// again.
     fn give_up_on_worker(&mut self, error: RequestError) {
         let Some(mut worker) = self.worker.take() else {
             return;

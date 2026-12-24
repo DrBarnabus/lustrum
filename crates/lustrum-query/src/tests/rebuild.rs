@@ -586,6 +586,27 @@ fn a_log_that_duckdb_still_holds_is_in_use_rather_than_damaged() {
     }
 }
 
+/// As a backup tool or an indexer might.
+#[cfg(windows)]
+#[test]
+fn a_copy_that_someone_is_reading_is_in_use_rather_than_damaged() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const SHARE_ONLY_READING: u32 = 1;
+    const SHARE_EVERYTHING: u32 = 7;
+    let fixture = Fixture::copied();
+
+    for shared in [SHARE_ONLY_READING, SHARE_EVERYTHING] {
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(shared)
+            .open(fixture.copy())
+            .unwrap();
+
+        assert_waited_for_and_kept(&fixture, reader);
+    }
+}
+
 #[test]
 fn only_one_process_can_have_the_copy_open() {
     let fixture = Fixture::copied();
