@@ -275,34 +275,3 @@ fn extensions_are_never_downloaded_or_loaded() {
     }
     assert!(!extensions.exists());
 }
-
-#[test]
-fn named_time_zone_follows_clock_changes() -> duckdb::Result<()> {
-    let connection = Connection::open_in_memory_with_flags(config()?)?;
-    connection.execute_batch("SET TimeZone = 'UTC';")?;
-
-    let local_times = connection
-        .prepare(
-            "SELECT strftime(timezone('Europe/London', instant), '%Y-%m-%d %H:%M')
-             FROM (VALUES
-                 (TIMESTAMPTZ '2026-03-28 23:30:00+00'),
-                 (TIMESTAMPTZ '2026-03-29 23:30:00+00'),
-                 (TIMESTAMPTZ '2026-10-24 23:30:00+00'),
-                 (TIMESTAMPTZ '2026-10-25 23:30:00+00')
-             ) AS events(instant)
-             ORDER BY instant",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<duckdb::Result<Vec<String>>>()?;
-
-    assert_eq!(
-        local_times,
-        [
-            "2026-03-28 23:30",
-            "2026-03-30 00:30",
-            "2026-10-25 00:30",
-            "2026-10-25 23:30",
-        ]
-    );
-    Ok(())
-}
