@@ -77,8 +77,10 @@ impl Replica {
             Err(ReplicaError::DuckDb(error)) => (build(path, &snapshot)?, Some(RebuildReason::Damaged(error))),
             Err(error) => return Err(error),
         };
-        if rebuilt.is_some() {
-            unless_missing(fs::remove_file(&mark))?;
+        if rebuilt.is_some()
+            && let Err(error) = unless_missing(fs::remove_file(&mark))
+        {
+            tracing::warn!("the next open will rebuild the analytics copy again: {error}");
         }
         Ok(Opened {
             replica: Self {

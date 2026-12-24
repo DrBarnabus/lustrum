@@ -238,7 +238,10 @@ fn damage_in_any_block_is_either_rebuilt_at_once_or_after_a_read_finds_it() {
     for damaged in with_a_block_overwritten(&intact) {
         fs::write(fixture.copy(), damaged).unwrap();
         let opened = fixture.try_open().unwrap();
-        if opened.rebuilt.is_none() && read_every_table(&opened.replica).is_err() {
+        if read_every_table(&opened.replica).is_ok() {
+            fixture.assert_same_facts(&opened.replica);
+        } else {
+            assert!(opened.rebuilt.is_none(), "{:?}", opened.rebuilt);
             drop(opened);
             assert_rebuilt_as_marked(&fixture);
             found_by_reading += 1;
@@ -304,6 +307,22 @@ fn a_mark_that_cannot_be_written_leaves_the_error_as_it_was() {
     let error = read_every_table(&replica).unwrap_err();
 
     assert!(matches!(error, ReplicaError::DuckDb(_)), "{error:?}");
+}
+
+#[test]
+fn a_mark_that_cannot_be_removed_does_not_cost_the_rebuilt_copy() {
+    let fixture = Fixture::copied();
+    let mark = fixture.copy().with_added_extension("damaged");
+    fs::create_dir(&mark).unwrap();
+
+    for _ in 0..2 {
+        let (replica, reason) = fixture.rebuild();
+        assert!(matches!(reason, RebuildReason::MarkedAsDamaged));
+        fixture.assert_same_facts(&replica);
+    }
+
+    fs::remove_dir(&mark).unwrap();
+    fixture.assert_same_facts(&fixture.open());
 }
 
 #[test]
