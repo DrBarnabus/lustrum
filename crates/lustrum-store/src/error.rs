@@ -32,6 +32,30 @@ pub enum WriteError {
     Sqlite(#[source] rusqlite::ffi::Error),
 }
 
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ReadError {
+    #[error("the database has schema version {found}, but this version of Lustrum only supports up to {supported}")]
+    NewerSchema { found: u32, supported: u32 },
+    #[error("the database has schema version {found} and must be migrated to {supported} before it can be read")]
+    OlderSchema { found: u32, supported: u32 },
+    #[error("a stored value isn't of the expected type")]
+    UnexpectedValue,
+    #[error("the database could not be read")]
+    Sqlite(#[source] rusqlite::ffi::Error),
+}
+
+impl From<rusqlite::Error> for ReadError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error {
+            rusqlite::Error::SqliteFailure(error, _) | rusqlite::Error::SqlInputError { error, .. } => {
+                Self::Sqlite(error)
+            }
+            _ => Self::UnexpectedValue,
+        }
+    }
+}
+
 impl From<rusqlite::Error> for WriteError {
     fn from(error: rusqlite::Error) -> Self {
         match error {

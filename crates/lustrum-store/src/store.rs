@@ -38,13 +38,13 @@ impl Store {
     }
 
     pub fn schema_version(&self) -> Result<u32, OpenError> {
-        schema::version(&self.connection)
+        Ok(schema::version(&self.connection)?)
     }
 }
 
 #[derive(Debug)]
 pub struct ReadOnlyStore {
-    connection: Connection,
+    pub(crate) connection: Connection,
 }
 
 impl ReadOnlyStore {
@@ -55,11 +55,12 @@ impl ReadOnlyStore {
         schema::refuse_foreign(&connection)?;
         schema::refuse_newer(&connection)?;
         schema::refuse_older(&connection)?;
+        connection.set_prepared_statement_cache_capacity(PREPARED_STATEMENTS);
         Ok(Self { connection })
     }
 
     pub fn schema_version(&self) -> Result<u32, OpenError> {
-        schema::version(&self.connection)
+        Ok(schema::version(&self.connection)?)
     }
 }
 

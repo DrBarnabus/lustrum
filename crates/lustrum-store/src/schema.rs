@@ -1,7 +1,9 @@
+use std::cmp::Ordering;
+
 use rusqlite::Connection;
 use rusqlite_migration::{Error as MigrationError, M, Migrations};
 
-use crate::OpenError;
+use crate::{OpenError, ReadError};
 
 const APPLICATION_ID: i32 = 0x4C73_7472;
 const SCRIPTS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
@@ -11,8 +13,8 @@ fn migrations<'a>(scripts: &[&'a str]) -> Migrations<'a> {
     Migrations::new(scripts.iter().map(|script| M::up(script).foreign_key_check()).collect())
 }
 
-pub fn version(connection: &Connection) -> Result<u32, OpenError> {
-    Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
+pub fn version(connection: &Connection) -> rusqlite::Result<u32> {
+    connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
 pub fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
@@ -74,6 +76,15 @@ pub fn refuse_older(connection: &Connection) -> Result<(), OpenError> {
         });
     }
     Ok(())
+}
+
+pub fn refuse_unsupported(found: u32) -> Result<(), ReadError> {
+    let supported = SUPPORTED_VERSION;
+    match found.cmp(&supported) {
+        Ordering::Less => Err(ReadError::OlderSchema { found, supported }),
+        Ordering::Equal => Ok(()),
+        Ordering::Greater => Err(ReadError::NewerSchema { found, supported }),
+    }
 }
 
 #[cfg(test)]
