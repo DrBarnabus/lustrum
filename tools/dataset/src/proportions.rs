@@ -1,5 +1,7 @@
 //! The shape of the dataset: how use is spread across sessions, messages, tokens, tools and time.
 
+use lustrum_model::ToolKind;
+
 use crate::sample::Curve;
 
 pub const MAIN_MESSAGES: Curve = &[
@@ -263,7 +265,7 @@ pub const COMPACTION_MS: Curve = &[(0.0, 20.0), (0.5, 70.0), (0.6, 100.0), (0.9,
 pub struct ToolProfile {
     /// `mcp` stands for any tool of an MCP server.
     pub name: &'static str,
-    pub kind: &'static str,
+    pub kind: ToolKind,
     pub calls: f64,
     pub failure_percent: f64,
     pub exact_percent: f64,
@@ -292,7 +294,7 @@ const RARE: f64 = 0.05;
 /// Only a main thread asks its user questions, so it asks this much more often than the share of all calls.
 pub const MAIN_ASKS_MORE: f64 = 3.0;
 
-const fn other(name: &'static str, kind: &'static str, calls: f64) -> ToolProfile {
+const fn other(name: &'static str, kind: ToolKind, calls: f64) -> ToolProfile {
     ToolProfile {
         name,
         kind,
@@ -307,7 +309,7 @@ const fn other(name: &'static str, kind: &'static str, calls: f64) -> ToolProfil
 
 pub const SHELL: ToolProfile = ToolProfile {
     name: "Bash",
-    kind: "shell",
+    kind: ToolKind::Shell,
     calls: 76.0,
     failure_percent: 2.0,
     exact_percent: 7.5,
@@ -320,7 +322,7 @@ pub const TOOLS: &[ToolProfile] = &[
     SHELL,
     ToolProfile {
         name: "Read",
-        kind: "file",
+        kind: ToolKind::File,
         calls: 8.5,
         failure_percent: 0.5,
         exact_percent: 0.0,
@@ -330,7 +332,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "Grep",
-        kind: "search",
+        kind: ToolKind::Search,
         calls: 2.5,
         failure_percent: 0.5,
         exact_percent: 0.0,
@@ -340,7 +342,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "Edit",
-        kind: "file",
+        kind: ToolKind::File,
         calls: 2.5,
         failure_percent: 0.5,
         exact_percent: 2.5,
@@ -350,7 +352,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "Write",
-        kind: "file",
+        kind: ToolKind::File,
         calls: 2.5,
         failure_percent: 2.5,
         exact_percent: 13.0,
@@ -360,7 +362,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "StructuredOutput",
-        kind: "other",
+        kind: ToolKind::Other,
         calls: 2.0,
         failure_percent: 0.5,
         exact_percent: 0.0,
@@ -370,7 +372,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "SendMessage",
-        kind: "agent",
+        kind: ToolKind::Other,
         calls: 1.5,
         failure_percent: 0.0,
         exact_percent: 0.0,
@@ -380,7 +382,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "AskUserQuestion",
-        kind: "other",
+        kind: ToolKind::Question,
         calls: 1.0,
         failure_percent: 0.0,
         exact_percent: 0.0,
@@ -390,7 +392,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "mcp",
-        kind: "mcp",
+        kind: ToolKind::Mcp,
         calls: 0.5,
         failure_percent: 4.0,
         exact_percent: 3.0,
@@ -400,7 +402,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "Agent",
-        kind: "agent",
+        kind: ToolKind::Subagent,
         calls: 0.5,
         failure_percent: 5.0,
         exact_percent: 0.0,
@@ -411,35 +413,35 @@ pub const TOOLS: &[ToolProfile] = &[
     ToolProfile {
         failure_percent: 3.0,
         exact_percent: 4.0,
-        ..other("Monitor", "other", 0.5)
+        ..other("Monitor", ToolKind::Other, 0.5)
     },
-    other("ToolSearch", "other", 0.5),
+    other("ToolSearch", ToolKind::Other, 0.5),
     ToolProfile {
         failure_percent: 3.5,
         exact_percent: 20.0,
-        ..other("TaskStop", "other", 0.5)
+        ..other("TaskStop", ToolKind::Other, 0.5)
     },
     ToolProfile {
         failure_percent: 2.0,
         exact_percent: 35.0,
-        ..other("Workflow", "agent", 0.5)
+        ..other("Workflow", ToolKind::Subagent, 0.5)
     },
     ToolProfile {
         exact_percent: 25.0,
-        ..other("Skill", "other", 0.5)
+        ..other("Skill", ToolKind::Other, 0.5)
     },
-    other("WebFetch", "web", 0.5),
-    other("SubagentHandback", "agent", 0.5),
+    other("WebFetch", ToolKind::Web, 0.5),
+    other("SubagentHandback", ToolKind::Other, 0.5),
     ToolProfile {
         failure_percent: 3.5,
-        ..other("Glob", "search", RARE)
+        ..other("Glob", ToolKind::Search, RARE)
     },
-    other("TaskCreate", "other", RARE),
-    other("WebSearch", "web", RARE),
-    other("PushNotification", "other", RARE),
-    other("CronCreate", "other", RARE),
-    other("CronDelete", "other", RARE),
-    other("ScheduleWakeup", "other", RARE),
+    other("TaskCreate", ToolKind::Other, RARE),
+    other("WebSearch", ToolKind::Web, RARE),
+    other("PushNotification", ToolKind::Other, RARE),
+    other("CronCreate", ToolKind::Other, RARE),
+    other("CronDelete", ToolKind::Other, RARE),
+    other("ScheduleWakeup", ToolKind::Other, RARE),
 ];
 
 /// Of failed calls, the share that were refused permission.

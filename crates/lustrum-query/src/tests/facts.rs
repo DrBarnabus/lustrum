@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use lustrum_model::{
     Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, Project,
-    RecordedTotal, RecordedUsage, Session, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolResult,
-    ToolStart, Turn, TurnSpan,
+    RecordedTotal, RecordedUsage, Session, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
+    ToolResult, ToolStart, Turn, TurnSpan,
 };
 
 pub const AGENT: &str = "agent-a";
@@ -53,7 +53,7 @@ pub fn tool_call(id: &str, position: u64) -> ToolCall {
         called_at: 100,
         tool: Tool {
             name: "Shell".to_owned(),
-            kind: "shell".to_owned(),
+            kind: ToolKind::Shell,
             mcp_server: None,
         },
         descriptor: Some("cargo build".to_owned()),

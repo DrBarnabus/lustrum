@@ -61,7 +61,8 @@ CREATE TABLE tool (
     id INTEGER PRIMARY KEY,
     change_number INTEGER NOT NULL,
     name TEXT NOT NULL UNIQUE,
-    kind TEXT NOT NULL,
+    kind TEXT NOT NULL
+        CHECK (kind IN ('shell', 'file', 'search', 'web', 'mcp', 'question', 'subagent', 'other')),
     mcp_server TEXT,
     parser_version INTEGER NOT NULL
 ) STRICT;

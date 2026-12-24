@@ -2,7 +2,7 @@ use std::{fs, path::PathBuf};
 
 use lustrum_model::{
     Batch, Message, ModelCall, ModelCallKind, Positions, Session, Source, SourceMode, SourceState, ThreadId, ThreadKey,
-    Tokens, Tool, ToolCall, ToolStart,
+    Tokens, Tool, ToolCall, ToolKind, ToolStart,
 };
 use rusqlite::{params_from_iter, types::Null};
 use tempfile::TempDir;
@@ -136,7 +136,7 @@ fn message(id: &str, position: u64, calls: &[&str]) -> Message {
                 called_at: 100,
                 tool: Tool {
                     name: "Shell".to_owned(),
-                    kind: "shell".to_owned(),
+                    kind: ToolKind::Shell,
                     mcp_server: None,
                 },
                 descriptor: None,

@@ -772,7 +772,7 @@ fn shared_facts(item: &str, parser_version: u32, value: u32) -> Batch {
         ..session("session-1", 0)
     });
     let mut call = tool_call(&format!("{item}-call"), 0, 100);
-    call.tool.kind = marker.clone();
+    call.tool.kind = if value == 1 { ToolKind::File } else { ToolKind::Shell };
     call.tool.mcp_server = Some(marker.clone());
     batch.messages.push(Message {
         location: Some(Location {
@@ -783,6 +783,27 @@ fn shared_facts(item: &str, parser_version: u32, value: u32) -> Batch {
         ..message(&format!("{item}-message"), 0, 100)
     });
     batch
+}
+
+#[test]
+fn every_kind_of_tool_can_be_stored() {
+    let mut store = empty_store();
+    let mut batch = batch("item-1");
+    let calls = ToolKind::ALL.map(|kind| {
+        let mut call = tool_call(kind.name(), 0, 100);
+        call.tool.name = kind.name().to_owned();
+        call.tool.kind = kind;
+        call
+    });
+    batch.messages.push(Message {
+        tool_calls: calls.to_vec(),
+        ..message("message-1", 0, 100)
+    });
+
+    store.apply(&batch).unwrap();
+
+    let stored = value::<i64>(&store, "SELECT count(*) FROM tool WHERE kind = name");
+    assert_eq!(stored, ToolKind::ALL.len() as i64);
 }
 
 const SHARED_VALUES: [&str; 8] = [

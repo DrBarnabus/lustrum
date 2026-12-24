@@ -113,7 +113,7 @@ impl Writer<'_> {
                 Ok((row.get("id")?, Shared::read(row, facts)?))
             })?;
             let (id, stored): (Option<i64>, _) = found.unzip();
-            let read_now = (tool.kind.clone(), tool.mcp_server.clone());
+            let read_now = (tool.kind.name().to_owned(), tool.mcp_server.clone());
             let Some(row) = writer.share(stored, item.parser_version, read_now, |age, stored, new| {
                 (
                     newest_of(age, stored.0, new.0, Ord::max),

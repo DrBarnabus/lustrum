@@ -4,7 +4,7 @@ use std::fs;
 
 use lustrum_model::{
     Batch, Compaction, Location, Message, Outcome, Project, RecordedTotal, RecordedUsage, Session, Thread, ThreadId,
-    ThreadKey, ToolResult, ToolStart, Turn, TurnSpan,
+    ThreadKey, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
 use lustrum_store::Store;
 use proptest::{collection::vec, option, prelude::*};
@@ -44,6 +44,10 @@ fn thread_id() -> impl Strategy<Value = ThreadId> {
 
 fn thread_key() -> impl Strategy<Value = ThreadKey> {
     (text("session"), thread_id()).prop_map(|(session, thread)| ThreadKey { session, thread })
+}
+
+fn tool_kind() -> impl Strategy<Value = ToolKind> {
+    prop::sample::select(ToolKind::ALL.to_vec())
 }
 
 fn tool_call_id() -> impl Strategy<Value = String> {
@@ -94,7 +98,7 @@ prop_compose! {
         place in option::of((text("/dir"), known("branch"), known("worktree"))),
         skill in known("skill"),
         model_calls in prop_oneof![Just(Vec::new()), vec((known("model"), 0..3_u64), 1..4)],
-        tool_calls in prop::collection::btree_map(tool_call_id(), (text("tool"), text("kind"), known("about")), 0..3),
+        tool_calls in prop::collection::btree_map(tool_call_id(), (text("tool"), tool_kind(), known("about")), 0..3),
     ) -> Message {
         Message {
             thread,

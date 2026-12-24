@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use lustrum_model::{
     Batch, Location, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, Session, Source, SourceMode,
-    SourceState, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall,
+    SourceState, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
 };
 use rusqlite::{
     Connection,
@@ -285,7 +285,7 @@ fn tool_call(id: &str, position: u64, called_at: i64) -> ToolCall {
         called_at,
         tool: Tool {
             name: "Shell".to_owned(),
-            kind: "shell".to_owned(),
+            kind: ToolKind::Shell,
             mcp_server: None,
         },
         descriptor: Some("cargo build".to_owned()),

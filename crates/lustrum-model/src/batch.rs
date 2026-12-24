@@ -180,8 +180,54 @@ pub struct ToolCall {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Tool {
     pub name: String,
-    pub kind: String,
+    pub kind: ToolKind,
     pub mcp_server: Option<String>,
+}
+
+/// What a tool does, whatever its agent calls it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    Shell,
+    File,
+    Search,
+    Web,
+    Mcp,
+    /// Waits for a person to answer.
+    Question,
+    /// Starts one or more subagents, whether or not it waits for them.
+    Subagent,
+    Other,
+}
+
+impl ToolKind {
+    pub const ALL: [Self; 8] = [
+        Self::Shell,
+        Self::File,
+        Self::Search,
+        Self::Web,
+        Self::Mcp,
+        Self::Question,
+        Self::Subagent,
+        Self::Other,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::File => "file",
+            Self::Search => "search",
+            Self::Web => "web",
+            Self::Mcp => "mcp",
+            Self::Question => "question",
+            Self::Subagent => "subagent",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

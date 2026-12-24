@@ -6,7 +6,12 @@ use std::{
 use lustrum_model::{
     Compaction, Outcome, Project, RecordedTotal, RecordedUsage, ToolResult, ToolStart, Turn, TurnSpan,
 };
-use proptest::{collection::vec, option, prelude::*, sample::Index};
+use proptest::{
+    collection::vec,
+    option,
+    prelude::*,
+    sample::{Index, select},
+};
 
 use super::*;
 
@@ -124,7 +129,7 @@ fn any_tool_call() -> impl Strategy<Value = ToolCall> {
     (
         text("call"),
         text("tool"),
-        text("kind"),
+        select(vec![ToolKind::Shell, ToolKind::File, ToolKind::Search]),
         known("server"),
         known("descriptor"),
         option::of(0..3_u64),

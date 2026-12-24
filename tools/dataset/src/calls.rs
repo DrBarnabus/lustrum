@@ -172,7 +172,7 @@ pub fn invocation(
     let id = ids::tool_call(rng);
     let mut tool = Tool {
         name: profile.name.to_owned(),
-        kind: profile.kind.to_owned(),
+        kind: profile.kind,
         mcp_server: None,
     };
     let mut described = descriptor(rng, profile, workspace);
