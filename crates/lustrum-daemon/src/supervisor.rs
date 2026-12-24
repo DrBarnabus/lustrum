@@ -114,6 +114,7 @@ impl Supervisor {
         let job = Job {
             request,
             deadline: Instant::now() + self.answer_limit,
+            is_retry: false,
             result: sender,
         };
         self.events
@@ -153,6 +154,7 @@ enum Event {
 pub struct Job {
     pub request: Frame,
     deadline: Instant,
+    is_retry: bool,
     result: Sender<Result<Answer, RequestError>>,
 }
 
@@ -278,6 +280,11 @@ impl Supervision {
         drop(worker);
         match stage {
             Stage::Opening => self.fail_waiting(&error),
+            // It may have been killed before the request reached it, so one more worker is tried.
+            Stage::Answering(Some(mut job)) if error == RequestError::Crashed && !job.is_retry => {
+                job.is_retry = true;
+                self.waiting.push_front(job);
+            }
             Stage::Answering(job) => finish(job, Err(error)),
             Stage::Idle => {}
         }

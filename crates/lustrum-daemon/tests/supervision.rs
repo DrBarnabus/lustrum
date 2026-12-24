@@ -59,7 +59,8 @@ tests![
     requests_are_answered_by_one_worker_with_the_latest_commits,
     no_worker_runs_until_something_is_asked,
     requests_made_at_the_same_time_are_all_answered,
-    a_worker_that_crashes_is_replaced,
+    a_worker_that_crashes_is_replaced_without_an_error,
+    a_request_that_crashes_two_workers_is_reported,
     a_worker_that_crashes_while_opening_is_replaced,
     a_worker_that_was_killed_while_idle_is_replaced_without_an_error,
     a_worker_that_hangs_is_replaced_after_the_time_limit,
@@ -293,10 +294,27 @@ fn requests_made_at_the_same_time_are_all_answered() {
     });
 }
 
-fn a_worker_that_crashes_is_replaced() {
+fn a_worker_that_crashes_is_replaced_without_an_error() {
     for crash in ["crash", "send part of a frame"] {
-        assert_replaced(&home_where_workers(&[crash]), patient(), &RequestError::Crashed);
+        let home = home_where_workers(&[crash]);
+        let supervisor = supervise(&home, patient());
+
+        assert!(ask(&supervisor).unwrap().change_number > 0);
+
+        assert!(!misbehaves(&home));
     }
+}
+
+fn a_request_that_crashes_two_workers_is_reported() {
+    let home = home_where_workers(&["crash"; 3]);
+    let supervisor = supervise(&home, patient());
+
+    let error = ask(&supervisor).unwrap_err();
+
+    assert_eq!(error, RequestError::Crashed);
+    assert!(error.is_retryable());
+    assert_eq!(fs::read_to_string(misbehaviour(&home.data())).unwrap(), "crash\n");
+    ask(&supervisor).unwrap();
 }
 
 fn a_worker_that_crashes_while_opening_is_replaced() {

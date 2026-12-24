@@ -69,6 +69,8 @@ fn with_process<T>(id: u32, action: impl FnOnce(&sysinfo::Process) -> T) -> Opti
     system.process(id).map(action)
 }
 
+/// Whether the process can still do anything. One that can't may not be reapable yet: on Linux, the main thread of a
+/// killed process is a zombie before its other threads have gone.
 pub fn is_running(id: u32) -> bool {
     with_process(id, |process| {
         !matches!(process.status(), ProcessStatus::Zombie | ProcessStatus::Dead)
