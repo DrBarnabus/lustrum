@@ -22,6 +22,9 @@ use std::{
 use clap::Parser;
 use libtest_mimic::{Arguments, Trial};
 use lustrum_daemon::{Daemon, DataFolder, Limits, RequestError, Supervisor, WorkerMode};
+use lustrum_model::{
+    DateRange, Dimension, Filter, Location, Message, Overview, OverviewRequest, Report, ReportRequest, StackBy, Totals,
+};
 use lustrum_query::{
     Replica,
     worker::{
@@ -68,6 +71,9 @@ tests![
     a_worker_that_does_not_make_sense_is_replaced,
     a_request_that_waited_too_long_does_not_cost_a_healthy_worker,
     a_refused_request_does_not_cost_the_worker,
+    an_overview_and_a_report_include_the_latest_commits,
+    a_request_that_makes_no_sense_is_refused_and_does_not_cost_the_worker,
+    an_answer_can_be_as_large_as_a_frame_and_no_larger,
     a_long_rebuild_is_left_to_finish,
     a_rebuild_longer_than_every_limit_still_finishes,
     the_opening_limit_starts_over_after_a_success,
@@ -414,6 +420,142 @@ fn a_refused_request_does_not_cost_the_worker() {
     assert_eq!(error, RequestError::Refused(Refusal::AnswerTooLarge));
     assert!(!error.is_retryable());
     assert!(worker.is_some());
+    ask(&supervisor).unwrap();
+    assert_eq!(supervisor.worker_id(), worker);
+}
+
+fn every_day_from(first: &str, last: &str) -> Filter {
+    let date = |date: &str| Some(date.parse().unwrap());
+    let dates = DateRange {
+        first: date(first),
+        last: date(last),
+    };
+    Filter::new("UTC", dates)
+}
+
+fn overview(supervisor: &Supervisor, filter: Filter) -> Result<Overview, RequestError> {
+    let request = OverviewRequest {
+        filter,
+        stack_by: StackBy::Model,
+        now: 0,
+    };
+    match supervisor.request(&Request::Overview(request))? {
+        Answer::Overview(overview) => Ok(*overview),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn report_by_day(supervisor: &Supervisor, filter: Filter) -> Result<Report, RequestError> {
+    let by = Dimension::Day;
+    match supervisor.request(&Request::Report(ReportRequest { filter, by }))? {
+        Answer::Report(report) => Ok(report),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn an_overview_and_a_report_include_the_latest_commits() {
+    let home = Home::new();
+    let mut store = home.store();
+    commit(&mut store, facts::SOURCES[0]);
+    let supervisor = supervise(&home, patient());
+    let filter = || Filter::new("UTC", DateRange::default());
+    let empty = overview(&supervisor, filter()).unwrap();
+    let worker = supervisor.worker_id();
+
+    store.apply(&facts::busy_batch()).unwrap();
+    let busy = overview(&supervisor, filter()).unwrap();
+    let mut batch = facts::batch("item-2");
+    batch.messages = vec![Message {
+        thread: facts::main_thread("session-2"),
+        ..facts::message("message-3", 0)
+    }];
+    store.apply(&batch).unwrap();
+    let report = report_by_day(&supervisor, filter()).unwrap();
+
+    assert_eq!((empty.period, empty.totals), (None, Totals::ZERO));
+    // Three calls, with 10, 20 and 30 tokens of input.
+    assert_eq!((busy.totals.sessions, busy.totals.usage.tokens.input), (1, 60));
+    let Report::Usage(report) = report else {
+        panic!("{report:?}");
+    };
+    assert_eq!((report.total.sessions, report.total.usage.tokens.input), (2, 60));
+    assert_eq!(supervisor.worker_id(), worker);
+}
+
+fn a_request_that_makes_no_sense_is_refused_and_does_not_cost_the_worker() {
+    let home = home_where_workers(&[]);
+    let supervisor = supervise(&home, patient());
+    ask(&supervisor).unwrap();
+    let worker = supervisor.worker_id();
+
+    for (filter, refusal) in [
+        (
+            Filter::new("Europe/Londinium", DateRange::default()),
+            Refusal::UnknownTimeZone,
+        ),
+        (every_day_from("2026-10-26", "2026-10-25"), Refusal::DatesOutOfOrder),
+        (every_day_from("0026-10-25", "2026-10-25"), Refusal::PeriodTooLong),
+        (every_day_from("9999-12-31", "9999-12-31"), Refusal::DateOutOfRange),
+    ] {
+        let refused = RequestError::Refused(refusal);
+        assert!(!refused.is_retryable());
+        assert_eq!(overview(&supervisor, filter.clone()), Err(refused.clone()));
+        assert_eq!(report_by_day(&supervisor, filter), Err(refused));
+    }
+
+    ask(&supervisor).unwrap();
+    assert_eq!(supervisor.worker_id(), worker);
+}
+
+fn an_answer_can_be_as_large_as_a_frame_and_no_larger() {
+    const ROW: usize = 1024 * 1024;
+    let limit = frame::MAX_FRAME_BYTES as usize;
+    let home = Home::new();
+    let mut store = home.store();
+    commit(&mut store, facts::SOURCES[0]);
+    let mut use_branch = |number: usize, length: usize| {
+        let mut batch = facts::batch("item-1");
+        batch.messages = vec![Message {
+            ended_at: 100,
+            location: Some(Location {
+                host: None,
+                directory: "/home/sam/shop".to_owned(),
+                branch: Some(format!("{number:02}{}", "x".repeat(length - 2))),
+                worktree: None,
+            }),
+            ..facts::message(&format!("message-{number}"), 0)
+        }];
+        store.apply(&batch).unwrap();
+    };
+    let supervisor = supervise(&home, patient());
+    let answer = || {
+        let filter = Filter::new("UTC", DateRange::default());
+        let by = Dimension::Branch;
+        supervisor.request(&Request::Report(ReportRequest { filter, by }))
+    };
+    let size = |answer| {
+        let mut sent = Vec::new();
+        let frame = Frame::new(&Reply::Answered(answer)).unwrap();
+        frame.write(&mut sent).unwrap();
+        sent.len() - size_of::<u32>()
+    };
+    for number in 0..limit / ROW - 1 {
+        use_branch(number, ROW);
+    }
+    let before = size(answer().unwrap());
+    let worker = supervisor.worker_id();
+    use_branch(97, 2);
+    let with_short_name = size(answer().unwrap());
+    let longest_name = limit - with_short_name - (with_short_name - before - 2);
+
+    use_branch(98, longest_name);
+    let largest = size(answer().unwrap());
+    use_branch(99, 2);
+    let error = answer().unwrap_err();
+
+    assert_eq!(largest, limit);
+    assert_eq!(error, RequestError::Refused(Refusal::AnswerTooLarge));
+    assert!(!error.is_retryable());
     ask(&supervisor).unwrap();
     assert_eq!(supervisor.worker_id(), worker);
 }

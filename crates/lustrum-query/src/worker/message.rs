@@ -1,17 +1,22 @@
+use lustrum_model::{Overview, OverviewRequest, Report, ReportRequest};
 use lustrum_store::Position;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Request {
-    /// Applies everything committed so far, and says how far that is.
+    /// Says how far the copy has come. Like every other request, it first applies everything committed so far.
     CatchUp,
+    Overview(OverviewRequest),
+    Report(ReportRequest),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Answer {
     CaughtUp(CopyPosition),
+    Overview(Box<Overview>),
+    Report(Report),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +50,14 @@ pub enum Reply {
 pub enum Refusal {
     #[error("the answer is too large to send")]
     AnswerTooLarge,
+    #[error("there is no such time zone")]
+    UnknownTimeZone,
+    #[error("the first date is after the last")]
+    DatesOutOfOrder,
+    #[error("the dates cover too many years")]
+    PeriodTooLong,
+    #[error("a date is too far in the past or future")]
+    DateOutOfRange,
 }
 
 /// Why a worker had to stop. A new one may well succeed, except where a SQLite database is in the way.

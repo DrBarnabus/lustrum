@@ -15,7 +15,7 @@ use std::{
 use lustrum_store::{OpenError, ReadOnlyStore};
 use serde::Serialize;
 
-use crate::{RebuildReason, Replica, ReplicaError};
+use crate::{QueryError, RebuildReason, Replica, ReplicaError};
 use frame::{Frame, FrameError};
 pub use message::{Answer, CopyPosition, Failure, Refusal, Reply, Request};
 
@@ -112,17 +112,35 @@ fn answer_all(files: &Files, requests: &Receiver<Request>, output: &mut impl Wri
     let mut replica = open_copy(files, &mut store)?;
     send(output, &Reply::Ready)?;
     for request in requests {
-        let answer = answer(&request, &mut replica, &mut store)?;
-        send(output, &Reply::Answered(answer))?;
+        let reply = answer(&request, &mut replica, &mut store)?;
+        send(output, &reply)?;
     }
     Ok(())
 }
 
-fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -> Result<Answer, ReplicaError> {
+fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -> Result<Reply, ReplicaError> {
     replica.catch_up(store)?;
-    Ok(match request {
-        Request::CatchUp => Answer::CaughtUp(replica.position().into()),
+    let answer = match request {
+        Request::CatchUp => Ok(Answer::CaughtUp(replica.position().into())),
+        Request::Overview(request) => replica
+            .overview(request)
+            .map(|overview| Answer::Overview(Box::new(overview))),
+        Request::Report(request) => replica.report(request).map(Answer::Report),
+    };
+    Ok(match answer {
+        Ok(answer) => Reply::Answered(answer),
+        Err(error) => Reply::Refused(refusal(error)?),
     })
+}
+
+fn refusal(error: QueryError) -> Result<Refusal, ReplicaError> {
+    match error {
+        QueryError::UnknownTimeZone(_) => Ok(Refusal::UnknownTimeZone),
+        QueryError::DatesOutOfOrder(_) => Ok(Refusal::DatesOutOfOrder),
+        QueryError::PeriodTooLong => Ok(Refusal::PeriodTooLong),
+        QueryError::DateOutOfRange(_) => Ok(Refusal::DateOutOfRange),
+        QueryError::DuckDb(error) => Err(ReplicaError::DuckDb(error)),
+    }
 }
 
 fn open_copy(files: &Files, store: &mut ReadOnlyStore) -> Result<Replica, ReplicaError> {
