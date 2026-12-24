@@ -1,7 +1,10 @@
 use std::{fmt, io};
 
 use duckdb::arrow::error::ArrowError;
+use lustrum_model::Period;
 use lustrum_store::ReadError;
+
+use crate::analytics::MOST_YEARS;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -23,6 +26,28 @@ pub enum ReplicaError {
 }
 
 impl From<duckdb::Error> for ReplicaError {
+    fn from(error: duckdb::Error) -> Self {
+        Self::DuckDb(error.into())
+    }
+}
+
+/// Leaves the copy as it was, so it can still be used, unless DuckDB itself failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum QueryError {
+    #[error("there is no time zone called {0:?}")]
+    UnknownTimeZone(String),
+    #[error("the first date, {}, is after the last, {}", .0.first, .0.last)]
+    DatesOutOfOrder(Period),
+    #[error("the dates cover more than {MOST_YEARS} years")]
+    PeriodTooLong,
+    #[error("a date is too far in the past or future")]
+    DateOutOfRange(#[from] jiff::Error),
+    #[error("the analytics copy could not be queried")]
+    DuckDb(#[source] DuckDbError),
+}
+
+impl From<duckdb::Error> for QueryError {
     fn from(error: duckdb::Error) -> Self {
         Self::DuckDb(error.into())
     }

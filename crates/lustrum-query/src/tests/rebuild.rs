@@ -11,7 +11,7 @@ use std::{
 };
 
 use duckdb::Connection;
-use lustrum_model::Batch;
+use lustrum_model::{Batch, DateRange, Dimension, Filter, OverviewRequest, ReportRequest, StackBy};
 use lustrum_store::{ReadError, ReadOnlyStore, Store};
 
 use super::{
@@ -20,7 +20,7 @@ use super::{
     rows_in_copy,
 };
 use crate::{
-    RebuildReason, Replica, ReplicaError,
+    QueryError, RebuildReason, Replica, ReplicaError,
     replica::{build, config, fill},
 };
 
@@ -249,6 +249,39 @@ fn damage_in_any_block_is_either_rebuilt_at_once_or_after_a_read_finds_it() {
     }
 
     assert!(found_by_reading > 0);
+}
+
+#[track_caller]
+fn assert_damage_is_found_by(request: impl Fn(&Replica) -> Option<QueryError>) {
+    let fixture = Fixture::copied();
+    let intact = fs::read(fixture.copy()).unwrap();
+    let mut found = 0;
+    for damaged in with_a_block_overwritten(&intact) {
+        fs::write(fixture.copy(), damaged).unwrap();
+        let opened = fixture.try_open().unwrap();
+        if let Some(error) = request(&opened.replica) {
+            assert!(matches!(error, QueryError::DuckDb(_)), "{error:?}");
+            drop(opened);
+            assert_rebuilt_as_marked(&fixture);
+            found += 1;
+        }
+    }
+    assert!(found > 0);
+}
+
+#[test]
+fn damage_found_by_a_request_has_the_copy_rebuilt() {
+    let filter = Filter::new("UTC", DateRange::default());
+    let overview = OverviewRequest {
+        filter: filter.clone(),
+        stack_by: StackBy::Model,
+        now: 0,
+    };
+    let by = Dimension::Tool;
+    let report = ReportRequest { filter, by };
+
+    assert_damage_is_found_by(|replica| replica.overview(&overview).err());
+    assert_damage_is_found_by(|replica| replica.report(&report).err());
 }
 
 #[test]

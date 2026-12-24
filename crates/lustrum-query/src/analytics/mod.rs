@@ -1,0 +1,363 @@
+mod activity;
+mod calendar;
+mod grouping;
+mod selection;
+mod tools;
+mod usage;
+
+use std::{cmp::Reverse, collections::HashMap, ops::Range};
+
+use duckdb::Connection;
+use jiff::ToSpan;
+use lustrum_model::{
+    ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, Cost, CostBucket, CostSeries, CostStack, DateRange,
+    Dimension, Filter, Group, Overview, OverviewRequest, Period, PreviousPeriod, Report, ReportRequest, SessionPeak,
+    StackBy, Timestamp, ToolReport, ToolTotals, Totals, UsageReport, UsageRow,
+};
+
+use crate::{QueryError, Replica};
+use activity::WorkTable;
+use calendar::Calendar;
+use grouping::{Grouping, sorted};
+use selection::Selection;
+use usage::{Cell, UsageTable};
+
+/// Some results have an entry for each day.
+pub const MOST_YEARS: i16 = 100;
+
+const LONGEST_BY_HOUR: i64 = 2;
+const LONGEST_BY_DAY: i64 = 92;
+const LONGEST_BY_WEEK: i64 = 731;
+
+impl Replica {
+    pub fn overview(&self, request: &OverviewRequest) -> Result<Overview, QueryError> {
+        self.using_copy(|copy| {
+            // Never committed, which also removes the temporary tables.
+            let transaction = copy.unchecked_transaction()?;
+            overview(&transaction, request)
+        })
+    }
+
+    pub fn report(&self, request: &ReportRequest) -> Result<Report, QueryError> {
+        self.using_copy(|copy| {
+            let transaction = copy.unchecked_transaction()?;
+            report(&transaction, request)
+        })
+    }
+}
+
+fn overview(connection: &Connection, request: &OverviewRequest) -> Result<Overview, QueryError> {
+    let filter = &request.filter;
+    let calendar = Calendar::new(&filter.time_zone)?;
+    let recorded = recorded(connection, &calendar)?;
+    let Some(period) = resolve(filter.dates, recorded)? else {
+        return Ok(nothing_recorded());
+    };
+    let range = calendar.range(period)?;
+    let bucket_size = bucket_size(period);
+    let buckets = calendar.buckets(period, bucket_size)?;
+    let compared = compared(&calendar, request, period, recorded)?;
+
+    let selection = Selection::create(connection, filter)?;
+    let usage = UsageTable::create(
+        connection,
+        &selection,
+        compared.as_ref().map(|compared| &compared.range),
+        &buckets,
+        range.end,
+    )?;
+    let starts_at = compared.as_ref().map_or(range.start, |compared| compared.range.start);
+    let both_periods = starts_at..range.end;
+    let levels = WorkTable::create(connection, &selection, &both_periods)?.levels()?;
+
+    let previous = match compared {
+        Some(Compared {
+            period,
+            stops_at,
+            range,
+        }) => Some(PreviousPeriod {
+            period,
+            stops_at,
+            totals: Totals {
+                active_ms: activity::active_ms(&levels, &range),
+                ..usage.previous_period()?
+            },
+        }),
+        None => None,
+    };
+    let breakdown = |grouping| -> Result<Vec<BreakdownRow>, QueryError> {
+        let rows = sorted(usage.by_group(grouping)?).into_iter();
+        Ok(rows
+            .map(|(group, totals)| BreakdownRow {
+                group,
+                usage: totals.usage,
+                sessions: totals.sessions,
+            })
+            .collect())
+    };
+    let peak_size = match bucket_size {
+        BucketSize::Hour => BucketSize::Hour,
+        _ => BucketSize::Day,
+    };
+    let peak_starts = calendar.buckets(period, peak_size)?;
+    let peaks = activity::peaks(&levels, &peak_starts);
+    Ok(Overview {
+        period: Some(period),
+        totals: Totals {
+            active_ms: activity::active_ms(&levels, &range),
+            ..usage.period()?
+        },
+        previous,
+        cost_over_time: cost_series(
+            bucket_size,
+            &buckets,
+            &usage.by_bucket()?,
+            usage.costs(match request.stack_by {
+                StackBy::Model => Grouping::Model,
+                StackBy::Project => Grouping::Project,
+            })?,
+        ),
+        by_project: breakdown(match filter.projects.as_slice() {
+            [_] => Grouping::Branch,
+            _ => Grouping::Project,
+        })?,
+        by_model: breakdown(Grouping::Model)?,
+        by_subagent: breakdown(Grouping::Subagent)?,
+        activity: activity::heatmap(&levels, &range, &calendar)?,
+        concurrent_sessions: ConcurrentSessions {
+            bucket_size: peak_size,
+            peaks: peak_starts
+                .into_iter()
+                .zip(peaks)
+                .map(|(starts_at, sessions)| SessionPeak { starts_at, sessions })
+                .collect(),
+        },
+    })
+}
+
+fn nothing_recorded() -> Overview {
+    Overview {
+        period: None,
+        totals: Totals::ZERO,
+        previous: None,
+        cost_over_time: CostSeries {
+            bucket_size: BucketSize::Day,
+            buckets: Vec::new(),
+            stacks: Vec::new(),
+        },
+        by_project: Vec::new(),
+        by_model: Vec::new(),
+        by_subagent: Vec::new(),
+        activity: ActivityHeatmap::default(),
+        concurrent_sessions: ConcurrentSessions {
+            bucket_size: BucketSize::Day,
+            peaks: Vec::new(),
+        },
+    }
+}
+
+fn report(connection: &Connection, request: &ReportRequest) -> Result<Report, QueryError> {
+    let filter = &request.filter;
+    let calendar = Calendar::new(&filter.time_zone)?;
+    let period = resolve(filter.dates, recorded(connection, &calendar)?)?;
+    let grouping = match request.by {
+        Dimension::Day => None,
+        Dimension::Project => Some(Grouping::Project),
+        Dimension::Branch => Some(Grouping::Branch),
+        Dimension::Model => Some(Grouping::Model),
+        Dimension::Skill => Some(Grouping::Skill),
+        Dimension::Subagent => Some(Grouping::Subagent),
+        Dimension::Tool => {
+            let (total, rows) = match period {
+                Some(period) => {
+                    let selection = Selection::create(connection, filter)?;
+                    tools::tool_totals(connection, &selection, &calendar.range(period)?)?
+                }
+                None => (ToolTotals::ZERO, Vec::new()),
+            };
+            return Ok(Report::Tools(ToolReport { period, total, rows }));
+        }
+    };
+    let (total, rows) = match period {
+        Some(period) => usage_report(connection, filter, &calendar, period, grouping)?,
+        None => (Totals::ZERO, Vec::new()),
+    };
+    let rows = rows.into_iter().map(|(group, totals)| UsageRow { group, totals });
+    Ok(Report::Usage(UsageReport {
+        period,
+        total,
+        rows: rows.collect(),
+    }))
+}
+
+fn usage_report(
+    connection: &Connection,
+    filter: &Filter,
+    calendar: &Calendar,
+    period: Period,
+    grouping: Option<Grouping>,
+) -> Result<(Totals, Vec<(Group, Totals)>), QueryError> {
+    let range = calendar.range(period)?;
+    let days = calendar.buckets(period, BucketSize::Day)?;
+    let selection = Selection::create(connection, filter)?;
+    let usage = UsageTable::create(connection, &selection, None, &days, range.end)?;
+    let work = WorkTable::create(connection, &selection, &range)?;
+    let levels = work.levels()?;
+    let total = Totals {
+        active_ms: activity::active_ms(&levels, &range),
+        ..usage.period()?
+    };
+
+    let rows = if let Some(grouping) = grouping {
+        let mut groups = usage.by_group(grouping)?;
+        for (group, active_ms) in work.by_group(grouping)? {
+            groups.entry(group).or_insert(Totals::ZERO).active_ms = active_ms;
+        }
+        sorted(groups)
+    } else {
+        let mut used = usage.by_bucket()?;
+        let active_ms = activity::active_ms_by_bucket(&levels, &days);
+        let rows = days.iter().zip(active_ms).enumerate();
+        rows.map(|(day, (&starts_at, active_ms))| {
+            let totals = used.remove(&day).unwrap_or(Totals::ZERO);
+            Ok((Group::Day(calendar.date_of(starts_at)?), Totals { active_ms, ..totals }))
+        })
+        .collect::<Result<_, QueryError>>()?
+    };
+    Ok((total, rows))
+}
+
+fn recorded(connection: &Connection, calendar: &Calendar) -> Result<Option<Period>, QueryError> {
+    let (first, last): (Option<Timestamp>, Option<Timestamp>) = connection.query_row(
+        "SELECT min(first), max(last) FROM (
+             SELECT min(occurred_at) AS first, max(ended_at) AS last FROM message
+             UNION ALL SELECT min(started_at), max(greatest(started_at, ended_at)) FROM tool_call
+             UNION ALL SELECT min(started_at), max(started_at) FROM turn
+             UNION ALL SELECT min(ended_at - duration_ms), max(ended_at) FROM turn_span
+             UNION ALL SELECT min(occurred_at), max(occurred_at) FROM compaction
+         )",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(match (first, last) {
+        (Some(first), Some(last)) => Some(Period {
+            first: calendar.date_of(first)?,
+            last: calendar.date_of(last)?,
+        }),
+        _ => None,
+    })
+}
+
+fn resolve(dates: DateRange, recorded: Option<Period>) -> Result<Option<Period>, QueryError> {
+    let period = match (dates.first, dates.last, recorded) {
+        (Some(first), Some(last), _) => Period { first, last },
+        (Some(first), None, Some(recorded)) => Period {
+            first,
+            last: recorded.last.max(first),
+        },
+        (None, Some(last), Some(recorded)) => Period {
+            first: recorded.first.min(last),
+            last,
+        },
+        (None, None, recorded) => return Ok(recorded),
+        (_, _, None) => return Ok(None),
+    };
+    if period.first > period.last {
+        return Err(QueryError::DatesOutOfOrder(period));
+    }
+    let first_too_late = period.first.checked_add(MOST_YEARS.years());
+    if first_too_late.is_ok_and(|date| period.last >= date) {
+        return Err(QueryError::PeriodTooLong);
+    }
+    Ok(Some(period))
+}
+
+fn days(period: Period) -> i64 {
+    period.last.duration_since(period.first).as_hours() / 24 + 1
+}
+
+struct Compared {
+    period: Period,
+    stops_at: Option<Timestamp>,
+    range: Range<Timestamp>,
+}
+
+fn compared(
+    calendar: &Calendar,
+    request: &OverviewRequest,
+    period: Period,
+    recorded: Option<Period>,
+) -> Result<Option<Compared>, QueryError> {
+    let length = jiff::Span::new().try_days(days(period))?;
+    let first = period.first.checked_sub(length)?;
+    let reaches_back = recorded.is_some_and(|recorded| recorded.first <= first);
+    if request.filter.dates.first.is_none() || !reaches_back {
+        return Ok(None);
+    }
+    let whole = Period {
+        first,
+        last: period.first.yesterday()?,
+    };
+    if !calendar.range(period)?.contains(&request.now) {
+        return Ok(Some(Compared {
+            period: whole,
+            stops_at: None,
+            range: calendar.range(whole)?,
+        }));
+    }
+    let last = calendar.date_of(request.now)?.checked_sub(length)?;
+    let stops_at = calendar.same_time_on(last, request.now)?;
+    Ok(Some(Compared {
+        period: Period { first, last },
+        stops_at: Some(stops_at),
+        range: calendar.range(whole)?.start..stops_at,
+    }))
+}
+
+fn bucket_size(period: Period) -> BucketSize {
+    let days = days(period);
+    if days <= LONGEST_BY_HOUR {
+        BucketSize::Hour
+    } else if days <= LONGEST_BY_DAY {
+        BucketSize::Day
+    } else if days <= LONGEST_BY_WEEK {
+        BucketSize::Week
+    } else {
+        BucketSize::Month
+    }
+}
+
+fn cost_series(
+    bucket_size: BucketSize,
+    starts: &[Timestamp],
+    totals: &HashMap<usize, Totals>,
+    cells: Vec<Cell>,
+) -> CostSeries {
+    let buckets = starts.iter().enumerate().map(|(bucket, &starts_at)| CostBucket {
+        starts_at,
+        cost: totals.get(&bucket).map_or(Cost::ZERO, |totals| totals.usage.cost),
+    });
+    let mut stacks: HashMap<Group, Vec<Cost>> = HashMap::new();
+    for cell in cells {
+        let costs = stacks
+            .entry(cell.group)
+            .or_insert_with(|| vec![Cost::ZERO; starts.len()]);
+        if let Some(cost) = costs.get_mut(cell.bucket) {
+            *cost = cell.cost;
+        }
+    }
+    let mut stacks: Vec<_> = stacks
+        .into_iter()
+        .map(|(group, costs)| CostStack { group, costs })
+        .collect();
+    stacks.sort_by_cached_key(|stack| {
+        let nanodollars: u64 = stack.costs.iter().filter_map(|cost| cost.nanodollars).sum();
+        let unpriced_tokens: u64 = stack.costs.iter().map(|cost| cost.unpriced_tokens).sum();
+        (Reverse((nanodollars, unpriced_tokens)), stack.group.clone())
+    });
+    CostSeries {
+        bucket_size,
+        buckets: buckets.collect(),
+        stacks,
+    }
+}

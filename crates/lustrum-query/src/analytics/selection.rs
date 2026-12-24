@@ -1,0 +1,138 @@
+use duckdb::{Connection, params_from_iter, types::Value};
+use lustrum_model::Filter;
+
+use crate::QueryError;
+
+/// The part of a filter that isn't about time, as temporary tables of the IDs that pass it. ID 0 stands for a value
+/// that is missing.
+pub struct Selection {
+    has_sessions: bool,
+    has_sources: bool,
+    has_locations: bool,
+    has_models: bool,
+}
+
+impl Selection {
+    pub fn create(connection: &Connection, filter: &Filter) -> Result<Self, QueryError> {
+        let selection = Self {
+            has_sessions: !filter.projects.is_empty(),
+            has_sources: !filter.sources.is_empty(),
+            has_locations: !(filter.branches.is_empty() && filter.worktrees.is_empty()),
+            has_models: !filter.models.is_empty(),
+        };
+        if selection.has_sessions {
+            let projects = any_of(&filter.projects, |project, values| match project {
+                Some(project) => {
+                    values.push(Value::Text(project.root_path.clone()));
+                    values.push(Value::Text(project.host.clone().unwrap_or_default()));
+                    "(root_path = ? AND host = ?)"
+                }
+                None => "project_id IS NULL",
+            });
+            let from = "SELECT session.id FROM session LEFT JOIN project ON project.id = project_id";
+            create(connection, "chosen_session", from, &[projects])?;
+        }
+        if selection.has_sources {
+            let sources = any_of(&filter.sources, |source, values| {
+                values.push(Value::Text(source.clone()));
+                "name = ?"
+            });
+            create(connection, "chosen_source", "SELECT id FROM source", &[sources])?;
+        }
+        if selection.has_locations {
+            let from = "SELECT id FROM (SELECT id, nullif(branch, '') AS branch, worktree FROM location
+                                        UNION ALL SELECT 0, NULL, NULL)";
+            let branches = named(&filter.branches, "branch = ?", "branch IS NULL");
+            let worktrees = named(&filter.worktrees, "worktree = ?", "worktree IS NULL");
+            create(connection, "chosen_location", from, &[branches, worktrees])?;
+        }
+        if selection.has_models {
+            let from = "SELECT id FROM (SELECT id, name FROM model UNION ALL SELECT 0, NULL)";
+            let models = named(&filter.models, "name = ?", "name IS NULL");
+            create(connection, "chosen_model", from, &[models])?;
+        }
+        Ok(selection)
+    }
+
+    pub fn has_models(&self) -> bool {
+        self.has_models
+    }
+
+    pub fn of_sessions(&self) -> &'static str {
+        if self.has_sessions {
+            " AND session_id IN (SELECT id FROM chosen_session)"
+        } else {
+            ""
+        }
+    }
+
+    pub fn of_facts(&self) -> String {
+        [
+            (self.has_sessions, " AND session_id IN (SELECT id FROM chosen_session)"),
+            (self.has_sources, " AND source_id IN (SELECT id FROM chosen_source)"),
+            (
+                self.has_locations,
+                " AND coalesce(location_id, 0) IN (SELECT id FROM chosen_location)",
+            ),
+        ]
+        .iter()
+        .filter_map(|&(is_needed, condition)| is_needed.then_some(condition))
+        .collect()
+    }
+
+    pub fn of_models(&self) -> &'static str {
+        if self.has_models {
+            " AND coalesce(model_id, 0) IN (SELECT id FROM chosen_model)"
+        } else {
+            ""
+        }
+    }
+
+    /// One of the message's calls must have been to a chosen model.
+    pub fn of_messages(&self) -> &'static str {
+        if self.has_models {
+            " AND message_id IN (
+                  SELECT message_id FROM model_call WHERE coalesce(model_id, 0) IN (SELECT id FROM chosen_model))"
+        } else {
+            ""
+        }
+    }
+}
+
+struct Condition {
+    text: String,
+    values: Vec<Value>,
+}
+
+fn any_of<T>(chosen: &[T], condition: impl Fn(&T, &mut Vec<Value>) -> &'static str) -> Condition {
+    let mut values = Vec::new();
+    let conditions: Vec<_> = chosen.iter().map(|chosen| condition(chosen, &mut values)).collect();
+    let text = if conditions.is_empty() {
+        "true".to_owned()
+    } else {
+        conditions.join(" OR ")
+    };
+    Condition { text, values }
+}
+
+fn named(names: &[Option<String>], is_name: &'static str, is_missing: &'static str) -> Condition {
+    any_of(names, |name, values| match name {
+        Some(name) => {
+            values.push(Value::Text(name.clone()));
+            is_name
+        }
+        None => is_missing,
+    })
+}
+
+fn create(connection: &Connection, table: &str, from: &str, conditions: &[Condition]) -> Result<(), QueryError> {
+    let all: Vec<_> = conditions
+        .iter()
+        .map(|condition| format!("({})", condition.text))
+        .collect();
+    connection.execute(
+        &format!("CREATE TEMP TABLE {table} AS {from} WHERE {}", all.join(" AND ")),
+        params_from_iter(conditions.iter().flat_map(|condition| &condition.values)),
+    )?;
+    Ok(())
+}

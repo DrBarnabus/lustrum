@@ -1,4 +1,5 @@
 use std::{
+    error::Error,
     fs::{self, File, TryLockError},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -112,12 +113,13 @@ impl Replica {
     }
 
     /// Everything done with an open copy goes through this, so that doubt about its file is not forgotten.
-    pub(crate) fn using_copy<T>(
+    pub(crate) fn using_copy<T, E: Error + 'static>(
         &self,
-        work: impl FnOnce(&Connection) -> Result<T, ReplicaError>,
-    ) -> Result<T, ReplicaError> {
+        work: impl FnOnce(&Connection) -> Result<T, E>,
+    ) -> Result<T, E> {
         work(&self.connection).inspect_err(|error| {
-            if matches!(error, ReplicaError::DuckDb(error) if error.casts_doubt_on_the_file()) {
+            let cause = error.source().and_then(|cause| cause.downcast_ref::<DuckDbError>());
+            if cause.is_some_and(DuckDbError::casts_doubt_on_the_file) {
                 let _ = File::create(&self.mark);
             }
         })
