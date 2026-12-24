@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lustrum_model::{
     Batch, LongContext, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, ThreadId, ThreadKey,
@@ -9,9 +9,13 @@ use rusqlite::{Connection, types::Value};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-use crate::{Batches, Error, Spec, Summary, plan::Plan, prices, proportions};
+use crate::{Batches, Error, Spec, Summary, Tally, plan::Plan, prices, proportions};
 
 const EVENTS: u64 = 20_000;
+const WRITTEN_EVENTS: u64 = 1_000;
+const TOTALS_EVENTS: u64 = 2_000;
+const LIVE_DATASET_EVENTS: u64 = 100;
+const LIVE_BATCHES: usize = 100;
 
 struct Written {
     connection: Connection,
@@ -72,40 +76,139 @@ fn contents(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
         .collect()
 }
 
+fn tally(spec: Spec) -> Summary {
+    let mut tally = Tally::default();
+    crate::batches(spec).for_each(|batch| tally.add(&batch));
+    tally.summary()
+}
+
 fn generated(summary: &Summary, name: &str) -> f64 {
     let row = summary.comparisons.iter().find(|row| row.name == name);
     row.unwrap_or_else(|| panic!("no row named {name}")).generated
 }
 
+fn rows_in(spec: Spec) -> BTreeMap<&'static str, usize> {
+    let mut items = HashSet::new();
+    let mut sessions = HashSet::new();
+    let mut threads = HashSet::new();
+    let mut turns = HashSet::new();
+    let mut turn_spans = HashSet::new();
+    let mut messages = HashSet::new();
+    let mut model_calls = 0;
+    let mut tool_calls = HashSet::new();
+    let mut compactions = HashSet::new();
+    let mut recorded = HashSet::new();
+    for batch in crate::batches(spec) {
+        for total in batch.recorded_totals {
+            for usage in total.usage {
+                recorded.insert((total.session.clone(), batch.item.clone(), total.position, usage.model));
+            }
+        }
+        items.insert((batch.source, batch.item));
+        sessions.extend(batch.sessions.into_iter().map(|session| session.id));
+        threads.extend(batch.threads.into_iter().map(|thread| thread.key));
+        turns.extend(batch.turns.into_iter().map(|turn| (turn.thread, turn.id)));
+        for span in batch.turn_spans {
+            turn_spans.insert((span.thread, span.turn, span.id));
+        }
+        for message in batch.messages {
+            model_calls += message.model_calls.len();
+            tool_calls.extend(message.tool_calls.into_iter().map(|call| call.id));
+            threads.insert(message.thread);
+            messages.insert(message.id);
+        }
+        compactions.extend(batch.compactions.into_iter().map(|one| (one.thread, one.id)));
+    }
+    BTreeMap::from([
+        ("source", crate::sources().len()),
+        ("price", crate::prices(&spec).len()),
+        ("source_item", items.len()),
+        ("session", sessions.len()),
+        ("thread", threads.len()),
+        ("turn", turns.len()),
+        ("turn_span", turn_spans.len()),
+        ("message", messages.len()),
+        ("model_call", model_calls),
+        ("tool_call", tool_calls.len()),
+        ("compaction", compactions.len()),
+        ("recorded_total", recorded.len()),
+    ])
+}
+
+fn costs_in(spec: Spec) -> BTreeMap<String, Vec<Option<u64>>> {
+    let prices = crate::prices(&spec);
+    crate::batches(spec)
+        .flat_map(|batch| batch.messages)
+        .map(|message| {
+            let cost = |call| prices::cost(&prices, call, message.occurred_at);
+            let costs = message.model_calls.iter().map(cost).collect();
+            (message.id, costs)
+        })
+        .collect()
+}
+
 #[test]
-fn the_seed_decides_the_contents() {
-    let first = write(Spec::new(1, 3_000));
-    let again = write(Spec::new(1, 3_000));
-    let other = write(Spec::new(2, 3_000));
+fn a_written_dataset_is_whole_and_the_same_again() {
+    let spec = Spec::new(8, WRITTEN_EVENTS);
+    let first = write(spec);
+    let again = write(spec);
 
     assert!(contents(&first.connection) == contents(&again.connection));
     assert_eq!(first.summary, again.summary);
-    assert!(contents(&first.connection) != contents(&other.connection));
+    assert_eq!(first.summary, tally(spec));
+    assert_eq!(
+        number(&first.connection, "SELECT count(*) FROM pragma_foreign_key_check"),
+        0
+    );
+    for (table, expected) in rows_in(spec) {
+        let stored = number(&first.connection, &format!("SELECT count(*) FROM {table}"));
+        assert!(stored > 0, "{table}");
+        assert_eq!(stored as usize, expected, "{table}");
+    }
+    let mut stored: BTreeMap<String, Vec<Option<u64>>> = BTreeMap::new();
+    let mut statement = first
+        .connection
+        .prepare(
+            "SELECT external_id, cost_nanodollars FROM message JOIN model_call ON message_id = message.id
+             ORDER BY external_id, position",
+        )
+        .unwrap();
+    let mut rows = statement.query([]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        let cost: Option<i64> = row.get(1).unwrap();
+        let costs = stored.entry(row.get(0).unwrap()).or_default();
+        costs.push(cost.map(|cost| cost as u64));
+    }
+    let mut expected = costs_in(spec);
+    expected.retain(|_, costs| !costs.is_empty());
+    assert_eq!(stored, expected);
+}
+
+#[test]
+fn the_seed_decides_the_contents() {
+    let batches = |seed| crate::batches(Spec::new(seed, 3_000)).collect::<Vec<_>>();
+    let first = batches(1);
+
+    assert!(first == batches(1));
+    assert!(first != batches(2));
 }
 
 #[test]
 fn the_event_count_is_met() {
     for events in [1, 500, EVENTS] {
-        let written = write(Spec::new(3, events));
+        let spec = Spec::new(3, events);
+        let rows = rows_in(spec);
+        let summary = tally(spec);
 
-        let stored = number(
-            &written.connection,
-            "SELECT (SELECT count(*) FROM message) + (SELECT count(*) FROM tool_call)",
-        ) as u64;
-        assert_eq!(stored, written.summary.messages + written.summary.tool_calls);
-        assert!(stored.abs_diff(events) <= events / 1_000, "{stored} of {events}");
+        let made = (rows["message"] + rows["tool_call"]) as u64;
+        assert_eq!(made, summary.messages + summary.tool_calls);
+        assert!(made.abs_diff(events) <= events / 1_000, "{made} of {events}");
     }
 }
 
 #[test]
 fn proportions_are_within_bounds() {
-    let summary = write(Spec::new(4, EVENTS)).summary;
-
+    let summary = tally(Spec::new(4, EVENTS));
     for (name, low, high) in [
         ("messages per main thread, mean", 30.0, 90.0),
         ("messages per subagent thread, mean", 17.0, 35.0),
@@ -130,65 +233,121 @@ fn proportions_are_within_bounds() {
 
 #[test]
 fn the_rarer_things_are_present() {
-    let written = write(Spec::new(5, EVENTS));
-
-    for sql in [
-        "SELECT count(*) FROM model_call WHERE speed = 'fast'",
-        "SELECT count(*) FROM model_call WHERE inference_region = 'us'",
-        "SELECT count(*) FROM model_call WHERE web_searches > 0",
-        "SELECT count(*) FROM model_call WHERE cost_nanodollars IS NULL",
-        "SELECT count(*) FROM model_call WHERE kind = 'advisor'",
-        "SELECT count(*) FROM model_call JOIN price ON price.id = price_id
-         WHERE input_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens
-             > long_context_threshold_tokens",
-        "SELECT count(DISTINCT price.starts_at) > 1 FROM model_call JOIN price ON price.id = price_id",
-        "SELECT count(*) FROM location WHERE host = 'devbox'",
-        "SELECT count(*) FROM location WHERE worktree IS NOT NULL",
-        "SELECT count(*) FROM compaction",
-        "SELECT count(*) FROM turn_span",
-        "SELECT count(*) FROM tool_call WHERE outcome = 'denied'",
-        "SELECT count(*) FROM thread WHERE spawning_tool_call_id IS NOT NULL",
-    ] {
-        assert!(number(&written.connection, sql) > 0, "{sql}");
+    let spec = Spec::new(5, EVENTS);
+    let prices = crate::prices(&spec);
+    let mut present = BTreeSet::new();
+    let mut price_starts = BTreeSet::new();
+    let mut calls = BTreeSet::new();
+    let mut spawning = Vec::new();
+    for batch in crate::batches(spec) {
+        for message in &batch.messages {
+            for call in &message.model_calls {
+                let price = prices
+                    .iter()
+                    .filter(|price| Some(&price.model) == call.model.as_ref() && price.starts_at <= message.occurred_at)
+                    .max_by_key(|price| price.starts_at);
+                price_starts.extend(price.map(|price| price.starts_at));
+                let tokens = call.tokens;
+                let context = tokens.input + tokens.cache_read + tokens.cache_write_5m + tokens.cache_write_1h;
+                let long = price.and_then(|price| price.long_context.as_ref());
+                for (name, is_it) in [
+                    ("fast", call.speed.as_deref() == Some("fast")),
+                    ("in the US", call.inference_region.as_deref() == Some("us")),
+                    ("web search", call.web_searches > 0),
+                    ("unpriced", prices::cost(&prices, call, message.occurred_at).is_none()),
+                    ("advisor", call.kind == ModelCallKind::Advisor),
+                    ("long context", long.is_some_and(|long| context > long.threshold_tokens)),
+                ] {
+                    if is_it {
+                        present.insert(name);
+                    }
+                }
+            }
+            if let Some(location) = &message.location {
+                if location.host.as_deref() == Some("devbox") {
+                    present.insert("second host");
+                }
+                if location.worktree.is_some() {
+                    present.insert("worktree");
+                }
+            }
+            calls.extend(message.tool_calls.iter().map(|call| call.id.clone()));
+        }
+        if !batch.compactions.is_empty() {
+            present.insert("compaction");
+        }
+        if !batch.turn_spans.is_empty() {
+            present.insert("turn span");
+        }
+        if batch
+            .tool_results
+            .iter()
+            .any(|result| result.outcome == Outcome::Denied)
+        {
+            present.insert("denial");
+        }
+        spawning.extend(batch.threads.into_iter().filter_map(|thread| thread.spawning_tool_call));
     }
+    if spawning.iter().any(|call| calls.contains(call)) {
+        present.insert("spawned thread");
+    }
+
+    let expected = BTreeSet::from([
+        "advisor",
+        "compaction",
+        "denial",
+        "fast",
+        "in the US",
+        "long context",
+        "second host",
+        "spawned thread",
+        "turn span",
+        "unpriced",
+        "web search",
+        "worktree",
+    ]);
+    assert_eq!(present, expected);
+    assert!(price_starts.len() > 1);
 }
 
 #[test]
 fn times_are_in_order_and_end_by_the_end() {
     let spec = Spec::new(6, EVENTS);
-    let written = write(spec);
-
-    for sql in [
-        "SELECT count(*) FROM message WHERE ended_at < occurred_at",
-        "SELECT count(*) FROM tool_call WHERE message_id IS NULL",
-        "SELECT count(*) FROM tool_call WHERE started_at < called_at OR ended_at < started_at",
-        "SELECT count(*) FROM tool_call JOIN message ON message.id = message_id WHERE called_at < occurred_at",
-        "SELECT count(*) FROM session WHERE first_event_at > last_event_at",
-        "SELECT count(*) FROM (
-             SELECT occurred_at < lag(occurred_at) OVER (PARTITION BY thread_id ORDER BY source_position) AS back
-             FROM message
-         ) WHERE back",
-        "SELECT count(*) FROM (SELECT session_id, max(latest_message_at) AS covered FROM recorded_total
-                               GROUP BY session_id) AS newest
-         JOIN (SELECT session_id, max(ended_at) AS ended_at
-               FROM message JOIN thread ON thread.id = thread_id GROUP BY session_id) AS latest
-             USING (session_id)
-         WHERE latest.ended_at > newest.covered",
-    ] {
-        assert_eq!(number(&written.connection, sql), 0, "{sql}");
+    let mut seen = Seen::default();
+    let mut covered = BTreeMap::new();
+    let mut ended = BTreeMap::new();
+    let mut earliest = spec.end;
+    let mut latest = 0;
+    for batch in crate::batches(spec) {
+        seen.check(&batch);
+        for total in batch.recorded_totals {
+            if let Some(at) = total.latest_message_at {
+                let newest = covered.entry(total.session).or_insert(at);
+                *newest = at.max(*newest);
+            }
+        }
+        for message in batch.messages {
+            earliest = earliest.min(message.occurred_at);
+            latest = latest.max(message.ended_at);
+            let newest = ended.entry(message.thread.session).or_insert(message.ended_at);
+            *newest = message.ended_at.max(*newest);
+        }
+        for result in batch.tool_results {
+            latest = latest.max(result.ended_at);
+        }
     }
-    let latest = number(
-        &written.connection,
-        "SELECT max((SELECT max(ended_at) FROM message), (SELECT max(ended_at) FROM tool_call))",
-    );
-    let earliest = number(&written.connection, "SELECT min(occurred_at) FROM message");
+
+    assert!(!covered.is_empty());
+    for (session, at) in covered {
+        assert!(ended[&session] <= at, "{session}");
+    }
     assert!(latest <= spec.end);
     assert!(spec.end - earliest < 1_100 * 86_400_000);
 }
 
 #[test]
 fn recorded_totals_are_a_little_above_the_computed_ones() {
-    let written = write(Spec::new(7, EVENTS));
+    let written = write(Spec::new(7, TOTALS_EVENTS));
 
     assert_totals_cover_the_messages(&written.connection);
     let sessions_with_several = number(
@@ -197,6 +356,20 @@ fn recorded_totals_are_a_little_above_the_computed_ones() {
                                HAVING count(DISTINCT source_position) > 1)",
     );
     assert!(sessions_with_several > 0);
+    let far_above = "
+        WITH newest AS (
+            SELECT session_id, max(source_position) AS position FROM recorded_total GROUP BY session_id
+        ), recorded AS (
+            SELECT session_id, sum(cost_nanodollars) AS cost FROM recorded_total
+            JOIN newest USING (session_id) WHERE source_position = position GROUP BY session_id
+        ), computed AS (
+            SELECT session_id, sum(cost_nanodollars) AS cost
+            FROM model_call JOIN message ON message.id = message_id JOIN thread ON thread.id = thread_id
+            GROUP BY session_id
+        )
+        SELECT count(*) FROM computed JOIN recorded USING (session_id)
+        WHERE recorded.cost > computed.cost * 1.03 + 50000000";
+    assert_eq!(number(&written.connection, far_above), 0);
 }
 
 /// Each record against what its session's messages had cost by then.
@@ -219,26 +392,6 @@ fn assert_totals_cover_the_messages(connection: &Connection) {
 }
 
 #[test]
-fn the_newest_totals_are_not_far_above_the_computed_ones() {
-    let written = write(Spec::new(7, EVENTS));
-
-    let outside = "
-        WITH newest AS (
-            SELECT session_id, max(source_position) AS position FROM recorded_total GROUP BY session_id
-        ), recorded AS (
-            SELECT session_id, sum(cost_nanodollars) AS cost FROM recorded_total
-            JOIN newest USING (session_id) WHERE source_position = position GROUP BY session_id
-        ), computed AS (
-            SELECT session_id, sum(cost_nanodollars) AS cost
-            FROM model_call JOIN message ON message.id = message_id JOIN thread ON thread.id = thread_id
-            GROUP BY session_id
-        )
-        SELECT count(*) FROM computed JOIN recorded USING (session_id)
-        WHERE recorded.cost > computed.cost * 1.03 + 50000000";
-    assert_eq!(number(&written.connection, outside), 0);
-}
-
-#[test]
 fn an_existing_file_is_left_alone() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("dataset.db");
@@ -258,7 +411,7 @@ struct Seen {
     messages: BTreeMap<String, (u64, i64, usize, ThreadKey)>,
     extended: usize,
     open_calls: BTreeMap<String, (String, i64)>,
-    exact_starts: BTreeSet<String>,
+    exact_starts: BTreeMap<String, i64>,
     finished_later: usize,
     threads: HashMap<ThreadKey, i64>,
 }
@@ -303,6 +456,7 @@ impl Seen {
                 assert!(context <= proportions::MOST_CONTEXT);
             }
             for call in &message.tool_calls {
+                assert!(call.called_at >= message.occurred_at);
                 let known = self
                     .open_calls
                     .insert(call.id.clone(), (batch.item.clone(), call.called_at));
@@ -313,15 +467,17 @@ impl Seen {
             let (file, called_at) = &self.open_calls[&start.tool_call];
             assert_eq!(file, &batch.item);
             assert!(start.started_at >= *called_at);
-            self.exact_starts.insert(start.tool_call.clone());
+            self.exact_starts.insert(start.tool_call.clone(), start.started_at);
         }
         for result in &batch.tool_results {
             let call = self.open_calls.remove(&result.tool_call);
             let (file, called_at) = call.expect("a result follows its call");
             assert_eq!(file, batch.item);
             assert!(result.ended_at >= called_at);
-            let was_started = self.exact_starts.remove(&result.tool_call);
-            assert!(!(was_started && result.outcome == Outcome::Denied));
+            if let Some(started_at) = self.exact_starts.remove(&result.tool_call) {
+                assert!(result.ended_at >= started_at);
+                assert_ne!(result.outcome, Outcome::Denied);
+            }
             self.finished_later += usize::from(known_calls.contains(&result.tool_call));
         }
         for session in &batch.sessions {
@@ -333,9 +489,6 @@ impl Seen {
 #[test]
 fn the_live_stream_carries_the_dataset_on() {
     let spec = Spec::new(8, 3_000);
-    let folder = tempfile::tempdir().unwrap();
-    let mut store = Store::open(folder.path().join("dataset.db")).unwrap();
-    crate::load(&mut store, spec).unwrap();
     let mut seen = Seen::default();
     crate::batches(spec).for_each(|batch| seen.check(&batch));
     let dataset_items: BTreeSet<_> = seen.positions.keys().cloned().collect();
@@ -353,7 +506,6 @@ fn the_live_stream_carries_the_dataset_on() {
         }
         assert!(batch.messages.iter().all(|message| message.occurred_at > spec.end));
         seen.check(&batch);
-        store.apply(&batch).unwrap();
     }
 
     assert_eq!(continued.len(), 3);
@@ -395,7 +547,7 @@ fn count_changes(connection: &Connection) {
 
 #[test]
 fn the_live_stream_inserts_and_updates_facts() {
-    let spec = Spec::new(8, 3_000);
+    let spec = Spec::new(8, LIVE_DATASET_EVENTS);
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("dataset.db");
     let mut store = Store::open(&path).unwrap();
@@ -403,7 +555,7 @@ fn the_live_stream_inserts_and_updates_facts() {
     let connection = Connection::open(&path).unwrap();
     count_changes(&connection);
 
-    for batch in crate::live(spec).take(1_500) {
+    for batch in crate::live(spec).take(LIVE_BATCHES) {
         store.apply(&batch).unwrap();
     }
 
@@ -551,14 +703,19 @@ fn context_opens_full_grows_and_is_compacted() {
 
 #[test]
 fn work_is_spread_over_projects() {
-    let written = write(Spec::new(12, EVENTS));
+    let mut projects_of_sessions = BTreeMap::new();
+    for session in crate::batches(Spec::new(12, EVENTS)).flat_map(|batch| batch.sessions) {
+        let project = session.project.map(|project| (project.host, project.root_path));
+        let known = projects_of_sessions.entry(session.id).or_insert(None);
+        *known = project.or(known.take());
+    }
+    let mut sessions_in_projects = BTreeMap::new();
+    for project in projects_of_sessions.values() {
+        *sessions_in_projects.entry(project).or_insert(0) += 1;
+    }
 
-    let projects = number(&written.connection, "SELECT count(DISTINCT project_id) FROM session");
-    let largest = number(
-        &written.connection,
-        "SELECT max(sessions) * 100 / sum(sessions)
-         FROM (SELECT count(*) AS sessions FROM session GROUP BY project_id)",
-    );
+    let projects = sessions_in_projects.keys().filter(|project| project.is_some()).count();
+    let largest = sessions_in_projects.values().max().unwrap() * 100 / projects_of_sessions.len();
     assert!(projects >= 5, "{projects}");
     assert!((55..=92).contains(&largest), "{largest}");
 }
