@@ -1,14 +1,31 @@
 mod batch;
+mod filter;
+mod overview;
 mod price;
+mod report;
 mod source;
+mod totals;
 
 pub use batch::{
     Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Project, RecordedTotal,
     RecordedUsage, Session, Thread, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn,
     TurnSpan,
 };
+pub use filter::{DateRange, Filter, Period, ProjectKey};
+pub use overview::{
+    ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, CostBucket, CostSeries, CostStack, Overview,
+    OverviewRequest, PreviousPeriod, SessionPeak, StackBy,
+};
 pub use price::{LongContext, Price, PriceOrigin, TokenRates};
+pub use report::{
+    Dimension, Report, ReportRequest, ResultSizes, ToolReport, ToolRow, ToolTime, ToolTotals, UsageReport, UsageRow,
+};
 pub use source::{Source, SourceMode, SourceState};
+pub use totals::{Cost, Group, Totals, Usage};
 
 /// Milliseconds since the Unix epoch, in UTC.
 pub type Timestamp = i64;
+
+fn share(part: u64, whole: u64) -> Option<f64> {
+    (whole > 0).then(|| part as f64 / whole as f64)
+}

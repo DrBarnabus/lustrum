@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Timestamp;
+use crate::{Timestamp, share};
 
 /// What was read from one source item since its last checkpoint.
 ///
@@ -66,7 +66,7 @@ pub struct Session {
     pub client_version: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Project {
     pub root_path: String,
     /// `None` for this machine.
@@ -164,6 +164,21 @@ pub struct Tokens {
     pub cache_read: u64,
     pub cache_write_5m: u64,
     pub cache_write_1h: u64,
+}
+
+impl Tokens {
+    pub fn total(&self) -> u64 {
+        self.context() + self.output
+    }
+
+    /// `None` if there was no input to cache.
+    pub fn cache_hit_rate(&self) -> Option<f64> {
+        share(self.cache_read, self.context())
+    }
+
+    fn context(&self) -> u64 {
+        self.input + self.cache_read + self.cache_write_5m + self.cache_write_1h
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

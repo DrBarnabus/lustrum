@@ -4524,6 +4524,7 @@ dependencies = [
 name = "lustrum-model"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.1",
  "serde",
 ]
 
