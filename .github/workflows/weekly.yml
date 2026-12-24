@@ -26,6 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install the Linux libraries the app links to
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
       - name: Install the pinned toolchain
         run: rustup toolchain install
 
