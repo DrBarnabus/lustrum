@@ -9,7 +9,10 @@ publish.workspace = true
 [dependencies]
 duckdb = { workspace = true, features = ["bundled", "bundled-icu", "appender-arrow"] }
 lustrum-store.workspace = true
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json.workspace = true
 thiserror.workspace = true
+tracing = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 lustrum-model.workspace = true

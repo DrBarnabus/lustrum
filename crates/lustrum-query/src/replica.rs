@@ -100,6 +100,10 @@ impl Replica {
         Ok(())
     }
 
+    pub fn position(&self) -> Position {
+        self.position
+    }
+
     /// Everything done with an open copy goes through this, so that doubt about its file is not forgotten.
     pub(crate) fn using_copy<T>(
         &self,
