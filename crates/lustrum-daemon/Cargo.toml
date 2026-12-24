@@ -11,6 +11,11 @@ name = "lustrumd"
 path = "src/main.rs"
 
 [[test]]
+name = "kills"
+path = "tests/kills/main.rs"
+harness = false
+
+[[test]]
 name = "supervision"
 harness = false
 
@@ -30,12 +35,18 @@ libc.workspace = true
 windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
+duckdb = { workspace = true, features = ["bundled"] }
 libtest-mimic.workspace = true
+lustrum-dataset.workspace = true
 lustrum-model.workspace = true
+rand_xoshiro.workspace = true
 rusqlite.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 sysinfo = { workspace = true, features = ["system"] }
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation"] }
 
 [lints]
 workspace = true

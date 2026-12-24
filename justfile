@@ -30,6 +30,10 @@ nextest:
 doctest:
     cargo test --workspace --doc --quiet
 
+[doc("Kill lustrumd and its worker for many rounds, and check that nothing is lost")]
+kills rounds="500" seed="1" events="20000":
+    cargo test --workspace --quiet --test kills -- --rounds {{ rounds }} --seed {{ seed }} --events {{ events }}
+
 [doc("Build for release with the lockfile as it is")]
 build-release:
     cargo build --workspace --release --locked

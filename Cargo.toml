@@ -19,6 +19,7 @@ libc = "0.2.192"
 libm = { version = "0.2.16", default-features = false }
 libtest-mimic = "0.8.2"
 lru = "0.19.2"
+lustrum-dataset = { path = "tools/dataset" }
 lustrum-model = { path = "crates/lustrum-model" }
 lustrum-query = { path = "crates/lustrum-query" }
 lustrum-store = { path = "crates/lustrum-store" }

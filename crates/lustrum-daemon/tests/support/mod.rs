@@ -32,6 +32,12 @@ impl Home {
         self.folder.path().to_owned()
     }
 
+    /// Leaves the folder behind.
+    pub fn keep(&mut self) -> PathBuf {
+        self.folder.disable_cleanup(true);
+        self.path()
+    }
+
     pub fn data(&self) -> DataFolder {
         DataFolder::new(self.folder.path().join("data"))
     }
@@ -62,7 +68,7 @@ pub fn eventually(what: &str, mut happens: impl FnMut() -> bool) {
     }
 }
 
-fn with_process<T>(id: u32, action: impl FnOnce(&sysinfo::Process) -> T) -> Option<T> {
+pub fn with_process<T>(id: u32, action: impl FnOnce(&sysinfo::Process) -> T) -> Option<T> {
     let id = Pid::from_u32(id);
     let mut system = System::new().unwrap();
     system.refresh_processes(ProcessesToUpdate::Some(&[id]), true);
