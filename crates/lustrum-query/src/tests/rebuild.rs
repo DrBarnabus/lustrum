@@ -1,0 +1,487 @@
+use std::{
+    env,
+    error::Error,
+    fs,
+    io::{BufRead, BufReader},
+    mem,
+    path::PathBuf,
+    process::{Command, Stdio},
+    thread,
+    time::Duration,
+};
+
+use duckdb::Connection;
+use lustrum_model::Batch;
+use lustrum_store::{ReadError, ReadOnlyStore, Store};
+
+use super::{
+    Fixture,
+    facts::{batch, busy_batch, message},
+    rows_in_copy,
+};
+use crate::{
+    RebuildReason, Replica, ReplicaError,
+    replica::{build, config, fill},
+};
+
+fn next_batch(text: &str) -> Batch {
+    let mut next = busy_batch();
+    text.clone_into(next.sessions[0].title.as_mut().unwrap());
+    next.sessions[0].last_position = 9;
+    next
+}
+
+impl Fixture {
+    fn copied() -> Self {
+        let fixture = Self::with(&busy_batch());
+        drop(fixture.rebuild());
+        fixture
+    }
+
+    /// Swaps the database for another file, as restoring a backup would.
+    fn replace_database(&mut self, with: PathBuf) {
+        let elsewhere = Store::open(self.folder.path().join("unused.db")).unwrap();
+        drop(mem::replace(&mut self.store, elsewhere));
+        fs::copy(with, self.database()).unwrap();
+        self.store = Store::open(self.database()).unwrap();
+    }
+
+    fn back_up(&self) -> PathBuf {
+        let backup = self.folder.path().join("backup.db");
+        rusqlite::Connection::open(self.database())
+            .unwrap()
+            .execute("VACUUM INTO ?1", [backup.to_str()])
+            .unwrap();
+        backup
+    }
+
+    #[track_caller]
+    fn assert_rebuilt(&self) -> RebuildReason {
+        let (replica, reason) = self.rebuild();
+        self.assert_same_facts(&replica);
+        drop(replica);
+        self.assert_same_facts(&self.open());
+        reason
+    }
+}
+
+#[test]
+fn a_missing_copy_is_built_and_then_kept() {
+    let fixture = Fixture::with(&busy_batch());
+    assert!(matches!(fixture.assert_rebuilt(), RebuildReason::Missing));
+}
+
+#[test]
+fn a_damaged_copy_is_rebuilt() {
+    let fixture = Fixture::copied();
+    let intact = fs::read(fixture.copy()).unwrap();
+    let mut scrambled = intact;
+    scrambled[12_288..].fill(0xA5);
+
+    for damaged in [b"not a database".repeat(5_000), scrambled, Vec::new()] {
+        fs::write(fixture.copy(), damaged).unwrap();
+        let reason = fixture.assert_rebuilt();
+        assert!(
+            matches!(reason, RebuildReason::Damaged(_) | RebuildReason::Unfinished),
+            "{reason:?}"
+        );
+    }
+}
+
+#[test]
+fn what_an_older_copy_left_behind_is_not_mistaken_for_part_of_a_new_one() {
+    let fixture = Fixture::with(&busy_batch());
+    let left_behind = ["wal", "wal.checkpoint", "wal.recovery"].map(|name| fixture.copy().with_added_extension(name));
+    for file in &left_behind {
+        fs::write(file, "left behind").unwrap();
+    }
+    fs::create_dir(fixture.copy().with_added_extension("tmp")).unwrap();
+
+    assert!(matches!(fixture.assert_rebuilt(), RebuildReason::Missing));
+    for file in &left_behind {
+        assert!(
+            !fs::read(file).is_ok_and(|contents| contents == b"left behind"),
+            "{file:?}"
+        );
+    }
+}
+
+const VICTIM_FOLDER: &str = "LUSTRUM_TEST_VICTIM_FOLDER";
+const VICTIM_COMMITS: &str = "LUSTRUM_TEST_VICTIM_COMMITS";
+const VICTIM_IS_READY: &str = "ready to be killed";
+
+/// Not a test by itself. Another test runs it in a process of its own, and kills it there.
+#[test]
+#[ignore = "run by another test"]
+fn victim() {
+    let folder = PathBuf::from(env::var_os(VICTIM_FOLDER).unwrap());
+    let copy = folder.join("analytics.duckdb");
+    let mut store = ReadOnlyStore::open(folder.join("store.db")).unwrap();
+    let snapshot = store.snapshot().unwrap();
+    let wait_to_be_killed = || {
+        println!("{VICTIM_IS_READY}");
+        thread::sleep(Duration::from_secs(60));
+    };
+    if env::var_os(VICTIM_COMMITS).is_some() {
+        let _connection = build(&copy, &snapshot).unwrap();
+        wait_to_be_killed();
+    } else {
+        let mut connection = Connection::open_with_flags(&copy, config().unwrap()).unwrap();
+        let transaction = connection.transaction().unwrap();
+        fill(&transaction, &snapshot).unwrap();
+        wait_to_be_killed();
+    }
+}
+
+fn kill_while_building(fixture: &Fixture, commits: bool) {
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
+        .args(["--exact", "tests::rebuild::victim", "--ignored", "--nocapture"])
+        .env(VICTIM_FOLDER, fixture.folder.path())
+        .stdout(Stdio::piped());
+    if commits {
+        command.env(VICTIM_COMMITS, "1");
+    }
+    let mut victim = command.spawn().unwrap();
+    let output = BufReader::new(victim.stdout.take().unwrap());
+    let is_ready = output.lines().any(|line| line.unwrap().contains(VICTIM_IS_READY));
+    victim.kill().unwrap();
+    victim.wait().unwrap();
+    assert!(is_ready);
+}
+
+#[test]
+fn a_build_killed_before_its_last_step_is_started_again() {
+    let fixture = Fixture::with(&busy_batch());
+    kill_while_building(&fixture, false);
+    assert!(fixture.copy().exists());
+
+    assert!(matches!(fixture.assert_rebuilt(), RebuildReason::Unfinished));
+}
+
+#[test]
+fn a_process_killed_after_a_finished_build_leaves_a_usable_copy() {
+    let fixture = Fixture::with(&busy_batch());
+    kill_while_building(&fixture, true);
+
+    fixture.assert_same_facts(&fixture.open());
+}
+
+fn read_every_table(replica: &Replica) -> Result<(), ReplicaError> {
+    replica.using_copy(|copy| {
+        for (table, _) in super::FACTS {
+            let mut statement = copy.prepare(&format!("SELECT * FROM {table}"))?;
+            let mut rows = statement.query([])?;
+            while rows.next()?.is_some() {}
+        }
+        Ok(())
+    })
+}
+
+fn cut_to_half(copy: &[u8]) -> Vec<u8> {
+    copy[..copy.len() / 2].to_vec()
+}
+
+/// Each of DuckDB's blocks in turn, overwritten after its checksum. They follow three headers.
+fn with_a_block_overwritten(copy: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+    const HEADERS: usize = 3 * 4_096;
+    const BLOCK: usize = 256 * 1_024;
+    (HEADERS..copy.len()).step_by(BLOCK).map(|start| {
+        let mut damaged = copy.to_vec();
+        damaged[start + 8..start + BLOCK].fill(0xA5);
+        damaged
+    })
+}
+
+#[track_caller]
+fn assert_rebuilt_as_marked(fixture: &Fixture) {
+    assert!(matches!(fixture.assert_rebuilt(), RebuildReason::MarkedAsDamaged));
+}
+
+#[test]
+fn damage_found_by_a_read_has_the_copy_rebuilt() {
+    let fixture = Fixture::copied();
+    let intact = fs::read(fixture.copy()).unwrap();
+    fs::write(fixture.copy(), cut_to_half(&intact)).unwrap();
+    let replica = fixture.open();
+
+    read_every_table(&replica).unwrap_err();
+    drop(replica);
+
+    assert_rebuilt_as_marked(&fixture);
+}
+
+#[test]
+fn damage_in_any_block_is_either_rebuilt_at_once_or_after_a_read_finds_it() {
+    let fixture = Fixture::copied();
+    let intact = fs::read(fixture.copy()).unwrap();
+    let mut found_by_reading = 0;
+
+    for damaged in with_a_block_overwritten(&intact) {
+        fs::write(fixture.copy(), damaged).unwrap();
+        let opened = fixture.try_open().unwrap();
+        if opened.rebuilt.is_none() && read_every_table(&opened.replica).is_err() {
+            drop(opened);
+            assert_rebuilt_as_marked(&fixture);
+            found_by_reading += 1;
+        }
+    }
+
+    assert!(found_by_reading > 0);
+}
+
+#[test]
+fn damage_found_by_catching_up_has_the_copy_rebuilt() {
+    let mut fixture = Fixture::copied();
+    let intact = fs::read(fixture.copy()).unwrap();
+    fs::write(fixture.copy(), cut_to_half(&intact)).unwrap();
+    let mut replica = fixture.open();
+    let mut reread = busy_batch();
+    reread.reading = 1;
+    reread.messages[0].skill = Some("deploy".to_owned());
+    fixture.store.apply(&reread).unwrap();
+
+    let error = replica.catch_up(&mut fixture.reader()).unwrap_err();
+    assert!(matches!(error, ReplicaError::DuckDb(_)), "{error:?}");
+    drop(replica);
+
+    assert_rebuilt_as_marked(&fixture);
+}
+
+#[test]
+fn an_error_that_says_nothing_about_the_file_does_not_have_the_copy_rebuilt() {
+    let fixture = Fixture::copied();
+    let replica = fixture.open();
+
+    for (kind, statement) in [
+        ("Catalog Error", "SELECT * FROM missing"),
+        ("Binder Error", "SELECT missing FROM session"),
+        ("Conversion Error", "SELECT 'one'::BIGINT"),
+        (
+            "Out of Memory Error",
+            "SET memory_limit = '1MB'; CREATE TEMP TABLE sorted AS SELECT range AS n FROM range(3000000) ORDER BY n",
+        ),
+    ] {
+        let error = replica
+            .using_copy(|copy| Ok(copy.execute_batch(statement)?))
+            .unwrap_err();
+        assert!(
+            matches!(&error, ReplicaError::DuckDb(error) if error.kind() == kind),
+            "{statement}: {error:?}"
+        );
+    }
+    drop(replica);
+
+    fixture.open();
+}
+
+#[test]
+fn a_mark_that_cannot_be_written_leaves_the_error_as_it_was() {
+    let fixture = Fixture::copied();
+    let intact = fs::read(fixture.copy()).unwrap();
+    fs::write(fixture.copy(), cut_to_half(&intact)).unwrap();
+    let replica = fixture.open();
+    fs::create_dir(fixture.copy().with_added_extension("damaged")).unwrap();
+
+    let error = read_every_table(&replica).unwrap_err();
+
+    assert!(matches!(error, ReplicaError::DuckDb(_)), "{error:?}");
+}
+
+#[test]
+fn a_copy_arranged_by_another_version_is_rebuilt() {
+    let fixture = Fixture::copied();
+    fixture.tamper("UPDATE copy_state SET layout = 'CREATE TABLE other (id BIGINT)'");
+    assert!(matches!(fixture.assert_rebuilt(), RebuildReason::OtherLayout));
+}
+
+#[test]
+fn a_copy_of_another_schema_version_is_rebuilt() {
+    let fixture = Fixture::copied();
+    fixture.tamper("UPDATE copy_state SET schema_version = schema_version + 1");
+    assert!(matches!(fixture.assert_rebuilt(), RebuildReason::OtherSchemaVersion));
+}
+
+#[test]
+fn a_copy_of_a_database_that_was_created_again_is_rebuilt() {
+    let mut fixture = Fixture::copied();
+    let mut other = Fixture::new();
+    for title in ["Fix the till", "Mend the till", "Sell the till"] {
+        other.store.apply(&next_batch(title)).unwrap();
+    }
+    let recreated = other.back_up();
+    fixture.replace_database(recreated);
+    assert!(matches!(fixture.assert_rebuilt(), RebuildReason::OtherHistory));
+}
+
+#[test]
+fn a_copy_ahead_of_a_restored_backup_is_rebuilt_even_once_the_database_overtakes_it() {
+    for writes_after_restoring in [0, 40] {
+        let mut fixture = Fixture::copied();
+        let backup = fixture.back_up();
+        fixture.store.apply(&next_batch("Mend the till")).unwrap();
+        drop(fixture.open());
+        fixture.replace_database(backup);
+        for n in 0..writes_after_restoring {
+            let mut other = batch("item-2");
+            other.messages = vec![message(&format!("message-{n}"), n)];
+            fixture.store.apply(&other).unwrap();
+        }
+        assert!(matches!(fixture.assert_rebuilt(), RebuildReason::OtherHistory));
+    }
+}
+
+#[test]
+fn a_copy_older_than_the_backup_is_kept_after_restoring_it() {
+    let mut fixture = Fixture::copied();
+    fixture.store.apply(&next_batch("Mend the till")).unwrap();
+    let backup = fixture.back_up();
+    fixture.store.apply(&next_batch("Sell the till")).unwrap();
+    fixture.replace_database(backup);
+    fixture.assert_same_facts(&fixture.open());
+}
+
+#[test]
+fn an_open_copy_notices_that_the_database_was_replaced() {
+    let mut fixture = Fixture::copied();
+    let mut replica = fixture.open();
+    let mut other = Fixture::new();
+    for title in ["Fix the till", "Mend the till"] {
+        other.store.apply(&next_batch(title)).unwrap();
+    }
+    let recreated = other.back_up();
+    fixture.replace_database(recreated);
+
+    let error = replica.catch_up(&mut fixture.reader()).unwrap_err();
+
+    assert!(matches!(error, ReplicaError::OtherHistory));
+}
+
+#[test]
+fn a_copy_that_drifted_is_rebuilt() {
+    let fixture = Fixture::copied();
+
+    for (table, statements) in [
+        ("message", "DELETE FROM message WHERE id = 1"),
+        ("message", "INSERT INTO message SELECT * FROM message WHERE id = 1"),
+        (
+            "message",
+            "INSERT INTO message SELECT * REPLACE (99 AS id) FROM message WHERE id = 1",
+        ),
+        ("tool_call", "DELETE FROM tool_call WHERE id = 1"),
+        ("recorded_total", "DELETE FROM recorded_total"),
+        ("compaction", "DELETE FROM compaction"),
+        ("source", "DELETE FROM source WHERE name = 'work'"),
+    ] {
+        fixture.tamper(statements);
+        let reason = fixture.assert_rebuilt();
+        assert!(
+            matches!(reason, RebuildReason::Drifted(found) if found == table),
+            "{statements}: {reason:?}"
+        );
+    }
+}
+
+#[test]
+fn a_sqlite_database_is_never_taken_for_a_damaged_copy() {
+    let fixture = Fixture::with(&busy_batch());
+    let other = fixture.folder.path().join("other.db");
+    rusqlite::Connection::open(&other)
+        .unwrap()
+        .execute_batch("CREATE TABLE precious (x); INSERT INTO precious VALUES (1)")
+        .unwrap();
+
+    for path in [other, fixture.database()] {
+        let before = fs::read(&path).unwrap();
+
+        let error = Replica::open(&path, &mut fixture.reader()).unwrap_err();
+
+        assert!(matches!(error, ReplicaError::SqliteDatabase), "{error:?}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_schema_change_under_an_open_copy_is_refused() {
+    let fixture = Fixture::with(&busy_batch());
+    let (mut replica, _) = fixture.rebuild();
+    let mut reader = fixture.reader();
+    rusqlite::Connection::open(fixture.database())
+        .unwrap()
+        .pragma_update(None, "user_version", 2)
+        .unwrap();
+    let is_newer_schema =
+        |error: &ReplicaError| matches!(error, ReplicaError::Store(ReadError::NewerSchema { found: 2, .. }));
+
+    let error = replica.catch_up(&mut reader).unwrap_err();
+    assert!(is_newer_schema(&error), "{error:?}");
+    drop(replica);
+    let error = Replica::open(fixture.copy(), &mut reader).unwrap_err();
+    assert!(is_newer_schema(&error), "{error:?}");
+
+    let copy = Connection::open_with_flags(fixture.copy(), config().unwrap()).unwrap();
+    assert_eq!(
+        rows_in_copy(&copy, "SELECT schema_version::BIGINT FROM copy_state"),
+        [["1"]]
+    );
+}
+
+#[test]
+fn errors_name_duckdbs_kind_of_failure_without_quoting_it() {
+    let fixture = Fixture::copied();
+    let replica = fixture.open();
+    let secret = "/home/sam/secret";
+    let failure = replica
+        .connection
+        .execute_batch(&format!("SELECT * FROM read_text('{secret}')"))
+        .unwrap_err();
+    assert!(failure.to_string().contains(secret), "{failure}");
+
+    let error = ReplicaError::from(failure);
+
+    let mut shown = format!("{error} {error:?}");
+    let mut source = error.source();
+    while let Some(cause) = source {
+        shown.push_str(&format!(" {cause} {cause:?}"));
+        source = cause.source();
+    }
+    assert!(!shown.contains(secret), "{shown}");
+    let ReplicaError::DuckDb(error) = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(error.kind(), "Permission Error");
+    assert!(error.description_for_debug_logging().contains(secret));
+    let reason = format!("{:?}", RebuildReason::Damaged(error));
+    assert!(!reason.contains(secret), "{reason}");
+}
+
+#[test]
+fn a_copy_that_no_longer_reaches_outside_still_checkpoints_and_spills() {
+    let fixture = Fixture::copied();
+    let replica = fixture.open();
+
+    replica
+        .connection
+        .execute_batch(
+            "SET threads = 2;
+             SET memory_limit = '60MB';
+             CREATE TEMP TABLE sorted AS SELECT range AS n FROM range(3000000) ORDER BY hash(n);
+             CHECKPOINT;",
+        )
+        .unwrap();
+
+    let spilled = "SELECT (count(*) > 0)::BIGINT FROM duckdb_temporary_files()";
+    assert_eq!(rows_in_copy(&replica.connection, spilled), [["1"]]);
+}
+
+#[test]
+fn only_one_process_can_have_the_copy_open() {
+    let fixture = Fixture::copied();
+    let replica = fixture.open();
+
+    assert!(matches!(fixture.try_open(), Err(ReplicaError::InUse)));
+
+    assert!(!rows_in_copy(&replica.connection, "SELECT * FROM message").is_empty());
+    drop(replica);
+    fixture.open();
+}
