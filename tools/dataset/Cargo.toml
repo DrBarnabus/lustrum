@@ -1,0 +1,24 @@
+[package]
+name = "lustrum-dataset"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+libm.workspace = true
+lustrum-model.workspace = true
+lustrum-store.workspace = true
+rand_xoshiro.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rusqlite = { workspace = true, features = ["bundled"] }
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
