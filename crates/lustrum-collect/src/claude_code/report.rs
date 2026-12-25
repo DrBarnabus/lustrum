@@ -6,6 +6,8 @@ use serde_json::error::Category;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     pub malformed_lines: Vec<MalformedLine>,
+    /// What is wrong with the file that describes a subagent.
+    pub malformed_metadata: Option<RecordError>,
     /// How often each was seen.
     pub unknown_types: BTreeMap<UnknownType, u64>,
 }

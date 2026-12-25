@@ -173,8 +173,7 @@ fn metadata_gives_nothing_away() {
         for version in versions {
             let json = version.to_string();
             let mut parser = Parser::new(thread(Member), State::default(), NOW);
-            let result = format!("{:?}", parser.read_metadata(json.as_bytes()));
-            assert!(!result.contains(MARKER) && !result.contains(MEMBER_NAME));
+            parser.read_metadata(json.as_bytes());
             assert_free_of_content(&parser.finish(), &json);
         }
     }

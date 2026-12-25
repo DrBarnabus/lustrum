@@ -71,7 +71,7 @@ pub struct State {
 }
 
 /// A call to `Workflow`, and the run it started. The run's folder holds the transcripts of its subagents.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowRun {
     pub run: String,
     pub tool_call: String,
@@ -117,10 +117,18 @@ impl Parser {
         }
     }
 
-    /// Describes the subagent that the transcript belongs to from its metadata file.
-    pub fn read_metadata(&mut self, json: &[u8]) -> Result<(), RecordError> {
-        self.batch.threads.push(metadata::describe(self.thread.clone(), json)?);
-        Ok(())
+    /// Describes the subagent that the transcript belongs to from its metadata file, unless that is malformed.
+    pub fn read_metadata(&mut self, json: &[u8]) -> Option<&Thread> {
+        match metadata::describe(self.thread.clone(), json) {
+            Ok(described) => {
+                self.batch.threads.push(described);
+                self.batch.threads.last()
+            }
+            Err(error) => {
+                self.report.malformed_metadata = Some(error);
+                None
+            }
+        }
     }
 
     /// `line` must be complete, with or without its line ending.

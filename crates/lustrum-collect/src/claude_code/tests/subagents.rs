@@ -139,8 +139,10 @@ fn metadata_that_cannot_be_read_describes_nothing() {
         (format!("[{metadata}]"), RecordError::UnexpectedValue),
     ] {
         let mut parser = Parser::new(thread(Subagent), State::default(), NOW);
-        assert_eq!(parser.read_metadata(json.as_bytes()), Err(error));
-        assert!(parser.finish().batch.threads.is_empty());
+        assert_eq!(parser.read_metadata(json.as_bytes()), None);
+        let parsed = parser.finish();
+        assert!(parsed.batch.threads.is_empty());
+        assert_eq!(parsed.report.malformed_metadata, Some(error));
     }
 }
 
