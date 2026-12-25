@@ -31,6 +31,9 @@ pub struct Batch {
 }
 
 /// The first and last record that a description was read from. Positions rise in the order an item is read.
+///
+/// A record that was changed in place needs a higher `last` when it is described again in the same reading. With an
+/// equal one, its new values only fill in what is missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Positions {
     pub first: u64,
@@ -55,6 +58,7 @@ pub struct ThreadKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
+    /// Follows the same rule as the `last` of [`Positions`] when a title, client version or project has changed.
     pub last_position: u64,
     pub first_event_at: Option<Timestamp>,
     pub last_event_at: Option<Timestamp>,
@@ -93,6 +97,7 @@ pub struct Turn {
     pub thread: ThreadKey,
     pub id: String,
     pub started_at: Option<Timestamp>,
+    /// Always the first value known for the turn, even when a later batch describes the turn again.
     pub started_by: Option<StartedBy>,
 }
 
@@ -139,7 +144,8 @@ pub struct Message {
     pub context_tokens: Option<u64>,
     /// Either every call known so far, in order, or empty if the described records name none.
     pub model_calls: Vec<ModelCall>,
-    /// Each call once, as the first record that holds it describes it.
+    /// Each call once, as the first record that holds it describes it. When a call is described again in the same
+    /// reading, only a missing descriptor or input size is filled in, whatever the message's positions.
     pub tool_calls: Vec<ToolCall>,
 }
 
