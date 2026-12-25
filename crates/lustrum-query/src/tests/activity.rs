@@ -4,7 +4,7 @@ use lustrum_model::{Batch, Compaction, Dimension, Filter, Message, Outcome, Thre
 
 use super::{
     facts::{batch, main_thread},
-    overview::sunday,
+    overview::{project_key, sunday},
     work::*,
 };
 use crate::Replica;
@@ -136,6 +136,26 @@ fn work_without_any_message_has_no_branch() {
     }]);
     assert_eq!(active_minutes(&replica, on(Some("main"), sunday())), 0);
     assert_eq!(active_minutes(&replica, on(None, sunday())), 30);
+}
+
+#[test]
+fn work_without_any_message_belongs_to_its_sessions_project() {
+    let (_fixture, replica) = copy_of([Batch {
+        sessions: vec![session("session-1", Some("shop")), session("session-2", Some("site"))],
+        turn_spans: vec![
+            span("session-1", "turn-1", "2026-10-25T12:30Z", 30),
+            span("session-2", "turn-1", "2026-10-25T14:20Z", 20),
+        ],
+        ..batch("item-1")
+    }]);
+    let within = |project| Filter {
+        projects: vec![project],
+        ..sunday()
+    };
+    assert_eq!(active_minutes(&replica, sunday()), 50);
+    assert_eq!(active_minutes(&replica, within(project_key("shop"))), 30);
+    assert_eq!(active_minutes(&replica, within(project_key("site"))), 20);
+    assert_eq!(active_minutes(&replica, within(None)), 0);
 }
 
 #[test]

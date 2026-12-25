@@ -229,7 +229,7 @@ pub fn minutes(minutes: i64) -> u64 {
     (minutes * MINUTE).unsigned_abs()
 }
 
-fn project_key(name: &str) -> Option<ProjectKey> {
+pub fn project_key(name: &str) -> Option<ProjectKey> {
     Some(ProjectKey {
         root_path: project(name).root_path,
         host: None,
