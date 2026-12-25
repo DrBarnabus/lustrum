@@ -1,13 +1,20 @@
 use std::{collections::HashMap, ops::Range};
 
 use duckdb::{Connection, params};
-use lustrum_model::{ActivityHeatmap, Group, Timestamp};
+use lustrum_model::{ActivityHeatmap, Group, Timestamp, ToolKind};
 
 use super::{calendar::Calendar, grouping::Grouping, selection::Selection};
 use crate::QueryError;
 
 /// Between two events further apart than this, a thread wasn't working, unless something is known to have been running.
 const LONGEST_GAP_MS: i64 = 5 * 60_000;
+
+fn waits_for_others(kind: ToolKind) -> bool {
+    match kind {
+        ToolKind::Question | ToolKind::Subagent => true,
+        ToolKind::Shell | ToolKind::File | ToolKind::Search | ToolKind::Web | ToolKind::Mcp | ToolKind::Other => false,
+    }
+}
 
 /// When each thread was working, in a temporary table, with the message that each stretch of work belongs to.
 pub struct WorkTable<'a> {
@@ -36,6 +43,11 @@ impl<'a> WorkTable<'a> {
                  AND strand.turn_id = CASE WHEN is_main THEN coalesce({table}.turn_id, 0) ELSE 0 END"
             )
         };
+        let waiting_kinds: Vec<_> = ToolKind::ALL
+            .iter()
+            .filter(|&&kind| waits_for_others(kind))
+            .map(|kind| format!("'{}'", kind.name()))
+            .collect();
         // A strand is a turn of a main thread, or all of a subagent. Each is read whole, however little of it is in the
         // range, because what fills a gap or owns some work can be any distance away.
         let query = format!(
@@ -69,7 +81,7 @@ impl<'a> WorkTable<'a> {
                  UNION ALL BY NAME
                  SELECT strand.*, unnest([started_at, ended_at]) AS moment,
                         CASE WHEN has_exact_start AND outcome IN ('succeeded', 'failed')
-                                  AND kind NOT IN ('question', 'subagent')
+                                  AND kind NOT IN ({waiting_kinds})
                              THEN ended_at END AS busy_until
                  FROM {tool_call} JOIN tool ON tool.id = tool_id
                  UNION ALL BY NAME
@@ -103,6 +115,7 @@ impl<'a> WorkTable<'a> {
             turn_span = of_strand("turn_span"),
             message = of_strand("message"),
             tool_call = of_strand("tool_call"),
+            waiting_kinds = waiting_kinds.join(", "),
             of_facts = selection.of_facts(),
             of_messages = selection.of_messages(),
         );
