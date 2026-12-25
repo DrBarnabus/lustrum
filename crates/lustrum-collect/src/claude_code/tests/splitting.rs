@@ -5,7 +5,7 @@ use super::{fixtures::*, *};
 /// Writes a record from a second, a prompt ID, a message ID and a tool call ID.
 type Write = fn(Writer, u32, &str, &str, &str) -> String;
 
-fn any_record(writer: Writer) -> impl Strategy<Value = String> {
+pub fn any_record(writer: Writer) -> impl Strategy<Value = String> {
     let kinds: Vec<Write> = vec![
         |writer, second, prompt, _, _| writer.prompt(second, prompt),
         |writer, second, prompt, _, _| writer.user(second, prompt, ""),

@@ -1,0 +1,201 @@
+use lustrum_model::{ThreadId, ThreadKey};
+
+use super::*;
+
+const SESSION_FOLDER: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001";
+
+#[test]
+fn the_path_of_a_transcript_names_its_session_thread_and_run() {
+    let transcript = |thread, run: Option<&str>| {
+        Some(Transcript {
+            thread: ThreadKey {
+                session: SESSION.to_owned(),
+                thread,
+            },
+            run: run.map(str::to_owned),
+        })
+    };
+    let subagent = |id: &str| ThreadId::Subagent(id.to_owned());
+
+    assert_eq!(Transcript::at(MAIN), transcript(ThreadId::Main, None));
+    assert_eq!(Transcript::at(SUBAGENT), transcript(subagent(AGENT), None));
+    assert_eq!(Transcript::at(IN_RUN), transcript(subagent(AGENT), Some(RUN)));
+    assert_eq!(
+        Transcript::at(&format!("{SESSION_FOLDER}/subagents/deeper/still/agent-{MEMBER}.jsonl")),
+        transcript(subagent(MEMBER), None)
+    );
+    for other in [
+        format!("{SESSION_FOLDER}/subagents/workflows/{RUN}/journal.jsonl"),
+        format!("{SESSION_FOLDER}/subagents/agent-{AGENT}.meta.json"),
+        format!("{SESSION_FOLDER}/subagents/agent-.jsonl"),
+        format!("{SESSION_FOLDER}/tool-results/agent-{AGENT}.jsonl"),
+        format!("projects/C--dev-orchard/agent-{AGENT}.jsonl"),
+        "projects/C--dev-orchard/.jsonl".to_owned(),
+        "projects/5e550000.jsonl".to_owned(),
+        "history.jsonl".to_owned(),
+    ] {
+        assert_eq!(Transcript::at(&other), None, "{other}");
+    }
+}
+
+#[test]
+fn main_threads_and_subagents_at_any_depth_are_found_and_nothing_else() {
+    let home = Home::with(MAIN, &conversation());
+    let reply = text_of(&[Subagent.reply(3, "msg_1", &text())]);
+    let deep = format!("{SESSION_FOLDER}/subagents/deeper/still/agent-{OTHER_AGENT}.jsonl");
+    for path in [SUBAGENT, IN_RUN, &deep] {
+        home.write(path, &reply);
+    }
+    for other in [
+        "history.jsonl".to_owned(),
+        "projects/notes.jsonl".to_owned(),
+        format!("{SESSION_FOLDER}/subagents/workflows/{RUN}/journal.jsonl"),
+        format!("{SESSION_FOLDER}/tool-results/agent-{AGENT}.jsonl"),
+        format!("{SESSION_FOLDER}/workflows/{RUN}.json"),
+    ] {
+        home.write(&other, &reply);
+    }
+
+    let look = home.database().import();
+
+    let mut expected = [MAIN, SUBAGENT, IN_RUN, deep.as_str()];
+    expected.sort_unstable();
+    assert_eq!(look.names(), expected);
+}
+
+#[test]
+fn a_source_without_projects_is_empty() {
+    let home = Home::new();
+    fs::remove_dir(home.path("projects")).unwrap();
+
+    assert!(home.database().import().is_empty());
+}
+
+#[test]
+fn only_the_given_files_and_folders_are_looked_at() {
+    let other = MAIN.replace("0001.jsonl", "0002.jsonl");
+    let home = Home::with(MAIN, &conversation());
+    let reply = text_of(&[Subagent.reply(3, "msg_1", &text())]);
+    for path in [SUBAGENT, IN_RUN, &other] {
+        home.write(path, &reply);
+    }
+    home.write(SUBAGENT_METADATA, agent_metadata());
+
+    for (paths, expected) in [
+        (vec![MAIN], vec![MAIN]),
+        (vec![SUBAGENT_METADATA], vec![SUBAGENT]),
+        (vec![SUBAGENT, SUBAGENT_METADATA, SUBAGENT], vec![SUBAGENT]),
+        (vec![SESSION_FOLDER], vec![SUBAGENT, IN_RUN]),
+        (vec!["projects/C--dev-orchard"], vec![MAIN, SUBAGENT, IN_RUN, &other]),
+        (vec!["projects"], vec![MAIN, SUBAGENT, IN_RUN, &other]),
+        (vec![""], vec![MAIN, SUBAGENT, IN_RUN, &other]),
+        (vec!["history.jsonl", "projects/C--dev-orchard/missing.jsonl"], vec![]),
+    ] {
+        let paths: Vec<_> = paths.into_iter().map(|path| home.path(path)).collect();
+        let plan = home.database().collector().plan(Scope::Only(&paths));
+        let mut found: Vec<_> = plan.tasks.iter().map(|task| task.path.as_str()).collect();
+        let mut expected = expected;
+        found.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(found, expected, "{paths:?}");
+        assert_eq!(plan.failures, []);
+    }
+    let elsewhere = home.folder.path().join("projects").join("a").join("b.jsonl");
+    assert!(
+        home.database()
+            .collector()
+            .plan(Scope::Only(&[elsewhere]))
+            .tasks
+            .is_empty()
+    );
+}
+
+#[test]
+fn only_what_was_looked_for_can_have_gone() {
+    let other = MAIN.replace("0001.jsonl", "0002.jsonl");
+    let home = Home::with(MAIN, &conversation());
+    for path in [SUBAGENT, IN_RUN, &other] {
+        home.write(path, "");
+    }
+    let mut database = home.database();
+    database.import();
+    home.remove("projects/C--dev-orchard");
+    let collector = database.collector();
+    let gone = |path: &str| collector.plan(Scope::Only(&[home.path(path)])).gone;
+
+    assert_eq!(gone(&other), [other.as_str()]);
+    assert_eq!(gone(SESSION_FOLDER), [SUBAGENT, IN_RUN]);
+    assert_eq!(gone("projects").len(), 4);
+    assert_eq!(collector.plan(Scope::Everything).gone.len(), 4);
+}
+
+#[test]
+fn looking_for_recent_changes_lists_only_main_threads_and_active_sessions() {
+    let quiet = MAIN.replace("0001.jsonl", "0002.jsonl");
+    let new = MAIN.replace("0001.jsonl", "0003.jsonl");
+    let quiet_subagent = SUBAGENT.replace("0001/", "0002/");
+    let home = Home::with(MAIN, &conversation()[..5]);
+    home.write(&quiet, text_of(&conversation()));
+    home.touch(&quiet, 5);
+    let mut database = home.database();
+    let mut collector = database.collector();
+    database.look(&mut collector, Scope::Everything);
+    let since = Scope::ChangedSince(milliseconds(hours_before_now(1)));
+    assert!(database.look(&mut collector, since).is_empty());
+
+    for path in [&new, &quiet_subagent, SUBAGENT, IN_RUN] {
+        home.write(path, "");
+    }
+    home.append(MAIN, text_of(&conversation()[5..]));
+    let mut expected = [MAIN, new.as_str(), SUBAGENT, IN_RUN];
+    expected.sort_unstable();
+    assert_eq!(database.look(&mut collector, since).names(), expected);
+    assert_eq!(
+        database.look(&mut collector, Scope::Everything).names(),
+        [quiet_subagent.as_str()]
+    );
+
+    home.touch(&quiet_subagent, 5);
+    assert!(database.import().is_empty());
+    for path in [quiet.as_str(), &quiet_subagent, SUBAGENT] {
+        home.remove(path);
+    }
+    let mut look = database.look(&mut collector, since);
+    look.gone.sort_unstable();
+    let mut expected = vec![quiet.as_str(), SUBAGENT, quiet_subagent.as_str()];
+    expected.sort_unstable();
+    assert_eq!(look.gone, expected);
+}
+
+#[test]
+#[cfg(any(windows, target_os = "macos"))]
+fn a_file_has_one_name_however_its_path_is_spelled() {
+    let home = Home::with(MAIN, &conversation());
+    let shouted = home.path(&MAIN.replace("C--dev-orchard", "C--DEV-Orchard"));
+    if !shouted.exists() {
+        return;
+    }
+
+    let mut database = home.database();
+    let look = database.look(&mut database.collector(), Scope::Only(&[shouted]));
+
+    assert_eq!(look.names(), [MAIN]);
+}
+
+#[test]
+#[cfg(unix)]
+fn linked_projects_are_followed_and_loops_are_not() {
+    use std::os::unix::fs::symlink;
+
+    let home = Home::with(SUBAGENT, &[Subagent.reply(3, "msg_1", &text())]);
+    let aside = home.folder.path().join("elsewhere");
+    fs::rename(home.path("projects/C--dev-orchard"), &aside).unwrap();
+    symlink(&aside, home.path("projects/C--dev-orchard")).unwrap();
+    symlink(
+        home.path("projects"),
+        home.path(SESSION_FOLDER).join("subagents").join("loop"),
+    )
+    .unwrap();
+
+    assert_eq!(home.database().import().names(), [SUBAGENT]);
+}
