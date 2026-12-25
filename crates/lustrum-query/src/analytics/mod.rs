@@ -20,7 +20,7 @@ use activity::Activity;
 use calendar::Calendar;
 use grouping::{Grouping, sorted};
 use selection::Selection;
-use usage::{Cell, UsageTable};
+use usage::{Cell, Usage};
 
 /// Some results have an entry for each day.
 pub const MOST_YEARS: i16 = 100;
@@ -59,7 +59,7 @@ fn overview(connection: &Connection, request: &OverviewRequest) -> Result<Overvi
     let compared = compared(&calendar, request, period, recorded)?;
 
     let selection = Selection::create(connection, filter)?;
-    let usage = UsageTable::create(
+    let usage = Usage::read(
         connection,
         &selection,
         compared.as_ref().map(|compared| &compared.range),
@@ -86,7 +86,7 @@ fn overview(connection: &Connection, request: &OverviewRequest) -> Result<Overvi
         None => None,
     };
     let breakdown = |grouping| -> Result<Vec<BreakdownRow>, QueryError> {
-        let rows = sorted(usage.by_group(grouping)?).into_iter();
+        let rows = sorted(usage.by_group(connection, grouping)?).into_iter();
         Ok(rows
             .map(|(group, totals)| BreakdownRow {
                 group,
@@ -112,10 +112,13 @@ fn overview(connection: &Connection, request: &OverviewRequest) -> Result<Overvi
             bucket_size,
             &buckets,
             &usage.by_bucket()?,
-            usage.costs(match request.stack_by {
-                StackBy::Model => Grouping::Model,
-                StackBy::Project => Grouping::Project,
-            })?,
+            usage.costs(
+                connection,
+                match request.stack_by {
+                    StackBy::Model => Grouping::Model,
+                    StackBy::Project => Grouping::Project,
+                },
+            )?,
         ),
         by_project: breakdown(match filter.projects.as_slice() {
             [_] => Grouping::Branch,
@@ -200,7 +203,7 @@ fn usage_report(
     let range = calendar.range(period)?;
     let days = calendar.buckets(period, BucketSize::Day)?;
     let selection = Selection::create(connection, filter)?;
-    let usage = UsageTable::create(connection, &selection, None, &days, range.end)?;
+    let usage = Usage::read(connection, &selection, None, &days, range.end)?;
     let activity = Activity::read(connection, &selection, &range)?;
     let levels = activity.levels();
     let total = Totals {
@@ -209,7 +212,7 @@ fn usage_report(
     };
 
     let rows = if let Some(grouping) = grouping {
-        let mut groups = usage.by_group(grouping)?;
+        let mut groups = usage.by_group(connection, grouping)?;
         for (group, active_ms) in activity.by_group(connection, &selection, grouping)? {
             groups.entry(group).or_insert(Totals::ZERO).active_ms = active_ms;
         }
@@ -217,9 +220,9 @@ fn usage_report(
     } else {
         let mut used = usage.by_bucket()?;
         let active_ms = activity::active_ms_by_bucket(&levels, &days);
-        let rows = days.iter().zip(active_ms).enumerate();
-        rows.map(|(day, (&starts_at, active_ms))| {
-            let totals = used.remove(&day).unwrap_or(Totals::ZERO);
+        let rows = days.iter().zip(active_ms);
+        rows.map(|(&starts_at, active_ms)| {
+            let totals = used.remove(&starts_at).unwrap_or(Totals::ZERO);
             Ok((Group::Day(calendar.date_of(starts_at)?), Totals { active_ms, ..totals }))
         })
         .collect::<Result<_, QueryError>>()?
@@ -330,25 +333,27 @@ fn bucket_size(period: Period) -> BucketSize {
 fn cost_series(
     bucket_size: BucketSize,
     starts: &[Timestamp],
-    totals: &HashMap<usize, Totals>,
+    totals: &HashMap<Timestamp, Totals>,
     cells: Vec<Cell>,
 ) -> CostSeries {
-    let buckets = starts.iter().enumerate().map(|(bucket, &starts_at)| CostBucket {
+    let buckets = starts.iter().map(|&starts_at| CostBucket {
         starts_at,
-        cost: totals.get(&bucket).map_or(Cost::ZERO, |totals| totals.usage.cost),
+        cost: totals.get(&starts_at).map_or(Cost::ZERO, |totals| totals.usage.cost),
     });
-    let mut stacks: HashMap<Group, Vec<Cost>> = HashMap::new();
+    let mut stacks: HashMap<Group, HashMap<Timestamp, Cost>> = HashMap::new();
     for cell in cells {
-        let costs = stacks
-            .entry(cell.group)
-            .or_insert_with(|| vec![Cost::ZERO; starts.len()]);
-        if let Some(cost) = costs.get_mut(cell.bucket) {
-            *cost = cell.cost;
-        }
+        let costs = stacks.entry(cell.group).or_default();
+        costs.insert(cell.bucket_starts_at, cell.cost);
     }
     let mut stacks: Vec<_> = stacks
         .into_iter()
-        .map(|(group, costs)| CostStack { group, costs })
+        .map(|(group, costs)| {
+            let cost = |starts_at| costs.get(starts_at).copied().unwrap_or(Cost::ZERO);
+            CostStack {
+                group,
+                costs: starts.iter().map(cost).collect(),
+            }
+        })
         .collect();
     stacks.sort_by_cached_key(|stack| {
         let nanodollars: u64 = stack.costs.iter().filter_map(|cost| cost.nanodollars).sum();

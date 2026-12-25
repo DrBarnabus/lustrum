@@ -3,7 +3,7 @@
 use duckdb::{
     Params, Statement,
     arrow::{
-        array::{Array, BooleanArray, Int64Array},
+        array::{Array, BooleanArray, Int64Array, UInt64Array},
         record_batch::RecordBatch,
     },
     types::FromSqlError,
@@ -32,6 +32,7 @@ macro_rules! cells {
 
 cells! {
     i64 => Int64Array;
+    u64 => UInt64Array;
     bool => BooleanArray;
 }
 

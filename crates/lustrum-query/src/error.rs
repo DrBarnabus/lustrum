@@ -45,6 +45,8 @@ pub enum QueryError {
     DateOutOfRange(#[from] jiff::Error),
     #[error("a group could not be found for something that was used or done")]
     GroupNotFound,
+    #[error("a total is too large")]
+    TotalTooLarge,
     #[error("the analytics copy could not be queried")]
     DuckDb(#[source] DuckDbError),
 }

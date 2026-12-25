@@ -115,12 +115,18 @@ impl Groups {
     ) -> Result<Self, QueryError> {
         let subjects: HashSet<_> = subjects.map(|subject| grouping.deciding(subject)).collect();
         let subjects: Vec<_> = subjects.into_iter().collect();
-        let ids = |id: fn(&Subject) -> Option<i64>| id_list(subjects.iter().map(id));
+        // Thousands of NULLs take long to send, and DuckDB fills a missing list up with them.
+        let ids = |id: fn(&Subject) -> Option<i64>| {
+            if subjects.iter().all(|subject| id(subject).is_none()) {
+                return Value::Null;
+            }
+            id_list(subjects.iter().map(id))
+        };
         let query = format!(
             "SELECT {}, number FROM (
                  SELECT unnest($1::BIGINT[]) AS session_id, unnest($2::BIGINT[]) AS thread_id,
                         unnest($3::BIGINT[]) AS location_id, unnest($4::BIGINT[]) AS skill_id,
-                        unnest($5::BIGINT[]) AS model_id, generate_subscripts($1::BIGINT[], 1) - 1 AS number
+                        unnest($5::BIGINT[]) AS model_id, unnest(range($6::BIGINT)) AS number
              ) AS fact {}",
             grouping.columns(),
             grouping.joins()
@@ -132,6 +138,7 @@ impl Groups {
             ids(|subject| subject.location_id),
             ids(|subject| subject.skill_id),
             ids(|subject| subject.model_id),
+            Value::BigInt(subjects.len() as i64),
         ])?;
         let mut by_subject = HashMap::with_capacity(subjects.len());
         while let Some(row) = rows.next()? {

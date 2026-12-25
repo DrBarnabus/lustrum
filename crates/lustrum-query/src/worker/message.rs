@@ -60,6 +60,8 @@ pub enum Refusal {
     DateOutOfRange,
     #[error("a group could not be found for something that was used or done")]
     GroupNotFound,
+    #[error("a total is too large")]
+    TotalTooLarge,
 }
 
 /// Why a worker had to stop. A new one may well succeed, except where a SQLite database is in the way.
