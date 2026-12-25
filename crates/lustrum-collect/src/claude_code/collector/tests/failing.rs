@@ -29,6 +29,8 @@ impl MakeWriter<'_> for Log {
 
 /// What a look at the scope logs above debug level.
 fn logged(database: &mut Database, collector: &mut Collector, scope: Scope<'_>) -> Vec<String> {
+    // Without one, a test on another thread that logs first would switch the line off for the whole process.
+    let _ = tracing::subscriber::set_global_default(tracing_subscriber::fmt().with_writer(io::sink).finish());
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_writer(log.clone()).finish();
     tracing::subscriber::with_default(subscriber, || database.look(collector, scope));
