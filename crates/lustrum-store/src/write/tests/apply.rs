@@ -142,7 +142,7 @@ fn a_source_lists_its_own_items_as_they_were_last_stored() {
             ..batch("item-2")
         })
         .unwrap();
-    store.mark_expired("home", "item-1").unwrap();
+    store.mark_expired("home", ["item-1"]).unwrap();
 
     let item = |name: &str, checkpoint, reading, parser_version, expired| SourceItem {
         name: name.to_owned(),
@@ -164,17 +164,34 @@ fn an_item_is_expired_until_it_is_read_again() {
     store.apply(&batch("item-1")).unwrap();
     let before = change_number(&store);
 
-    store.mark_expired("home", "item-1").unwrap();
-    store.mark_expired("home", "item-1").unwrap();
+    store.mark_expired("home", ["item-1"]).unwrap();
+    store.mark_expired("home", ["item-1"]).unwrap();
     assert!(store.source_item("home", "item-1").unwrap().unwrap().expired);
     assert_eq!(change_number(&store), before + 1);
 
     store.apply(&batch("item-1")).unwrap();
     assert!(!store.source_item("home", "item-1").unwrap().unwrap().expired);
     assert!(matches!(
-        store.mark_expired("home", "item-2"),
+        store.mark_expired("home", ["item-2"]),
         Err(WriteError::UnknownSourceItem)
     ));
+}
+
+#[test]
+fn items_expire_together_or_not_at_all() {
+    let items = ["item-1", "item-2", "item-3"];
+    let mut store = empty_store();
+    for item in items {
+        store.apply(&batch(item)).unwrap();
+    }
+    let before = dump(&store);
+
+    let error = store.mark_expired("home", ["item-1", "nowhere"]).unwrap_err();
+    assert!(matches!(error, WriteError::UnknownSourceItem));
+    assert_eq!(dump(&store), before);
+
+    store.mark_expired("home", items).unwrap();
+    assert!(store.source_items("home").unwrap().iter().all(|item| item.expired));
 }
 
 #[test]

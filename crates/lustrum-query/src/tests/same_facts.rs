@@ -281,7 +281,7 @@ proptest! {
                 }
                 Step::MarkExpired(source, item) => {
                     let is_known = fixture.store.source_item(&source, &item).unwrap().is_some();
-                    prop_assert_eq!(fixture.store.mark_expired(&source, &item).is_ok(), is_known);
+                    prop_assert_eq!(fixture.store.mark_expired(&source, [&item]).is_ok(), is_known);
                     continue;
                 }
                 Step::ReopenStore => {

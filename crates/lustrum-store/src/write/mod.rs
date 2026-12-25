@@ -44,8 +44,17 @@ impl Store {
         self.write(|writer| batches.into_iter().try_for_each(|batch| writer.apply(batch)))
     }
 
-    pub fn mark_expired(&mut self, source: &str, item: &str) -> Result<(), WriteError> {
-        self.write(|writer| writer.mark_expired(source, item))
+    /// Marks every item in a single commit, or none if any of them has never been stored.
+    pub fn mark_expired(
+        &mut self,
+        source: &str,
+        items: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<(), WriteError> {
+        self.write(|writer| {
+            items
+                .into_iter()
+                .try_for_each(|item| writer.mark_expired(source, item.as_ref()))
+        })
     }
 
     pub fn source_item(&self, source: &str, item: &str) -> Result<Option<SourceItem>, WriteError> {

@@ -53,7 +53,7 @@ fn catching_up_after_every_kind_of_change_gives_the_same_facts() {
     fixture.store.apply(&replaced).unwrap();
     check(&fixture);
 
-    fixture.store.mark_expired("home", "item-1").unwrap();
+    fixture.store.mark_expired("home", ["item-1"]).unwrap();
     check(&fixture);
 }
 

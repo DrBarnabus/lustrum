@@ -183,9 +183,7 @@ impl Database {
     pub fn store(&mut self, collected: &Collected) -> Result<(), WriteError> {
         match collected {
             Collected::Read(items) => self.store.apply_all(items.iter().map(|item| &item.batch)),
-            Collected::Gone(names) => names
-                .iter()
-                .try_for_each(|name| self.store.mark_expired(&self.source.name, name)),
+            Collected::Gone(names) => self.store.mark_expired(&self.source.name, names),
         }
     }
 
