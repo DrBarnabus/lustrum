@@ -1,18 +1,8 @@
-use lustrum_model::{Batch, Source};
+use lustrum_model::{Batch, Source, SourceItem};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::Writer;
 use crate::WriteError;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct SourceItem {
-    pub checkpoint: Vec<u8>,
-    pub reading: u32,
-    /// The newest that has read the item.
-    pub parser_version: u32,
-    pub expired: bool,
-}
 
 pub struct Item<'a> {
     pub id: i64,
@@ -25,9 +15,14 @@ pub struct Item<'a> {
 }
 
 const FIND: &str = "
-    SELECT source_item.id, source_item.change_number, checkpoint, reading, parser_version, expired
+    SELECT source_item.id, source_item.change_number, source_item.name, checkpoint, reading, parser_version, expired
     FROM source_item JOIN source ON source.id = source_id
     WHERE source.name = ?1 AND source_item.name = ?2";
+
+const LIST: &str = "
+    SELECT source_item.id, source_item.change_number, source_item.name, checkpoint, reading, parser_version, expired
+    FROM source_item JOIN source ON source.id = source_id
+    WHERE source.name = ?1 ORDER BY source_item.name";
 
 pub fn find(connection: &Connection, source: &str, item: &str) -> Result<Option<SourceItem>, WriteError> {
     let found = connection
@@ -37,12 +32,19 @@ pub fn find(connection: &Connection, source: &str, item: &str) -> Result<Option<
     Ok(found.map(|(_, _, item)| item))
 }
 
+pub fn list(connection: &Connection, source: &str) -> Result<Vec<SourceItem>, WriteError> {
+    let mut statement = connection.prepare_cached(LIST)?;
+    let items = statement.query_map([source], |row| read(row).map(|(_, _, item)| item))?;
+    Ok(items.collect::<rusqlite::Result<_>>()?)
+}
+
 fn read(row: &Row<'_>) -> rusqlite::Result<(i64, i64, SourceItem)> {
     let item = SourceItem {
-        checkpoint: row.get::<_, Option<_>>(2)?.unwrap_or_default(),
-        reading: row.get(3)?,
-        parser_version: row.get(4)?,
-        expired: row.get(5)?,
+        name: row.get(2)?,
+        checkpoint: row.get::<_, Option<_>>(3)?.unwrap_or_default(),
+        reading: row.get(4)?,
+        parser_version: row.get(5)?,
+        expired: row.get(6)?,
     };
     Ok((row.get(0)?, row.get(1)?, item))
 }
@@ -85,6 +87,7 @@ impl Writer<'_> {
         let stored = self.find(FIND, [&batch.source, &batch.item], read)?;
         let newest_parser = stored.as_ref().map_or(0, |(_, _, stored)| stored.parser_version);
         let read_now = SourceItem {
+            name: batch.item.clone(),
             checkpoint: batch.checkpoint.clone(),
             reading: batch.reading,
             parser_version: batch.parser_version.max(newest_parser),
@@ -94,17 +97,12 @@ impl Writer<'_> {
             Some((id, change_number, stored)) => {
                 if stored != read_now {
                     let changed = stored.expired || stored.parser_version != read_now.parser_version;
-                    self.save_item(
-                        source_id,
-                        &batch.item,
-                        self.changes.next_if(changed, change_number),
-                        &read_now,
-                    )?;
+                    self.save_item(source_id, self.changes.next_if(changed, change_number), &read_now)?;
                 }
                 id
             }
             None => {
-                self.save_item(source_id, &batch.item, self.changes.next(), &read_now)?;
+                self.save_item(source_id, self.changes.next(), &read_now)?;
                 self.connection.last_insert_rowid()
             }
         };
@@ -132,7 +130,7 @@ impl Writer<'_> {
         )
     }
 
-    fn save_item(&self, source_id: i64, name: &str, change_number: i64, item: &SourceItem) -> Result<(), WriteError> {
+    fn save_item(&self, source_id: i64, change_number: i64, item: &SourceItem) -> Result<(), WriteError> {
         self.execute(
             "INSERT INTO source_item (change_number, source_id, name, checkpoint, reading, parser_version, expired)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -143,7 +141,7 @@ impl Writer<'_> {
             params![
                 change_number,
                 source_id,
-                name,
+                item.name,
                 item.checkpoint,
                 item.reading,
                 item.parser_version,

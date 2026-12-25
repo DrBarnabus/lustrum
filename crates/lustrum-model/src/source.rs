@@ -29,4 +29,16 @@ pub enum SourceState {
     Offline,
 }
 
+/// What is stored about one source item, for its collector to carry on from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceItem {
+    pub name: String,
+    pub checkpoint: Vec<u8>,
+    pub reading: u32,
+    /// The newest that has read the item.
+    pub parser_version: u32,
+    /// It has gone from its source, but what was read from it is kept.
+    pub expired: bool,
+}
+
 named!(SourceMode, SourceState);

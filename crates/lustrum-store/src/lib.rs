@@ -7,4 +7,3 @@ mod write;
 pub use error::{OpenError, ReadError, WriteError};
 pub use read::{Position, Snapshot, rows, rows::StoredRow};
 pub use store::{ReadOnlyStore, Store};
-pub use write::SourceItem;

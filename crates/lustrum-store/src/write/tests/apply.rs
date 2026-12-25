@@ -1,5 +1,6 @@
 use lustrum_model::{
-    Compaction, Outcome, Project, RecordedTotal, RecordedUsage, StartedBy, ToolResult, ToolStart, Turn, TurnSpan,
+    Compaction, Outcome, Project, RecordedTotal, RecordedUsage, SourceItem, StartedBy, ToolResult, ToolStart, Turn,
+    TurnSpan,
 };
 use rusqlite::ErrorCode;
 
@@ -119,6 +120,42 @@ fn a_new_checkpoint_alone_does_not_raise_a_change_number() {
         (vec![9, 9], 1, false)
     );
     assert_eq!(store.source_item("work", "item-1").unwrap(), None);
+}
+
+#[test]
+fn a_source_lists_its_own_items_as_they_were_last_stored() {
+    let mut store = empty_store();
+    for name in ["item-2", "item-1"] {
+        store.apply(&batch(name)).unwrap();
+    }
+    store
+        .apply(&Batch {
+            source: "work".to_owned(),
+            ..batch("item-3")
+        })
+        .unwrap();
+    store
+        .apply(&Batch {
+            checkpoint: vec![7],
+            reading: 4,
+            parser_version: 2,
+            ..batch("item-2")
+        })
+        .unwrap();
+    store.mark_expired("home", "item-1").unwrap();
+
+    let item = |name: &str, checkpoint, reading, parser_version, expired| SourceItem {
+        name: name.to_owned(),
+        checkpoint: vec![checkpoint],
+        reading,
+        parser_version,
+        expired,
+    };
+    assert_eq!(
+        store.source_items("home").unwrap(),
+        [item("item-1", 1, 1, 1, true), item("item-2", 7, 4, 2, false)]
+    );
+    assert_eq!(store.source_items("nowhere").unwrap(), []);
 }
 
 #[test]

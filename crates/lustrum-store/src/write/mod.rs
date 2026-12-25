@@ -15,11 +15,10 @@ mod tool_call;
 
 use std::mem;
 
-use lustrum_model::{Batch, Price, Source};
+use lustrum_model::{Batch, Price, Source, SourceItem};
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior};
 
 pub use cache::Caches;
-pub use source::SourceItem;
 
 use crate::{Store, WriteError};
 use changes::Changes;
@@ -50,6 +49,11 @@ impl Store {
 
     pub fn source_item(&self, source: &str, item: &str) -> Result<Option<SourceItem>, WriteError> {
         source::find(&self.connection, source, item)
+    }
+
+    /// Everything a collector needs to carry on, in the order of the items' names.
+    pub fn source_items(&self, source: &str) -> Result<Vec<SourceItem>, WriteError> {
+        source::list(&self.connection, source)
     }
 
     fn write(&mut self, work: impl FnOnce(&mut Writer<'_>) -> Result<(), WriteError>) -> Result<(), WriteError> {

@@ -21,7 +21,7 @@ pub use price::{LongContext, Price, PriceOrigin, TokenRates};
 pub use report::{
     Dimension, Report, ReportRequest, ResultSizes, ToolReport, ToolRow, ToolTime, ToolTotals, UsageReport, UsageRow,
 };
-pub use source::{Source, SourceMode, SourceState};
+pub use source::{Source, SourceItem, SourceMode, SourceState};
 pub use totals::{Cost, Group, Totals, Usage};
 
 /// Milliseconds since the Unix epoch, in UTC.
