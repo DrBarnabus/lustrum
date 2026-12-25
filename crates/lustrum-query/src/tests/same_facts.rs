@@ -179,7 +179,7 @@ fn any_recorded_total() -> impl Strategy<Value = RecordedTotal> {
         text("session"),
         0..3_u64,
         option::of(time()),
-        text("model"),
+        known("model"),
         option::of(0..3_u64),
     )
         .prop_map(

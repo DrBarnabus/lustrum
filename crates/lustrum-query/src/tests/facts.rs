@@ -190,7 +190,7 @@ pub fn busy_batch() -> Batch {
             position: 2,
             latest_message_at: Some(200),
             usage: vec![RecordedUsage {
-                model: "model-a".to_owned(),
+                model: Some("model-a".to_owned()),
                 web_searches: 0,
                 input_tokens: 60,
                 output_tokens: 60,

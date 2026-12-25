@@ -422,22 +422,27 @@ pub fn raise(usage: &mut [RecordedUsage], excess: f64) {
 }
 
 pub fn add(usage: &mut Vec<RecordedUsage>, call: &ModelCall, cost: Option<u64>) {
-    let Some(model) = &call.model else { return };
-    let index = usage.iter().position(|usage| &usage.model == model).unwrap_or_else(|| {
-        usage.push(RecordedUsage {
-            model: model.clone(),
-            web_searches: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            thinking_tokens: Some(0),
-            cache_read_tokens: 0,
-            cache_write_tokens: 0,
-            cache_write_5m_tokens: Some(0),
-            cache_write_1h_tokens: Some(0),
-            cost_nanodollars: cost.map(|_| 0),
+    if call.model.is_none() {
+        return;
+    }
+    let index = usage
+        .iter()
+        .position(|usage| usage.model == call.model)
+        .unwrap_or_else(|| {
+            usage.push(RecordedUsage {
+                model: call.model.clone(),
+                web_searches: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                thinking_tokens: Some(0),
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                cache_write_5m_tokens: Some(0),
+                cache_write_1h_tokens: Some(0),
+                cost_nanodollars: cost.map(|_| 0),
+            });
+            usage.len() - 1
         });
-        usage.len() - 1
-    });
     let Some(sum) = usage.get_mut(index) else { return };
     let tokens = &call.tokens;
     sum.web_searches += call.web_searches;

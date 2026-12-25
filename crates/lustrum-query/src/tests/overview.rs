@@ -1,12 +1,12 @@
 //! Every expected number here is worked out by hand from the work described.
 
 use lustrum_model::{
-    Batch, BucketSize, Cost, DateRange, Filter, Group, OverviewRequest, Period, PreviousPeriod, ProjectKey, StackBy,
-    Tokens, Totals, Usage,
+    Batch, BucketSize, Cost, DateRange, Filter, Group, ModelCall, OverviewRequest, Period, PreviousPeriod, ProjectKey,
+    StackBy, Tokens, Totals, Usage,
 };
 
 use super::{
-    facts::{SOURCES, batch, main_thread, model_call},
+    facts::{SOURCES, batch, busy_batch, main_thread, model_call},
     work::*,
 };
 use crate::{QueryError, Replica};
@@ -662,6 +662,49 @@ fn breakdowns_of_a_day() {
             (Group::Subagent(Some("reviewer".to_owned())), priced(60), 1),
         ]
     );
+}
+
+#[test]
+fn a_recorded_total_without_a_model_adds_no_model_with_an_empty_name() {
+    let noon = "2026-10-25T12:00Z";
+    let calls = vec![
+        call("model-a", 5, 0),
+        ModelCall {
+            model: None,
+            ..call("", 3, 0)
+        },
+    ];
+    let mut work = Batch {
+        messages: vec![said("message-1", main_thread("session-1"), noon, noon, calls)],
+        recorded_totals: busy_batch().recorded_totals,
+        ..batch("item-1")
+    };
+    work.recorded_totals[0].usage[0].model = None;
+    let (_fixture, replica) = copy_of([work]);
+
+    let query = "SELECT count(*) FROM recorded_total JOIN model ON model.id = model_id WHERE name IS NULL";
+    let unnamed: i64 = replica.connection.query_row(query, [], |row| row.get(0)).unwrap();
+    assert_eq!(unnamed, 1);
+    let empty: i64 = replica
+        .connection
+        .query_row("SELECT count(*) FROM model WHERE name = ''", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(empty, 0);
+
+    assert_eq!(
+        costs_and_sessions(&overview(&replica, sunday()).by_model),
+        [
+            (Group::Model(Some("model-a".to_owned())), priced(5), 1),
+            (Group::Model(None), unpriced(3), 1),
+        ]
+    );
+    let cost_of = |model: Option<&str>| {
+        let models = vec![model.map(str::to_owned)];
+        let filter = Filter { models, ..sunday() };
+        overview(&replica, filter).totals.usage.cost
+    };
+    assert_eq!(cost_of(None), unpriced(3));
+    assert_eq!(cost_of(Some("")), Cost::ZERO);
 }
 
 #[test]

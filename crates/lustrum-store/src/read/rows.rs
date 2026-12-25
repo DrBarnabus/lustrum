@@ -69,7 +69,8 @@ rows! {
 
     Model from "model" counted by "SELECT max(id) FROM model" {
         id: i64 = "id",
-        name: String = "name",
+        /// `None` for recorded totals that name no model.
+        name: Option<String> = "nullif(name, '')",
     }
 
     Tool from "tool" counted by "SELECT max(id) FROM tool" {

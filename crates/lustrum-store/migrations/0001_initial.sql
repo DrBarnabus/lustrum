@@ -54,6 +54,7 @@ CREATE TABLE project (
 CREATE TABLE model (
     id INTEGER PRIMARY KEY,
     change_number INTEGER NOT NULL,
+    -- Empty for the part of a recorded total that names no model, because a primary key can't hold a NULL.
     name TEXT NOT NULL UNIQUE
 ) STRICT;
 

@@ -23,7 +23,7 @@ fn recorded(position: u64, latest_message_at: i64, models: &[(&str, u64)]) -> Re
         usage: models
             .iter()
             .map(|(model, input_tokens)| RecordedUsage {
-                model: (*model).to_owned(),
+                model: Some((*model).to_owned()),
                 web_searches: 1,
                 input_tokens: *input_tokens,
                 output_tokens: 5,
@@ -796,6 +796,26 @@ fn a_recorded_total_that_names_a_model_twice_is_added_up() {
         "SELECT (web_searches, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_write_tokens,
                  cost_nanodollars) IS (2, 1500, 10, NULL, 12, 14, 16)
          FROM recorded_total JOIN model ON model.id = model_id WHERE name = 'model-a'"
+    ));
+    let before = dump(&store);
+    store.apply(&batch).unwrap();
+    assert_eq!(dump(&store), before);
+}
+
+#[test]
+fn a_recorded_total_can_name_no_model() {
+    let mut store = empty_store();
+    let mut batch = batch("item-1");
+    let mut total = recorded(20, 100, &[("model-a", 1_000), ("model-b", 500)]);
+    for usage in &mut total.usage {
+        usage.model = None;
+    }
+    batch.recorded_totals.push(total);
+    store.apply(&batch).unwrap();
+
+    assert!(value::<bool>(
+        &store,
+        "SELECT (name, input_tokens) = ('', 1500) FROM recorded_total JOIN model ON model.id = model_id"
     ));
     let before = dump(&store);
     store.apply(&batch).unwrap();

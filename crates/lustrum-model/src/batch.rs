@@ -282,13 +282,14 @@ pub struct RecordedTotal {
     /// The highest `ended_at` of any message seen so far in the source item, or `None` if there is no earlier message.
     /// The newest record is the one with the highest value, then the highest position. `None` counts as the oldest.
     pub latest_message_at: Option<Timestamp>,
-    /// Every model the record names. Entries for the same model are added up.
+    /// One for each model the record names, or a single one without a model if it names none. Entries for the same
+    /// model are added up.
     pub usage: Vec<RecordedUsage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordedUsage {
-    pub model: String,
+    pub model: Option<String>,
     pub web_searches: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,

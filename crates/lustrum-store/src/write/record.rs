@@ -151,7 +151,7 @@ impl Writer<'_> {
         }
         let mut rows: Vec<(i64, RecordedFacts)> = Vec::with_capacity(total.usage.len());
         for usage in &total.usage {
-            let model_id = self.model(&usage.model)?;
+            let model_id = self.model(usage.model.as_deref().unwrap_or_default())?;
             let facts = RecordedFacts::new(total.latest_message_at, usage)?;
             match rows.iter_mut().find(|(named, _)| *named == model_id) {
                 Some((_, sum)) => *sum = sum.plus(&facts)?,

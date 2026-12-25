@@ -17,7 +17,8 @@ CREATE TABLE project (
     display_name VARCHAR NOT NULL
 );
 
-CREATE TABLE model (id BIGINT NOT NULL, name VARCHAR NOT NULL);
+-- The name is NULL for recorded totals that name no model.
+CREATE TABLE model (id BIGINT NOT NULL, name VARCHAR);
 
 CREATE TABLE tool (id BIGINT NOT NULL, name VARCHAR NOT NULL, kind VARCHAR NOT NULL, mcp_server VARCHAR);
 

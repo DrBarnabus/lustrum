@@ -196,7 +196,7 @@ fn any_recorded_total() -> impl Strategy<Value = RecordedTotal> {
     (
         text("session"),
         option::of(time()),
-        prop::collection::btree_map(text("model"), 0..3_u64, 1..3),
+        prop::collection::btree_map(known("model"), 0..3_u64, 1..3),
     )
         .prop_map(|(session, latest_message_at, models)| RecordedTotal {
             session,

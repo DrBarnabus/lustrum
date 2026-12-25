@@ -4,7 +4,7 @@ use duckdb::Connection;
 pub const FACTS: &[(&str, &str)] = &[
     ("source", "SELECT id, name FROM source"),
     ("project", "SELECT id, root_path, host, display_name FROM project"),
-    ("model", "SELECT id, name FROM model"),
+    ("model", "SELECT id, nullif(name, '') AS name FROM model"),
     ("tool", "SELECT id, name, kind, mcp_server FROM tool"),
     ("descriptor", "SELECT id, value FROM descriptor"),
     ("location", "SELECT id, host, branch, worktree FROM location"),
