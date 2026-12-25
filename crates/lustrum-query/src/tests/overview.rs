@@ -32,13 +32,15 @@ pub fn weekend() -> [Batch; 2] {
         turns: vec![
             // Works from 22:50 to 23:20, over midnight.
             turn("session-1", "turn-1", "2026-10-24T22:50Z"),
-            // Works from 00:30 to 00:36 and from 00:45 to 00:46.
+            // Works from 00:30 to 00:36 and from 00:45 to 00:46. Its recorded duration goes back 3 hours from 00:36 to
+            // 21:36, over the first turn's work and an idle stretch from 23:31, but counts only from 00:30.
             turn("session-1", "turn-2", "2026-10-25T00:30Z"),
             // Works from 23:05 to 23:15.
             turn("session-2", "turn-3", "2026-10-24T23:05Z"),
         ],
         turn_spans: vec![
             span("session-1", "turn-1", "2026-10-24T23:20Z", 30),
+            span("session-1", "turn-2", "2026-10-25T00:36Z", 180),
             span("session-2", "turn-3", "2026-10-24T23:15Z", 10),
         ],
         messages: vec![
@@ -472,6 +474,25 @@ fn all_time_covers_everything_and_has_no_previous_period() {
     );
     // Sunday's, and 22:50 to 23:00
     assert_eq!(overview.totals.active_ms, minutes(36 + 10));
+}
+
+#[test]
+fn the_first_day_with_data_is_not_that_of_a_duration_before_its_turn() {
+    let first_day = |turns| {
+        let (_fixture, replica) = copy_of([Batch {
+            turns,
+            // From 22:00 on Saturday
+            turn_spans: vec![span("session-1", "turn-1", "2026-10-25T01:00Z", 180)],
+            ..batch("item-1")
+        }]);
+        let overview = overview(&replica, Filter::new("UTC", DateRange::default()));
+        (overview.period.unwrap(), overview.totals.active_ms)
+    };
+    assert_eq!(
+        first_day(vec![turn("session-1", "turn-1", "2026-10-25T00:20Z")]),
+        (period(AUTUMN, AUTUMN), minutes(40))
+    );
+    assert_eq!(first_day(Vec::new()), (period("2026-10-24", AUTUMN), minutes(180)));
 }
 
 #[test]

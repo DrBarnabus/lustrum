@@ -415,6 +415,16 @@ struct Deeds<'a> {
 }
 
 impl Deeds<'_> {
+    fn leave_out_durations_before_the_turn(&mut self) {
+        let Some(start) = self.turn_starts_at else {
+            return;
+        };
+        self.durations.retain(|&(_, to)| to > start);
+        for (from, _) in &mut self.durations {
+            *from = start.max(*from);
+        }
+    }
+
     fn events(&self) -> BTreeSet<i64> {
         let mut events: BTreeSet<_> = self.turn_starts_at.into_iter().collect();
         events.extend(&self.compactions);
@@ -480,7 +490,8 @@ fn active_minutes(work: &Work, choice: &Choice) -> BTreeSet<(i64, usize)> {
         }
     }
     let mut active = BTreeSet::new();
-    for ((session, _), deeds) in strands {
+    for ((session, _), mut deeds) in strands {
+        deeds.leave_out_durations_before_the_turn();
         let events = deeds.events();
         for minute in -200..MINUTES_OF_WORK + 200 {
             if !deeds.works_at(&events, minute) {

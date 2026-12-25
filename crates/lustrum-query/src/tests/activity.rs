@@ -87,6 +87,37 @@ fn a_recorded_turn_counts_its_durations_and_the_events_after_them() {
 }
 
 #[test]
+fn a_duration_counts_only_from_its_turns_start() {
+    let with_durations = |started_at: Option<&str>, durations: &[(&str, u64)]| {
+        let turns = started_at.map(|started_at| turn("session-1", "turn-1", started_at));
+        let spans = durations
+            .iter()
+            .map(|(ended_at, minutes)| span("session-1", "turn-1", ended_at, *minutes));
+        minutes_on_sunday(Batch {
+            turns: turns.into_iter().collect(),
+            turn_spans: spans.collect(),
+            messages: vec![
+                in_main_turn(wrote("first", "12:02", "12:03")),
+                in_main_turn(wrote("last", "12:32", "12:34")),
+            ],
+            ..batch("item-1")
+        })
+    };
+    let noon = Some("2026-10-25T12:00Z");
+    // 12:00 to 12:30 and 12:32 to 12:34
+    assert_eq!(with_durations(noon, &[("2026-10-25T12:30Z", 30)]), 30 + 2);
+    assert_eq!(with_durations(noon, &[("2026-10-25T12:30Z", 300)]), 30 + 2);
+    assert_eq!(with_durations(None, &[("2026-10-25T12:30Z", 300)]), 300 + 2);
+    // From event to event, 12:00 to 12:03 and 12:32 to 12:34, as if there were no duration.
+    assert_eq!(with_durations(noon, &[]), 3 + 2);
+    assert_eq!(with_durations(noon, &[("2026-10-25T11:58Z", 3)]), 3 + 2);
+    assert_eq!(with_durations(noon, &[("2026-10-25T12:00Z", 3)]), 3 + 2);
+    // 12:20 to 12:30 and 12:32 to 12:34
+    let one_before = [("2026-10-25T11:58Z", 3), ("2026-10-25T12:30Z", 10)];
+    assert_eq!(with_durations(noon, &one_before), 10 + 2);
+}
+
+#[test]
 fn overlapping_durations_of_a_turn_count_once() {
     let minutes = minutes_on_sunday(Batch {
         turn_spans: vec![

@@ -130,14 +130,19 @@ fn query(selection: &Selection) -> String {
              SELECT *, (true {of_facts} {of_messages}) AS passes_filter
              FROM (SELECT *, id AS message_id FROM message)
          ),
-         event AS (
-             SELECT strand.*, unnest([ended_at - duration_ms, ended_at]) AS moment,
-                    unnest([true, false]) AS starts_duration
-             FROM {turn_span} WHERE is_main
-             UNION ALL BY NAME
-             SELECT strand.*, started_at AS moment
+         strand_turn AS (
+             SELECT strand.*, turn.id, started_at
              FROM turn JOIN strand ON strand.thread_id = turn.thread_id
                                       AND strand.turn_id = CASE WHEN is_main THEN turn.id ELSE 0 END
+         ),
+         event AS (
+             SELECT strand_turn.* EXCLUDE (id, started_at),
+                    unnest([greatest(ended_at - duration_ms, started_at), ended_at]) AS moment,
+                    unnest([true, false]) AS starts_duration
+             FROM turn_span JOIN strand_turn ON strand_turn.id = turn_span.turn_id
+             WHERE is_main AND (started_at IS NULL OR ended_at > started_at)
+             UNION ALL BY NAME
+             SELECT * EXCLUDE (id, started_at), started_at AS moment FROM strand_turn
              UNION ALL BY NAME
              SELECT strand.*, unnest([occurred_at, ended_at]) AS moment,
                     unnest([true, occurred_at = ended_at]) AS is_first_record,
@@ -157,7 +162,6 @@ fn query(selection: &Selection) -> String {
         of_sessions = selection.of_sessions(),
         of_facts = selection.of_facts(),
         of_messages = selection.of_messages("strand_call"),
-        turn_span = of_strand("turn_span"),
         filtered = of_strand("filtered"),
         tool_call = of_strand("tool_call"),
         waiting_kinds = waiting_kinds.join(", "),
