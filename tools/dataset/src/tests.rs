@@ -13,9 +13,9 @@ use crate::{Batches, Error, Spec, Summary, Tally, plan::Plan, prices, proportion
 
 const EVENTS: u64 = 20_000;
 const WRITTEN_EVENTS: u64 = 1_000;
-const TOTALS_EVENTS: u64 = 2_000;
 const LIVE_DATASET_EVENTS: u64 = 100;
-const LIVE_BATCHES: usize = 100;
+const LIVE_BATCHES: usize = 5_000;
+const WRITTEN_LIVE_BATCHES: usize = 100;
 
 struct Written {
     connection: Connection,
@@ -345,50 +345,67 @@ fn times_are_in_order_and_end_by_the_end() {
     assert!(spec.end - earliest < 1_100 * 86_400_000);
 }
 
-#[test]
-fn recorded_totals_are_a_little_above_the_computed_ones() {
-    let written = write(Spec::new(7, TOTALS_EVENTS));
+/// By session, what each recorded total says was spent and what the messages it covers cost.
+fn recorded_and_computed_costs(spec: Spec, batches: impl Iterator<Item = Batch>) -> BTreeMap<String, Vec<(u64, u64)>> {
+    let prices = crate::prices(&spec);
+    let mut messages: HashMap<String, HashMap<String, (i64, u64)>> = HashMap::new();
+    let mut totals = Vec::new();
+    let mut positions = HashSet::new();
+    for batch in batches {
+        for total in &batch.recorded_totals {
+            let key = (
+                total.session.clone(),
+                batch.source.clone(),
+                batch.item.clone(),
+                total.position,
+            );
+            assert!(
+                positions.insert(key),
+                "two totals of {} share a position",
+                total.session
+            );
+        }
+        for message in batch.messages {
+            let cost = |call| prices::cost(&prices, call, message.occurred_at);
+            let cost = message.model_calls.iter().filter_map(cost).sum();
+            let session = messages.entry(message.thread.session).or_default();
+            session.insert(message.id, (message.ended_at, cost));
+        }
+        totals.extend(batch.recorded_totals);
+    }
 
-    assert_totals_cover_the_messages(&written.connection);
-    let sessions_with_several = number(
-        &written.connection,
-        "SELECT count(*) FROM (SELECT 1 FROM recorded_total GROUP BY session_id
-                               HAVING count(DISTINCT source_position) > 1)",
-    );
-    assert!(sessions_with_several > 0);
-    let far_above = "
-        WITH newest AS (
-            SELECT session_id, max(source_position) AS position FROM recorded_total GROUP BY session_id
-        ), recorded AS (
-            SELECT session_id, sum(cost_nanodollars) AS cost FROM recorded_total
-            JOIN newest USING (session_id) WHERE source_position = position GROUP BY session_id
-        ), computed AS (
-            SELECT session_id, sum(cost_nanodollars) AS cost
-            FROM model_call JOIN message ON message.id = message_id JOIN thread ON thread.id = thread_id
-            GROUP BY session_id
-        )
-        SELECT count(*) FROM computed JOIN recorded USING (session_id)
-        WHERE recorded.cost > computed.cost * 1.03 + 50000000";
-    assert_eq!(number(&written.connection, far_above), 0);
+    let mut costs: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for total in totals {
+        let recorded = total.usage.iter().filter_map(|usage| usage.cost_nanodollars).sum();
+        let computed = messages[&total.session]
+            .values()
+            .filter(|(ended_at, _)| Some(*ended_at) <= total.latest_message_at)
+            .map(|(_, cost)| cost)
+            .sum();
+        costs.entry(total.session).or_default().push((recorded, computed));
+    }
+    costs
 }
 
-/// Each record against what its session's messages had cost by then.
-fn assert_totals_cover_the_messages(connection: &Connection) {
-    let outside = "
-        WITH recorded AS (
-            SELECT session_id, latest_message_at, sum(cost_nanodollars) AS cost
-            FROM recorded_total GROUP BY session_id, source_item_id, source_position
-        ), computed AS (
-            SELECT recorded.session_id, recorded.cost AS recorded, sum(model_call.cost_nanodollars) AS cost
-            FROM recorded
-            JOIN thread ON thread.session_id = recorded.session_id
-            JOIN message ON message.thread_id = thread.id AND message.ended_at <= recorded.latest_message_at
-            JOIN model_call ON model_call.message_id = message.id
-            GROUP BY recorded.session_id, recorded.latest_message_at, recorded.cost
-        )
-        SELECT count(*) FROM computed WHERE recorded < cost";
-    assert!(number(connection, "SELECT count(*) FROM recorded_total") > 0);
-    assert_eq!(number(connection, outside), 0);
+#[test]
+fn recorded_totals_are_a_little_above_the_computed_ones() {
+    let spec = Spec::new(7, EVENTS);
+    let of_dataset = recorded_and_computed_costs(spec, crate::batches(spec));
+    let live = crate::live(spec).take(LIVE_BATCHES);
+    let with_live = recorded_and_computed_costs(spec, crate::batches(spec).chain(live));
+
+    for (session, costs) in &with_live {
+        for &(recorded, computed) in costs {
+            let most = computed + computed * 3 / 100 + 50_000_000;
+            assert!(
+                (computed..=most).contains(&recorded),
+                "{session}: {recorded} for {computed}"
+            );
+        }
+    }
+    let count = |costs: &BTreeMap<_, Vec<_>>| costs.values().map(Vec::len).sum::<usize>();
+    assert!(of_dataset.values().any(|costs| costs.len() > 1));
+    assert!(count(&with_live) > count(&of_dataset) + 10);
 }
 
 #[test]
@@ -497,7 +514,7 @@ fn the_live_stream_carries_the_dataset_on() {
 
     let mut continued = BTreeSet::new();
     let mut new = BTreeSet::new();
-    for batch in crate::live(spec).take(1_500) {
+    for batch in crate::live(spec).take(LIVE_BATCHES) {
         let item = (batch.source.clone(), batch.item.clone());
         if dataset_items.contains(&item) {
             continued.insert(item);
@@ -555,7 +572,7 @@ fn the_live_stream_inserts_and_updates_facts() {
     let connection = Connection::open(&path).unwrap();
     count_changes(&connection);
 
-    for batch in crate::live(spec).take(LIVE_BATCHES) {
+    for batch in crate::live(spec).take(WRITTEN_LIVE_BATCHES) {
         store.apply(&batch).unwrap();
     }
 
@@ -580,7 +597,6 @@ fn the_live_stream_inserts_and_updates_facts() {
         assert!(count(table, "updated") > 0, "{table} updates");
     }
     assert!(count("session", "inserted") >= 2);
-    assert_totals_cover_the_messages(&connection);
 }
 
 fn assert_newest_first(batches: impl Iterator<Item = Batch>) {
