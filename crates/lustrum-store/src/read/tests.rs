@@ -299,6 +299,28 @@ fn a_snapshot_of_a_schema_that_changed_since_opening_is_refused() {
 }
 
 #[test]
+fn a_failed_query_is_reported_as_sqlites_error_without_being_quoted() {
+    let database = Database::new();
+    rusqlite::Connection::open(&database.path)
+        .unwrap()
+        .execute_batch("DROP TABLE descriptor")
+        .unwrap();
+
+    let error = database
+        .reader()
+        .snapshot()
+        .unwrap()
+        .all(|_: rows::Descriptor| Ok::<_, ReadError>(()))
+        .unwrap_err();
+
+    let ReadError::Sqlite(cause) = &error else {
+        panic!("{error:?}");
+    };
+    let shown = format!("{error} {error:?} {cause}");
+    assert!(!shown.contains("descriptor"), "{shown}");
+}
+
+#[test]
 fn a_changed_message_brings_its_calls_along_once() {
     let database = Database::new();
     let mut store = Store::open(&database.path).unwrap();
