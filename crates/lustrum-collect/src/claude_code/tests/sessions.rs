@@ -31,6 +31,7 @@ fn a_session_keeps_its_first_directory_and_its_last_title_and_version() {
             first_event_at: Some(milliseconds(3)),
             last_event_at: Some(milliseconds(5)),
             project: None,
+            guessed_project: None,
             start_directory: Some(r"C:\dev\orchard".to_owned()),
             entrypoint: Some("cli".to_owned()),
             title: Some("Pruning pears".to_owned()),

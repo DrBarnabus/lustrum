@@ -215,6 +215,7 @@ pub fn build(spec: &Spec, index: u64, shape: &Shape, start: Timestamp) -> Built 
         first_event_at: None,
         last_event_at: None,
         project: Some(workspace.project.clone()),
+        guessed_project: None,
         start_directory: Some(workspace.root().to_owned()),
         entrypoint: Some(entrypoint.to_owned()),
         title: rng.chance(0.95).then(|| names::title(rng)),

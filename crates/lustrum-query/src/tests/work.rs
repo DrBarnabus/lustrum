@@ -83,6 +83,7 @@ pub fn session(id: &str, project_name: Option<&str>) -> Session {
         first_event_at: None,
         last_event_at: None,
         project: project_name.map(project),
+        guessed_project: None,
         start_directory: None,
         entrypoint: None,
         title: None,
@@ -164,6 +165,7 @@ pub fn location(branch: Option<&str>, worktree: Option<&str>) -> Location {
         directory: worktree.unwrap_or("/home/sam/shop").to_owned(),
         branch: branch.map(str::to_owned),
         worktree: worktree.map(str::to_owned),
+        guessed_worktree: None,
     }
 }
 

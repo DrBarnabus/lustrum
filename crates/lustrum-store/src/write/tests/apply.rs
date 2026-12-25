@@ -754,6 +754,125 @@ fn a_project_kept_from_an_earlier_reading_gives_way_to_one_found_later() {
     assert_eq!(roots, ["/home/sam/shop", "/home/sam/shop", "/home/sam/till"]);
 }
 
+#[derive(Clone, Copy)]
+enum Resolved {
+    Known(&'static str),
+    Guessed(&'static str),
+}
+
+use Resolved::{Guessed, Known};
+
+fn resolved(item: &str, (parser_version, reading, position): (u32, u32, u64), resolved: Resolved) -> Batch {
+    let (known, guessed) = match resolved {
+        Known(root) => (Some(root), None),
+        Guessed(root) => (None, Some(root)),
+    };
+    let mut batch = batch(item);
+    batch.parser_version = parser_version;
+    batch.reading = reading;
+    batch.sessions.push(Session {
+        project: known.and_then(project),
+        guessed_project: guessed.and_then(project),
+        ..session("session-1", position)
+    });
+    batch.messages.push(Message {
+        location: Some(Location {
+            worktree: known.map(str::to_owned),
+            guessed_worktree: guessed.map(str::to_owned),
+            ..location("/home/sam/shop/till", "main")
+        }),
+        ..message(&format!("{item}-message"), position, 100)
+    });
+    batch
+}
+
+fn project_and_worktree(batches: &[&Batch]) -> (String, String) {
+    let mut store = empty_store();
+    for batch in batches {
+        store.apply(batch).unwrap();
+    }
+    let before = dump(&store);
+    store.apply(batches.last().unwrap()).unwrap();
+    assert_eq!(dump(&store), before);
+    (
+        value(
+            &store,
+            "SELECT root_path FROM session JOIN project ON project.id = project_id",
+        ),
+        value(&store, "SELECT worktree FROM location"),
+    )
+}
+
+#[test]
+fn a_guess_never_replaces_what_is_known_whichever_is_read_first() {
+    let first = (2, 1, 10);
+    for (case, second) in [
+        ("the same records again", first),
+        ("later records", (2, 1, 20)),
+        ("a new reading", (2, 2, 10)),
+        ("a new reading that is shorter", (2, 2, 0)),
+        ("a newer parser", (3, 2, 10)),
+        ("an older parser", (1, 2, 10)),
+    ] {
+        for (known, guess) in [("/home/sam", "/srv/shop"), ("/srv/shop", "/home/sam")] {
+            let expected = (known.to_owned(), known.to_owned());
+            for item in ["item-1", "item-2"] {
+                for (one, other) in [(Known(known), Guessed(guess)), (Guessed(guess), Known(known))] {
+                    let batches = [resolved("item-1", first, one), resolved(item, second, other)];
+                    let settled = project_and_worktree(&[&batches[0], &batches[1]]);
+                    assert_eq!(settled, expected, "{case}, {item}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_guess_lasts_until_the_project_is_known() {
+    let guess = resolved("item-1", (1, 1, 10), Guessed("/home/sam/shop/till"));
+    let mut nothing = resolved("item-1", (1, 2, 10), Guessed(""));
+    nothing.sessions[0].guessed_project = None;
+    nothing.messages[0].location = Some(location("/home/sam/shop/till", "main"));
+    let known = resolved("item-1", (1, 2, 20), Known("/home/sam/shop"));
+
+    assert_eq!(project_and_worktree(&[&guess, &nothing]).0, "/home/sam/shop/till");
+    assert_eq!(project_and_worktree(&[&guess, &nothing, &known]).0, "/home/sam/shop");
+    assert_eq!(project_and_worktree(&[&known, &nothing, &guess]).0, "/home/sam/shop");
+}
+
+#[test]
+fn the_first_guess_stays_until_something_is_known() {
+    let first = (2, 1, 10);
+    for second in [first, (2, 1, 20), (2, 2, 10), (3, 2, 10), (1, 2, 10)] {
+        for item in ["item-1", "item-2"] {
+            for (one, other) in [("/home/sam", "/srv/shop"), ("/srv/shop", "/home/sam")] {
+                let batches = [
+                    resolved("item-1", first, Guessed(one)),
+                    resolved(item, second, Guessed(other)),
+                ];
+                let settled = project_and_worktree(&[&batches[0], &batches[1]]);
+                assert_eq!(settled, (one.to_owned(), one.to_owned()), "{second:?}, {item}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_guess_that_does_not_count_adds_no_project() {
+    for first in [Known("/home/sam"), Guessed("/home/sam")] {
+        let mut store = empty_store();
+        store.apply(&resolved("item-1", (1, 1, 10), first)).unwrap();
+        let before = change_number(&store);
+
+        store
+            .apply(&resolved("item-1", (1, 1, 10), Guessed("/srv/shop")))
+            .unwrap();
+
+        assert_eq!(column::<String>(&store, "SELECT root_path FROM project"), ["/home/sam"]);
+        assert_eq!(change_number(&store), before);
+    }
+}
+
 #[test]
 fn a_new_reading_goes_on_growing_after_its_first_batch() {
     let mut store = empty_store();

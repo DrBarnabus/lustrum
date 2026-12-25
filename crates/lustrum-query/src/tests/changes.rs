@@ -131,6 +131,7 @@ fn a_message_that_moves_takes_its_calls_along() {
                 directory: "/home/sam/shop".to_owned(),
                 branch: Some("till".to_owned()),
                 worktree: None,
+                guessed_worktree: None,
             }),
             ..message("message-1", 5)
         }],

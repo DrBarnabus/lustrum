@@ -65,6 +65,7 @@ fn a_message_keeps_where_and_how_it_was_made() {
             directory: r"C:\dev\orchard".to_owned(),
             branch: Some("feature/pears".to_owned()),
             worktree: None,
+            guessed_worktree: None,
         })
     );
 }

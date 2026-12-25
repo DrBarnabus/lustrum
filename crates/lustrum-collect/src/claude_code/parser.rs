@@ -198,6 +198,7 @@ impl Parser {
             first_event_at: None,
             last_event_at: None,
             project: None,
+            guessed_project: None,
             start_directory: None,
             entrypoint: None,
             title: None,
@@ -454,6 +455,7 @@ fn location(record: &Record<'_>) -> Option<Location> {
         directory: record.cwd.as_deref()?.to_owned(),
         branch: record.git_branch.as_deref().map(str::to_owned),
         worktree: None,
+        guessed_worktree: None,
     })
 }
 

@@ -180,6 +180,7 @@ impl Live {
             first_event_at: None,
             last_event_at: None,
             project: Some(workspace.project.clone()),
+            guessed_project: None,
             start_directory: Some(workspace.root().to_owned()),
             entrypoint: Some(entrypoint.to_owned()),
             title: Some(names::title(rng)),

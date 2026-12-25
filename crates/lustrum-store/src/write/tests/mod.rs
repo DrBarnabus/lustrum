@@ -223,6 +223,7 @@ fn session(id: &str, last_position: u64) -> Session {
         first_event_at: None,
         last_event_at: None,
         project: None,
+        guessed_project: None,
         start_directory: None,
         entrypoint: None,
         title: None,
@@ -299,6 +300,7 @@ fn location(directory: &str, branch: &str) -> Location {
         directory: directory.to_owned(),
         branch: Some(branch.to_owned()),
         worktree: None,
+        guessed_worktree: None,
     }
 }
 

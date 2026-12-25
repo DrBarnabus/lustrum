@@ -1,6 +1,6 @@
 use std::cmp::{Ordering, Reverse};
 
-use lustrum_model::Session;
+use lustrum_model::{Project, Session};
 use rusqlite::{Row, params};
 
 use super::{Writer, integer, prefer, shared::newest, source::Item};
@@ -127,9 +127,17 @@ impl Writer<'_> {
             Some(stored) => stored.followed_by(read_now, item.has_newer_parser),
             None => read_now,
         };
-        if stored.as_ref() == Some(&part) {
-            return Ok(());
+        if stored.as_ref() != Some(&part) {
+            self.save_part(session_id, item.id, &part)?;
         }
+        let guess = session.guessed_project.as_ref();
+        if guess.is_some() || stored.is_none_or(|stored| stored.facts != part.facts) {
+            self.combine_session(item, session_id, guess)?;
+        }
+        Ok(())
+    }
+
+    fn save_part(&self, session_id: i64, item_id: i64, part: &Part) -> Result<(), WriteError> {
         let facts = &part.facts;
         self.execute(
             "INSERT INTO session_part (session_id, source_item_id, reading, last_position, first_event_at,
@@ -143,7 +151,7 @@ impl Writer<'_> {
                  title = excluded.title, client_version = excluded.client_version",
             params![
                 session_id,
-                item.id,
+                item_id,
                 part.reading,
                 part.last_position,
                 facts.first_event_at,
@@ -154,14 +162,10 @@ impl Writer<'_> {
                 facts.title,
                 facts.client_version
             ],
-        )?;
-        if stored.is_none_or(|stored| stored.facts != part.facts) {
-            self.combine_session(session_id)?;
-        }
-        Ok(())
+        )
     }
 
-    fn combine_session(&self, session_id: i64) -> Result<(), WriteError> {
+    fn combine_session(&mut self, item: &Item<'_>, session_id: i64, guess: Option<&Project>) -> Result<(), WriteError> {
         let parts = self.list(
             "SELECT session_part.* FROM session_part
              JOIN source_item ON source_item.id = source_item_id JOIN source ON source.id = source_id
@@ -169,8 +173,16 @@ impl Writer<'_> {
             [session_id],
             read_facts,
         )?;
-        let facts = combine(parts);
+        let mut facts = combine(parts);
         let stored = self.find("SELECT * FROM session WHERE id = ?1", [session_id], read_facts)?;
+        if facts.project_id.is_none() {
+            // Parts hold no guesses, so a project that none of them knows is the first one.
+            let first_guess = stored.as_ref().and_then(|stored| stored.project_id);
+            facts.project_id = match (first_guess, guess) {
+                (None, Some(project)) => Some(self.project(item, project)?),
+                (first_guess, _) => first_guess,
+            };
+        }
         if stored.as_ref() == Some(&facts) {
             return Ok(());
         }

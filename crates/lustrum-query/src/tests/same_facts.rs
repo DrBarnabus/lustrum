@@ -68,6 +68,7 @@ prop_compose! {
             first_event_at: times.0,
             last_event_at: times.1,
             project: project.map(|(root_path, display_name)| Project { root_path, host: None, display_name }),
+            guessed_project: None,
             start_directory: None,
             entrypoint: None,
             title,
@@ -105,7 +106,13 @@ prop_compose! {
             occurred_at: times.0,
             ended_at: times.0 + times.1,
             turn,
-            location: place.map(|(directory, branch, worktree)| Location { host: None, directory, branch, worktree }),
+            location: place.map(|(directory, branch, worktree)| Location {
+                host: None,
+                directory,
+                branch,
+                worktree,
+                guessed_worktree: None,
+            }),
             skill,
             model_calls: model_calls
                 .into_iter()

@@ -109,6 +109,7 @@ impl Workspace {
             directory: directory.clone(),
             branch: self.branches.get(branch % self.branches.len().max(1)).cloned(),
             worktree: worktree.clone(),
+            guessed_worktree: None,
         })
     }
 

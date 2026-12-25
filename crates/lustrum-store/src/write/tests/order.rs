@@ -66,23 +66,31 @@ fn any_session() -> impl Strategy<Value = Session> {
         host: None,
         display_name,
     });
+    let guess = text("/guess").prop_map(|root_path| Project {
+        display_name: root_path.clone(),
+        root_path,
+        host: None,
+    });
     (
         text("session"),
         option::of(time()),
         option::of(time()),
-        option::of(project),
+        (option::of(project), option::of(guess)),
         (known("/dir"), known("entry"), known("title"), known("version")),
     )
-        .prop_map(|(id, first_event_at, last_event_at, project, facts)| Session {
-            first_event_at,
-            last_event_at,
-            project,
-            start_directory: facts.0,
-            entrypoint: facts.1,
-            title: facts.2,
-            client_version: facts.3,
-            ..session(&id, 0)
-        })
+        .prop_map(
+            |(id, first_event_at, last_event_at, (project, guessed_project), facts)| Session {
+                first_event_at,
+                last_event_at,
+                project,
+                guessed_project,
+                start_directory: facts.0,
+                entrypoint: facts.1,
+                title: facts.2,
+                client_version: facts.3,
+                ..session(&id, 0)
+            },
+        )
 }
 
 fn any_thread() -> impl Strategy<Value = Thread> {
@@ -143,12 +151,15 @@ fn any_tool_call() -> impl Strategy<Value = ToolCall> {
 }
 
 fn any_message() -> impl Strategy<Value = Message> {
-    let place = (text("/dir"), known("branch"), known("worktree")).prop_map(|(directory, branch, worktree)| Location {
-        host: None,
-        directory,
-        branch,
-        worktree,
-    });
+    let place = (text("/dir"), known("branch"), known("worktree"), known("/guess")).prop_map(
+        |(directory, branch, worktree, guessed_worktree)| Location {
+            host: None,
+            directory,
+            branch,
+            worktree,
+            guessed_worktree,
+        },
+    );
     (
         (text("message"), thread_key(), time(), 0..3_i64),
         (known("turn"), option::of(place), known("stop"), known("skill")),
@@ -475,6 +486,7 @@ fn merge_session(known: &mut Session, next: Session) {
     known.first_event_at = [known.first_event_at, next.first_event_at].into_iter().flatten().min();
     known.last_event_at = known.last_event_at.max(next.last_event_at);
     known.project = next.project.or(known.project.take());
+    known.guessed_project = known.guessed_project.take().or(next.guessed_project);
     known.start_directory = known.start_directory.take().or(next.start_directory);
     known.entrypoint = known.entrypoint.take().or(next.entrypoint);
     known.title = next.title.or(known.title.take());
@@ -564,6 +576,50 @@ fn whole(files: &[File]) -> Vec<Batch> {
         }
     }
     batches
+}
+
+/// Guesses are left out, because they depend on what was read first.
+fn certain_contents(store: &Store) -> Contents {
+    let is_guess = |value: &Value| matches!(value, Value::Text(text) if text.starts_with("/guess"));
+    let mut contents = contents(store);
+    contents.retain(|(table, values)| *table != "project" || !values.iter().any(is_guess));
+    for value in contents.iter_mut().flat_map(|(_, values)| values) {
+        if is_guess(value) {
+            *value = Value::Null;
+        }
+    }
+    contents
+}
+
+/// The first guess, if any, for each session whose project and each location whose worktree is never known.
+fn unknown_places(batches: &[Batch]) -> BTreeMap<String, Option<String>> {
+    let mut known = BTreeMap::new();
+    let mut guesses = BTreeMap::new();
+    let mut add = |place: String, certain: bool, guess: Option<&String>| {
+        *known.entry(place.clone()).or_insert(false) |= certain;
+        if let Some(guess) = guess {
+            guesses.entry(place).or_insert_with(|| guess.clone());
+        }
+    };
+    for batch in batches {
+        for session in &batch.sessions {
+            let guess = session.guessed_project.as_ref().map(|project| &project.root_path);
+            add(session.id.clone(), session.project.is_some(), guess);
+        }
+        for location in batch.messages.iter().filter_map(|message| message.location.as_ref()) {
+            let place = format!(
+                "{} {}",
+                location.directory,
+                location.branch.as_deref().unwrap_or_default()
+            );
+            add(place, location.worktree.is_some(), location.guessed_worktree.as_ref());
+        }
+    }
+    known
+        .into_iter()
+        .filter(|(_, is_known)| !is_known)
+        .map(|(place, _)| (place.clone(), guesses.remove(&place)))
+        .collect()
 }
 
 type Numbered = BTreeMap<String, (i64, Vec<Value>)>;
@@ -659,7 +715,32 @@ proptest! {
         for batch in mixed(&files, &picks, merges) {
             store.apply(&batch).unwrap();
         }
-        prop_assert_eq!(contents(&store), contents(&expected));
+        prop_assert_eq!(certain_contents(&store), certain_contents(&expected));
+    }
+
+    #[test]
+    fn the_first_guess_counts_until_something_is_known(
+        files in any_files(),
+        picks in vec((any::<Index>(), 1..5_usize), 1..40),
+        merges: bool,
+    ) {
+        let batches = mixed(&files, &picks, merges);
+        let mut store = priced_store();
+        for batch in &batches {
+            store.apply(batch).unwrap();
+        }
+        for (place, guess) in unknown_places(&batches) {
+            let stored: Option<String> = store
+                .connection
+                .query_row(
+                    "SELECT root_path FROM session LEFT JOIN project ON project.id = project_id WHERE external_id = ?1
+                     UNION ALL SELECT worktree FROM location WHERE directory || ' ' || branch = ?1",
+                    [&place],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            prop_assert_eq!(stored, guess, "{}", place);
+        }
     }
 
     #[test]

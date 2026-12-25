@@ -78,6 +78,7 @@ fn name_session(store: &mut Store, title: &str) {
         first_event_at: None,
         last_event_at: None,
         project: None,
+        guessed_project: None,
         start_directory: None,
         entrypoint: None,
         title: Some(title.to_owned()),

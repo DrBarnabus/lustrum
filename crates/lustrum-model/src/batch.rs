@@ -65,6 +65,9 @@ pub struct Session {
     /// The project of the directory it started in, or `None` if that can't be resolved now, for example because the
     /// directory has been deleted. A later batch leaves it `None` unless it is known to be that one.
     pub project: Option<Project>,
+    /// What the project probably is when it can't be resolved now. The first guess counts until a project is known, and
+    /// never replaces one.
+    pub guessed_project: Option<Project>,
     pub start_directory: Option<String>,
     pub entrypoint: Option<String>,
     pub title: Option<String>,
@@ -157,6 +160,8 @@ pub struct Location {
     pub branch: Option<String>,
     /// `None` if there is none, or if it can't be resolved now.
     pub worktree: Option<String>,
+    /// The first guess counts until a worktree is known, and never replaces one.
+    pub guessed_worktree: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

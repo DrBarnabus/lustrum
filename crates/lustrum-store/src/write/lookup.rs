@@ -21,6 +21,9 @@ pub fn external_id(thread: &ThreadId) -> Result<&str, WriteError> {
     }
 }
 
+/// Older than any parser, so that whatever a parser finds replaces a guess.
+const GUESS: u32 = 0;
+
 impl Writer<'_> {
     pub fn model(&mut self, name: &str) -> Result<i64, WriteError> {
         self.cached(Key::Model(name.to_owned()), |writer| {
@@ -143,6 +146,10 @@ impl Writer<'_> {
         self.cached(Key::Location(item.parser_version, location.clone()), |writer| {
             let host = location.host.as_deref().unwrap_or_default();
             let branch = location.branch.as_deref().unwrap_or_default();
+            let (worktree, parser_version) = match &location.worktree {
+                Some(worktree) => (Some(worktree), item.parser_version),
+                None => (location.guessed_worktree.as_ref(), GUESS),
+            };
             let found: Option<(i64, i64, u32, Option<String>)> = writer.find(
                 "SELECT id, change_number, parser_version, worktree FROM location
                  WHERE directory = ?1 AND branch = ?2 AND host = ?3",
@@ -153,12 +160,16 @@ impl Writer<'_> {
                 None => writer.changes.next(),
                 Some((id, change_number, version, stored)) => {
                     // A worktree that was known stays known after it has been deleted from the disk.
-                    let is_better = location.worktree.is_some()
-                        && (stored.is_none() || (item.parser_version, &location.worktree) > (version, &stored));
+                    let is_better = match &stored {
+                        Some(stored) => {
+                            location.worktree.is_some() && (parser_version, worktree) > (version, Some(stored))
+                        }
+                        None => worktree.is_some(),
+                    };
                     if !is_better {
                         return Ok(id);
                     }
-                    writer.changes.next_if(stored != location.worktree, change_number)
+                    writer.changes.next_if(stored.as_ref() != worktree, change_number)
                 }
             };
             writer.upsert(
@@ -173,8 +184,8 @@ impl Writer<'_> {
                     host,
                     location.directory,
                     branch,
-                    location.worktree,
-                    item.parser_version
+                    worktree,
+                    parser_version
                 ],
             )
         })

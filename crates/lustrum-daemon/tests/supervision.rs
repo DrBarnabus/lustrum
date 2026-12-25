@@ -522,6 +522,7 @@ fn an_answer_can_be_as_large_as_a_frame_and_no_larger() {
                 directory: "/home/sam/shop".to_owned(),
                 branch: Some(format!("{number:02}{}", "x".repeat(length - 2))),
                 worktree: None,
+                guessed_worktree: None,
             }),
             ..facts::message(&format!("message-{number}"), 0)
         }];
