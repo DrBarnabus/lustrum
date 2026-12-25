@@ -789,14 +789,14 @@ fn shared_facts(item: &str, parser_version: u32, value: u32) -> Batch {
 fn every_kind_of_tool_can_be_stored() {
     let mut store = empty_store();
     let mut batch = batch("item-1");
-    let calls = ToolKind::ALL.map(|kind| {
+    let calls = ToolKind::ALL.iter().map(|&kind| {
         let mut call = tool_call(kind.name(), 0, 100);
         call.tool.name = kind.name().to_owned();
         call.tool.kind = kind;
         call
     });
     batch.messages.push(Message {
-        tool_calls: calls.to_vec(),
+        tool_calls: calls.collect(),
         ..message("message-1", 0, 100)
     });
 

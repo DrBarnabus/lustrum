@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use crate::{Timestamp, share};
 
@@ -200,8 +201,9 @@ pub struct Tool {
 }
 
 /// What a tool does, whatever its agent calls it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, EnumString, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum ToolKind {
     Shell,
     File,
@@ -216,32 +218,14 @@ pub enum ToolKind {
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 8] = [
-        Self::Shell,
-        Self::File,
-        Self::Search,
-        Self::Web,
-        Self::Mcp,
-        Self::Question,
-        Self::Subagent,
-        Self::Other,
-    ];
+    pub const ALL: &[Self] = Self::VARIANTS;
 
     pub fn name(self) -> &'static str {
-        match self {
-            Self::Shell => "shell",
-            Self::File => "file",
-            Self::Search => "search",
-            Self::Web => "web",
-            Self::Mcp => "mcp",
-            Self::Question => "question",
-            Self::Subagent => "subagent",
-            Self::Other => "other",
-        }
+        self.into()
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+        name.parse().ok()
     }
 }
 
@@ -304,4 +288,16 @@ pub struct RecordedUsage {
     pub cache_write_5m_tokens: Option<u64>,
     pub cache_write_1h_tokens: Option<u64>,
     pub cost_nanodollars: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_kinds_are_serialised_by_name() {
+        for &kind in ToolKind::ALL {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.name());
+        }
+    }
 }

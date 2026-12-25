@@ -9,6 +9,10 @@ publish.workspace = true
 [dependencies]
 jiff = { workspace = true, features = ["alloc", "serde"] }
 serde = { workspace = true, features = ["derive", "std"] }
+strum = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

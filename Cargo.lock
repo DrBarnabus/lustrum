@@ -4530,6 +4530,8 @@ version = "0.1.0"
 dependencies = [
  "jiff 1.1.1",
  "serde",
+ "serde_json",
+ "strum 0.28.0",
 ]
 
 [[package]]
