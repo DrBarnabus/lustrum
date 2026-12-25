@@ -24,6 +24,7 @@ lru = "0.19.2"
 lustrum-daemon = { path = "crates/lustrum-daemon" }
 lustrum-dataset = { path = "tools/dataset" }
 lustrum-model = { path = "crates/lustrum-model" }
+lustrum-prices = { path = "crates/lustrum-prices" }
 lustrum-query = { path = "crates/lustrum-query" }
 lustrum-store = { path = "crates/lustrum-store" }
 memchr = { version = "2.8.4", default-features = false }
@@ -40,6 +41,7 @@ strum = { version = "0.28.0", default-features = false }
 sysinfo = { version = "0.40.5", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.24"
+toml = { version = "1.2.3", default-features = false }
 tracing = { version = "0.1.45", default-features = false }
 tracing-subscriber = { version = "0.3.24", default-features = false }
 url = { version = "2.5.9", default-features = false }
