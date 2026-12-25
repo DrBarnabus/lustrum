@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lustrum_daemon::RequestError;
 use lustrum_dataset::Spec;
 use lustrum_query::worker::frame;
 
@@ -44,7 +45,6 @@ pub struct Lustrumd {
     worker: Option<(u32, Option<Worker>)>,
     is_asking: bool,
     answered_by: Option<u32>,
-    first_answered_by: Option<u32>,
     killed_worker: Option<u32>,
     /// Only once, because the worker was killed before it had opened the copy.
     may_fail: bool,
@@ -92,7 +92,6 @@ impl Lustrumd {
             worker: None,
             is_asking: false,
             answered_by: None,
-            first_answered_by: None,
             killed_worker: None,
             may_fail: false,
         }
@@ -129,7 +128,6 @@ impl Lustrumd {
             Event::Answered { by } => {
                 self.is_asking = false;
                 self.answered_by = *by;
-                self.first_answered_by = self.first_answered_by.or(*by);
                 self.answers += 1;
                 self.may_fail = false;
             }
@@ -249,21 +247,26 @@ impl Lustrumd {
         }
     }
 
-    /// At most. Each of them can have logged one rebuild.
-    pub fn workers_until_first_answer(&self) -> usize {
-        let was_killed_before_it = self.killed_worker.is_some() && self.first_answered_by != self.killed_worker;
-        1 + usize::from(was_killed_before_it)
+    /// The reasons that its workers logged, once they have all gone.
+    pub fn rebuilds(&self) -> impl Iterator<Item = &str> {
+        self.log.iter().filter_map(|line| rebuild_reason(line))
     }
 
-    /// The reasons that workers have logged so far.
-    pub fn rebuilds(&mut self) -> Vec<String> {
-        self.log.extend(self.log_lines.try_iter());
-        let reason = |line: &String| {
-            let (_, reason) = line.split_once("was rebuilt reason=\"")?;
-            Some(reason.trim_end_matches('"').to_owned())
-        };
-        self.log.iter().filter_map(reason).collect()
+    /// Why the worker after the killed one rebuilt the copy, once both have gone.
+    pub fn rebuild_after_crash(&self) -> Option<&str> {
+        // The supervisor logs it before it starts the next worker, unless the killed one was idle and so had already
+        // opened the copy.
+        let crash = RequestError::Crashed.to_string();
+        self.log
+            .iter()
+            .skip_while(|line| !line.contains(&crash))
+            .find_map(|line| rebuild_reason(line))
     }
+}
+
+fn rebuild_reason(line: &str) -> Option<&str> {
+    let (_, reason) = line.split_once("was rebuilt reason=\"")?;
+    Some(reason.trim_end_matches('"'))
 }
 
 impl Drop for Lustrumd {

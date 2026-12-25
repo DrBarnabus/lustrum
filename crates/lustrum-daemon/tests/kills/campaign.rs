@@ -216,7 +216,6 @@ impl Rounds {
         thread::sleep(latest.mul_f64(self.random.fraction()));
 
         let is_copy_in_use = copy::is_in_use(&folder);
-        let rebuilds = lustrumd.rebuilds().len();
         let (writing, analysing, checkpoint) = match victim {
             Victim::Lustrumd => {
                 let writing = self.kill_lustrumd(&mut lustrumd);
@@ -242,9 +241,9 @@ impl Rounds {
         count(&mut self.report.worker, doing);
 
         let was_copy_usable = self.is_copy_usable;
-        let rebuild = lustrumd.rebuilds().into_iter().nth(rebuilds);
+        let rebuilt = lustrumd.rebuild_after_crash().map(str::to_owned);
         let is_caught_up = victim == Victim::Worker;
-        let rebuild = self.check_after(vec![lustrumd], is_caught_up, false).or(rebuild);
+        let rebuild = self.check_after(vec![lustrumd], is_caught_up, false).or(rebuilt);
         if was_copy_usable || analysing.is_some() {
             count(&mut self.report.copies, (doing, rebuild));
         }
@@ -266,7 +265,7 @@ impl Rounds {
 
         self.report.restarts_beside_old_worker += 1;
         self.report.old_workers_still_running += u32::from(is_old_worker_running);
-        let is_damaged = next.rebuilds().iter().any(|reason| reason == DAMAGED);
+        let is_damaged = next.rebuilds().any(|reason| reason == DAMAGED);
         self.report.rebuilds_beside_old_worker += u32::from(is_damaged);
         self.check_after(vec![killed, next], true, is_old_worker_running);
         had_worker
@@ -352,19 +351,19 @@ impl Rounds {
 
     /// Takes every `lustrumd` of the round, all of them gone by now. Returns why the next worker will have to rebuild
     /// the copy, if it will.
-    fn check_after(&mut self, mut round: Vec<Lustrumd>, is_caught_up: bool, met_old_worker: bool) -> Option<String> {
+    fn check_after(&mut self, round: Vec<Lustrumd>, is_caught_up: bool, met_old_worker: bool) -> Option<String> {
         self.committed = round.last().unwrap().committed;
         let mut is_usable = self.is_copy_usable;
-        for (index, lustrumd) in round.iter_mut().enumerate() {
+        for (index, lustrumd) in round.iter().enumerate() {
             // Elsewhere, DuckDB's own lock can't be told from damage.
             let may_find_copy_in_use = !cfg!(windows) && met_old_worker && index > 0;
-            let first_openings = lustrumd.workers_until_first_answer();
-            for (opening, reason) in lustrumd.rebuilds().iter().enumerate() {
+            for reason in lustrumd.rebuilds() {
                 assert!(
-                    is_expected(reason, is_usable || opening >= first_openings)
-                        || (may_find_copy_in_use && reason == DAMAGED),
+                    is_expected(reason, is_usable) || (may_find_copy_in_use && reason == DAMAGED),
                     "a usable copy was rebuilt: {reason}"
                 );
+                // A worker only logs a rebuild once it is committed.
+                is_usable = true;
             }
             is_usable |= lustrumd.answers > 0;
         }

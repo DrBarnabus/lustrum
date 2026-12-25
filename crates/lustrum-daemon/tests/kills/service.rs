@@ -47,12 +47,20 @@ pub enum Event {
     Stopping,
 }
 
+fn log_to_standard_error() {
+    tracing_subscriber::fmt()
+        .with_writer(io::stderr)
+        .log_internal_errors(false)
+        .init();
+}
+
 fn say(event: &Event) {
     Frame::new(event).unwrap().write(&mut io::stdout().lock()).unwrap();
 }
 
 pub fn run(arguments: &Arguments) {
     keep_standard_output_from_children();
+    log_to_standard_error();
     let must_stop = Arc::new(AtomicBool::new(false));
     let input_closed = Arc::clone(&must_stop);
     thread::spawn(move || {
