@@ -34,7 +34,7 @@ fn a_tool_call_starts_when_its_record_was_written() {
         called_at: milliseconds(2),
         tool: Tool {
             name: "Bash".to_owned(),
-            kind: ToolKind::Other,
+            kind: ToolKind::Shell,
             mcp_server: None,
         },
         descriptor: None,
@@ -168,4 +168,28 @@ fn an_exact_start_is_never_guessed() {
 
     assert!(parsed.batch.tool_starts.is_empty());
     assert_eq!(parsed.report.malformed_lines[0].error, RecordError::UnknownTime);
+}
+
+#[test]
+fn every_tool_has_a_kind() {
+    let kinds = [
+        (ToolKind::Shell, vec!["Bash", "PowerShell"]),
+        (ToolKind::File, vec!["Read", "Edit", "Write", "NotebookEdit"]),
+        (ToolKind::Search, vec!["Grep", "Glob"]),
+        (ToolKind::Web, vec!["WebFetch", "WebSearch"]),
+        (ToolKind::Question, vec!["AskUserQuestion", "ExitPlanMode"]),
+        (ToolKind::Subagent, vec!["Agent", "Task", "Workflow"]),
+        (ToolKind::Mcp, vec!["mcp__fruit_bowl__pick"]),
+        (
+            ToolKind::Other,
+            vec!["Skill", "Monitor", "PickPears", "mcp__fruit", "bash"],
+        ),
+    ];
+    for (kind, names) in kinds {
+        for name in names {
+            let call = tool_use("toolu_1", name, "{}");
+            let message = only_message(Main, &[Main.reply(1, "msg_1", &call)]);
+            assert_eq!(message.tool_calls[0].tool.kind, kind, "{name}");
+        }
+    }
 }

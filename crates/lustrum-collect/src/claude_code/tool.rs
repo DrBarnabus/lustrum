@@ -9,7 +9,7 @@ pub fn describe(name: &str, _input: Option<&RawValue>) -> (Tool, Option<String>)
         kind: if mcp_server.is_some() {
             ToolKind::Mcp
         } else {
-            ToolKind::Other
+            built_in_kind(name)
         },
         mcp_server: mcp_server.map(str::to_owned),
     };
@@ -19,6 +19,18 @@ pub fn describe(name: &str, _input: Option<&RawValue>) -> (Tool, Option<String>)
 fn mcp_server(name: &str) -> Option<&str> {
     let (server, _) = name.strip_prefix("mcp__")?.split_once("__")?;
     (!server.is_empty()).then_some(server)
+}
+
+fn built_in_kind(name: &str) -> ToolKind {
+    match name {
+        "Bash" | "PowerShell" => ToolKind::Shell,
+        "Edit" | "NotebookEdit" | "Read" | "Write" => ToolKind::File,
+        "Glob" | "Grep" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Web,
+        "AskUserQuestion" | "ExitPlanMode" => ToolKind::Question,
+        "Agent" | "Task" | "Workflow" => ToolKind::Subagent,
+        _ => ToolKind::Other,
+    }
 }
 
 /// Whether the result of a call to the tool can name a subagent or a workflow run that it started.
