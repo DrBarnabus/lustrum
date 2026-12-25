@@ -7,6 +7,8 @@ use crate::UnreachableSource;
 pub struct Volume {
     /// Files can change there without this machine being told.
     pub is_remote: bool,
+    /// NTFS doesn't: it lists a file as it was before a program opened it, until that program closes it.
+    pub lists_open_files_exactly: bool,
 }
 
 impl Volume {
@@ -14,6 +16,7 @@ impl Volume {
     pub fn and(self, other: Self) -> Self {
         Self {
             is_remote: self.is_remote || other.is_remote,
+            lists_open_files_exactly: self.lists_open_files_exactly && other.lists_open_files_exactly,
         }
     }
 
@@ -33,6 +36,8 @@ impl Volume {
         };
         Self {
             is_remote: matches!(prefix, Some(Prefix::UNC(..) | Prefix::VerbatimUNC(..))),
+            // Any other share may be on NTFS too, and nothing tells.
+            lists_open_files_exactly: crate::project::Machine::at(source).has_on_linux_disk(source),
         }
     }
 
@@ -41,6 +46,7 @@ impl Volume {
         let kind = rustix::fs::statfs(source).map_err(std::io::Error::from)?.f_type;
         Ok(Self {
             is_remote: is_remote_kind(kind as u32),
+            lists_open_files_exactly: true,
         })
     }
 
@@ -49,6 +55,7 @@ impl Volume {
         let flags = rustix::fs::statfs(source).map_err(std::io::Error::from)?.f_flags;
         Ok(Self {
             is_remote: flags & libc::MNT_LOCAL as u32 == 0,
+            lists_open_files_exactly: true,
         })
     }
 }
@@ -91,21 +98,41 @@ mod tests {
         let volume = Volume::of(folder.path()).unwrap();
 
         assert!(!volume.is_remote);
+        assert_eq!(volume.lists_open_files_exactly, cfg!(unix));
         assert!(Volume::of(&folder.path().join("missing")).is_err());
     }
 
     #[test]
+    fn a_source_on_two_volumes_can_be_relied_on_only_for_what_both_do() {
+        let volume = |is_remote, lists_open_files_exactly| Volume {
+            is_remote,
+            lists_open_files_exactly,
+        };
+        let (ntfs, wsl, share) = (volume(false, false), volume(true, true), volume(true, false));
+
+        assert_eq!(ntfs.and(ntfs), ntfs);
+        assert_eq!(ntfs.and(wsl), share);
+        assert_eq!(wsl.and(ntfs), share);
+        assert_eq!(wsl.and(wsl), wsl);
+    }
+
+    #[test]
     #[cfg(windows)]
-    fn a_share_is_remote() {
-        for (path, is_remote) in [
-            (r"\\?\C:\Users\sam\.claude", false),
-            (r"\\?\Volume{5e55}\sam\.claude", false),
-            (r"\\?\UNC\nas\home\sam\.claude", true),
-            (r"\\nas\home\sam\.claude", true),
-            (r"\\?\UNC\wsl.localhost\Ubuntu\home\sam\.claude", true),
-            (r"\\?\UNC\wsl$\Ubuntu\home\sam\.claude", true),
+    fn a_share_is_remote_and_only_a_linux_disk_lists_open_files_exactly() {
+        for (path, is_remote, lists_open_files_exactly) in [
+            (r"\\?\C:\Users\sam\.claude", false, false),
+            (r"\\?\Volume{5e55}\sam\.claude", false, false),
+            (r"\\?\UNC\nas\home\sam\.claude", true, false),
+            (r"\\nas\home\sam\.claude", true, false),
+            (r"\\?\UNC\wsl.localhost\Ubuntu\home\sam\.claude", true, true),
+            (r"\\?\UNC\wsl$\Ubuntu\home\sam\.claude", true, true),
+            (r"\\?\UNC\wsl.localhost\Ubuntu\mnt\c\Users\sam\.claude", true, false),
         ] {
-            assert_eq!(Volume::at(Path::new(path)).is_remote, is_remote, "{path}");
+            let expected = Volume {
+                is_remote,
+                lists_open_files_exactly,
+            };
+            assert_eq!(Volume::at(Path::new(path)), expected, "{path}");
         }
     }
 

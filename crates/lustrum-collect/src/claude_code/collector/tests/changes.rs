@@ -414,6 +414,24 @@ fn an_append_that_the_folder_does_not_list_yet_is_read() {
 }
 
 #[test]
+#[cfg(windows)]
+fn files_are_only_checked_directly_where_the_folder_may_be_out_of_date() {
+    let lines = conversation();
+    let home = Home::with(MAIN, &lines[..1]);
+    let mut database = home.database();
+    let mut collector = database.collector();
+    database.look(&mut collector, Scope::Everything);
+    let mut held_open = OpenOptions::new().append(true).open(home.path(MAIN)).unwrap();
+    held_open.write_all(format!("{}\n", lines[1]).as_bytes()).unwrap();
+
+    collector.lists_open_files_exactly = true;
+    assert!(collector.plan(Scope::Everything).tasks.is_empty());
+
+    collector.lists_open_files_exactly = false;
+    assert_eq!(collector.plan(Scope::Everything).tasks.len(), 1);
+}
+
+#[test]
 fn an_item_is_as_recent_as_its_transcript_or_its_metadata() {
     for (transcript, metadata) in [(5, 3), (3, 5)] {
         let home = Home::with(SUBAGENT, &[Subagent.reply(3, "msg_1", &text())]);

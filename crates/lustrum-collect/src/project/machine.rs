@@ -72,6 +72,15 @@ impl Machine {
         }
     }
 
+    /// Whether a source is on the disk of a WSL distribution, and not on a Windows drive that the distribution mounts.
+    #[cfg(windows)]
+    pub fn has_on_linux_disk(&self, source: &Path) -> bool {
+        matches!(self, Self::Wsl { .. })
+            && self
+                .recorded(source)
+                .is_some_and(|folder| mounted_drive(&folder).is_none())
+    }
+
     pub fn host(&self) -> Option<&str> {
         match self {
             Self::Local => None,

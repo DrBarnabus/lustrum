@@ -105,6 +105,8 @@ pub struct Collector {
     links: Links,
     /// `None` while the source hasn't been reached.
     resolver: Option<Resolver>,
+    /// As of the last look, because the projects can be moved to another disk.
+    lists_open_files_exactly: bool,
     /// What couldn't be read the last time it was looked at, which is only logged once.
     failing: BTreeMap<String, ErrorKind>,
 }
@@ -128,6 +130,7 @@ impl Collector {
             links: links_of(&items),
             items,
             resolver: None,
+            lists_open_files_exactly: false,
             failing: BTreeMap::new(),
         }
     }
@@ -205,6 +208,7 @@ impl Collector {
         hand_over: &mut impl FnMut(Collected) -> Result<(), E>,
     ) -> Result<Vec<Failure>, CollectError<E>> {
         self.disk.check()?;
+        self.lists_open_files_exactly = self.disk.volume()?.lists_open_files_exactly;
         if self.resolver.is_none() {
             self.resolver = Some(Resolver::new(self.disk.root(), WORKTREE_FOLDER)?);
         }
@@ -300,8 +304,7 @@ impl Collector {
         checkpoint.parser_version < PARSER_VERSION
             || found.file != checkpoint.file
             || (found.metadata.is_some() && found.metadata != checkpoint.metadata)
-            // NTFS lists a file as it was before a program opened it, until that program closes it.
-            || (cfg!(windows)
+            || (!self.lists_open_files_exactly
                 && found.file.modified_at >= exact_since
                 && self.disk.stamp(path).ok() != Some(checkpoint.file))
     }

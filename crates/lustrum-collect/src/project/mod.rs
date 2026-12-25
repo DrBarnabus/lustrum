@@ -13,8 +13,9 @@ use lustrum_model::{Batch, Project};
 
 use folder::Folder;
 use git::{Repository, Unreadable};
+use machine::Located;
+pub(crate) use machine::Machine;
 pub use machine::UnreachableSource;
-use machine::{Located, Machine};
 
 /// Finds the projects and worktrees of one source's directories, from Git's files and without running Git.
 ///
