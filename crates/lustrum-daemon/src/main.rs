@@ -1,7 +1,9 @@
-use std::{env, io, process::ExitCode, sync::mpsc};
+use std::{env, io, process::ExitCode};
 
 use clap::Parser;
-use lustrum_daemon::{Daemon, Folders, Limits, StartError, WorkerMode};
+use lustrum_daemon::{
+    CollectError, Config, ConfigError, Daemon, Folders, Inbox, Limits, StartError, WorkerMode, set_up_process,
+};
 
 /// Collects and stores Lustrum's data, and answers its clients.
 #[derive(Parser)]
@@ -14,7 +16,11 @@ struct Arguments {
 #[derive(Debug, thiserror::Error)]
 enum RunError {
     #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
     Start(#[from] StartError),
+    #[error(transparent)]
+    Collect(#[from] CollectError),
     #[error("lustrumd could not find its own executable: {0}")]
     Executable(#[source] io::Error),
     #[error("lustrumd could not listen for the signal to stop: {0}")]
@@ -22,11 +28,7 @@ enum RunError {
 }
 
 fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_writer(io::stderr)
-        // It would report a closed standard error on standard error, and panic.
-        .log_internal_errors(false)
-        .init();
+    set_up_process();
     match Arguments::parse().mode {
         Some(worker) => match worker.run() {
             Ok(()) => ExitCode::SUCCESS,
@@ -44,16 +46,19 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), RunError> {
-    let (stop, stopped) = mpsc::channel();
-    ctrlc::set_handler(move || {
-        let _ = stop.send(());
-    })?;
+    let inbox = Inbox::default();
+    let stopper = inbox.stopper();
+    ctrlc::set_handler(move || stopper.stop())?;
     let folders = Folders::from_environment().map_err(StartError::from)?;
+    let config = Config::read(&folders.config_file())?;
+    for warning in &config.warnings {
+        tracing::warn!("{warning}");
+    }
     let program = env::current_exe().map_err(RunError::Executable)?;
-    let daemon = Daemon::start(&folders.data, program, Limits::default())?;
-    tracing::info!("ready");
-    let _ = stopped.recv();
+    let mut daemon = Daemon::start(&folders.data, program, Limits::default())?;
+    let result = daemon.collect(&config, inbox);
     drop(daemon);
+    result?;
     tracing::info!("stopped");
     Ok(())
 }

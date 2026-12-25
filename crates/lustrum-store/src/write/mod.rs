@@ -61,6 +61,11 @@ impl Store {
         source::find(&self.connection, source, item)
     }
 
+    /// The folder that the source had when it was last registered.
+    pub fn source_path(&self, source: &str) -> Result<Option<String>, WriteError> {
+        source::find_path(&self.connection, source)
+    }
+
     /// What identifies the item in the database, so that a log can name it without its path.
     pub fn source_item_id(&self, source: &str, item: &str) -> Result<Option<i64>, WriteError> {
         source::find_id(&self.connection, source, item)

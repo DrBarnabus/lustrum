@@ -4516,6 +4516,7 @@ dependencies = [
  "duckdb",
  "libc",
  "libtest-mimic",
+ "lustrum-collect",
  "lustrum-dataset",
  "lustrum-model",
  "lustrum-prices",

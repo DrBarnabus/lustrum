@@ -49,6 +49,7 @@ fn online(following: Following) -> News {
     News::Status(Status::Online {
         following,
         failures: vec![],
+        has_sessions_folder: true,
     })
 }
 
@@ -203,7 +204,12 @@ fn a_projects_folder_that_appears_or_is_replaced_is_watched() {
         ..Options::default()
     };
     let mut followed = Followed::start(&home, SourceMode::Watch, options);
-    assert_eq!(followed.next(), online(WATCHING));
+    let without_folder = News::Status(Status::Online {
+        following: WATCHING,
+        failures: vec![],
+        has_sessions_folder: false,
+    });
+    assert_eq!(followed.next(), without_folder);
 
     for (round, message) in ["msg_first", "msg_second"].into_iter().enumerate() {
         home.write(MAIN, reply(1, message));
@@ -214,6 +220,7 @@ fn a_projects_folder_that_appears_or_is_replaced_is_watched() {
             followed.until_read(&message);
         }
         rename_when_possible(&home.path("projects"), &home.path(&format!("old-{round}")));
+        followed.until_told(&without_folder);
     }
 
     assert_eq!(followed.following, Some(WATCHING));

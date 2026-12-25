@@ -33,7 +33,7 @@ use lustrum_query::{
     },
 };
 use lustrum_store::ReadOnlyStore;
-use support::{Home, commit, eventually, is_running, kill};
+use support::{Home, WORKER_PROGRAM, commit, eventually, is_running, kill};
 
 /// This program is also the worker that its tests start, and the owner of a worker that one of them kills.
 fn main() {
@@ -771,7 +771,7 @@ fn a_copy_cut_short_is_rebuilt_without_help() {
 
 /// Asks the real worker once, so that a test can read what it logs.
 fn ask_lustrumd(home: PathBuf) {
-    let program = env!("CARGO_BIN_EXE_lustrumd").into();
+    let program = WORKER_PROGRAM.into();
     let supervisor = Supervisor::start(program, DataFolder::new(home), patient()).unwrap();
     ask(&supervisor).unwrap_err();
 }

@@ -9,7 +9,7 @@ mod support;
 use std::{
     fs,
     io::{Read, Write},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Stdio},
 };
 
 use lustrum_query::worker::{
@@ -30,7 +30,7 @@ struct Worker {
 
 impl Worker {
     fn start(home: &Home) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_lustrumd"))
+        let mut process = support::lustrumd()
             .arg("worker")
             .arg(home.data().path())
             .arg("0")

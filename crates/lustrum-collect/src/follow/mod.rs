@@ -41,6 +41,8 @@ pub enum Status {
         following: Following,
         /// Everything that couldn't be read the last time it was looked at.
         failures: Vec<Failure>,
+        /// Whether it has the folder that its sessions are kept in. A new one only gets it with its first session.
+        has_sessions_folder: bool,
     },
 }
 
@@ -248,6 +250,7 @@ impl Worker {
             self.tell(Status::Online {
                 following,
                 failures: self.collector.failures(),
+                has_sessions_folder: self.watched.has_projects(),
             })?;
             let reports = self.receive(schedule.wait(Instant::now()))?;
             let now = Now::read();

@@ -2,16 +2,20 @@
 //!
 //! A program that uses [`Supervisor`] or [`Daemon`] must also be able to run as [`WorkerMode`], or name one that can.
 
+mod collecting;
 mod config;
 mod daemon;
 mod folder;
 mod platform;
 mod process;
+mod setup;
 mod supervisor;
 mod worker;
 
+pub use collecting::{CollectError, Inbox, Stopper};
 pub use config::{Config, ConfigError, Warning};
 pub use daemon::{Daemon, StartError};
 pub use folder::{DataFolder, Folders, HomeNotSet};
+pub use setup::set_up_process;
 pub use supervisor::{Limits, RequestError, Supervisor};
 pub use worker::WorkerMode;

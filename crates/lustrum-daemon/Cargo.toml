@@ -16,12 +16,17 @@ path = "tests/kills/main.rs"
 harness = false
 
 [[test]]
+name = "panics"
+harness = false
+
+[[test]]
 name = "supervision"
 harness = false
 
 [dependencies]
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 ctrlc = { workspace = true, features = ["termination"] }
+lustrum-collect.workspace = true
 lustrum-model.workspace = true
 lustrum-prices.workspace = true
 lustrum-query.workspace = true

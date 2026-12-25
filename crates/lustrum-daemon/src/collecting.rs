@@ -1,0 +1,304 @@
+use std::{
+    collections::BTreeSet,
+    io, mem,
+    sync::mpsc::{self, Receiver, Sender},
+};
+
+use lustrum_collect::{
+    Follower, Following, News, PollReason, Status,
+    claude_code::{Collected, Failure, Item, RecordError, TypeOf, UnknownType},
+};
+use lustrum_model::{PriceOrigin, Source, SourceState};
+use lustrum_prices::{PriceFile, PriceFileError};
+use lustrum_store::{Store, WriteError};
+
+use crate::{Config, Daemon};
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum CollectError {
+    #[error("the bundled prices can't be read: {0}")]
+    BundledPrices(#[from] PriceFileError),
+    #[error("collecting could not start: {0}")]
+    Store(#[source] WriteError),
+    #[error("a source could not be followed: {0}")]
+    Follower(#[source] io::Error),
+    #[error("the database is damaged. The file is kept, because its history can't be collected again: {0}")]
+    Damaged(#[source] WriteError),
+}
+
+impl From<WriteError> for CollectError {
+    fn from(error: WriteError) -> Self {
+        if error.is_corruption() {
+            Self::Damaged(error)
+        } else {
+            Self::Store(error)
+        }
+    }
+}
+
+/// Everything that the thread that owns the store has to see to, in the order it arrived.
+#[derive(Debug)]
+pub struct Inbox {
+    sender: Sender<Event>,
+    events: Receiver<Event>,
+}
+
+/// Ends [`Daemon::collect`] from another thread, even before it has begun.
+#[derive(Debug, Clone)]
+pub struct Stopper(Sender<Event>);
+
+#[derive(Debug)]
+enum Event {
+    Told(Delivery),
+    Stop,
+}
+
+/// News that a follower waits to have stored. It is told again later if `stored` is dropped instead of used.
+#[derive(Debug)]
+struct Delivery {
+    source: usize,
+    news: News,
+    stored: Sender<()>,
+}
+
+impl Default for Inbox {
+    fn default() -> Self {
+        let (sender, events) = mpsc::channel();
+        Self { sender, events }
+    }
+}
+
+impl Inbox {
+    pub fn stopper(&self) -> Stopper {
+        Stopper(self.sender.clone())
+    }
+}
+
+impl Stopper {
+    pub fn stop(&self) {
+        let _ = self.0.send(Event::Stop);
+    }
+}
+
+impl Daemon {
+    /// Prices what is stored, then collects from every source on this thread until it is told to stop.
+    pub fn collect(&mut self, config: &Config, inbox: Inbox) -> Result<(), CollectError> {
+        self.store
+            .replace_prices(PriceOrigin::Bundled, &PriceFile::bundled()?.prices)?;
+        self.store
+            .replace_prices(PriceOrigin::Override, &config.price_overrides)?;
+        let mut collecting = Collecting {
+            events: inbox.events,
+            sources: Vec::with_capacity(config.sources.len()),
+            store: &mut self.store,
+        };
+        for source in &config.sources {
+            collecting.follow(source, inbox.sender.clone())?;
+        }
+        tracing::info!("ready");
+        collecting.run()
+    }
+}
+
+// Fields are dropped in this order: dropping a follower waits for the news it is handing over, and news that nobody
+// will store any more is only given up once the events are gone.
+struct Collecting<'a> {
+    events: Receiver<Event>,
+    sources: Vec<Followed>,
+    store: &'a mut Store,
+}
+
+struct Followed {
+    source: Source,
+    _follower: Follower,
+    /// `None` while it is offline.
+    following: Option<Following>,
+    failures: Vec<Failure>,
+    unknown_types: BTreeSet<UnknownType>,
+    has_sessions_folder: bool,
+}
+
+impl Collecting<'_> {
+    fn follow(&mut self, source: &Source, events: Sender<Event>) -> Result<(), CollectError> {
+        let (name, path) = (&source.name, &source.path);
+        if let Some(old_path) = self.store.source_path(name)?.filter(|old_path| old_path != path) {
+            tracing::warn!(
+                source = name,
+                "the source is another folder than before, so files that only the old one has are marked as gone. What \
+                 was stored from them is kept"
+            );
+            tracing::debug!(source = name, old_path, path, "the source was moved");
+        }
+        let stored = self.store.source_items(name)?;
+        let index = self.sources.len();
+        // A follower has at most one delivery waiting, so each source waits for at most one commit of every other.
+        let hand_over = move |news| {
+            let (stored, is_stored) = mpsc::channel();
+            let delivery = Delivery {
+                source: index,
+                news,
+                stored,
+            };
+            let _ = events.send(Event::Told(delivery));
+            is_stored.recv()
+        };
+        let follower = Follower::start(source, stored, hand_over).map_err(CollectError::Follower)?;
+        self.sources.push(Followed {
+            source: source.clone(),
+            _follower: follower,
+            following: None,
+            failures: Vec::new(),
+            unknown_types: BTreeSet::new(),
+            has_sessions_folder: true,
+        });
+        Ok(())
+    }
+
+    fn run(mut self) -> Result<(), CollectError> {
+        while let Ok(Event::Told(Delivery { source, news, stored })) = self.events.recv() {
+            let Some(followed) = self.sources.get_mut(source) else {
+                continue;
+            };
+            match followed.store(&news, self.store) {
+                Ok(()) => {
+                    let _ = stored.send(());
+                    followed.log(news, self.store);
+                }
+                Err(error) if error.is_corruption() => return Err(error.into()),
+                Err(error) => tracing::error!(
+                    source = followed.source.name,
+                    "what was collected could not be stored, and is collected again later: {error}"
+                ),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Followed {
+    fn store(&self, news: &News, store: &mut Store) -> Result<(), WriteError> {
+        match news {
+            // Always told before anything is collected, so this is also what registers the source.
+            News::Status(status) => store.register_source(&Source {
+                state: match status {
+                    Status::Offline => SourceState::Offline,
+                    Status::Online { .. } => SourceState::Online,
+                },
+                ..self.source.clone()
+            }),
+            News::Collected(Collected::Read(items)) => store.apply_all(items.iter().map(|item| &item.batch)),
+            News::Collected(Collected::Gone(items)) => store.mark_expired(&self.source.name, items),
+        }
+    }
+
+    fn log(&mut self, news: News, store: &Store) {
+        match news {
+            News::Status(Status::Offline) => {
+                self.following = None;
+                tracing::warn!(
+                    source = self.source.name,
+                    "the source is offline, and is tried again from time to time"
+                );
+            }
+            News::Status(Status::Online {
+                following,
+                failures,
+                has_sessions_folder,
+            }) => {
+                if self.following.replace(following) != Some(following) {
+                    tracing::info!(
+                        source = self.source.name,
+                        following = name_of(following),
+                        "the source is online"
+                    );
+                }
+                if mem::replace(&mut self.has_sessions_folder, has_sessions_folder) && !has_sessions_folder {
+                    tracing::warn!(
+                        source = self.source.name,
+                        "the source has no projects folder, so there is nothing to collect yet. That is normal for a \
+                         new Claude Code folder, but its path may also be wrong"
+                    );
+                }
+                self.log_failures(failures, store);
+            }
+            News::Collected(Collected::Read(items)) => {
+                for item in &items {
+                    self.log_skipped(item, store);
+                }
+            }
+            News::Collected(Collected::Gone(items)) => tracing::info!(
+                source = self.source.name,
+                files = items.len(),
+                "files that are gone from the source were marked as such. What was stored from them is kept"
+            ),
+        }
+    }
+
+    fn log_failures(&mut self, failures: Vec<Failure>, store: &Store) {
+        let source = &self.source.name;
+        for failure in failures.iter().filter(|failure| !self.failures.contains(failure)) {
+            let (item, error) = (id_of(store, source, &failure.item()), failure.error);
+            tracing::warn!(source, item, %error, "part of the source can't be read, and is tried again");
+            tracing::debug!(source, item, path = failure.path, "this can't be read");
+        }
+        self.failures = failures;
+    }
+
+    fn log_skipped(&mut self, Item { batch, report, .. }: &Item, store: &Store) {
+        if report.malformed_lines.is_empty() && report.malformed_metadata.is_none() && report.unknown_types.is_empty() {
+            return;
+        }
+        let source = &self.source.name;
+        let item = id_of(store, source, &batch.item);
+        tracing::debug!(source, item, path = batch.item, "something in this was skipped");
+        // A file can have any number of them, so they are logged together.
+        let mut malformed: Vec<(RecordError, u64, u64)> = Vec::new();
+        for line in &report.malformed_lines {
+            match malformed.iter_mut().find(|(error, ..)| *error == line.error) {
+                Some((.., lines)) => *lines += 1,
+                None => malformed.push((line.error, line.position, 1)),
+            }
+        }
+        for (error, first_position, lines) in malformed {
+            tracing::warn!(source, item, first_position, lines, %error, "malformed lines were skipped");
+        }
+        if let Some(error) = report.malformed_metadata {
+            tracing::warn!(source, item, %error, "a subagent's malformed metadata was skipped");
+        }
+        for (unknown, times) in &report.unknown_types {
+            let of = match unknown.of {
+                TypeOf::Record => "record",
+                TypeOf::SystemRecord => "system record",
+                TypeOf::UsageEntry => "usage entry",
+            };
+            let name = unknown.name.as_deref();
+            if self.unknown_types.insert(unknown.clone()) {
+                tracing::warn!(
+                    source,
+                    item,
+                    of,
+                    name,
+                    times,
+                    "a type that was never seen before was skipped"
+                );
+            } else {
+                tracing::debug!(source, item, of, name, times, "an unknown type was skipped again");
+            }
+        }
+    }
+}
+
+fn id_of(store: &Store, source: &str, item: &str) -> Option<i64> {
+    store.source_item_id(source, item).ok().flatten()
+}
+
+fn name_of(following: Following) -> &'static str {
+    match following {
+        Following::Watching => "watching",
+        Following::Polling(PollReason::Chosen) => "polling, as configured",
+        Following::Polling(PollReason::Remote) => "polling, because it is on a remote file system",
+        Following::Polling(PollReason::CannotWatch) => "polling, because it can't be watched",
+        Following::Polling(PollReason::MissedChange) => "polling, because watching missed a change",
+    }
+}

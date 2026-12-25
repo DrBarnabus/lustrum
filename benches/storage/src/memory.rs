@@ -99,6 +99,8 @@ pub fn of_idle_lustrumd(program: &Path, home: &Path) -> Result<Memory, Error> {
     let mut lustrumd = Running(
         Command::new(program)
             .env("LUSTRUM_HOME", home)
+            // It would otherwise collect the user's own sessions.
+            .env("CLAUDE_CONFIG_DIR", home.join("nowhere"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

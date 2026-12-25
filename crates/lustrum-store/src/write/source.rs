@@ -24,6 +24,13 @@ const LIST: &str = "
     FROM source_item JOIN source ON source.id = source_id
     WHERE source.name = ?1 ORDER BY source_item.name";
 
+pub fn find_path(connection: &Connection, source: &str) -> Result<Option<String>, WriteError> {
+    let found = connection
+        .prepare_cached("SELECT path FROM source WHERE name = ?1")?
+        .query_row([source], |row| row.get(0));
+    Ok(found.optional()?)
+}
+
 pub fn find(connection: &Connection, source: &str, item: &str) -> Result<Option<SourceItem>, WriteError> {
     let found = connection
         .prepare_cached(FIND)?

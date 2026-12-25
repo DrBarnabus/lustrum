@@ -1,4 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use super::{
     disk::Disk,
@@ -36,6 +40,10 @@ impl Watched {
     /// Everything in it matters. It may not exist yet.
     pub fn projects(&self) -> PathBuf {
         self.disk.open_path(PROJECTS)
+    }
+
+    pub fn has_projects(&self) -> bool {
+        !matches!(fs::metadata(self.projects()), Err(error) if error.kind() == ErrorKind::NotFound)
     }
 
     pub fn volume(&self) -> Result<Volume, UnreachableSource> {

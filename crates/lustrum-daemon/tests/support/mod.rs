@@ -1,8 +1,11 @@
 #![allow(dead_code)]
 
+mod claude;
+
 use std::{
     fs,
     path::PathBuf,
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -13,8 +16,25 @@ use lustrum_store::Store;
 use sysinfo::{Pid, ProcessStatus, ProcessesToUpdate, System};
 use tempfile::TempDir;
 
+pub use claude::Claude;
+
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// Only for whoever starts a worker. To collect, it must be started with [`lustrumd`].
+pub const WORKER_PROGRAM: &str = env!("CARGO_BIN_EXE_lustrumd");
+
+/// `lustrumd` as it is installed. Even without a configuration, it can't find the real Claude Code folder.
+pub fn lustrumd() -> Command {
+    let nowhere = concat!(env!("CARGO_TARGET_TMPDIR"), "/nowhere");
+    let mut command = Command::new(WORKER_PROGRAM);
+    for variable in ["CLAUDE_CONFIG_DIR", "HOME", "USERPROFILE"] {
+        command.env(variable, nowhere);
+    }
+    command.env_remove("LUSTRUM_HOME").env_remove("LUSTRUM_LOG");
+    command
+}
+
+/// A made-up `LUSTRUM_HOME`, whose configuration names nothing but the made-up [`Claude`] folder in it.
 pub struct Home {
     folder: TempDir,
 }
@@ -25,7 +45,18 @@ impl Home {
             folder: tempfile::tempdir().unwrap(),
         };
         fs::create_dir(home.data().path()).unwrap();
+        home.claude().write("projects/.keep", "");
+        home.configure(&home.claude().as_source("home"));
         home
+    }
+
+    pub fn claude(&self) -> Claude {
+        Claude::new(self.folder.path().join("claude"))
+    }
+
+    /// Replaces the whole configuration.
+    pub fn configure(&self, config: &str) {
+        fs::write(self.folder.path().join("config.toml"), config).unwrap();
     }
 
     pub fn path(&self) -> PathBuf {

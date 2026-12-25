@@ -218,6 +218,8 @@ fn registering_a_source_again_updates_it_only_if_it_changed() {
         column::<String>(&store, "SELECT state FROM source ORDER BY id"),
         ["offline", "online"]
     );
+    assert_eq!(store.source_path("home").unwrap(), Some(source("home").path));
+    assert_eq!(store.source_path("nowhere").unwrap(), None);
 }
 
 #[test]

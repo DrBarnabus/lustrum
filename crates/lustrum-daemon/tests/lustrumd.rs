@@ -4,43 +4,108 @@
     reason = "clippy.toml allows them only in test functions, not in their helpers"
 )]
 
+#[allow(dead_code)]
+#[path = "../../lustrum-collect/src/claude_code/tests/fixtures.rs"]
+mod fixtures;
 mod support;
+#[path = "../../lustrum-collect/src/claude_code/collector/tests/unreadable.rs"]
+mod unreadable;
 
 use std::{
+    fs,
     io::{BufRead, BufReader},
     path::Path,
     process::{Child, Command, Output, Stdio},
+    sync::{Arc, Mutex},
+    thread,
 };
 
-use support::Home;
+use fixtures::*;
+use lustrum_daemon::{Config, Daemon, Folders, Inbox, Limits, Supervisor};
+use lustrum_query::worker::Request;
+use rusqlite::{Connection, OpenFlags, types::FromSql};
+use support::{Claude, Home, WORKER_PROGRAM, eventually, lustrumd};
+use unreadable::Unreadable;
 
-fn lustrumd() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_lustrumd"));
-    command.env_remove("LUSTRUM_HOME").stdin(Stdio::null());
-    command
+const MAIN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001.jsonl";
+const SUBAGENT: &str =
+    "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/agent-a0b1c2d3e4f5a6b7c.jsonl";
+const SUBAGENT_METADATA: &str =
+    "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/agent-a0b1c2d3e4f5a6b7c.meta.json";
+
+const MESSAGES: &str = "SELECT coalesce(group_concat(external_id, ' '), '')
+                        FROM (SELECT external_id FROM message ORDER BY external_id)";
+const STATES: &str = "SELECT coalesce(group_concat(name || ' ' || state, ', '), '')
+                      FROM (SELECT * FROM source ORDER BY name)";
+
+struct Running {
+    process: Child,
+    log: Arc<Mutex<String>>,
 }
-
-struct Running(Child);
 
 impl Running {
     fn start(home: &Path) -> Self {
-        let process = lustrumd()
-            .env("LUSTRUM_HOME", home)
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut running = Self(process);
-        let log = BufReader::new(running.0.stderr.as_mut().unwrap());
-        assert!(log.lines().any(|line| line.unwrap().contains("ready")));
+        Self::spawn(lustrumd().env("LUSTRUM_HOME", home))
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut process = command.stdin(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let log = Arc::new(Mutex::new(String::new()));
+        let (lines, heard) = (BufReader::new(process.stderr.take().unwrap()).lines(), log.clone());
+        thread::spawn(move || {
+            for line in lines.map_while(Result::ok) {
+                let mut log = heard.lock().unwrap();
+                log.push_str(&line);
+                log.push('\n');
+            }
+        });
+        let running = Self { process, log };
+        running.wait_for_log("ready");
         running
+    }
+
+    fn log(&self) -> String {
+        self.log.lock().unwrap().clone()
+    }
+
+    #[track_caller]
+    fn wait_for_log(&self, text: &str) {
+        eventually(text, || self.log().contains(text));
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        if thread::panicking() {
+            eprintln!("{}", self.log());
+        }
     }
+}
+
+/// `None` as long as there is no such row, or no database yet.
+fn find<T: FromSql>(home: &Home, query: &str) -> Option<T> {
+    let connection = Connection::open_with_flags(home.data().database(), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    connection.query_row(query, [], |row| row.get(0)).ok()
+}
+
+#[track_caller]
+fn wait_until<T: FromSql + PartialEq>(home: &Home, query: &str, expected: T) {
+    eventually(query, || find(home, query).as_ref() == Some(&expected));
+}
+
+#[track_caller]
+fn wait_for_messages(home: &Home, messages: &str) {
+    wait_until(home, MESSAGES, messages.to_owned());
+}
+
+fn text_of(lines: &[String]) -> String {
+    lines.iter().map(|line| format!("{line}\n")).collect()
+}
+
+fn reply(second: u32, message: &str) -> String {
+    text_of(&[Main.reply(second, message, &text())])
 }
 
 #[track_caller]
@@ -97,7 +162,7 @@ fn it_creates_the_data_folder_and_leaves_analytics_alone_until_asked() {
 fn a_newer_database_is_refused() {
     let home = Home::new();
     drop(home.store());
-    rusqlite::Connection::open(home.data().database())
+    Connection::open(home.data().database())
         .unwrap()
         .pragma_update(None, "user_version", 99)
         .unwrap();
@@ -108,15 +173,393 @@ fn a_newer_database_is_refused() {
 }
 
 #[test]
+fn a_configuration_that_cannot_be_understood_stops_the_start() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("config.toml"), "[[source]\n").unwrap();
+
+    let output = lustrumd().env("LUSTRUM_HOME", folder.path()).output().unwrap();
+
+    assert_refused(&output, "config.toml can't be understood at line 1, column 10");
+    assert_eq!(folder.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
 fn the_worker_mode_is_hidden() {
     let help = lustrumd().arg("--help").output().unwrap();
     assert!(!String::from_utf8_lossy(&help.stdout).contains("worker"));
 }
 
+#[test]
+fn everything_there_is_gets_imported() {
+    let home = Home::new();
+    let main = [
+        Main.prompt(1, "p1"),
+        Main.reply(2, "msg_1", &tool_use("toolu_spawn", "Agent", "{}")),
+        title("Pears"),
+    ];
+    home.claude().write(MAIN, text_of(&main));
+    home.claude()
+        .write(SUBAGENT, text_of(&[Subagent.reply(3, "msg_2", &text())]));
+    home.claude().write(SUBAGENT_METADATA, agent_metadata());
+
+    let _running = Running::start(&home.path());
+
+    wait_for_messages(&home, "msg_1 msg_2");
+    wait_until(
+        &home,
+        "SELECT title || ', ' || subagent_type || ', ' || tool_call.external_id
+         FROM thread JOIN session ON session.id = thread.session_id
+         JOIN tool_call ON tool_call.id = spawning_tool_call_id",
+        "Pears, general-purpose, toolu_spawn".to_owned(),
+    );
+}
+
+#[test]
+fn a_new_line_is_stored_whether_its_source_is_watched_or_polled() {
+    for mode in ["watch", "poll"] {
+        let home = Home::new();
+        let claude = home.claude();
+        home.configure(&format!("{}mode = '{mode}'\n", claude.as_source("home")));
+        claude.write(MAIN, reply(1, "msg_1"));
+        let running = Running::start(&home.path());
+        wait_for_messages(&home, "msg_1");
+
+        claude.append(MAIN, reply(2, "msg_2"));
+        wait_for_messages(&home, "msg_1 msg_2");
+        claude.write(SUBAGENT, text_of(&[Subagent.reply(3, "msg_3", &text())]));
+        wait_for_messages(&home, "msg_1 msg_2 msg_3");
+        claude.remove(SUBAGENT);
+        wait_until(&home, "SELECT expired FROM source_item WHERE name LIKE '%agent-%'", 1);
+
+        running.wait_for_log(if mode == "watch" {
+            "watching"
+        } else {
+            "polling, as configured"
+        });
+        assert_eq!(find(&home, MESSAGES), Some("msg_1 msg_2 msg_3".to_owned()));
+    }
+}
+
+#[test]
+fn a_source_that_is_offline_holds_up_no_other() {
+    let home = Home::new();
+    let away = Claude::new(home.path().join("away"));
+    home.configure(&(away.as_source("away") + &home.claude().as_source("home")));
+    home.claude().write(MAIN, reply(1, "msg_1"));
+
+    let running = Running::start(&home.path());
+
+    wait_for_messages(&home, "msg_1");
+    wait_until(&home, STATES, "away offline, home online".to_owned());
+    away.write(&MAIN.replace("orchard", "hedge"), reply(1, "msg_away"));
+    wait_for_messages(&home, "msg_1 msg_away");
+    wait_until(&home, STATES, "away online, home online".to_owned());
+    running.wait_for_log(r#"the source is offline, and is tried again from time to time source="away""#);
+}
+
+#[test]
+fn a_restart_carries_on_from_what_is_stored() {
+    let home = Home::new();
+    let claude = home.claude();
+    claude.write(MAIN, reply(1, "msg_1"));
+    claude.write(SUBAGENT, text_of(&[Subagent.reply(2, "msg_2", &text())]));
+    let running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1 msg_2");
+    drop(running);
+    let latest_change = "SELECT value FROM meta WHERE key = 'change_number'";
+    let before: Option<i64> = find(&home, latest_change);
+
+    let running = Running::start(&home.path());
+    running.wait_for_log("online");
+    drop(running);
+    assert_eq!(find(&home, latest_change), before);
+
+    claude.append(MAIN, reply(3, "msg_3"));
+    claude.remove(SUBAGENT);
+    let _running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1 msg_2 msg_3");
+    let items = "SELECT group_concat(reading || ' ' || expired, ', ') FROM (SELECT * FROM source_item ORDER BY name)";
+    wait_until(&home, items, "1 0, 1 1".to_owned());
+}
+
+#[test]
+fn a_source_that_is_pointed_at_another_folder_says_so_once() {
+    for level in ["info", "debug"] {
+        let home = Home::new();
+        let old = home.claude();
+        old.write(MAIN, reply(1, "msg_1"));
+        old.write(SUBAGENT, text_of(&[Subagent.reply(2, "msg_2", &text())]));
+        let start = || Running::spawn(lustrumd().env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
+        let running = start();
+        wait_for_messages(&home, "msg_1 msg_2");
+        assert!(!running.log().contains("another folder"), "{}", running.log());
+        drop(running);
+        let new = Claude::new(home.path().join("elsewhere"));
+        new.write(&MAIN.replace("0001.jsonl", "0002.jsonl"), reply(3, "msg_3"));
+        home.configure(&new.as_source("home"));
+
+        let running = start();
+
+        running.wait_for_log("the source is another folder than before");
+        running.wait_for_log(r#"What was stored from them is kept source="home" files=2"#);
+        wait_for_messages(&home, "msg_1 msg_2 msg_3");
+        assert_eq!(
+            running.log().contains("elsewhere"),
+            level == "debug",
+            "{}",
+            running.log()
+        );
+        drop(running);
+        let running = start();
+        running.wait_for_log("online");
+        assert!(!running.log().contains("another folder"), "{}", running.log());
+    }
+}
+
+#[test]
+fn a_source_without_its_sessions_folder_is_warned_about_each_time_it_goes() {
+    const WARNING: &str = "the source has no projects folder, so there is nothing to collect yet";
+    let home = Home::new();
+    let claude = home.claude();
+    home.configure(&format!("{}mode = 'poll'\n", claude.as_source("home")));
+    claude.remove("projects");
+    let warnings = |running: &Running| running.log().matches(WARNING).count();
+
+    let running = Running::start(&home.path());
+    running.wait_for_log(WARNING);
+    claude.write(MAIN, reply(1, "msg_1"));
+    wait_for_messages(&home, "msg_1");
+    assert_eq!(warnings(&running), 1);
+
+    // Only read once it has been noticed that the folder is there.
+    claude.append(MAIN, reply(2, "msg_2"));
+    wait_for_messages(&home, "msg_1 msg_2");
+    claude.remove("projects");
+    eventually("it is warned about again", || warnings(&running) == 2);
+}
+
+#[test]
+fn a_changed_override_changes_stored_costs_at_the_next_start() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let source = home.claude().as_source("home");
+    let price = |input| {
+        format!(
+            "{source}[prices.models.claude-alder-9]\ninput = {input}\noutput = 25\ncache_read = 0.5\n\
+             cache_write_5m = 6.25\ncache_write_1h = 10\n"
+        )
+    };
+    let cost = "SELECT coalesce(cost_nanodollars, 'none') || '' FROM model_call";
+
+    for (config, expected) in [
+        (source.clone(), "none"),
+        (price(5), "20847500"),
+        (price(6), "20859500"),
+        (source.clone(), "none"),
+    ] {
+        home.configure(&config);
+        let running = Running::start(&home.path());
+        wait_until(&home, cost, expected.to_owned());
+        let is_warned = running.log().contains("left unpriced: web_search");
+        assert_eq!(is_warned, config != source);
+    }
+}
+
+#[test]
+fn without_a_configuration_the_users_own_folder_is_collected() {
+    let folder = tempfile::tempdir().unwrap();
+    let elsewhere = Claude::new(folder.path().join("elsewhere"));
+    elsewhere.write(MAIN, reply(1, "msg_elsewhere"));
+    let own = Claude::new(folder.path().join(".claude"));
+    own.write(MAIN, reply(1, "msg_own"));
+
+    for (variable, message) in [(Some(elsewhere.root()), "msg_elsewhere"), (None, "msg_own")] {
+        let home = Home::new();
+        fs::remove_file(home.path().join("config.toml")).unwrap();
+        let mut command = lustrumd();
+        command.env("LUSTRUM_HOME", home.path()).env_remove("CLAUDE_CONFIG_DIR");
+        command.env("HOME", folder.path()).env("USERPROFILE", folder.path());
+        if let Some(root) = variable {
+            command.env("CLAUDE_CONFIG_DIR", root);
+        }
+
+        let _running = Running::spawn(&mut command);
+
+        wait_for_messages(&home, message);
+    }
+}
+
+#[test]
+fn what_cannot_be_stored_is_collected_again() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1");
+    let other = Connection::open(home.data().database()).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    home.claude().append(MAIN, reply(2, "msg_2"));
+    running.wait_for_log("could not be stored, and is collected again later");
+    other.execute_batch("ROLLBACK").unwrap();
+
+    wait_for_messages(&home, "msg_1 msg_2");
+}
+
+#[test]
+fn a_database_that_is_damaged_from_the_start_is_reported() {
+    let home = Home::new();
+    drop(home.store());
+    let database = home.data().database();
+    let whole = fs::read(&database).unwrap();
+    let cut_short = &whole[..whole.len() / 2];
+    fs::write(&database, cut_short).unwrap();
+
+    let output = lustrumd().env("LUSTRUM_HOME", home.path()).output().unwrap();
+
+    assert_refused(&output, "the database is damaged. The file is kept");
+    assert_eq!(fs::read(&database).unwrap(), cut_short);
+}
+
+#[test]
+fn a_damaged_database_stops_it() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1");
+    drop(running);
+    // Merges the log, so that everything is read from the database itself.
+    drop(home.store());
+    let connection = Connection::open(home.data().database()).unwrap();
+    let page: i64 = connection
+        .query_row(
+            "SELECT rootpage * page_size FROM sqlite_schema, pragma_page_size WHERE name = 'message'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    drop(connection);
+    let mut database = fs::read(home.data().database()).unwrap();
+    database[page as usize - 4096..page as usize].fill(0xFF);
+    fs::write(home.data().database(), &database).unwrap();
+    home.claude().append(MAIN, reply(2, "msg_2"));
+
+    let output = lustrumd().env("LUSTRUM_HOME", home.path()).output().unwrap();
+
+    assert_refused(&output, "the database is damaged");
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_logged_without_its_path() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1");
+    drop(running);
+    home.claude().append(MAIN, reply(2, "msg_2"));
+    let unreadable = Unreadable::make(&home.claude().path(MAIN));
+
+    let running = Running::start(&home.path());
+
+    running.wait_for_log("part of the source can't be read");
+    let log = running.log();
+    let line = log.lines().find(|line| line.contains("can't be read")).unwrap();
+    assert!(line.contains(r#"source="home" item=1 error="#), "{line}");
+    assert!(!log.contains("orchard") && !log.contains("5e550000"), "{log}");
+    drop(unreadable);
+    wait_for_messages(&home, "msg_1 msg_2");
+}
+
+/// Copies what is stored for analytics as well.
+fn catch_up(home: &Home) {
+    let supervisor = Supervisor::start(WORKER_PROGRAM.into(), home.data(), Limits::default()).unwrap();
+    eventually("the copy is made", || supervisor.request(&Request::CatchUp).is_ok());
+}
+
+#[test]
+fn no_content_reaches_a_file_or_the_log() {
+    for level in ["info", "debug"] {
+        let home = Home::new();
+        let mut lines = every_record(Main);
+        let cut_off: Vec<_> = lines.iter().map(|line| line[..line.len() / 2].to_owned()).collect();
+        lines.extend(cut_off);
+        lines.push(format!("{CONTENT} is no JSON"));
+        lines.push(format!(r#"{{"type":"{MARKER}","message":"{MARKER}"}}"#));
+        lines.push(Main.reply(3000, "msg_last", &text()));
+        home.claude().write(MAIN, text_of(&lines));
+        home.claude()
+            .write(SUBAGENT, text_of(&every_record(Subagent)).replace("msg_", "msg_sub_"));
+        home.claude().write(SUBAGENT_METADATA, &agent_metadata()[..60]);
+        let mut command = lustrumd();
+        let running = Running::spawn(command.env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
+        wait_until(&home, "SELECT count(*) FROM message WHERE external_id = 'msg_last'", 1);
+        for skipped in [
+            "malformed lines were skipped",
+            "malformed metadata was skipped",
+            "a type that was never seen before was skipped",
+        ] {
+            running.wait_for_log(skipped);
+        }
+
+        catch_up(&home);
+
+        let log = running.log();
+        drop(running);
+        assert!(!log.contains(MARKER), "{log}");
+        assert_eq!(log.contains("5e550000"), level == "debug", "{log}");
+        assert!(home.data().copy().exists());
+        for file in home.data().path().read_dir().unwrap() {
+            let file = file.unwrap().path();
+            let bytes = fs::read(&file).unwrap();
+            let marker = MARKER.as_bytes();
+            assert!(
+                !bytes.windows(marker.len()).any(|part| part == marker),
+                "{}",
+                file.display()
+            );
+        }
+    }
+}
+
+/// Runs it in this process, because Windows has no way to ask another process to stop.
+#[test]
+fn stopping_leaves_the_database_ready_to_carry_on() {
+    let home = Home::new();
+    for file in 0..40 {
+        let lines: Vec<_> = (0..60)
+            .map(|second| Main.reply(second, &format!("msg_{file:02}_{second:02}"), &text()))
+            .collect();
+        let path = MAIN.replace("0001.jsonl", &format!("{file:04}.jsonl"));
+        home.claude().write(&path, text_of(&lines));
+    }
+    let folders = Folders {
+        config: home.path(),
+        data: home.data(),
+    };
+    let config = Config::read(&folders.config_file()).unwrap();
+    let mut daemon = Daemon::start(&folders.data, WORKER_PROGRAM.into(), Limits::default()).unwrap();
+    let inbox = Inbox::default();
+    let stopper = inbox.stopper();
+
+    thread::scope(|scope| {
+        let collecting = scope.spawn(|| daemon.collect(&config, inbox));
+        eventually("something is stored", || {
+            find(&home, "SELECT count(*) > 0 FROM message") == Some(true)
+        });
+        stopper.stop();
+        collecting.join().unwrap().unwrap();
+    });
+    drop(daemon);
+
+    assert!(!home.data().database().with_extension("db-wal").exists());
+    let _running = Running::start(&home.path());
+    wait_until(&home, "SELECT count(*) FROM message", 40 * 60);
+    assert_eq!(find(&home, "SELECT max(reading) FROM source_item"), Some(1));
+}
+
 #[cfg(unix)]
 #[test]
 fn only_its_user_can_open_the_data_folder_it_creates() {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
 
     let folder = tempfile::tempdir().unwrap();
     let data = folder.path().join("data");
@@ -136,8 +579,8 @@ fn it_stops_when_told_to() {
     let home = Home::new();
     let mut running = Running::start(&home.path());
 
-    support::terminate(running.0.id());
+    support::terminate(running.process.id());
 
-    assert!(running.0.wait().unwrap().success());
+    assert!(running.process.wait().unwrap().success());
     assert!(!home.data().database().with_extension("db-wal").exists());
 }
