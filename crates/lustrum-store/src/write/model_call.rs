@@ -79,13 +79,7 @@ impl Writer<'_> {
         })
     }
 
-    pub fn store_model_calls(
-        &mut self,
-        message_id: i64,
-        calls: Calls,
-        occurred_at: i64,
-        time_changed: bool,
-    ) -> Result<(), WriteError> {
+    pub fn store_model_calls(&mut self, message_id: i64, calls: Calls, occurred_at: i64) -> Result<(), WriteError> {
         let mut stored = self.list(
             "SELECT * FROM model_call WHERE message_id = ?1 ORDER BY position",
             [message_id],
@@ -103,14 +97,9 @@ impl Writer<'_> {
         let mut remaining = stored.drain(..);
         for (position, facts) in (0_i64..).zip(calls) {
             let stored = remaining.next();
-            let known_cost = stored.as_ref().and_then(|stored| {
-                let costs_the_same =
-                    !time_changed && (stored.facts.model_id, &stored.facts.usage) == (facts.model_id, &facts.usage);
-                stored.cost.filter(|_| costs_the_same)
-            });
-            let cost = match (known_cost, facts.model_id) {
-                (None, Some(model_id)) => self.price(model_id, occurred_at, &facts.usage)?,
-                (known_cost, _) => known_cost,
+            let cost = match facts.model_id {
+                Some(model_id) => self.price(model_id, occurred_at, &facts.usage)?,
+                None => None,
             };
             let is_stored =
                 stored.is_some_and(|stored| !stored.withdrawn && stored.facts == facts && stored.cost == cost);
@@ -122,6 +111,42 @@ impl Writer<'_> {
             self.withdraw_model_call(message_id, call.position)?;
         }
         Ok(())
+    }
+
+    /// Works out the cost of every call of these models again.
+    pub fn reprice(&mut self, model_ids: &[i64]) -> Result<(), WriteError> {
+        let connection = self.connection;
+        let models = format!("{model_ids:?}");
+        let mut statement = connection.prepare_cached(
+            "SELECT occurred_at, model_call.* FROM model_call CROSS JOIN message ON message.id = message_id
+             WHERE model_id IN (SELECT value FROM json_each(?1)) AND NOT withdrawn",
+        )?;
+        let mut rows = statement.query([models])?;
+        let mut changed = Vec::new();
+        while let Some(row) = rows.next()? {
+            let call = StoredCall::read(row)?;
+            let cost = self.price(row.get("model_id")?, row.get("occurred_at")?, &call.facts.usage)?;
+            if cost != call.cost {
+                changed.push((row.get("message_id")?, call.position, cost));
+            }
+        }
+        changed
+            .into_iter()
+            .try_for_each(|(message_id, position, cost)| self.save_cost(message_id, position, cost))
+    }
+
+    fn save_cost(&self, message_id: i64, position: i64, cost: Option<Cost>) -> Result<(), WriteError> {
+        self.execute(
+            "UPDATE model_call SET change_number = ?3, cost_nanodollars = ?4, price_id = ?5
+             WHERE (message_id, position) = (?1, ?2)",
+            params![
+                message_id,
+                position,
+                self.changes.next(),
+                cost.map(|cost| cost.nanodollars),
+                cost.map(|cost| cost.price_id)
+            ],
+        )
     }
 
     fn save_model_call(

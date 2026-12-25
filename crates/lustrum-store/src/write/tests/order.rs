@@ -4,8 +4,8 @@ use std::{
 };
 
 use lustrum_model::{
-    Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, StartedBy, ToolResult, ToolStart, Turn,
-    TurnSpan,
+    Compaction, LongContext, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, StartedBy, ToolResult,
+    ToolStart, Turn, TurnSpan,
 };
 use proptest::{
     collection::vec,
@@ -534,6 +534,33 @@ fn priced_store() -> Store {
     store
 }
 
+fn any_price() -> impl Strategy<Value = Price> {
+    (
+        (text("model"), time(), 1..4_u64),
+        option::of(1..3_u64),
+        option::of(1..3_u64),
+        option::of(1..3_u64),
+    )
+        .prop_map(|((model, starts_at, dollars), web_search, speed, long)| {
+            let mut price = with_input(price(&model, starts_at), dollars);
+            price.web_search_nanodollars = web_search;
+            price
+                .speed_multipliers
+                .extend(speed.map(|times| ("speed-0".to_owned(), times * 1_000_000)));
+            price.long_context = long.map(|times| LongContext {
+                threshold_tokens: 1_000,
+                rates: with_input(price.clone(), dollars * times).rates,
+            });
+            price
+        })
+}
+
+fn costs(store: &Store) -> Contents {
+    let mut costs = contents(store);
+    costs.retain(|(table, _)| *table == "model_call");
+    costs
+}
+
 fn mixed(files: &[File], picks: &[(Index, usize)], merges: bool) -> Vec<Batch> {
     let mut waiting: Vec<VecDeque<Batch>> = Vec::new();
     let mut sizes = picks.iter().map(|(_, size)| *size).cycle();
@@ -717,6 +744,44 @@ proptest! {
             store.apply(&batch).unwrap();
         }
         prop_assert_eq!(certain_contents(&store), certain_contents(&expected));
+    }
+
+    #[test]
+    fn every_cost_is_what_the_prices_give_whenever_they_arrived(
+        files in any_files(),
+        picks in vec((any::<Index>(), 1..5_usize), 1..40),
+        lists in vec((any::<Index>(), select(PriceOrigin::ALL), vec(any_price(), 0..5)), 1..8),
+    ) {
+        let batches = mixed(&files, &picks, true);
+        let mut store = empty_store();
+        let mut final_lists = HashMap::new();
+        for step in 0..=batches.len() {
+            for (_, origin, prices) in lists.iter().filter(|(at, ..)| at.index(batches.len() + 1) == step) {
+                let before = by_row(&store);
+                store.replace_prices(*origin, prices).unwrap();
+                for (key, (number, facts)) in by_row(&store) {
+                    if let Some((old_number, old_facts)) = before.get(&key) {
+                        prop_assert_eq!(number != *old_number, facts != *old_facts, "{}", key);
+                    }
+                }
+                let stored = dump(&store);
+                store.replace_prices(*origin, prices).unwrap();
+                prop_assert_eq!(dump(&store), stored);
+                final_lists.insert(origin.name(), (*origin, prices));
+            }
+            if let Some(batch) = batches.get(step) {
+                store.apply(batch).unwrap();
+            }
+        }
+
+        let mut expected = empty_store();
+        for (origin, prices) in final_lists.into_values() {
+            expected.replace_prices(origin, prices).unwrap();
+        }
+        for batch in &batches {
+            expected.apply(batch).unwrap();
+        }
+        prop_assert_eq!(costs(&store), costs(&expected));
     }
 
     #[test]

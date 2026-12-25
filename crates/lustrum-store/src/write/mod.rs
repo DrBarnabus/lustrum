@@ -29,7 +29,7 @@ impl Store {
     }
 
     /// Takes these as every price of the origin, and withdraws those that are no longer among them. If two have the same
-    /// model and start, the last one counts.
+    /// model and start, the last one counts. Every stored call gets the cost that all prices together now give it.
     pub fn replace_prices(&mut self, origin: PriceOrigin, prices: &[Price]) -> Result<(), WriteError> {
         self.write(|writer| writer.replace_prices(origin, prices))
     }

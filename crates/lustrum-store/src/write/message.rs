@@ -107,7 +107,7 @@ impl Writer<'_> {
         )?;
         let Some(stored) = stored else {
             let id = self.insert_message(&message.id, &read_now)?;
-            self.store_model_calls(id, Calls::Replaced(calls), read_now.facts.occurred_at, false)?;
+            self.store_model_calls(id, Calls::Replaced(calls), read_now.facts.occurred_at)?;
             return self.store_message_tool_calls(id, true, tool_calls);
         };
 
@@ -139,8 +139,7 @@ impl Writer<'_> {
             self.save_message(change_number, &message.id, &described)?;
         }
         let occurred_at = described.facts.occurred_at;
-        let time_changed = occurred_at != stored.described.facts.occurred_at;
-        self.store_model_calls(stored.id, calls, occurred_at, time_changed)?;
+        self.store_model_calls(stored.id, calls, occurred_at)?;
         self.store_message_tool_calls(stored.id, replaces, tool_calls)
     }
 

@@ -56,7 +56,7 @@ struct Multiplier {
     withdrawn: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct StoredPrice {
     pub id: i64,
     terms: Terms,
@@ -257,21 +257,30 @@ impl Writer<'_> {
             let model_id = self.model(&price.model)?;
             listed.entry(model_id).or_default().insert(price.starts_at, price);
         }
+        let mut repriced = Vec::new();
         for (model_id, listed) in listed {
-            self.replace_prices_of(model_id, origin, &listed)?;
+            let before = self.load_prices(model_id)?;
+            self.replace_prices_of(model_id, origin, &listed, &before)?;
+            let after = self.load_prices(model_id)?;
+            if after != before {
+                repriced.push(model_id);
+            }
+            self.caches.prices.insert(model_id, after);
         }
-        Ok(())
+        if repriced.is_empty() {
+            return Ok(());
+        }
+        self.reprice(&repriced)
     }
 
     fn replace_prices_of(
-        &mut self,
+        &self,
         model_id: i64,
         origin: PriceOrigin,
         listed: &BTreeMap<Timestamp, &Price>,
+        stored: &[StoredPrice],
     ) -> Result<(), WriteError> {
-        let stored = self.load_prices(model_id)?;
         let stored = || stored.iter().filter(|price| price.terms.origin == origin.name());
-        self.caches.prices.remove(&model_id);
         for price in stored().filter(|price| !price.terms.withdrawn && !listed.contains_key(&price.terms.starts_at)) {
             self.withdraw_price(price.id)?;
         }

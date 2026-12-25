@@ -1,6 +1,7 @@
 mod apply;
 mod order;
 mod pricing;
+mod repricing;
 mod runs;
 
 use std::collections::BTreeMap;
@@ -322,5 +323,15 @@ fn price(model: &str, starts_at: i64) -> Price {
         web_search_nanodollars: Some(DOLLAR / 100),
         speed_multipliers: BTreeMap::new(),
         inference_region_multipliers: BTreeMap::new(),
+    }
+}
+
+fn with_input(price: Price, dollars: u64) -> Price {
+    Price {
+        rates: TokenRates {
+            input: dollars * DOLLAR,
+            ..price.rates
+        },
+        ..price
     }
 }

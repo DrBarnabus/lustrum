@@ -28,16 +28,6 @@ fn bundled() -> Price {
     price(MODEL, 0)
 }
 
-fn input_only(price: Price, dollars: u64) -> Price {
-    Price {
-        rates: TokenRates {
-            input: dollars * DOLLAR,
-            ..price.rates
-        },
-        ..price
-    }
-}
-
 #[test]
 fn every_kind_of_token_and_web_searches_are_added_up() {
     let mut call = model_call(MODEL, 1_000, 200);
@@ -190,7 +180,7 @@ fn a_missing_long_context_rate_is_not_replaced_by_the_ordinary_one() {
 
 #[test]
 fn the_price_in_force_when_the_call_was_made_is_used() {
-    let of = |origin| move |starts_at, dollars| (origin, input_only(price(MODEL, starts_at), dollars));
+    let of = |origin| move |starts_at, dollars| (origin, with_input(price(MODEL, starts_at), dollars));
     let bundled = of(PriceOrigin::Bundled);
     let downloaded = of(PriceOrigin::Downloaded);
     let overridden = of(PriceOrigin::Override);
@@ -226,65 +216,6 @@ fn a_cost_too_large_to_store_is_unpriced() {
 }
 
 #[test]
-fn a_known_cost_stays_until_something_that_sets_it_changes() {
-    let mut store = empty_store();
-    store.replace_prices(PriceOrigin::Bundled, &[bundled()]).unwrap();
-    let mut first = batch("item-1");
-    first.messages.push(Message {
-        model_calls: vec![model_call(MODEL, 1_000, 0)],
-        ..message("message-1", 0, 100)
-    });
-    store.apply(&first).unwrap();
-    let cost = |store: &Store| value::<Option<i64>>(store, "SELECT cost_nanodollars FROM model_call");
-    assert_eq!(cost(&store), Some(3_000_000));
-
-    store
-        .replace_prices(PriceOrigin::Bundled, &[input_only(bundled(), 5)])
-        .unwrap();
-    let before = change_number(&store);
-    store.apply(&first).unwrap();
-    assert_eq!((cost(&store), change_number(&store)), (Some(3_000_000), before));
-
-    first.reading = 2;
-    first.messages[0].model_calls[0].tokens.thinking = Some(0);
-    store.apply(&first).unwrap();
-    assert_eq!(cost(&store), Some(3_000_000));
-
-    first.reading = 3;
-    first.messages[0].occurred_at = 101;
-    store.apply(&first).unwrap();
-    assert_eq!(cost(&store), Some(5_000_000));
-
-    first.reading = 4;
-    first.messages[0].model_calls[0].tokens.input = 2_000;
-    store.apply(&first).unwrap();
-    assert_eq!(cost(&store), Some(10_000_000));
-}
-
-#[test]
-fn an_unpriced_call_is_priced_when_it_is_applied_again_after_its_price_arrives() {
-    let mut store = empty_store();
-    let mut batch = batch("item-1");
-    batch.messages.push(Message {
-        model_calls: vec![model_call(MODEL, 1_000, 0)],
-        ..message("message-1", 0, 100)
-    });
-    store.apply(&batch).unwrap();
-    assert_eq!(
-        value::<Option<i64>>(&store, "SELECT cost_nanodollars FROM model_call"),
-        None
-    );
-
-    store.replace_prices(PriceOrigin::Bundled, &[bundled()]).unwrap();
-    store.apply(&batch).unwrap();
-
-    assert_eq!(
-        value::<Option<i64>>(&store, "SELECT cost_nanodollars FROM model_call"),
-        Some(3_000_000)
-    );
-}
-
-#[test]
 fn storing_the_same_prices_again_changes_nothing_and_dropped_multipliers_stop_counting() {
     let mut store = empty_store();
     let mut price = bundled();
@@ -316,9 +247,9 @@ fn storing_the_same_prices_again_changes_nothing_and_dropped_multipliers_stop_co
 #[test]
 fn a_price_that_is_no_longer_listed_is_withdrawn_until_it_is_listed_again() {
     let mut store = empty_store();
-    let (first, second) = (input_only(price(MODEL, 0), 1), input_only(price(MODEL, 50), 2));
+    let (first, second) = (with_input(price(MODEL, 0), 1), with_input(price(MODEL, 50), 2));
     let other = price("model-b", 0);
-    let overridden = input_only(price(MODEL, 60), 9);
+    let overridden = with_input(price(MODEL, 60), 9);
     store.replace_prices(PriceOrigin::Override, &[overridden]).unwrap();
     let all = [first.clone(), second, other];
     store.replace_prices(PriceOrigin::Bundled, &all).unwrap();
