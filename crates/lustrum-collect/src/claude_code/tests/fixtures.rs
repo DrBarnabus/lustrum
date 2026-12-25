@@ -327,6 +327,43 @@ pub fn unused(second: u32) -> Vec<String> {
     ]
 }
 
+/// At least one of every kind, in the order of their times.
+pub fn every_record(writer: Writer) -> Vec<String> {
+    let mut lines = vec![
+        writer.prompt(1, "p1"),
+        writer.reply(2, "msg_1", &thinking()),
+        writer.reply_with(3, "msg_1", &advisor_call(), &advised_usage()),
+        writer.reply(4, "msg_1", &text()),
+        writer.reply(5, "msg_1", &tool_use("toolu_1", "Bash", &shell_input())),
+        call_started(6, "toolu_1"),
+        writer.shell_result(7, "p1", "toolu_1"),
+        writer.reply(8, "msg_2", &tool_use("toolu_2", "mcp__fruit__pick", &shell_input())),
+        writer.failed_result(9, "p1", "toolu_2", r#""toolDenialKind":"user-rejected","#),
+        writer.reply(10, "msg_3", &tool_use("toolu_3", "Agent", &shell_input())),
+        writer.spawn_result(11, "p1", "toolu_3", &async_agent(OTHER_AGENT)),
+        writer.reply(12, "msg_4", &tool_use("toolu_4", "Workflow", &shell_input())),
+        writer.spawn_result(13, "p1", "toolu_4", &workflow("wf_1")),
+        writer.reply(14, "msg_5", &tool_use("toolu_5", "Skill", &shell_input())),
+        writer.spawn_result(15, "p1", "toolu_5", &forked_skill(OTHER_AGENT)),
+        writer.reply(16, "msg_6", &tool_use("toolu_6", "Agent", &member_input(""))),
+        writer.spawn_result(17, "p1", "toolu_6", &spawned_member("")),
+        writer.compaction(18),
+        turn_duration(19, 2_000),
+        synthetic_reply(20),
+        title("Pears"),
+        cost_state(),
+        format!(r#"{{"type":"fruit-basket","content":"{CONTENT}","message":"{CONTENT}"}}"#),
+        format!(r#"{{"type":"{CONTENT}"}}"#),
+        format!(r#"{{"type":"system","subtype":"{CONTENT}"}}"#),
+    ];
+    lines.extend(unused(21));
+    for (second, (name, input)) in (30..).zip(described_calls()) {
+        let call = tool_use(&format!("toolu_{second}"), name, &input);
+        lines.push(writer.reply(second, &format!("msg_{second}"), &call));
+    }
+    lines
+}
+
 pub fn agent_metadata() -> String {
     format!(
         r#"{{"agentType":"general-purpose","isBuiltIn":true,"launchedOnNamedModel":true,"description":"{CONTENT}","toolUseId":"toolu_spawn","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"claude-alder-9","effort":"medium","pickedEffortModel":"claude-alder-9","finished":true}}"#
