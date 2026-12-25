@@ -1,4 +1,6 @@
+mod options;
 mod secret;
+mod shell;
 
 use std::borrow::Cow;
 
@@ -9,11 +11,14 @@ use url::Url;
 
 use super::json::{Object, text};
 use secret::looks_like_secret;
+use shell::Shell;
 
 /// The only parts of an input that a descriptor may be taken from.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Input<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    command: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "text")]
     file_path: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "text")]
@@ -60,6 +65,8 @@ fn built_in_kind(name: &str) -> ToolKind {
 
 fn descriptor(name: &str, input: &RawValue) -> Option<String> {
     let describe: fn(Input<'_>) -> Option<String> = match name {
+        "Bash" => |input| Some(Shell::Bash.describe(&input.command?)),
+        "PowerShell" => |input| Some(Shell::PowerShell.describe(&input.command?)),
         "Edit" | "Read" | "Write" => |input| path(input.file_path?),
         "NotebookEdit" => |input| path(input.notebook_path?),
         "Skill" => |input| label(input.skill?),

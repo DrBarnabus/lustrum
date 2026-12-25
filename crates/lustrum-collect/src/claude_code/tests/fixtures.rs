@@ -79,7 +79,12 @@ pub fn shell_input() -> String {
 
 /// A call to every tool that has a descriptor. Its input holds content wherever the descriptor may not come from.
 pub fn described_calls() -> Vec<(&'static str, String)> {
+    let shell = format!(
+        r#"{{"command":"cd orchard && PEARS='{CONTENT}' git commit -m '{CONTENT}'","description":"{CONTENT}","timeout":60000}}"#
+    );
     vec![
+        ("Bash", shell.clone()),
+        ("PowerShell", shell),
         (
             "Read",
             r#"{"file_path":"/srv/orchard/pears.rs","offset":10,"limit":20}"#.to_owned(),

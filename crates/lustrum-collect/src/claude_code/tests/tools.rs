@@ -37,7 +37,7 @@ fn a_tool_call_starts_when_its_record_was_written() {
             kind: ToolKind::Shell,
             mcp_server: None,
         },
-        descriptor: None,
+        descriptor: Some("Bash".to_owned()),
         input_bytes: Some(input.len() as u64),
     };
     let mcp = ToolCall {
@@ -61,13 +61,15 @@ fn a_later_record_only_fills_in_what_is_missing_from_a_tool_call() {
     let lines = [
         Main.reply(1, "msg_1", &without_input),
         Main.reply(2, "msg_1", &tool_use("toolu_1", "Bash", r#"{"n":1}"#)),
-        Main.reply(3, "msg_1", &tool_use("toolu_1", "Bash", r#"{"n":100}"#)),
+        Main.reply(3, "msg_1", &tool_use("toolu_1", "Bash", r#"{"command":"cargo build"}"#)),
+        Main.reply(4, "msg_1", &tool_use("toolu_1", "Bash", r#"{"command":"git status"}"#)),
     ];
 
     let message = only_message(Main, &lines);
 
     assert_eq!(message.tool_calls.len(), 1);
     assert_eq!(message.tool_calls[0].input_bytes, Some(7));
+    assert_eq!(message.tool_calls[0].descriptor.as_deref(), Some("cargo build"));
     assert_eq!(message.tool_calls[0].called_at, milliseconds(1));
     assert_eq!(message.tool_calls[0].position, position(&lines, 0));
 }

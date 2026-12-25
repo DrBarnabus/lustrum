@@ -20,6 +20,8 @@ fn a_descriptor_comes_from_one_field_of_the_input() {
         .collect();
 
     let expected = [
+        ("Bash", "git commit"),
+        ("PowerShell", "PowerShell"),
         ("Read", "/srv/orchard/pears.rs"),
         ("Edit", "/srv/orchard/pears.rs"),
         ("Write", "/srv/orchard/pears.rs"),
@@ -61,6 +63,8 @@ fn any_other_tool_has_no_descriptor() {
 #[test]
 fn an_input_without_the_right_field_gives_no_descriptor() {
     for (tool, field) in [
+        ("Bash", "command"),
+        ("PowerShell", "command"),
         ("Read", "file_path"),
         ("NotebookEdit", "notebook_path"),
         ("Skill", "skill"),
