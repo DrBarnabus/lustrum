@@ -1,3 +1,5 @@
+use std::fs;
+
 use lustrum_model::{
     Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, SourceItem, StartedBy, ToolResult,
     ToolStart, Turn, TurnSpan,
@@ -156,6 +158,10 @@ fn a_source_lists_its_own_items_as_they_were_last_stored() {
         [item("item-1", 1, 1, 1, true), item("item-2", 7, 4, 2, false)]
     );
     assert_eq!(store.source_items("nowhere").unwrap(), []);
+
+    let id = value(&store, "SELECT id FROM source_item WHERE name = 'item-3'");
+    assert_eq!(store.source_item_id("work", "item-3").unwrap(), Some(id));
+    assert_eq!(store.source_item_id("home", "item-3").unwrap(), None);
 }
 
 #[test]
@@ -701,10 +707,30 @@ fn a_full_disk_fails_the_whole_batch_without_repeating_what_was_being_stored() {
     let error = store.apply(&batch).unwrap_err();
 
     assert!(matches!(&error, WriteError::Sqlite(error) if error.code == ErrorCode::DiskFull));
+    assert!(!error.is_corruption());
     for text in [format!("{error:?}"), error.to_string()] {
         assert!(!text.contains("secret") && !text.contains("INSERT"), "{text}");
     }
     assert_eq!(dump(&store), before);
+}
+
+#[test]
+fn a_damaged_database_is_told_from_other_failures() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store.db");
+    let mut store = Store::open(&path).unwrap();
+    store.register_source(&source("home")).unwrap();
+    store.apply(&busy_batch()).unwrap();
+    let page: i64 = value(&store, "SELECT page_size FROM pragma_page_size");
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[page as usize..].fill(0xFF);
+    fs::write(&path, bytes).unwrap();
+
+    let error = store.apply(&busy_batch()).unwrap_err();
+
+    assert!(error.is_corruption(), "{error:?}");
 }
 
 #[test]

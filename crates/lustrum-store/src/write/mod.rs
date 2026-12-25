@@ -61,6 +61,11 @@ impl Store {
         source::find(&self.connection, source, item)
     }
 
+    /// What identifies the item in the database, so that a log can name it without its path.
+    pub fn source_item_id(&self, source: &str, item: &str) -> Result<Option<i64>, WriteError> {
+        source::find_id(&self.connection, source, item)
+    }
+
     /// Everything a collector needs to carry on, in the order of the items' names.
     pub fn source_items(&self, source: &str) -> Result<Vec<SourceItem>, WriteError> {
         source::list(&self.connection, source)

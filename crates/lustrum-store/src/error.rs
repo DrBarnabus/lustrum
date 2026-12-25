@@ -1,3 +1,5 @@
+use rusqlite::ErrorCode;
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum OpenError {
@@ -30,6 +32,13 @@ pub enum WriteError {
     UnexpectedValue,
     #[error("the database could not be read or written")]
     Sqlite(#[source] rusqlite::ffi::Error),
+}
+
+impl WriteError {
+    /// Whether the database is damaged, so that nothing more may be written to it.
+    pub fn is_corruption(&self) -> bool {
+        matches!(self, Self::Sqlite(error) if matches!(error.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase))
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

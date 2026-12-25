@@ -32,6 +32,13 @@ pub fn find(connection: &Connection, source: &str, item: &str) -> Result<Option<
     Ok(found.map(|(_, _, item)| item))
 }
 
+pub fn find_id(connection: &Connection, source: &str, item: &str) -> Result<Option<i64>, WriteError> {
+    let found = connection
+        .prepare_cached(FIND)?
+        .query_row([source, item], |row| row.get(0));
+    Ok(found.optional()?)
+}
+
 pub fn list(connection: &Connection, source: &str) -> Result<Vec<SourceItem>, WriteError> {
     let mut statement = connection.prepare_cached(LIST)?;
     let items = statement.query_map([source], |row| read(row).map(|(_, _, item)| item))?;
