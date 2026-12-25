@@ -106,8 +106,8 @@ fn share_out(calls: &mut [ModelCall], usage: &Usage<'_>) {
         .as_ref()
         .map_or(0, |Object(of)| of.web_search_requests);
     for call in calls.iter_mut().filter(|call| call.kind == ModelCallKind::Message) {
-        call.speed = named_unless(usage.speed.as_deref(), "standard");
-        call.inference_region = named_unless(usage.inference_geo.as_deref(), "global");
+        call.speed = named_unless(usage.speed.as_deref(), &["standard"]);
+        call.inference_region = named_unless(usage.inference_geo.as_deref(), &["global", "not_available"]);
         call.web_searches = std::mem::take(&mut web_searches);
         if let Some(left) = &mut thinking {
             let here = call.tokens.output.min(*left);
@@ -117,8 +117,8 @@ fn share_out(calls: &mut [ModelCall], usage: &Usage<'_>) {
     }
 }
 
-fn named_unless(name: Option<&str>, standard: &str) -> Option<String> {
-    name.filter(|name| *name != standard).map(str::to_owned)
+fn named_unless(name: Option<&str>, unnamed: &[&str]) -> Option<String> {
+    name.filter(|name| !unnamed.contains(name)).map(str::to_owned)
 }
 
 fn context_of(tokens: &Tokens) -> Result<u64, RecordError> {

@@ -179,14 +179,17 @@ fn only_a_named_speed_or_region_is_kept() {
     let missing = usage(1, 2, 3, 4, 5, 0)
         .but(r#""speed":"standard""#, r#""speed":null"#)
         .but(r#""inference_geo":"global""#, r#""inference_geo":null"#);
+    let unavailable = usage(1, 2, 3, 4, 5, 0).but(r#""inference_geo":"global""#, r#""inference_geo":"not_available""#);
 
     let named = only_message(Main, &[Main.reply_with(1, "msg_1", &text(), &named)]);
     let missing = only_message(Main, &[Main.reply_with(1, "msg_1", &text(), &missing)]);
+    let unavailable = only_message(Main, &[Main.reply_with(1, "msg_1", &text(), &unavailable)]);
 
     assert_eq!(named.model_calls[0].speed.as_deref(), Some("fast"));
     assert_eq!(named.model_calls[0].inference_region.as_deref(), Some("us"));
     assert_eq!(missing.model_calls[0].speed, None);
     assert_eq!(missing.model_calls[0].inference_region, None);
+    assert_eq!(unavailable.model_calls[0].inference_region, None);
 }
 
 #[test]
