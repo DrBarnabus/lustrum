@@ -24,9 +24,7 @@ pub fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
 fn migrate_with(connection: &mut Connection, migrations: &Migrations<'_>) -> Result<(), OpenError> {
     // Dropping a table that is being rebuilt counts as deleting its rows, which other tables refer to.
     connection.pragma_update(None, "foreign_keys", false)?;
-    migrations
-        .to_latest(connection)
-        .map_err(|error| OpenError::Migration(without_sql(error)))?;
+    migrations.to_latest(connection).map_err(without_sql)?;
     connection.pragma_update(None, "foreign_keys", true)?;
     Ok(())
 }

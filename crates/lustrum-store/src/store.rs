@@ -209,9 +209,54 @@ mod tests {
 
         let error = Store::open(&path).unwrap_err();
 
-        assert!(matches!(error, OpenError::Sqlite(error)
-            if error.sqlite_error_code() == Some(ErrorCode::NotADatabase)));
+        assert!(matches!(error, OpenError::Damaged(error) if error.code == ErrorCode::NotADatabase));
         assert_eq!(files(&folder), before);
+    }
+
+    #[test]
+    fn a_damaged_database_is_reported_as_such_and_left_untouched() {
+        let (folder, path) = folder_and_database();
+        drop(Store::open(&path).unwrap());
+        let whole = fs::read(&path).unwrap();
+        let mut damaged = Vec::new();
+        for length in [50, 512, 4096, whole.len() / 2, whole.len() - 4096] {
+            damaged.push((format!("cut to {length} bytes"), whole[..length].to_vec()));
+        }
+        for (part, range) in [("header", 0..16), ("schema", 100..4096)] {
+            let mut bytes = whole.clone();
+            bytes[range].fill(0xFF);
+            damaged.push((format!("without its {part}"), bytes));
+        }
+
+        for (what, bytes) in damaged {
+            fs::write(&path, bytes).unwrap();
+            let before = files(&folder);
+            let results = [Store::open(&path).map(drop), ReadOnlyStore::open(&path).map(drop)];
+            for result in results {
+                let error = result.expect_err(&what);
+                assert!(matches!(error, OpenError::Damaged(_)), "{what}: {error:?}");
+                assert!(
+                    error
+                        .to_string()
+                        .starts_with("the database is damaged. The file is kept")
+                );
+            }
+            assert_eq!(files(&folder)["store.db"], before["store.db"], "{what}");
+        }
+    }
+
+    #[test]
+    fn why_a_database_cannot_be_opened_is_said_without_its_path() {
+        let (folder, _) = folder_and_database();
+
+        let error = Store::open(folder.path()).unwrap_err().to_string();
+
+        assert!(
+            error.starts_with("the database could not be opened: Error code "),
+            "{error}"
+        );
+        let name = folder.path().file_name().unwrap().to_str().unwrap();
+        assert!(!error.contains(name), "{error}");
     }
 
     #[test]

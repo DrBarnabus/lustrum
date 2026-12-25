@@ -1,4 +1,5 @@
-use rusqlite::ErrorCode;
+use rusqlite::{ErrorCode, ffi};
+use rusqlite_migration::Error as MigrationError;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -11,10 +12,61 @@ pub enum OpenError {
     OlderSchema { found: u32, supported: u32 },
     #[error("the database can't use write-ahead logging where it is stored")]
     WriteAheadLogUnavailable,
-    #[error("the database could not be opened")]
-    Sqlite(#[from] rusqlite::Error),
-    #[error("the database could not be migrated")]
-    Migration(#[source] rusqlite_migration::Error),
+    #[error("the database is damaged. The file is kept, because its history can't be collected again: {0}")]
+    Damaged(#[source] ffi::Error),
+    #[error("the database could not be opened: {}", reason(.0))]
+    Sqlite(#[source] rusqlite::Error),
+    #[error("the database could not be migrated: {}", migration_reason(.0))]
+    Migration(#[source] MigrationError),
+}
+
+impl From<rusqlite::Error> for OpenError {
+    fn from(error: rusqlite::Error) -> Self {
+        match code_of(&error) {
+            Some(code) if is_damage(code) => Self::Damaged(*code),
+            _ => Self::Sqlite(error),
+        }
+    }
+}
+
+impl From<MigrationError> for OpenError {
+    fn from(error: MigrationError) -> Self {
+        match &error {
+            MigrationError::RusqliteError { err, .. } => match code_of(err) {
+                Some(code) if is_damage(code) => Self::Damaged(*code),
+                _ => Self::Migration(error),
+            },
+            _ => Self::Migration(error),
+        }
+    }
+}
+
+fn is_damage(error: &ffi::Error) -> bool {
+    matches!(error.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+}
+
+fn code_of(error: &rusqlite::Error) -> Option<&ffi::Error> {
+    match error {
+        rusqlite::Error::SqliteFailure(error, _) | rusqlite::Error::SqlInputError { error, .. } => Some(error),
+        _ => None,
+    }
+}
+
+/// Leaves out the message of the original error, which can quote SQL or a path.
+fn reason(error: &rusqlite::Error) -> String {
+    match code_of(error) {
+        Some(code) => code.to_string(),
+        None => "it holds something unexpected".to_owned(),
+    }
+}
+
+/// Leaves out the same.
+fn migration_reason(error: &MigrationError) -> String {
+    match error {
+        MigrationError::RusqliteError { err, .. } => reason(err),
+        MigrationError::ForeignKeyCheck(_) => "a row refers to another that doesn't exist".to_owned(),
+        _ => "it holds something unexpected".to_owned(),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -30,14 +82,14 @@ pub enum WriteError {
     NumberTooLarge,
     #[error("a stored value isn't of the expected type")]
     UnexpectedValue,
-    #[error("the database could not be read or written")]
-    Sqlite(#[source] rusqlite::ffi::Error),
+    #[error("the database could not be read or written: {0}")]
+    Sqlite(#[source] ffi::Error),
 }
 
 impl WriteError {
     /// Whether the database is damaged, so that nothing more may be written to it.
     pub fn is_corruption(&self) -> bool {
-        matches!(self, Self::Sqlite(error) if matches!(error.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase))
+        matches!(self, Self::Sqlite(error) if is_damage(error))
     }
 }
 
@@ -51,7 +103,7 @@ pub enum ReadError {
     #[error("a stored value isn't of the expected type")]
     UnexpectedValue,
     #[error("the database could not be read")]
-    Sqlite(#[source] rusqlite::ffi::Error),
+    Sqlite(#[source] ffi::Error),
 }
 
 impl From<rusqlite::Error> for ReadError {
@@ -73,5 +125,33 @@ impl From<rusqlite::Error> for WriteError {
             }
             _ => Self::UnexpectedValue,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn while_migrating(code: i32) -> OpenError {
+        let err = rusqlite::Error::SqliteFailure(ffi::Error::new(code), Some("secret".to_owned()));
+        let query = "SELECT 'secret'".to_owned();
+        MigrationError::RusqliteError { query, err }.into()
+    }
+
+    #[test]
+    fn damage_found_while_migrating_is_reported_as_such() {
+        for code in [ffi::SQLITE_CORRUPT, ffi::SQLITE_CORRUPT_INDEX, ffi::SQLITE_NOTADB] {
+            assert!(matches!(while_migrating(code), OpenError::Damaged(_)), "{code}");
+        }
+    }
+
+    #[test]
+    fn why_a_migration_failed_is_said_without_quoting_it() {
+        let error = while_migrating(ffi::SQLITE_FULL).to_string();
+        assert!(
+            error.starts_with("the database could not be migrated: Error code 13: "),
+            "{error}"
+        );
+        assert!(!error.contains("secret"), "{error}");
     }
 }
