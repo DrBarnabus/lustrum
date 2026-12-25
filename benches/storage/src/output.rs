@@ -1,0 +1,68 @@
+use std::time::Duration;
+
+use comfy_table::{CellAlignment, Table, presets::ASCII_MARKDOWN};
+
+pub const TIMING_COLUMNS: [&str; 4] = ["Samples", "Median", "p95", "Longest"];
+
+#[derive(Debug, Clone, Default)]
+pub struct Timings(Vec<Duration>);
+
+impl Timings {
+    pub fn add(&mut self, time: Duration) {
+        let position = self.0.partition_point(|other| *other <= time);
+        self.0.insert(position, time);
+    }
+
+    pub fn extend(&mut self, other: Self) {
+        other.0.into_iter().for_each(|time| self.add(time));
+    }
+
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The smallest time that at least this share of the samples don't exceed.
+    fn percentile(&self, percent: usize) -> Duration {
+        let rank = (self.0.len() * percent).div_ceil(100);
+        self.0.get(rank.saturating_sub(1)).copied().unwrap_or_default()
+    }
+
+    pub fn median(&self) -> Duration {
+        let time = |index: usize| self.0.get(index).copied().unwrap_or_default();
+        (time(self.count().saturating_sub(1) / 2) + time(self.count() / 2)) / 2
+    }
+
+    pub fn total(&self) -> Duration {
+        self.0.iter().sum()
+    }
+
+    pub fn cells(&self) -> [String; 4] {
+        if self.0.is_empty() {
+            return ["0", "", "", ""].map(str::to_owned);
+        }
+        [
+            self.count().to_string(),
+            milliseconds(self.median()),
+            milliseconds(self.percentile(95)),
+            milliseconds(self.percentile(100)),
+        ]
+    }
+}
+
+pub fn milliseconds(time: Duration) -> String {
+    format!("{:.1}", time.as_secs_f64() * 1_000.0)
+}
+
+pub fn mebibytes(bytes: u64) -> String {
+    format!("{:.1}", bytes as f64 / f64::from(1 << 20))
+}
+
+/// Every column after the first `names` holds numbers.
+pub fn print_table(names: usize, header: &[&str], rows: impl IntoIterator<Item = Vec<String>>) {
+    let mut table = Table::new();
+    table.load_style(ASCII_MARKDOWN).set_header(header).add_rows(rows);
+    for column in table.column_iter_mut().skip(names) {
+        column.set_cell_alignment(CellAlignment::Right);
+    }
+    println!("{table}\n");
+}

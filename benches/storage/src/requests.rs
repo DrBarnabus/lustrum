@@ -1,0 +1,127 @@
+use jiff::{Timestamp as Moment, ToSpan};
+use lustrum_model::{
+    DateRange, Dimension, Filter, Group, Overview, OverviewRequest, ProjectKey, ReportRequest, StackBy, Timestamp,
+};
+use lustrum_query::worker::Request;
+
+use crate::{error::Error, events::EventsByDay};
+
+pub const NO_RANGE: &str = "none";
+
+pub const TIME_ZONE: &str = "Europe/London";
+
+const DIMENSIONS: [(&str, Dimension); 7] = [
+    ("report by day", Dimension::Day),
+    ("report by project", Dimension::Project),
+    ("report by branch", Dimension::Branch),
+    ("report by model", Dimension::Model),
+    ("report by tool", Dimension::Tool),
+    ("report by skill", Dimension::Skill),
+    ("report by subagent", Dimension::Subagent),
+];
+
+#[derive(Debug, Clone)]
+pub struct Question {
+    pub range: &'static str,
+    pub name: &'static str,
+    /// In the range, whatever filter the request has.
+    pub events: u64,
+    /// In the previous period, if the request reads it as well.
+    pub events_before: Option<u64>,
+    pub request: Request,
+    pub is_slow: bool,
+}
+
+pub const CATCH_UP: Question = Question {
+    range: NO_RANGE,
+    name: "catch up only",
+    events: 0,
+    events_before: None,
+    request: Request::CatchUp,
+    is_slow: false,
+};
+
+pub fn overview(dates: DateRange, now: Timestamp) -> Request {
+    overview_of(Filter::new(TIME_ZONE, dates), now)
+}
+
+fn overview_of(filter: Filter, now: Timestamp) -> Request {
+    Request::Overview(OverviewRequest {
+        filter,
+        stack_by: StackBy::Model,
+        now,
+    })
+}
+
+pub fn last_days(days: i32, now: Timestamp) -> Result<DateRange, Error> {
+    let today = Moment::from_millisecond(now)?.in_tz(TIME_ZONE)?.date();
+    Ok(DateRange {
+        first: Some(today.checked_sub((days - 1).days())?),
+        last: Some(today),
+    })
+}
+
+/// `everything` is the answer to an overview of all time, which names the busiest project and model.
+pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) -> Result<Vec<Question>, Error> {
+    let project = everything.by_project.iter().find_map(|row| match &row.group {
+        Group::Project(Some(project)) => Some(ProjectKey {
+            root_path: project.root_path.clone(),
+            host: project.host.clone(),
+        }),
+        _ => None,
+    });
+    let model = everything.by_model.iter().find_map(|row| match &row.group {
+        Group::Model(Some(model)) => Some(model.clone()),
+        _ => None,
+    });
+    let (Some(project), Some(model)) = (project, model) else {
+        return Err(Error::Unexpected("the dataset has no project or no model"));
+    };
+
+    let busiest_week = events.busiest_week()?;
+    let mut questions = vec![
+        CATCH_UP,
+        Question {
+            range: "busiest 7 days",
+            name: "overview",
+            events: events.within(busiest_week),
+            events_before: events.before(busiest_week)?,
+            request: overview(busiest_week, now),
+            is_slow: false,
+        },
+    ];
+    for (range, dates, is_slow) in [
+        ("7 days", last_days(7, now)?, false),
+        ("30 days", last_days(30, now)?, false),
+        ("all time", DateRange::default(), true),
+    ] {
+        let (events, events_before) = (events.within(dates), events.before(dates)?);
+        let filter = Filter::new(TIME_ZONE, dates);
+        let of_project = Filter {
+            projects: vec![Some(project.clone())],
+            ..filter.clone()
+        };
+        let of_model = Filter {
+            models: vec![Some(model.clone())],
+            ..filter.clone()
+        };
+        let question = |name, request| Question {
+            range,
+            name,
+            events,
+            events_before: events_before.filter(|_| matches!(request, Request::Overview(_))),
+            request,
+            is_slow,
+        };
+        questions.extend([
+            question("overview", overview_of(filter.clone(), now)),
+            question("overview of one project", overview_of(of_project, now)),
+            question("overview of one model", overview_of(of_model, now)),
+        ]);
+        questions.extend(DIMENSIONS.map(|(name, by)| {
+            let filter = filter.clone();
+            question(name, Request::Report(ReportRequest { filter, by }))
+        }));
+    }
+    Ok(questions)
+}

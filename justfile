@@ -34,6 +34,11 @@ doctest:
 kills rounds="500" seed="1" events="20000":
     cargo test --workspace --quiet --test kills -- --rounds {{ rounds }} --seed {{ seed }} --events {{ events }}
 
+[doc("Measure the storage on the standard dataset, and print the results as Markdown")]
+bench-storage samples="8" seed="1" events="2000000":
+    cargo build --workspace --release --locked --quiet --bin lustrumd --bin storage-bench
+    cargo run --release --locked --quiet --bin storage-bench -- --samples {{ samples }} --seed {{ seed }} --events {{ events }}
+
 [doc("Build for release with the lockfile as it is")]
 build-release:
     cargo build --workspace --release --locked

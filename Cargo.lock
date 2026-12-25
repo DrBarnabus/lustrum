@@ -4552,6 +4552,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "lustrum-storage-bench"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "comfy-table",
+ "jiff 1.1.1",
+ "lustrum-daemon",
+ "lustrum-dataset",
+ "lustrum-model",
+ "lustrum-query",
+ "lustrum-store",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo 0.40.5",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "lustrum-store"
 version = "0.1.0"
 dependencies = [

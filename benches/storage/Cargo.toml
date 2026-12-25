@@ -1,0 +1,30 @@
+[package]
+name = "lustrum-storage-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "storage-bench"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+comfy-table.workspace = true
+jiff = { workspace = true, features = ["alloc", "tzdb-bundle-always"] }
+lustrum-daemon.workspace = true
+lustrum-dataset.workspace = true
+lustrum-model.workspace = true
+lustrum-query.workspace = true
+lustrum-store.workspace = true
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json.workspace = true
+sha2.workspace = true
+sysinfo = { workspace = true, features = ["system"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true
