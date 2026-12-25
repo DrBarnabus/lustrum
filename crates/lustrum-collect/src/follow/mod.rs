@@ -108,9 +108,10 @@ impl Follower {
             has_missed_change: false,
             told: None,
         };
+        let span = tracing::error_span!("collector", source = source.name);
         thread::Builder::new()
             .name("collector".to_owned())
-            .spawn(move || worker.run())?;
+            .spawn(move || span.in_scope(|| worker.run()))?;
         Ok(Self { gate, signals })
     }
 

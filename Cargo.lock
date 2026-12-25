@@ -4504,7 +4504,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tracing",
- "tracing-subscriber",
  "url",
 ]
 

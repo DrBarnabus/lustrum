@@ -75,6 +75,13 @@ pub struct Failure {
     pub error: ErrorKind,
 }
 
+impl Failure {
+    /// The name of the item that is incomplete because of it, unless a folder couldn't be read.
+    pub fn item(&self) -> String {
+        described_by(&self.path).unwrap_or_else(|| self.path.clone())
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CollectError<E> {
     #[error(transparent)]
@@ -107,7 +114,7 @@ pub struct Collector {
     resolver: Option<Resolver>,
     /// As of the last look, because the projects can be moved to another disk.
     lists_open_files_exactly: bool,
-    /// What couldn't be read the last time it was looked at, which is only logged once.
+    /// What couldn't be read the last time it was looked at.
     failing: BTreeMap<String, ErrorKind>,
 }
 
@@ -195,11 +202,8 @@ impl Collector {
 
     /// Where to look again for what [`Self::failures`] names.
     pub(crate) fn failing(&self) -> Vec<PathBuf> {
-        let failing = self.failing.keys().map(|path| match described_by(path) {
-            Some(transcript) => self.disk.open_path(&transcript),
-            None => self.disk.open_path(path),
-        });
-        failing.collect()
+        let failures = self.failures().into_iter();
+        failures.map(|failure| self.disk.open_path(&failure.item())).collect()
     }
 
     fn collect_and_store<E>(
@@ -234,7 +238,8 @@ impl Collector {
                 }
             }
         }
-        self.log(&failures);
+        let failing = failures.iter().map(|failure| (failure.path.clone(), failure.error));
+        self.failing.extend(failing);
         result.map(|()| failures)
     }
 
@@ -430,15 +435,6 @@ impl Collector {
             modified_at,
         };
         (item, known)
-    }
-
-    fn log(&mut self, failures: &[Failure]) {
-        for Failure { path, error } in failures {
-            if self.failing.insert(path.clone(), *error) != Some(*error) {
-                tracing::warn!(%error, "part of a source couldn't be read");
-                tracing::debug!(path, %error, "couldn't be read");
-            }
-        }
     }
 }
 
