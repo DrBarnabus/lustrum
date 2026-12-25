@@ -129,6 +129,16 @@ fn every_table_and_column_of_the_copy_is_compared() {
 }
 
 #[test]
+fn duckdb_uses_at_most_four_threads() {
+    let fixture = Fixture::new();
+    let (replica, _) = fixture.rebuild();
+    let query = "SELECT current_setting('threads')::BIGINT";
+    let threads: i64 = replica.connection.query_row(query, [], |row| row.get(0)).unwrap();
+    let available = std::thread::available_parallelism().unwrap().get();
+    assert_eq!(threads, available.min(4) as i64);
+}
+
+#[test]
 fn extensions_are_never_downloaded_or_loaded() {
     let fixture = Fixture::new();
     let (replica, _) = fixture.rebuild();

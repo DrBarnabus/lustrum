@@ -3,6 +3,7 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read},
     path::{Path, PathBuf},
+    thread,
 };
 
 use duckdb::{Config, Connection, Transaction, params};
@@ -13,6 +14,8 @@ use crate::{DuckDbError, ReplicaError, table::TABLES};
 const SCHEMA: &str = include_str!("schema.sql");
 /// A copy made by another version is rebuilt, because what that version put in a column may differ.
 const LAYOUT: &str = concat!("-- ", env!("CARGO_PKG_VERSION"), "\n", include_str!("schema.sql"));
+/// With more, DuckDB's threads mostly wait for each other on queries as small as ours.
+const MOST_THREADS: usize = 4;
 /// Of an insert with at least this many rows, DuckDB only logs where in the copy's file it is.
 pub const ROW_GROUP: usize = 122_880;
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
@@ -185,9 +188,11 @@ fn exclusively() -> OpenOptions {
 
 /// The only way a DuckDB database may be opened. By default, a query that needs an extension would download it.
 pub fn config() -> duckdb::Result<Config> {
+    let threads = thread::available_parallelism().map_or(MOST_THREADS, |threads| threads.get().min(MOST_THREADS));
     Config::default()
         .enable_autoload_extension(false)?
-        .enable_external_access(false)
+        .enable_external_access(false)?
+        .with("threads", threads.to_string())
 }
 
 fn open_existing(path: &Path, snapshot: &Snapshot<'_>) -> Result<Result<Connection, RebuildReason>, ReplicaError> {
