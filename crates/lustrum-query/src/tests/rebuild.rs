@@ -124,6 +124,17 @@ fn what_an_older_copy_left_behind_is_not_mistaken_for_part_of_a_new_one() {
     }
 }
 
+#[test]
+fn a_build_stops_if_it_cannot_remove_what_an_older_copy_left_behind() {
+    let fixture = Fixture::with(&busy_batch());
+    fs::create_dir(fixture.copy().with_added_extension("wal.recovery")).unwrap();
+
+    let error = fixture.try_open().unwrap_err();
+
+    assert!(matches!(error, ReplicaError::File(_)), "{error:?}");
+    assert!(!fixture.copy().exists());
+}
+
 const VICTIM_FOLDER: &str = "LUSTRUM_TEST_VICTIM_FOLDER";
 const VICTIM_COMMITS: &str = "LUSTRUM_TEST_VICTIM_COMMITS";
 const VICTIM_IS_READY: &str = "ready to be killed";
