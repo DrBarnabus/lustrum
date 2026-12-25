@@ -108,3 +108,22 @@ pub struct ResultSizes {
     pub total_bytes: u64,
     pub largest_bytes: u64,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_without_any_outcome_is_unfinished() {
+        let totals = ToolTotals {
+            calls: 10,
+            succeeded: 4,
+            failed: 2,
+            denied: 1,
+            ..ToolTotals::ZERO
+        };
+
+        assert_eq!(totals.unfinished(), 3);
+        assert_eq!(ToolTotals::ZERO.unfinished(), 0);
+    }
+}

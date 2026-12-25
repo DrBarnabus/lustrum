@@ -300,4 +300,25 @@ mod tests {
             assert_eq!(serde_json::to_value(kind).unwrap(), kind.name());
         }
     }
+
+    #[test]
+    fn the_cache_hit_rate_is_the_share_of_all_input_read_from_the_cache() {
+        let output_only = Tokens {
+            output: 1_000,
+            thinking: Some(400),
+            ..Tokens::default()
+        };
+        let tokens = Tokens {
+            input: 10,
+            cache_read: 60,
+            cache_write_5m: 20,
+            cache_write_1h: 10,
+            ..output_only
+        };
+
+        assert_eq!(tokens.cache_hit_rate(), Some(0.6));
+        assert_eq!(tokens.total(), 1_100);
+        assert_eq!(output_only.cache_hit_rate(), None);
+        assert_eq!(output_only.total(), 1_000);
+    }
 }
