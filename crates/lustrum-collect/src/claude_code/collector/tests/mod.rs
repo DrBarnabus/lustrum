@@ -21,10 +21,10 @@ use tempfile::TempDir;
 use super::*;
 use crate::claude_code::tests::fixtures::*;
 
-const MAIN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001.jsonl";
-const SUBAGENT: &str =
+pub const MAIN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001.jsonl";
+pub const SUBAGENT: &str =
     "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/agent-a0b1c2d3e4f5a6b7c.jsonl";
-const SUBAGENT_METADATA: &str =
+pub const SUBAGENT_METADATA: &str =
     "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/agent-a0b1c2d3e4f5a6b7c.meta.json";
 const RUN: &str = "wf_1a2b-3c";
 const IN_RUN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/workflows/wf_1a2b-3c/\
@@ -33,16 +33,16 @@ const IN_RUN_METADATA: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-0
                                wf_1a2b-3c/agent-a0b1c2d3e4f5a6b7c.meta.json";
 
 /// A made-up `~/.claude`, and a database to import it into.
-struct Home {
+pub struct Home {
     folder: TempDir,
 }
 
-fn text_of(lines: &[String]) -> String {
+pub fn text_of(lines: &[String]) -> String {
     lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
 impl Home {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let home = Self {
             folder: tempfile::tempdir().unwrap(),
         };
@@ -50,34 +50,34 @@ impl Home {
         home
     }
 
-    fn with(path: &str, lines: &[String]) -> Self {
+    pub fn with(path: &str, lines: &[String]) -> Self {
         let home = Self::new();
         home.write(path, text_of(lines));
         home
     }
 
-    fn root(&self) -> PathBuf {
+    pub fn root(&self) -> PathBuf {
         self.folder.path().join("claude")
     }
 
-    fn path(&self, path: &str) -> PathBuf {
+    pub fn path(&self, path: &str) -> PathBuf {
         let mut full = self.root();
         full.extend(path.split('/'));
         full
     }
 
-    fn write(&self, path: &str, content: impl AsRef<[u8]>) {
+    pub fn write(&self, path: &str, content: impl AsRef<[u8]>) {
         let path = self.path(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }
 
-    fn append(&self, path: &str, content: impl AsRef<[u8]>) {
+    pub fn append(&self, path: &str, content: impl AsRef<[u8]>) {
         let mut file = OpenOptions::new().append(true).open(self.path(path)).unwrap();
         file.write_all(content.as_ref()).unwrap();
     }
 
-    fn remove(&self, path: &str) {
+    pub fn remove(&self, path: &str) {
         let path = self.path(path);
         if path.is_dir() {
             fs::remove_dir_all(path).unwrap();
@@ -87,12 +87,12 @@ impl Home {
     }
 
     /// Changes the modified time and nothing else.
-    fn touch(&self, path: &str, hours_ago: u64) {
+    pub fn touch(&self, path: &str, hours_ago: u64) {
         let file = File::options().write(true).open(self.path(path)).unwrap();
         file.set_modified(hours_before_now(hours_ago)).unwrap();
     }
 
-    fn source(&self) -> Source {
+    pub fn source(&self) -> Source {
         Source {
             name: "home".to_owned(),
             path: self.root().to_str().unwrap().to_owned(),
@@ -102,7 +102,7 @@ impl Home {
         }
     }
 
-    fn database(&self) -> Database {
+    pub fn database(&self) -> Database {
         self.database_named("lustrum.db")
     }
 
@@ -118,7 +118,7 @@ impl Home {
     }
 
     /// What importing the files as they are now into an empty database gives.
-    fn facts_when_imported_at_once(&self) -> Vec<String> {
+    pub fn facts_when_imported_at_once(&self) -> Vec<String> {
         let mut database = self.database_named("at-once.db");
         assert_eq!(database.items(), [], "only once for each home");
         database.import();
@@ -134,7 +134,7 @@ fn milliseconds(time: SystemTime) -> Timestamp {
     jiff::Timestamp::try_from(time).unwrap().as_millisecond()
 }
 
-struct Database {
+pub struct Database {
     source: Source,
     store: Store,
     path: PathBuf,
@@ -142,7 +142,7 @@ struct Database {
 
 /// What one look handed over.
 #[derive(Debug, Default)]
-struct Look {
+pub struct Look {
     read: Vec<Item>,
     gone: Vec<String>,
     failures: Vec<Failure>,
@@ -171,7 +171,7 @@ impl Look {
 }
 
 impl Database {
-    fn items(&self) -> Vec<SourceItem> {
+    pub fn items(&self) -> Vec<SourceItem> {
         self.store.source_items(&self.source.name).unwrap()
     }
 
@@ -180,7 +180,7 @@ impl Database {
         Collector::new(&self.source, self.items())
     }
 
-    fn store(&mut self, collected: &Collected) -> Result<(), WriteError> {
+    pub fn store(&mut self, collected: &Collected) -> Result<(), WriteError> {
         match collected {
             Collected::Read(items) => self.store.apply_all(items.iter().map(|item| &item.batch)),
             Collected::Gone(names) => names
@@ -204,7 +204,7 @@ impl Database {
         look
     }
 
-    fn import(&mut self) -> Look {
+    pub fn import(&mut self) -> Look {
         self.look(&mut self.collector(), Scope::Everything)
     }
 
@@ -220,7 +220,7 @@ impl Database {
         database::contents(&self.path)
     }
 
-    fn facts(&self) -> Vec<String> {
+    pub fn facts(&self) -> Vec<String> {
         database::facts(&self.path)
     }
 
@@ -242,7 +242,7 @@ impl Database {
 }
 
 /// Stops other programs from reading a file or folder for as long as it is held.
-struct Unreadable {
+pub struct Unreadable {
     #[cfg(windows)]
     _file: File,
     #[cfg(unix)]
@@ -253,7 +253,7 @@ struct Unreadable {
 
 impl Unreadable {
     #[cfg(windows)]
-    fn make(path: &Path) -> Self {
+    pub fn make(path: &Path) -> Self {
         use std::os::windows::fs::OpenOptionsExt;
 
         /// Without it, Windows refuses to open a folder.
@@ -270,7 +270,7 @@ impl Unreadable {
     }
 
     #[cfg(unix)]
-    fn make(path: &Path) -> Self {
+    pub fn make(path: &Path) -> Self {
         use std::os::unix::fs::PermissionsExt;
 
         let permissions = fs::metadata(path).unwrap().permissions();

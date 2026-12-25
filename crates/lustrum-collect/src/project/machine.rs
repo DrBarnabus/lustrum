@@ -33,6 +33,12 @@ pub struct Located {
 #[error("the source can't be reached")]
 pub struct UnreachableSource(#[from] io::Error);
 
+impl UnreachableSource {
+    pub(crate) fn kind(&self) -> io::ErrorKind {
+        self.0.kind()
+    }
+}
+
 impl Located {
     pub fn exists(&self) -> bool {
         self.nearest_existing.is_some() && self.missing == 0

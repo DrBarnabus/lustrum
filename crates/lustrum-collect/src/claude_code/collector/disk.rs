@@ -9,7 +9,7 @@ use lustrum_model::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::transcript::PROJECTS;
-use crate::UnreachableSource;
+use crate::{UnreachableSource, volume::Volume};
 
 /// Shows that a file has changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +73,15 @@ impl Disk {
             projects => projects?,
         };
         Ok(())
+    }
+
+    /// The projects are where the transcripts are, and can be a link to somewhere else.
+    pub fn volume(&self) -> Result<Volume, UnreachableSource> {
+        let root = Volume::of(&self.root)?;
+        match Volume::of(&self.open_path(PROJECTS)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(root),
+            projects => Ok(root.and(projects?)),
+        }
     }
 
     pub fn stamp(&self, path: &str) -> io::Result<Stamp> {

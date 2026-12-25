@@ -1,5 +1,5 @@
 mod descriptors;
-pub(super) mod fixtures;
+pub mod fixtures;
 mod messages;
 mod privacy;
 mod reports;

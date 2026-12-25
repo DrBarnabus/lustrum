@@ -4,8 +4,9 @@ mod links;
 mod reader;
 mod scan;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod transcript;
+mod watched;
 
 use std::{
     cmp::Reverse,
@@ -31,7 +32,8 @@ use disk::Disk;
 use links::Links;
 use reader::{Known, Outcome, Reading, Task};
 use scan::{Found, Scan};
-use transcript::Transcript;
+use transcript::{Transcript, described_by};
+pub(crate) use watched::{Change, Watched};
 
 const MOST_READERS: usize = 4;
 /// How many messages and tool results are handed over at once, unless a single batch has more.
@@ -101,6 +103,7 @@ pub struct Collector {
     /// Everything that is stored, by name.
     items: BTreeMap<String, Known>,
     links: Links,
+    /// `None` while the source hasn't been reached.
     resolver: Option<Resolver>,
     /// What couldn't be read the last time it was looked at, which is only logged once.
     failing: BTreeMap<String, ErrorKind>,
@@ -157,10 +160,43 @@ impl Collector {
         mut hand_over: impl FnMut(Collected) -> Result<(), E>,
     ) -> Result<Vec<Failure>, CollectError<E>> {
         let result = self.collect_and_store(scope, &mut hand_over);
-        if result.is_err() {
+        if let Err(error) = &result {
             self.links = links_of(&self.items);
+            if matches!(error, CollectError::Unreachable(_)) {
+                self.resolver = None;
+            }
         }
         result
+    }
+
+    pub(crate) fn check(&self) -> Result<(), UnreachableSource> {
+        self.disk.check()
+    }
+
+    pub(crate) fn watched(&self) -> Watched {
+        Watched::new(self.disk.clone())
+    }
+
+    pub(crate) fn path_of(&self, item: &str) -> PathBuf {
+        self.disk.open_path(item)
+    }
+
+    /// Everything that couldn't be read the last time it was looked at.
+    pub(crate) fn failures(&self) -> Vec<Failure> {
+        let failing = self.failing.iter().map(|(path, error)| Failure {
+            path: path.clone(),
+            error: *error,
+        });
+        failing.collect()
+    }
+
+    /// Where to look again for what [`Self::failures`] names.
+    pub(crate) fn failing(&self) -> Vec<PathBuf> {
+        let failing = self.failing.keys().map(|path| match described_by(path) {
+            Some(transcript) => self.disk.open_path(&transcript),
+            None => self.disk.open_path(path),
+        });
+        failing.collect()
     }
 
     fn collect_and_store<E>(

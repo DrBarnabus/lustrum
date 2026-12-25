@@ -427,3 +427,22 @@ fn an_item_is_as_recent_as_its_transcript_or_its_metadata() {
         assert_eq!(age / (60 * 60 * 1000), 3);
     }
 }
+
+#[test]
+fn a_source_that_comes_back_may_be_somewhere_else() {
+    let home = Home::with(MAIN, &conversation());
+    let mut database = home.database();
+    let mut collector = database.collector();
+    database.look(&mut collector, Scope::Everything);
+    assert!(collector.resolver.is_some());
+
+    let away = home.folder.path().join("unplugged");
+    fs::rename(home.root(), &away).unwrap();
+    let result = collector.collect(Scope::Everything, |_| Ok::<_, Infallible>(()));
+    assert!(matches!(result, Err(CollectError::Unreachable(_))));
+    assert!(collector.resolver.is_none());
+
+    fs::rename(&away, home.root()).unwrap();
+    assert!(database.look(&mut collector, Scope::Everything).is_empty());
+    assert!(collector.resolver.is_some());
+}

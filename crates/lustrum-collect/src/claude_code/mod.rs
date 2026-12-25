@@ -5,11 +5,14 @@ mod parser;
 mod record;
 mod report;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod tool;
 mod turn;
 mod usage;
 
+#[cfg(test)]
+pub(crate) use collector::tests as collector_tests;
+pub(crate) use collector::{Change, Watched};
 pub use collector::{CollectError, Collected, Collector, Failure, Item, Scope};
 pub use report::{MalformedLine, RecordError, Report, TypeOf, UnknownType};
 

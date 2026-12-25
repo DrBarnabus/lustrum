@@ -11,12 +11,19 @@ indexmap = { workspace = true, features = ["std"] }
 jiff = { workspace = true, features = ["std"] }
 lustrum-model.workspace = true
 memchr = { workspace = true, features = ["std"] }
+notify = { workspace = true, features = ["macos_fsevent"] }
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 thiserror.workspace = true
 tracing = { workspace = true, features = ["std"] }
 url = { workspace = true, features = ["std"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { workspace = true, features = ["fs", "std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 lustrum-store.workspace = true
