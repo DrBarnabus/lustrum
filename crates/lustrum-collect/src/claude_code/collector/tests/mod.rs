@@ -5,12 +5,13 @@ mod finding;
 mod first_import;
 mod runs;
 mod splitting;
+mod unreadable;
 
 use std::{
     convert::Infallible,
     fs::{self, File, OpenOptions},
     io::Write,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, SystemTime},
 };
 
@@ -20,6 +21,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::claude_code::tests::fixtures::*;
+pub use unreadable::Unreadable;
 
 pub const MAIN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001.jsonl";
 pub const SUBAGENT: &str =
@@ -236,54 +238,6 @@ impl Database {
         )?;
         let (parent, call) = text.split_once(' ').unwrap();
         Some((parent.to_owned(), call.to_owned()))
-    }
-}
-
-/// Stops other programs from reading a file or folder for as long as it is held.
-pub struct Unreadable {
-    #[cfg(windows)]
-    _file: File,
-    #[cfg(unix)]
-    path: PathBuf,
-    #[cfg(unix)]
-    permissions: fs::Permissions,
-}
-
-impl Unreadable {
-    #[cfg(windows)]
-    pub fn make(path: &Path) -> Self {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        /// Without it, Windows refuses to open a folder.
-        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-
-        Self {
-            _file: OpenOptions::new()
-                .read(true)
-                .share_mode(0)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-                .open(path)
-                .unwrap(),
-        }
-    }
-
-    #[cfg(unix)]
-    pub fn make(path: &Path) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
-        let permissions = fs::metadata(path).unwrap().permissions();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
-        Self {
-            path: path.to_owned(),
-            permissions,
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for Unreadable {
-    fn drop(&mut self) {
-        let _ = fs::set_permissions(&self.path, self.permissions.clone());
     }
 }
 
