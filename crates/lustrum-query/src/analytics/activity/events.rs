@@ -106,6 +106,7 @@ fn query(selection: &Selection) -> String {
         .filter(|&&kind| waits_for_others(kind))
         .map(|kind| format!("'{}'", kind.name()))
         .collect();
+    // Unless `strand_call` is materialised, DuckDB filters every call there is by its model before its thread.
     // Of the records at one moment, a message's first comes last, so that what follows belongs to it.
     format!(
         "WITH near AS (
@@ -121,6 +122,9 @@ fn query(selection: &Selection) -> String {
              SELECT DISTINCT session_id, thread_id, CASE WHEN is_main THEN coalesce(turn_id, 0) ELSE 0 END AS turn_id,
                              is_main
              FROM near JOIN thread ON thread.id = thread_id WHERE true {of_sessions}
+         ),
+         strand_call AS MATERIALIZED (
+             SELECT message_id, model_id FROM model_call WHERE thread_id IN (SELECT thread_id FROM strand)
          ),
          filtered AS (
              SELECT *, (true {of_facts} {of_messages}) AS passes_filter
@@ -152,7 +156,7 @@ fn query(selection: &Selection) -> String {
          ORDER BY thread_id, turn_id, moment, coalesce(is_first_record, false), message_id NULLS FIRST",
         of_sessions = selection.of_sessions(),
         of_facts = selection.of_facts(),
-        of_messages = selection.of_messages(),
+        of_messages = selection.of_messages("strand_call"),
         turn_span = of_strand("turn_span"),
         filtered = of_strand("filtered"),
         tool_call = of_strand("tool_call"),

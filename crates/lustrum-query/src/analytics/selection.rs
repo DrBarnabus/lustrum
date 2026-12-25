@@ -100,13 +100,16 @@ impl Selection {
         }
     }
 
-    /// One of the message's calls must have been to a chosen model.
-    pub fn of_messages(&self) -> &'static str {
+    /// One of the message's calls must have been to a chosen model. `calls` is a table with every call that the messages
+    /// in question made.
+    pub fn of_messages(&self, calls: &str) -> String {
         if self.has_models {
-            " AND message_id IN (
-                  SELECT message_id FROM model_call WHERE coalesce(model_id, 0) IN (SELECT id FROM chosen_model))"
+            format!(
+                " AND message_id IN (SELECT message_id FROM {calls} WHERE true {})",
+                self.of_models()
+            )
         } else {
-            ""
+            String::new()
         }
     }
 }

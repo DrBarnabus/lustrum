@@ -28,7 +28,7 @@ pub fn tool_totals(
          GROUP BY GROUPING SETS ((), (tool.id))
          ORDER BY calls DESC, any_value(name)",
         selection.of_facts(),
-        selection.of_messages(),
+        selection.of_messages("model_call"),
     );
     let mut statement = connection.prepare(&query)?;
     let mut total = ToolTotals::ZERO;
