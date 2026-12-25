@@ -4559,6 +4559,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lustrum-price-history"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.1.1",
+ "lustrum-model",
+ "lustrum-prices",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "lustrum-prices"
 version = "0.1.0"
 dependencies = [

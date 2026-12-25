@@ -39,6 +39,10 @@ bench-storage samples="8" seed="1" events="2000000":
     cargo build --workspace --release --locked --quiet --bin lustrumd --bin storage-bench
     cargo run --release --locked --quiet --bin storage-bench -- --samples {{ samples }} --seed {{ seed }} --events {{ events }}
 
+[doc("Show what is new in LiteLLM's price list since the bundled prices were last compared with it")]
+prices:
+    cargo run --release --locked --quiet --bin price-history
+
 [doc("Build for release with the lockfile as it is")]
 build-release:
     cargo build --workspace --release --locked
