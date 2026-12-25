@@ -1,7 +1,12 @@
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
-use duckdb::Row;
+use duckdb::{Connection, Row, types::Value};
 use lustrum_model::{Cost, Group, Project, Totals};
+
+use crate::QueryError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grouping {
@@ -32,14 +37,26 @@ impl Grouping {
         }
     }
 
-    /// The same groups as `columns`, but quicker to compare.
-    pub fn key(self) -> &'static str {
+    /// Leaves only the IDs that decide the group.
+    fn deciding(self, subject: Subject) -> Subject {
+        let Subject {
+            session_id,
+            thread_id,
+            location_id,
+            skill_id,
+            model_id,
+        } = subject;
+        let nothing = Subject::default();
         match self {
-            Self::Project => "project.id",
-            Self::Branch => "project.id, nullif(branch, '')",
-            Self::Model => "model.id",
-            Self::Skill => "descriptor.id",
-            Self::Subagent => self.columns(),
+            Self::Project => Subject { session_id, ..nothing },
+            Self::Branch => Subject {
+                session_id,
+                location_id,
+                ..nothing
+            },
+            Self::Model => Subject { model_id, ..nothing },
+            Self::Skill => Subject { skill_id, ..nothing },
+            Self::Subagent => Subject { thread_id, ..nothing },
         }
     }
 
@@ -73,6 +90,66 @@ impl Grouping {
             Self::Subagent => Group::Subagent(row.get(1)?),
         })
     }
+}
+
+/// What some usage or work belongs to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Subject {
+    pub session_id: Option<i64>,
+    pub thread_id: Option<i64>,
+    pub location_id: Option<i64>,
+    pub skill_id: Option<i64>,
+    pub model_id: Option<i64>,
+}
+
+pub struct Groups {
+    grouping: Grouping,
+    by_subject: HashMap<Subject, Group>,
+}
+
+impl Groups {
+    pub fn find(
+        connection: &Connection,
+        grouping: Grouping,
+        subjects: impl Iterator<Item = Subject>,
+    ) -> Result<Self, QueryError> {
+        let subjects: HashSet<_> = subjects.map(|subject| grouping.deciding(subject)).collect();
+        let subjects: Vec<_> = subjects.into_iter().collect();
+        let ids = |id: fn(&Subject) -> Option<i64>| id_list(subjects.iter().map(id));
+        let query = format!(
+            "SELECT {}, number FROM (
+                 SELECT unnest($1::BIGINT[]) AS session_id, unnest($2::BIGINT[]) AS thread_id,
+                        unnest($3::BIGINT[]) AS location_id, unnest($4::BIGINT[]) AS skill_id,
+                        unnest($5::BIGINT[]) AS model_id, generate_subscripts($1::BIGINT[], 1) - 1 AS number
+             ) AS fact {}",
+            grouping.columns(),
+            grouping.joins()
+        );
+        let mut statement = connection.prepare(&query)?;
+        let mut rows = statement.query([
+            ids(|subject| subject.session_id),
+            ids(|subject| subject.thread_id),
+            ids(|subject| subject.location_id),
+            ids(|subject| subject.skill_id),
+            ids(|subject| subject.model_id),
+        ])?;
+        let mut by_subject = HashMap::with_capacity(subjects.len());
+        while let Some(row) = rows.next()? {
+            if let Some(&subject) = subjects.get(row.get::<_, usize>(grouping.column_count())?) {
+                by_subject.insert(subject, grouping.group(row)?);
+            }
+        }
+        Ok(Self { grouping, by_subject })
+    }
+
+    pub fn of(&self, subject: Subject) -> Result<&Group, QueryError> {
+        let group = self.by_subject.get(&self.grouping.deciding(subject));
+        group.ok_or(QueryError::GroupNotFound)
+    }
+}
+
+pub fn id_list(ids: impl Iterator<Item = Option<i64>>) -> Value {
+    Value::List(ids.map(|id| id.map_or(Value::Null, Value::BigInt)).collect())
 }
 
 fn project(row: &Row<'_>) -> duckdb::Result<Option<Project>> {

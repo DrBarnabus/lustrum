@@ -1,0 +1,161 @@
+use std::ops::Range;
+
+use duckdb::{Connection, params};
+use lustrum_model::{Timestamp, ToolKind};
+
+use super::strand::{Edge, Event, LONGEST_GAP_MS, Message};
+use crate::{
+    QueryError,
+    analytics::selection::Selection,
+    rows::{self, rows},
+};
+
+fn waits_for_others(kind: ToolKind) -> bool {
+    match kind {
+        ToolKind::Question | ToolKind::Subagent => true,
+        ToolKind::Shell | ToolKind::File | ToolKind::Search | ToolKind::Web | ToolKind::Mcp | ToolKind::Other => false,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Strand {
+    pub session_id: i64,
+    pub thread_id: i64,
+    /// 0 for a subagent, and for what a main thread does outside its turns.
+    turn_id: i64,
+}
+
+rows! {
+    struct EventRow {
+        session_id: i64,
+        thread_id: i64,
+        turn_id: i64,
+        moment: i64,
+        starts_duration: Option<bool>,
+        runs_until: Option<i64>,
+        message_id: Option<i64>,
+        location_id: Option<i64>,
+        skill_id: Option<i64>,
+        passes_filter: Option<bool>,
+    }
+}
+
+impl EventRow {
+    fn strand(&self) -> Strand {
+        Strand {
+            session_id: self.session_id,
+            thread_id: self.thread_id,
+            turn_id: self.turn_id,
+        }
+    }
+
+    fn event(&self) -> Event {
+        Event {
+            at: self.moment,
+            duration: self
+                .starts_duration
+                .map(|starts| if starts { Edge::Start } else { Edge::End }),
+            runs_until: self.runs_until,
+            message: self.message_id.map(|id| Message {
+                id,
+                location_id: self.location_id,
+                skill_id: self.skill_id,
+                passes_filter: self.passes_filter.unwrap_or(false),
+            }),
+        }
+    }
+}
+
+/// Visits every strand that could have been working in the range, with all of its events in order. Each is read whole,
+/// however little of it is in the range, because what fills a gap or owns some work can be any distance away.
+pub fn read_strands(
+    connection: &Connection,
+    selection: &Selection,
+    range: &Range<Timestamp>,
+    mut visit: impl FnMut(Strand, &[Event]),
+) -> Result<(), QueryError> {
+    let mut statement = connection.prepare(&query(selection))?;
+    let near = params![range.start - LONGEST_GAP_MS, range.end + LONGEST_GAP_MS];
+    let mut current = None;
+    let mut events = Vec::new();
+    rows::read(&mut statement, near, |row: EventRow| {
+        let strand = row.strand();
+        if current != Some(strand) {
+            if let Some(finished) = current.replace(strand) {
+                visit(finished, &events);
+            }
+            events.clear();
+        }
+        events.push(row.event());
+    })?;
+    if let Some(last) = current {
+        visit(last, &events);
+    }
+    Ok(())
+}
+
+fn query(selection: &Selection) -> String {
+    let of_strand = |table: &str| {
+        format!(
+            "{table} JOIN strand ON strand.thread_id = {table}.thread_id
+             AND strand.turn_id = CASE WHEN is_main THEN coalesce({table}.turn_id, 0) ELSE 0 END"
+        )
+    };
+    let waiting_kinds: Vec<_> = ToolKind::ALL
+        .iter()
+        .filter(|&&kind| waits_for_others(kind))
+        .map(|kind| format!("'{}'", kind.name()))
+        .collect();
+    // Of the records at one moment, a message's first comes last, so that what follows belongs to it.
+    format!(
+        "WITH near AS (
+             SELECT thread_id, turn_id FROM turn_span WHERE ended_at >= $1 AND ended_at - duration_ms <= $2
+             UNION ALL
+             SELECT thread_id, turn_id FROM message WHERE ended_at >= $1 AND occurred_at <= $2
+             UNION ALL
+             SELECT thread_id, turn_id FROM tool_call WHERE coalesce(ended_at, started_at) >= $1 AND started_at <= $2
+             UNION ALL
+             SELECT thread_id, NULL FROM compaction WHERE occurred_at BETWEEN $1 AND $2
+         ),
+         strand AS (
+             SELECT DISTINCT session_id, thread_id, CASE WHEN is_main THEN coalesce(turn_id, 0) ELSE 0 END AS turn_id,
+                             is_main
+             FROM near JOIN thread ON thread.id = thread_id WHERE true {of_sessions}
+         ),
+         filtered AS (
+             SELECT *, (true {of_facts} {of_messages}) AS passes_filter
+             FROM (SELECT *, id AS message_id FROM message)
+         ),
+         event AS (
+             SELECT strand.*, unnest([ended_at - duration_ms, ended_at]) AS moment,
+                    unnest([true, false]) AS starts_duration
+             FROM {turn_span} WHERE is_main
+             UNION ALL BY NAME
+             SELECT strand.*, started_at AS moment
+             FROM turn JOIN strand ON strand.thread_id = turn.thread_id
+                                      AND strand.turn_id = CASE WHEN is_main THEN turn.id ELSE 0 END
+             UNION ALL BY NAME
+             SELECT strand.*, unnest([occurred_at, ended_at]) AS moment,
+                    unnest([true, occurred_at = ended_at]) AS is_first_record,
+                    ended_at AS runs_until, message_id, location_id, skill_id, passes_filter
+             FROM {filtered}
+             UNION ALL BY NAME
+             SELECT strand.*, unnest([started_at, ended_at]) AS moment,
+                    CASE WHEN has_exact_start AND outcome IN ('succeeded', 'failed') AND kind NOT IN ({waiting_kinds})
+                         THEN ended_at END AS runs_until
+             FROM {tool_call} JOIN tool ON tool.id = tool_id
+             UNION ALL BY NAME
+             SELECT strand.*, occurred_at AS moment
+             FROM compaction JOIN strand USING (thread_id) WHERE NOT is_main
+         )
+         SELECT * EXCLUDE (is_main, is_first_record) FROM event WHERE moment IS NOT NULL
+         ORDER BY thread_id, turn_id, moment, coalesce(is_first_record, false), message_id NULLS FIRST",
+        of_sessions = selection.of_sessions(),
+        of_facts = selection.of_facts(),
+        of_messages = selection.of_messages(),
+        turn_span = of_strand("turn_span"),
+        filtered = of_strand("filtered"),
+        tool_call = of_strand("tool_call"),
+        waiting_kinds = waiting_kinds.join(", "),
+    )
+}

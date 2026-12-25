@@ -16,7 +16,7 @@ use lustrum_model::{
 };
 
 use crate::{QueryError, Replica};
-use activity::WorkTable;
+use activity::Activity;
 use calendar::Calendar;
 use grouping::{Grouping, sorted};
 use selection::Selection;
@@ -68,7 +68,7 @@ fn overview(connection: &Connection, request: &OverviewRequest) -> Result<Overvi
     )?;
     let starts_at = compared.as_ref().map_or(range.start, |compared| compared.range.start);
     let both_periods = starts_at..range.end;
-    let levels = WorkTable::create(connection, &selection, &both_periods)?.levels()?;
+    let levels = Activity::read(connection, &selection, &both_periods)?.levels();
 
     let previous = match compared {
         Some(Compared {
@@ -201,8 +201,8 @@ fn usage_report(
     let days = calendar.buckets(period, BucketSize::Day)?;
     let selection = Selection::create(connection, filter)?;
     let usage = UsageTable::create(connection, &selection, None, &days, range.end)?;
-    let work = WorkTable::create(connection, &selection, &range)?;
-    let levels = work.levels()?;
+    let activity = Activity::read(connection, &selection, &range)?;
+    let levels = activity.levels();
     let total = Totals {
         active_ms: activity::active_ms(&levels, &range),
         ..usage.period()?
@@ -210,7 +210,7 @@ fn usage_report(
 
     let rows = if let Some(grouping) = grouping {
         let mut groups = usage.by_group(grouping)?;
-        for (group, active_ms) in work.by_group(grouping)? {
+        for (group, active_ms) in activity.by_group(connection, &selection, grouping)? {
             groups.entry(group).or_insert(Totals::ZERO).active_ms = active_ms;
         }
         sorted(groups)

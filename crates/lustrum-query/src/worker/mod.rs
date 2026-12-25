@@ -139,6 +139,7 @@ fn refusal(error: QueryError) -> Result<Refusal, ReplicaError> {
         QueryError::DatesOutOfOrder(_) => Ok(Refusal::DatesOutOfOrder),
         QueryError::PeriodTooLong => Ok(Refusal::PeriodTooLong),
         QueryError::DateOutOfRange(_) => Ok(Refusal::DateOutOfRange),
+        QueryError::GroupNotFound => Ok(Refusal::GroupNotFound),
         QueryError::DuckDb(error) => Err(ReplicaError::DuckDb(error)),
     }
 }

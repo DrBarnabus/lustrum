@@ -43,6 +43,8 @@ pub enum QueryError {
     PeriodTooLong,
     #[error("a date is too far in the past or future")]
     DateOutOfRange(#[from] jiff::Error),
+    #[error("a group could not be found for something that was used or done")]
+    GroupNotFound,
     #[error("the analytics copy could not be queried")]
     DuckDb(#[source] DuckDbError),
 }

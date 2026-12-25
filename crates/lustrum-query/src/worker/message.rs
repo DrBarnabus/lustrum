@@ -58,6 +58,8 @@ pub enum Refusal {
     PeriodTooLong,
     #[error("a date is too far in the past or future")]
     DateOutOfRange,
+    #[error("a group could not be found for something that was used or done")]
+    GroupNotFound,
 }
 
 /// Why a worker had to stop. A new one may well succeed, except where a SQLite database is in the way.

@@ -58,6 +58,18 @@ impl Selection {
         self.has_models
     }
 
+    /// Whether work that belongs to no message passes. Its source, location and model aren't known.
+    pub fn has_work_without_message(&self, connection: &Connection) -> Result<bool, QueryError> {
+        if self.has_sources || self.has_models {
+            return Ok(false);
+        }
+        if !self.has_locations {
+            return Ok(true);
+        }
+        let query = "SELECT count(*) > 0 FROM chosen_location WHERE id = 0";
+        Ok(connection.query_row(query, [], |row| row.get(0))?)
+    }
+
     pub fn of_sessions(&self) -> &'static str {
         if self.has_sessions {
             " AND session_id IN (SELECT id FROM chosen_session)"

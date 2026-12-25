@@ -2,6 +2,7 @@ mod analytics;
 mod column;
 mod error;
 mod replica;
+mod rows;
 mod table;
 #[cfg(test)]
 mod tests;

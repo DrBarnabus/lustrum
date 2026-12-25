@@ -374,3 +374,19 @@ fn a_long_call_that_outlasts_a_duration_fills_the_gaps_after_the_next_event() {
     // From 12:13 to 12:40
     assert_eq!(minutes, 10 + 27);
 }
+
+#[test]
+fn a_day_that_the_clocks_skip_has_no_work() {
+    // Apia went from the end of the 29th straight to the 31st, at 10:00 UTC on the 30th.
+    let (_fixture, replica) = copy_of([Batch {
+        turn_spans: vec![span("session-1", "turn-1", "2011-12-30T10:20Z", 40)],
+        ..batch("item-1")
+    }]);
+    let days = |first, last| Filter::new("Pacific/Apia", dates(first, last));
+    let skipped = || days("2011-12-30", "2011-12-30");
+
+    assert_eq!(active_minutes(&replica, days("2011-12-29", "2011-12-31")), 40);
+    assert_eq!(report(&replica, skipped(), Dimension::Day).rows, []);
+    assert_eq!(active_minutes(&replica, skipped()), 0);
+    assert_eq!(overview(&replica, skipped()).totals.active_ms, 0);
+}
