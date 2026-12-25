@@ -1,3 +1,4 @@
+mod descriptors;
 mod fixtures;
 mod messages;
 mod privacy;

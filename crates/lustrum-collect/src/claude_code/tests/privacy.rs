@@ -31,6 +31,10 @@ fn every_record(writer: Writer) -> Vec<String> {
         format!(r#"{{"type":"system","subtype":"{CONTENT}"}}"#),
     ];
     lines.extend(unused(21));
+    for (second, (name, input)) in (30..).zip(described_calls()) {
+        let call = tool_use(&format!("toolu_{second}"), name, &input);
+        lines.push(writer.reply(second, &format!("msg_{second}"), &call));
+    }
     lines
 }
 

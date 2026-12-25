@@ -77,6 +77,40 @@ pub fn shell_input() -> String {
     format!(r#"{{"command":"{CONTENT}","description":"{CONTENT}"}}"#)
 }
 
+/// A call to every tool that has a descriptor. Its input holds content wherever the descriptor may not come from.
+pub fn described_calls() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "Read",
+            r#"{"file_path":"/srv/orchard/pears.rs","offset":10,"limit":20}"#.to_owned(),
+        ),
+        (
+            "Edit",
+            format!(
+                r#"{{"replace_all":false,"file_path":"/srv/orchard/pears.rs","old_string":"{CONTENT}","new_string":"{CONTENT}"}}"#
+            ),
+        ),
+        (
+            "Write",
+            format!(r#"{{"file_path":"/srv/orchard/pears.rs","content":"{CONTENT}"}}"#),
+        ),
+        (
+            "Agent",
+            format!(
+                r#"{{"description":"{CONTENT}","model":"alder","subagent_type":"general-purpose","effort":"medium","prompt":"{CONTENT}"}}"#
+            ),
+        ),
+        (
+            "Skill",
+            format!(r#"{{"skill":"orchard:prune-trees","args":"{CONTENT}"}}"#),
+        ),
+        (
+            "WebFetch",
+            format!(r#"{{"url":"https://example.com:8443/{MARKER}?q={MARKER}#{MARKER}","prompt":"{CONTENT}"}}"#),
+        ),
+    ]
+}
+
 impl Writer {
     fn sidechain(self) -> &'static str {
         match self {
