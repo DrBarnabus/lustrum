@@ -52,8 +52,9 @@ impl Moment {
         Duration::from_millis(match self {
             Self::OpeningTheDatabase | Self::Applying => 5,
             Self::CatchingUp => 10,
-            Self::CheckpointingTheCopy | Self::ShuttingDown => 20,
+            Self::ShuttingDown => 20,
             Self::BuildingTheCopy | Self::OpeningTheCopy | Self::RestartingAtOnce => 60,
+            Self::CheckpointingTheCopy => 100,
             Self::Any => 500,
         })
     }
