@@ -262,12 +262,13 @@ fn the_earliest_exact_start_is_kept_whichever_is_applied_first() {
 }
 
 #[test]
-fn a_tool_call_gets_a_descriptor_from_a_later_description() {
+fn a_tool_call_gets_what_it_lacks_from_a_later_description() {
     let mut store = empty_store();
     let mut first = batch("item-1");
     first.messages.push(Message {
         tool_calls: vec![ToolCall {
             descriptor: None,
+            input_bytes: None,
             ..tool_call("call-1", 10, 200)
         }],
         ..message("message-1", 10, 200)
@@ -283,6 +284,35 @@ fn a_tool_call_gets_a_descriptor_from_a_later_description() {
 
     let descriptors = "SELECT value FROM tool_call JOIN descriptor ON descriptor.id = descriptor_id";
     assert_eq!(column::<String>(&store, descriptors), ["cargo build"]);
+    assert_eq!(
+        value::<Option<i64>>(&store, "SELECT input_bytes FROM tool_call"),
+        Some(40)
+    );
+}
+
+#[test]
+fn an_earlier_description_adds_its_model_calls_only_if_none_count() {
+    let mut store = empty_store();
+    let mut counted_after = |reading, position, outputs: &[u64]| {
+        let mut batch = batch("item-1");
+        batch.reading = reading;
+        batch.messages.push(Message {
+            model_calls: outputs.iter().map(|&output| model_call("model-a", 1, output)).collect(),
+            ..message("message-1", position, 200)
+        });
+        store.apply(&batch).unwrap();
+        column::<u32>(
+            &store,
+            "SELECT output_tokens FROM model_call WHERE NOT withdrawn ORDER BY position",
+        )
+    };
+
+    assert_eq!(counted_after(1, 20, &[]), []);
+    assert_eq!(counted_after(1, 10, &[5, 6]), [5, 6]);
+    assert_eq!(counted_after(1, 15, &[7]), [5, 6]);
+
+    assert_eq!(counted_after(2, 20, &[]), []);
+    assert_eq!(counted_after(2, 10, &[8]), [8]);
 }
 
 /// A copy with as many model calls as its position, so that anything left over from the other copy shows.
