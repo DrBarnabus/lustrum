@@ -16,7 +16,8 @@ impl Writer<'_> {
             params![thread_id, turn.id],
             |row| Shared::read(row, (row.get("started_at")?, row.get("started_by")?)),
         )?;
-        let read_now: (Option<i64>, Option<String>) = (turn.started_at, turn.started_by.clone());
+        let started_by = turn.started_by.map(|started_by| started_by.name().to_owned());
+        let read_now: (Option<i64>, Option<String>) = (turn.started_at, started_by);
         let Some(row) = self.share(stored, item.parser_version, read_now, |age, stored, new| {
             (
                 newest(age, stored.0, new.0, Ord::min),

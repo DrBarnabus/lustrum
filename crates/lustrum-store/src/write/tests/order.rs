@@ -4,7 +4,7 @@ use std::{
 };
 
 use lustrum_model::{
-    Compaction, Outcome, Project, RecordedTotal, RecordedUsage, ToolResult, ToolStart, Turn, TurnSpan,
+    Compaction, Outcome, Project, RecordedTotal, RecordedUsage, StartedBy, ToolResult, ToolStart, Turn, TurnSpan,
 };
 use proptest::{
     collection::vec,
@@ -221,14 +221,16 @@ fn any_recorded_total() -> impl Strategy<Value = RecordedTotal> {
 }
 
 fn any_record() -> impl Strategy<Value = Record> {
-    let turn = (thread_key(), text("turn"), option::of(time()), known("starter")).prop_map(
-        |(thread, id, started_at, started_by)| Turn {
-            thread,
-            id,
-            started_at,
-            started_by,
-        },
-    );
+    let starter = option::of(select(StartedBy::ALL));
+    let turn =
+        (thread_key(), text("turn"), option::of(time()), starter).prop_map(|(thread, id, started_at, started_by)| {
+            Turn {
+                thread,
+                id,
+                started_at,
+                started_by,
+            }
+        });
     let span = (thread_key(), text("turn"), text("span"), time(), 0..3_u64).prop_map(
         |(thread, turn, id, ended_at, duration_ms)| TurnSpan {
             thread,

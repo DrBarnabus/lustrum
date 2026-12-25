@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use lustrum_model::{
     Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, Project,
-    RecordedTotal, RecordedUsage, Session, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
-    ToolResult, ToolStart, Turn, TurnSpan,
+    RecordedTotal, RecordedUsage, Session, StartedBy, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall,
+    ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
 
 pub const AGENT: &str = "agent-a";
@@ -137,7 +137,7 @@ pub fn busy_batch() -> Batch {
             thread: main_thread("session-1"),
             id: "turn-1".to_owned(),
             started_at: Some(60),
-            started_by: Some("person".to_owned()),
+            started_by: Some(StartedBy::Person),
         }],
         turn_spans: vec![TurnSpan {
             thread: main_thread("session-1"),

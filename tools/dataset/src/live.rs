@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use lustrum_model::{
-    Batch, Compaction, Message, ModelCall, Positions, RecordedTotal, RecordedUsage, Session, Thread, ThreadId,
-    ThreadKey, Timestamp, ToolResult, Turn, TurnSpan,
+    Batch, Compaction, Message, ModelCall, Positions, RecordedTotal, RecordedUsage, Session, StartedBy, Thread,
+    ThreadId, ThreadKey, Timestamp, ToolResult, Turn, TurnSpan,
 };
 
 use crate::{
@@ -410,7 +410,7 @@ fn message(
                 thread: runner.key.clone(),
                 id: turn.id.clone(),
                 started_at: Some(clock),
-                started_by: (!is_subagent).then(|| "human".to_owned()),
+                started_by: (!is_subagent).then_some(StartedBy::Person),
             });
             turn
         }

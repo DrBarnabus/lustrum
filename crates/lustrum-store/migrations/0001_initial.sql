@@ -180,7 +180,7 @@ CREATE TABLE turn (
     thread_id INTEGER NOT NULL REFERENCES thread (id),
     external_id TEXT NOT NULL,
     started_at INTEGER,
-    started_by TEXT,
+    started_by TEXT CHECK (started_by IN ('person', 'sdk', 'task', 'agent', 'schedule', 'client')),
     parser_version INTEGER NOT NULL DEFAULT 0,
     UNIQUE (thread_id, external_id)
 ) STRICT;

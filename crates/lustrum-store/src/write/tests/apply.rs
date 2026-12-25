@@ -1,5 +1,5 @@
 use lustrum_model::{
-    Compaction, Outcome, Project, RecordedTotal, RecordedUsage, ToolResult, ToolStart, Turn, TurnSpan,
+    Compaction, Outcome, Project, RecordedTotal, RecordedUsage, StartedBy, ToolResult, ToolStart, Turn, TurnSpan,
 };
 use rusqlite::ErrorCode;
 
@@ -64,7 +64,7 @@ fn busy_batch() -> Batch {
         thread: main_thread("session-1"),
         id: "turn-1".to_owned(),
         started_at: Some(100),
-        started_by: Some("person".to_owned()),
+        started_by: Some(StartedBy::Person),
     });
     batch.messages.push(Message {
         turn: Some("turn-1".to_owned()),
@@ -816,7 +816,11 @@ fn shared_facts(item: &str, parser_version: u32, value: u32) -> Batch {
         thread: main_thread("session-1"),
         id: "turn-1".to_owned(),
         started_at: Some(time),
-        started_by: Some(marker.clone()),
+        started_by: Some(if value == 1 {
+            StartedBy::Agent
+        } else {
+            StartedBy::Person
+        }),
     });
     batch.turn_spans.push(TurnSpan {
         thread: main_thread("session-1"),
@@ -922,6 +926,23 @@ fn every_outcome_can_be_stored() {
 }
 
 #[test]
+fn a_turn_can_be_started_by_anything_on_the_list() {
+    let mut store = empty_store();
+    let mut batch = batch("item-1");
+    batch.turns.extend(StartedBy::ALL.iter().map(|&started_by| Turn {
+        thread: main_thread("session-1"),
+        id: started_by.name().to_owned(),
+        started_at: None,
+        started_by: Some(started_by),
+    }));
+
+    store.apply(&batch).unwrap();
+
+    let stored = value::<i64>(&store, "SELECT count(*) FROM turn WHERE started_by = external_id");
+    assert_eq!(stored, StartedBy::ALL.len() as i64);
+}
+
+#[test]
 fn a_price_of_every_origin_can_be_stored() {
     let mut store = empty_store();
     let prices: Vec<_> = PriceOrigin::ALL
@@ -988,24 +1009,24 @@ fn the_newest_parser_counts_in_every_shared_row_whatever_its_values_and_order() 
 
 #[test]
 fn an_older_parser_only_fills_in_what_is_missing() {
-    let turn = |item: &str, parser_version, started_at, started_by: Option<&str>| {
+    let turn = |item: &str, parser_version, started_at, started_by: Option<StartedBy>| {
         let mut batch = batch(item);
         batch.parser_version = parser_version;
         batch.turns.push(Turn {
             thread: main_thread("session-1"),
             id: "turn-1".to_owned(),
             started_at,
-            started_by: started_by.map(str::to_owned),
+            started_by,
         });
         batch.threads.push(Thread {
-            subagent_type: started_by.map(str::to_owned),
+            subagent_type: started_by.map(|started_by| started_by.name().to_owned()),
             depth: started_at.map(|_| parser_version),
             ..thread("session-1", "agent-1")
         });
         batch
     };
     let newer = turn("item-1", 2, Some(5), None);
-    let older = turn("item-2", 1, Some(9), Some("person"));
+    let older = turn("item-2", 1, Some(9), Some(StartedBy::Person));
     for order in [[&newer, &older], [&older, &newer]] {
         let mut store = empty_store();
         for batch in order {

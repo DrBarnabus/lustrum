@@ -93,7 +93,23 @@ pub struct Turn {
     pub thread: ThreadKey,
     pub id: String,
     pub started_at: Option<Timestamp>,
-    pub started_by: Option<String>,
+    pub started_by: Option<StartedBy>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum StartedBy {
+    Person,
+    /// A program that uses the agent through its SDK.
+    Sdk,
+    /// News of a background task.
+    Task,
+    /// Another agent.
+    Agent,
+    Schedule,
+    /// The agent's own client.
+    Client,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,7 +302,7 @@ pub struct RecordedUsage {
     pub cost_nanodollars: Option<u64>,
 }
 
-named!(ModelCallKind, Outcome, ToolKind);
+named!(ModelCallKind, Outcome, StartedBy, ToolKind);
 
 #[cfg(test)]
 mod tests {

@@ -280,6 +280,7 @@ mod tests {
             "UPDATE source SET mode = 'other'",
             "UPDATE source SET state = 'other'",
             "UPDATE tool SET kind = 'guessed'",
+            "UPDATE turn SET started_by = 'other'",
         ] {
             assert_rejected(&connection, statement);
         }

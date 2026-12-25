@@ -1,6 +1,6 @@
 //! The shape of the dataset: how use is spread across sessions, messages, tokens, tools and time.
 
-use lustrum_model::ToolKind;
+use lustrum_model::{StartedBy, ToolKind};
 
 use crate::sample::Curve;
 
@@ -183,11 +183,11 @@ pub const SUBAGENT_MODELS: &[(&str, f64)] = &[
 pub const SUBAGENT_KEEPS_SESSION_MODEL: f64 = 0.2;
 pub const EFFORTS: &[(&str, f64)] = &[("high", 55.0), ("medium", 32.0), ("xhigh", 12.5), ("low", 0.5)];
 pub const ENTRYPOINTS: &[(&str, f64)] = &[("cli", 90.0), ("sdk-cli", 9.5), ("claude-desktop", 0.5)];
-pub const PROMPTS_FROM: &[(Option<&str>, f64)] = &[
-    (Some("human"), 30.0),
-    (Some("task_notification"), 40.0),
+pub const PROMPTS_FROM: &[(Option<StartedBy>, f64)] = &[
+    (Some(StartedBy::Person), 30.0),
+    (Some(StartedBy::Task), 40.0),
     (None, 25.0),
-    (Some("sdk"), 5.0),
+    (Some(StartedBy::Sdk), 5.0),
 ];
 pub const TURNS_WITH_A_DURATION: f64 = 0.5;
 

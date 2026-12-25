@@ -1,4 +1,4 @@
-use lustrum_model::{Compaction, Location, Message, Positions, ThreadKey, Timestamp, Turn, TurnSpan};
+use lustrum_model::{Compaction, Location, Message, Positions, StartedBy, ThreadKey, Timestamp, Turn, TurnSpan};
 
 use crate::{
     calls::{self, Cache, Invocation, Usage},
@@ -249,14 +249,13 @@ pub fn thread(rng: &mut Rng, workspace: &mut Workspace, plan: &ThreadPlan<'_>, p
     steps
 }
 
-fn started_by(rng: &mut Rng, plan: &ThreadPlan<'_>, is_subagent: bool) -> Option<String> {
+fn started_by(rng: &mut Rng, plan: &ThreadPlan<'_>, is_subagent: bool) -> Option<StartedBy> {
     if is_subagent {
         None
     } else if plan.entrypoint == "sdk-cli" {
-        Some("sdk".to_owned())
+        Some(StartedBy::Sdk)
     } else {
-        let from = rng.weighted(proportions::PROMPTS_FROM).copied().flatten();
-        from.map(str::to_owned)
+        rng.weighted(proportions::PROMPTS_FROM).copied().flatten()
     }
 }
 
