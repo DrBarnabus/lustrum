@@ -1,0 +1,501 @@
+use std::{borrow::Cow, collections::BTreeSet};
+
+use indexmap::IndexMap;
+use lustrum_model::{
+    Batch, Compaction, Location, Message, Outcome, Positions, RecordedTotal, Session, Thread, ThreadId, ThreadKey,
+    Timestamp, ToolCall, ToolResult, ToolStart, Turn, TurnSpan,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+
+use super::{
+    PARSER_VERSION,
+    json::{MAX_COUNT, Object, text_length},
+    metadata,
+    record::{self, CompactMetadata, Record, ResultBlock, Started},
+    report::{MalformedLine, RecordError, Report, TypeOf},
+    tool,
+    turn::CurrentTurn,
+    usage::{self, Calls},
+};
+
+const SYNTHETIC_MODEL: &str = "<synthetic>";
+
+/// The start of 2025, before the first release of Claude Code.
+const EARLIEST_TIME: Timestamp = 1_735_689_600_000;
+/// How far another machine's clock may be ahead of this one.
+const CLOCK_TOLERANCE_MS: Timestamp = 24 * 60 * 60 * 1000;
+
+const UNUSED_RECORDS: &[&str] = &[
+    "agent-name",
+    "api-request",
+    "api-request-blob",
+    "api-request-route",
+    "api-request-shape",
+    "artifact-autoreact-ledger",
+    "atis-latch",
+    "attachment",
+    "bridge-session",
+    "custom-title",
+    "file-history-delta",
+    "file-history-snapshot",
+    "fork-context-ref",
+    "last-prompt",
+    "mode",
+    "permission-mode",
+    "pr-link",
+    "queue-operation",
+    "session-owner",
+    "tools-used",
+];
+
+const UNUSED_SYSTEM_RECORDS: &[&str] = &[
+    "agents_killed",
+    "informational",
+    "local_command",
+    "scheduled_task_fire",
+    "stop_hook_summary",
+];
+
+/// What must be kept between two lines of a transcript to carry on from the second in a new [`Parser`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    /// The time of the nearest earlier record that has one.
+    pub latest_time: Option<Timestamp>,
+    pub latest_message_at: Option<Timestamp>,
+    pub start_directory: Option<String>,
+    pub entrypoint: Option<String>,
+    pub turn: Option<CurrentTurn>,
+    /// Calls that can start subagents and have no result yet.
+    pub spawning_calls: BTreeSet<String>,
+}
+
+/// A call to `Workflow`, and the run it started. The run's folder holds the transcripts of its subagents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowRun {
+    pub run: String,
+    pub tool_call: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parsed {
+    /// Its source, item, reading and checkpoint are left for the caller to fill in.
+    pub batch: Batch,
+    pub state: State,
+    pub report: Report,
+    /// Always started by the thread that the transcript belongs to.
+    pub workflow_runs: Vec<WorkflowRun>,
+}
+
+/// Turns consecutive lines of one transcript into a batch.
+pub struct Parser {
+    thread: ThreadKey,
+    now: Timestamp,
+    state: State,
+    session: Option<Session>,
+    messages: IndexMap<String, Message>,
+    batch: Batch,
+    report: Report,
+    workflow_runs: Vec<WorkflowRun>,
+}
+
+impl Parser {
+    /// `state` is the default one at the start of a transcript.
+    pub fn new(thread: ThreadKey, state: State, now: Timestamp) -> Self {
+        Self {
+            thread,
+            now,
+            state,
+            session: None,
+            messages: IndexMap::new(),
+            batch: Batch {
+                parser_version: PARSER_VERSION,
+                ..Batch::default()
+            },
+            report: Report::default(),
+            workflow_runs: Vec::new(),
+        }
+    }
+
+    /// Describes the subagent that the transcript belongs to from its metadata file.
+    pub fn read_metadata(&mut self, json: &[u8]) -> Result<(), RecordError> {
+        self.batch.threads.push(metadata::describe(self.thread.clone(), json)?);
+        Ok(())
+    }
+
+    /// `line` must be complete, with or without its line ending.
+    pub fn read_line(&mut self, position: u64, line: &[u8]) {
+        if line.trim_ascii().is_empty() {
+            return;
+        }
+        if let Err(error) = self.read_record(position, line) {
+            self.report.malformed_lines.push(MalformedLine { position, error });
+        }
+    }
+
+    pub fn finish(mut self) -> Parsed {
+        self.batch.sessions.extend(self.session);
+        self.batch.messages.extend(self.messages.into_values());
+        Parsed {
+            batch: self.batch,
+            state: self.state,
+            report: self.report,
+            workflow_runs: self.workflow_runs,
+        }
+    }
+
+    /// A record that is refused describes nothing but the session.
+    fn read_record(&mut self, position: u64, line: &[u8]) -> Result<(), RecordError> {
+        let Object(mut record): Object<Record<'_>> = serde_json::from_slice(line)?;
+        let possible_times = EARLIEST_TIME..=self.now.saturating_add(CLOCK_TOLERANCE_MS);
+        record.timestamp = record.timestamp.filter(|time| possible_times.contains(time));
+        let kind = record.kind.as_deref().ok_or(RecordError::MissingValue)?;
+        self.read_session(position, &record);
+        match kind {
+            "assistant" => self.read_reply(position, &record),
+            "user" => self.read_user_record(&record),
+            "system" => self.read_system_record(&record),
+            "call-started" => self.read_tool_start(&record),
+            "cost-state" => self.read_recorded_total(position, &record),
+            "ai-title" => {
+                self.read_title(&record);
+                Ok(())
+            }
+            _ => {
+                if !UNUSED_RECORDS.contains(&kind) {
+                    self.report.add_unknown_type(TypeOf::Record, Some(kind));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn read_system_record(&mut self, record: &Record<'_>) -> Result<(), RecordError> {
+        match record.subtype.as_deref() {
+            Some("turn_duration") => self.read_turn_span(record),
+            Some("compact_boundary") => self.read_compaction(record),
+            Some(subtype) if UNUSED_SYSTEM_RECORDS.contains(&subtype) => Ok(()),
+            subtype => {
+                self.report.add_unknown_type(TypeOf::SystemRecord, subtype);
+                Ok(())
+            }
+        }
+    }
+
+    fn read_session(&mut self, position: u64, record: &Record<'_>) {
+        let time = record.timestamp;
+        self.state.latest_time = time.or(self.state.latest_time);
+
+        // A subagent can start in another directory than its session did.
+        if self.thread.thread == ThreadId::Main {
+            keep_first(&mut self.state.start_directory, record.cwd.as_deref());
+        }
+        keep_first(&mut self.state.entrypoint, record.entrypoint.as_deref());
+
+        let session = self.session.get_or_insert_with(|| Session {
+            id: self.thread.session.clone(),
+            last_position: position,
+            first_event_at: None,
+            last_event_at: None,
+            project: None,
+            start_directory: None,
+            entrypoint: None,
+            title: None,
+            client_version: None,
+        });
+        session.last_position = position;
+        session.first_event_at = session.first_event_at.into_iter().chain(time).min();
+        session.last_event_at = session.last_event_at.max(time);
+        session.start_directory.clone_from(&self.state.start_directory);
+        session.entrypoint.clone_from(&self.state.entrypoint);
+        keep_last(&mut session.client_version, record.version.as_deref());
+    }
+
+    fn read_title(&mut self, record: &Record<'_>) {
+        if let Some(session) = &mut self.session {
+            keep_last(&mut session.title, record.ai_title.as_deref());
+        }
+    }
+
+    fn time(&self) -> Result<Timestamp, RecordError> {
+        self.state.latest_time.ok_or(RecordError::UnknownTime)
+    }
+
+    fn read_reply(&mut self, position: u64, record: &Record<'_>) -> Result<(), RecordError> {
+        let reply = message(record)?;
+        let id = reply.id.as_deref().ok_or(RecordError::MissingValue)?;
+        let time = self.time()?;
+        let calls = match &reply.usage {
+            Some(Object(usage)) if reply.model.as_deref() != Some(SYNTHETIC_MODEL) => {
+                Some(Calls::of(usage, reply.model.as_deref())?)
+            }
+            _ => None,
+        };
+        let tool_calls = tool_calls(&reply, position, time)?;
+        let turn = self.read_turn_of_reply(record, time)?;
+
+        for Object(entry) in reply
+            .usage
+            .iter()
+            .flat_map(|Object(usage)| usage.iterations.iter().flatten())
+        {
+            let kind = entry.kind.as_deref();
+            if !matches!(kind, Some(usage::STEP | usage::ADVISOR)) {
+                self.report.add_unknown_type(TypeOf::UsageEntry, kind);
+            }
+        }
+        let spawning = tool_calls.iter().filter(|call| tool::starts_agents(&call.tool.name));
+        self.state.spawning_calls.extend(spawning.map(|call| call.id.clone()));
+        self.state.latest_message_at = self.state.latest_message_at.max(Some(time));
+
+        let message = self.messages.entry(id.to_owned()).or_insert_with(|| Message {
+            id: id.to_owned(),
+            thread: self.thread.clone(),
+            positions: Positions {
+                first: position,
+                last: position,
+            },
+            occurred_at: time,
+            ended_at: time,
+            turn: None,
+            location: None,
+            stop_reason: None,
+            skill: None,
+            effort: None,
+            context_tokens: None,
+            model_calls: Vec::new(),
+            tool_calls: Vec::new(),
+        });
+        message.positions.last = position;
+        message.occurred_at = message.occurred_at.min(time);
+        message.ended_at = message.ended_at.max(time);
+        message.turn = turn.or(message.turn.take());
+        message.location = location(record).or(message.location.take());
+        keep_last(&mut message.stop_reason, reply.stop_reason.as_deref());
+        keep_last(&mut message.skill, record.attribution_skill.as_deref());
+        keep_last(&mut message.effort, record.effort.as_deref());
+        if let Some(Calls { calls, context_tokens }) = calls {
+            message.model_calls = calls;
+            message.context_tokens = Some(context_tokens);
+        }
+        for call in tool_calls {
+            match message.tool_calls.iter_mut().find(|known| known.id == call.id) {
+                Some(known) => {
+                    known.descriptor = known.descriptor.take().or(call.descriptor);
+                    known.input_bytes = known.input_bytes.or(call.input_bytes);
+                }
+                None => message.tool_calls.push(call),
+            }
+        }
+        Ok(())
+    }
+
+    fn read_turn_of_reply(&mut self, record: &Record<'_>, time: Timestamp) -> Result<Option<String>, RecordError> {
+        let reply = CurrentTurn::read_reply(&mut self.state.turn, &self.thread.thread, record, time)?;
+        let Some((turn, is_first)) = reply else {
+            return Ok(None);
+        };
+        if is_first {
+            self.batch.turns.push(Turn {
+                thread: self.thread.clone(),
+                id: turn.id.clone(),
+                started_at: turn.started_at,
+                started_by: turn.started_by,
+            });
+        }
+        Ok(Some(turn.id.clone()))
+    }
+
+    fn read_user_record(&mut self, record: &Record<'_>) -> Result<(), RecordError> {
+        let message = message(record)?;
+        let is_denied = record.tool_denial_kind.is_some();
+        let results = message
+            .blocks("tool_result")
+            .map(|block| {
+                Ok(ToolResult {
+                    tool_call: required(block.tool_use_id.as_deref())?,
+                    ended_at: self.time()?,
+                    outcome: match block.is_error {
+                        _ if is_denied => Outcome::Denied,
+                        Some(true) => Outcome::Failed,
+                        _ => Outcome::Succeeded,
+                    },
+                    result_bytes: block.content.map(result_length),
+                })
+            })
+            .collect::<Result<Vec<_>, RecordError>>()?;
+        CurrentTurn::read_user_record(
+            &mut self.state.turn,
+            &self.thread.thread,
+            record,
+            !results.is_empty(),
+            self.state.latest_time,
+        )?;
+        for result in &results {
+            if self.state.spawning_calls.remove(&result.tool_call) {
+                self.read_started_agents(record.tool_use_result, &result.tool_call);
+            }
+        }
+        self.batch.tool_results.extend(results);
+        Ok(())
+    }
+
+    fn read_started_agents(&mut self, result: Option<&RawValue>, tool_call: &str) {
+        let Object(started): Object<Started<'_>> = result
+            .and_then(|result| serde_json::from_str(result.get()).ok())
+            .unwrap_or_default();
+        if let Some(agent) = started.agent_id {
+            self.batch.threads.push(Thread {
+                key: ThreadKey {
+                    session: self.thread.session.clone(),
+                    thread: ThreadId::Subagent(agent.into_owned()),
+                },
+                subagent_type: None,
+                model: None,
+                effort: None,
+                depth: None,
+                parent: Some(self.thread.thread.clone()),
+                spawning_tool_call: Some(tool_call.to_owned()),
+            });
+        }
+        if let Some(run) = started.run_id {
+            self.workflow_runs.push(WorkflowRun {
+                run: run.into_owned(),
+                tool_call: tool_call.to_owned(),
+            });
+        }
+    }
+
+    /// One without a time of its own is refused, because an exact start can't be guessed.
+    fn read_tool_start(&mut self, record: &Record<'_>) -> Result<(), RecordError> {
+        self.batch.tool_starts.push(ToolStart {
+            tool_call: required(record.tool_use_id.as_deref())?,
+            started_at: record.timestamp.ok_or(RecordError::UnknownTime)?,
+        });
+        Ok(())
+    }
+
+    fn read_turn_span(&mut self, record: &Record<'_>) -> Result<(), RecordError> {
+        let duration = record.duration_ms.ok_or(RecordError::MissingValue)?;
+        let duration_ms: u64 = serde_json::from_str(duration.get())?;
+        if duration_ms > MAX_COUNT {
+            return Err(RecordError::UnexpectedValue);
+        }
+        let id = required(record.uuid.as_deref())?;
+        let ended_at = self.time()?;
+        if let Some(turn) = self.state.turn.as_ref().filter(|turn| turn.has_reply) {
+            self.batch.turn_spans.push(TurnSpan {
+                thread: self.thread.clone(),
+                turn: turn.id.clone(),
+                id,
+                ended_at,
+                duration_ms,
+            });
+        }
+        Ok(())
+    }
+
+    fn read_compaction(&mut self, record: &Record<'_>) -> Result<(), RecordError> {
+        let Object(metadata): Object<CompactMetadata<'_>> = record
+            .compact_metadata
+            .map(|metadata| serde_json::from_str(metadata.get()))
+            .transpose()?
+            .unwrap_or_default();
+        self.batch.compactions.push(Compaction {
+            thread: self.thread.clone(),
+            id: required(record.uuid.as_deref())?,
+            occurred_at: self.time()?,
+            triggered_by: metadata.trigger.map(Cow::into_owned),
+            tokens_before: metadata.pre_tokens,
+            tokens_after: metadata.post_tokens,
+            duration_ms: metadata.duration_ms,
+        });
+        Ok(())
+    }
+
+    fn read_recorded_total(&mut self, position: u64, record: &Record<'_>) -> Result<(), RecordError> {
+        self.batch.recorded_totals.push(RecordedTotal {
+            session: self.thread.session.clone(),
+            position,
+            latest_message_at: self.state.latest_message_at,
+            usage: usage::recorded(record.model_usage, record.total_cost_usd)?,
+        });
+        Ok(())
+    }
+}
+
+fn message<'a>(record: &Record<'a>) -> Result<record::Message<'a>, RecordError> {
+    let message = record.message.map(|message| serde_json::from_str(message.get()));
+    let Object(message) = message.transpose()?.unwrap_or_default();
+    Ok(message)
+}
+
+fn tool_calls(reply: &record::Message<'_>, position: u64, called_at: Timestamp) -> Result<Vec<ToolCall>, RecordError> {
+    reply
+        .blocks("tool_use")
+        .map(|block| {
+            let name = block.name.as_deref().ok_or(RecordError::MissingValue)?;
+            let (tool, descriptor) = tool::describe(name, block.input);
+            Ok(ToolCall {
+                id: required(block.id.as_deref())?,
+                position,
+                called_at,
+                tool,
+                descriptor,
+                input_bytes: block.input.map(json_length),
+            })
+        })
+        .collect()
+}
+
+fn location(record: &Record<'_>) -> Option<Location> {
+    Some(Location {
+        host: None,
+        directory: record.cwd.as_deref()?.to_owned(),
+        branch: record.git_branch.as_deref().map(str::to_owned),
+        worktree: None,
+    })
+}
+
+/// Text counts once unescaped, and an image as it is encoded. Anything else counts as it is written.
+fn result_length(content: &RawValue) -> u64 {
+    if let Some(length) = text_length(content) {
+        return length;
+    }
+    match serde_json::from_str::<Vec<&RawValue>>(content.get()) {
+        Ok(blocks) => blocks.into_iter().map(result_block_length).sum(),
+        Err(_) => json_length(content),
+    }
+}
+
+fn result_block_length(block: &RawValue) -> u64 {
+    let Object(known): Object<ResultBlock<'_>> = serde_json::from_str(block.get()).unwrap_or_default();
+    let encoded = known.source.and_then(|Object(source)| source.data);
+    known
+        .text
+        .or(encoded)
+        .and_then(text_length)
+        .unwrap_or_else(|| json_length(block))
+}
+
+fn json_length(value: &RawValue) -> u64 {
+    value.get().len() as u64
+}
+
+fn required(value: Option<&str>) -> Result<String, RecordError> {
+    value.map(str::to_owned).ok_or(RecordError::MissingValue)
+}
+
+fn keep_first(known: &mut Option<String>, value: Option<&str>) {
+    if known.is_none() {
+        *known = value.map(str::to_owned);
+    }
+}
+
+fn keep_last(known: &mut Option<String>, value: Option<&str>) {
+    if let Some(value) = value
+        && known.as_deref() != Some(value)
+    {
+        *known = Some(value.to_owned());
+    }
+}

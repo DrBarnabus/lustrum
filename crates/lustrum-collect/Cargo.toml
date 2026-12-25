@@ -1,0 +1,22 @@
+[package]
+name = "lustrum-collect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+indexmap = { workspace = true, features = ["std"] }
+jiff = { workspace = true, features = ["std"] }
+lustrum-model.workspace = true
+memchr = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true
