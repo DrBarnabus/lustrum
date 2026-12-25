@@ -118,6 +118,11 @@ impl Replica {
         self.position
     }
 
+    /// Has DuckDB print a JSON profile of every later statement on standard error.
+    pub fn print_profiles(&self) -> Result<(), ReplicaError> {
+        self.using_copy(|copy| Ok(copy.execute_batch("PRAGMA enable_profiling = 'json'")?))
+    }
+
     /// Everything done with an open copy goes through this, so that doubt about its file is not forgotten.
     pub(crate) fn using_copy<T, E: Error + 'static>(
         &self,
