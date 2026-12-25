@@ -18,6 +18,7 @@ url = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

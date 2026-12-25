@@ -15,3 +15,6 @@ pub use turn::CurrentTurn;
 
 /// Must be raised whenever the same records would be described differently, so that they are read again.
 pub const PARSER_VERSION: u32 = 1;
+
+/// Where in a repository Claude Code keeps the worktrees it makes.
+pub const WORKTREE_FOLDER: &[&str] = &[".claude", "worktrees"];
