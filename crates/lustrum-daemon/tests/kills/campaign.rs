@@ -50,9 +50,9 @@ enum Moment {
 impl Moment {
     fn usual_length(self) -> Duration {
         Duration::from_millis(match self {
-            Self::Applying => 5,
+            Self::OpeningTheDatabase | Self::Applying => 5,
             Self::CatchingUp => 10,
-            Self::OpeningTheDatabase | Self::CheckpointingTheCopy | Self::ShuttingDown => 20,
+            Self::CheckpointingTheCopy | Self::ShuttingDown => 20,
             Self::BuildingTheCopy | Self::OpeningTheCopy | Self::RestartingAtOnce => 60,
             Self::Any => 500,
         })
