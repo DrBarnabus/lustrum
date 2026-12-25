@@ -13,6 +13,8 @@ use crate::{DuckDbError, ReplicaError, table::TABLES};
 const SCHEMA: &str = include_str!("schema.sql");
 /// A copy made by another version is rebuilt, because what that version put in a column may differ.
 const LAYOUT: &str = concat!("-- ", env!("CARGO_PKG_VERSION"), "\n", include_str!("schema.sql"));
+/// Of an insert with at least this many rows, DuckDB only logs where in the copy's file it is.
+pub const ROW_GROUP: usize = 122_880;
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 /// The standard library has no [`io::ErrorKind`] for it.
 const WINDOWS_SHARING_VIOLATION: i32 = 32;
@@ -237,15 +239,26 @@ fn drifted_table(connection: &Connection, snapshot: &Snapshot<'_>) -> Result<Opt
 
 fn apply_changes(connection: &Connection, snapshot: &Snapshot<'_>, from: Position) -> Result<(), ReplicaError> {
     let transaction = connection.unchecked_transaction()?;
+    let mut most_inserted = 0;
     for table in TABLES {
-        (table.replace)(&transaction, snapshot, from.change_number)?;
+        let inserted = (table.replace)(&transaction, snapshot, from.change_number)?;
+        most_inserted = most_inserted.max(inserted);
     }
     let to = snapshot.position();
     transaction.execute(
         "UPDATE copy_state SET write_run = ?, change_number = ?",
         params![to.write_run, to.change_number],
     )?;
-    Ok(transaction.commit()?)
+    transaction.commit()?;
+    if most_inserted >= ROW_GROUP {
+        checkpoint(connection)?;
+    }
+    Ok(())
+}
+
+/// DuckDB loses the statistics that it plans queries with if it has to replay a large insert from the log.
+fn checkpoint(connection: &Connection) -> duckdb::Result<()> {
+    connection.execute_batch("CHECKPOINT")
 }
 
 /// Commits once, at the end, so a build that was cut short leaves a file without any tables.
@@ -263,6 +276,7 @@ fn create(path: &Path, snapshot: &Snapshot<'_>) -> Result<Connection, ReplicaErr
     let transaction = connection.transaction()?;
     fill(&transaction, snapshot)?;
     transaction.commit()?;
+    checkpoint(&connection)?;
     Ok(connection)
 }
 

@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     QueryError, RebuildReason, Replica, ReplicaError,
-    replica::{build, config, fill},
+    replica::{ROW_GROUP, build, config, fill},
 };
 
 fn next_batch(text: &str) -> Batch {
@@ -183,6 +183,64 @@ fn a_process_killed_after_a_finished_build_leaves_a_usable_copy() {
     kill_while_building(&fixture, true);
 
     fixture.assert_same_facts(&fixture.open());
+}
+
+fn log(fixture: &Fixture) -> PathBuf {
+    fixture.copy().with_added_extension("wal")
+}
+
+#[test]
+fn only_a_build_is_written_from_the_log_to_the_copy_at_once() {
+    let mut fixture = Fixture::with(&busy_batch());
+    let (mut replica, _) = fixture.rebuild();
+    assert!(!log(&fixture).exists());
+
+    fixture.store.apply(&next_batch("Mend the till")).unwrap();
+    replica.catch_up(&mut fixture.reader()).unwrap();
+    assert!(log(&fixture).exists());
+}
+
+/// Gives the next batch a whole row group of descriptors.
+fn add_descriptors(fixture: &Fixture, name: &str) {
+    rusqlite::Connection::open(fixture.database())
+        .unwrap()
+        .execute(
+            "WITH RECURSIVE numbers (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < ?1)
+             INSERT INTO descriptor (change_number, value)
+             SELECT (SELECT value + 1 FROM meta WHERE key = 'change_number'), ?2 || n FROM numbers",
+            rusqlite::params![ROW_GROUP as i64, name],
+        )
+        .unwrap();
+}
+
+fn end_without_a_checkpoint(replica: Replica) {
+    let copy = &replica.connection;
+    copy.execute_batch("PRAGMA disable_checkpoint_on_shutdown").unwrap();
+}
+
+#[track_caller]
+fn assert_knows_how_many_descriptors(replica: &Replica, expected: usize) {
+    let query = "SELECT coalesce((stats(id)).approx_unique::BIGINT, 0) FROM descriptor LIMIT 1";
+    let found: i64 = replica.connection.query_row(query, [], |row| row.get(0)).unwrap();
+    let error = found.abs_diff(expected as i64) as f64 / expected as f64;
+    assert!(error < 0.2, "{found} instead of {expected}");
+}
+
+#[test]
+fn large_inserts_keep_their_statistics_without_a_checkpoint_at_the_end() {
+    let mut fixture = Fixture::new();
+    add_descriptors(&fixture, "built");
+    fixture.store.apply(&busy_batch()).unwrap();
+    let (replica, _) = fixture.rebuild();
+    end_without_a_checkpoint(replica);
+    let mut replica = fixture.open();
+    assert_knows_how_many_descriptors(&replica, ROW_GROUP);
+
+    add_descriptors(&fixture, "caught up");
+    fixture.store.apply(&next_batch("Mend the till")).unwrap();
+    replica.catch_up(&mut fixture.reader()).unwrap();
+    end_without_a_checkpoint(replica);
+    assert_knows_how_many_descriptors(&fixture.open(), 2 * ROW_GROUP);
 }
 
 fn read_every_table(replica: &Replica) -> Result<(), ReplicaError> {

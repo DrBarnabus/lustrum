@@ -11,7 +11,8 @@ const ROWS_PER_BATCH: usize = if cfg!(test) { 3 } else { 16 * 1024 };
 pub struct Table {
     pub name: &'static str,
     pub fill: fn(&Transaction<'_>, &Snapshot<'_>) -> Result<(), ReplicaError>,
-    pub replace: fn(&Transaction<'_>, &Snapshot<'_>, i64) -> Result<(), ReplicaError>,
+    /// Returns how many rows it inserted.
+    pub replace: fn(&Transaction<'_>, &Snapshot<'_>, i64) -> Result<usize, ReplicaError>,
     pub has_same_count: fn(&Connection, &Snapshot<'_>) -> Result<bool, ReplicaError>,
 }
 
@@ -125,17 +126,14 @@ fn fill<T: CopiedRow>(copy: &Transaction<'_>, snapshot: &Snapshot<'_>) -> Result
     Ok(appender.flush()?)
 }
 
-fn replace<T: CopiedRow>(copy: &Transaction<'_>, snapshot: &Snapshot<'_>, after: i64) -> Result<(), ReplicaError> {
+fn replace<T: CopiedRow>(copy: &Transaction<'_>, snapshot: &Snapshot<'_>, after: i64) -> Result<usize, ReplicaError> {
     if !stage::<T>(copy, snapshot, after)? {
-        return Ok(());
+        return Ok(0);
     }
     let (table, columns) = (T::NAME, T::COLUMNS.join(", "));
-    copy.execute_batch(&format!(
-        "DELETE FROM {table} USING staged WHERE {};
-         INSERT INTO {table} ({columns}) SELECT {columns} FROM staged WHERE is_counted;",
-        same_key::<T>()
-    ))?;
-    Ok(())
+    copy.execute_batch(&format!("DELETE FROM {table} USING staged WHERE {}", same_key::<T>()))?;
+    let insert = format!("INSERT INTO {table} ({columns}) SELECT {columns} FROM staged WHERE is_counted");
+    Ok(copy.execute(&insert, [])?)
 }
 
 fn same_key<T: CopiedRow>() -> String {
