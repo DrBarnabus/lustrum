@@ -552,6 +552,55 @@ fn a_failed_batch_leaves_nothing_behind_and_the_next_one_is_not_affected() {
 }
 
 #[test]
+fn batches_stored_together_are_stored_as_if_one_after_another() {
+    let mut unfinished = busy_batch();
+    let results = std::mem::take(&mut unfinished.tool_results);
+    let batches = [
+        unfinished,
+        batch("item-2"),
+        Batch {
+            checkpoint: vec![2],
+            tool_results: results,
+            ..batch("item-1")
+        },
+    ];
+    let mut together = empty_store();
+    let mut in_turn = empty_store();
+
+    together.apply_all(&batches).unwrap();
+    for batch in &batches {
+        in_turn.apply(batch).unwrap();
+    }
+
+    assert_eq!(dump(&together), dump(&in_turn));
+}
+
+#[test]
+fn one_failed_batch_leaves_nothing_behind_of_those_stored_with_it() {
+    let mut store = empty_store();
+    store.apply(&batch("item-1")).unwrap();
+    let before = dump(&store);
+    let unknown = Batch {
+        source: "elsewhere".to_owned(),
+        ..batch("item-2")
+    };
+
+    let error = store
+        .apply_all([&busy_batch(), &unknown, &batch("item-3")])
+        .unwrap_err();
+
+    assert!(matches!(error, WriteError::UnknownSource));
+    assert_eq!(dump(&store), before);
+
+    let mut untouched = empty_store();
+    untouched.apply(&batch("item-1")).unwrap();
+    for store in [&mut store, &mut untouched] {
+        store.apply_all([&busy_batch(), &batch("item-3")]).unwrap();
+    }
+    assert_eq!(dump(&store), dump(&untouched));
+}
+
+#[test]
 fn a_full_disk_fails_the_whole_batch_without_repeating_what_was_being_stored() {
     let mut store = empty_store();
     let before = dump(&store);

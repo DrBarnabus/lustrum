@@ -36,7 +36,12 @@ impl Store {
 
     /// Stores everything in the batch together with its checkpoint, or nothing at all.
     pub fn apply(&mut self, batch: &Batch) -> Result<(), WriteError> {
-        self.write(|writer| writer.apply(batch))
+        self.apply_all([batch])
+    }
+
+    /// Stores every batch together with its checkpoint in a single commit, or nothing at all.
+    pub fn apply_all<'a>(&mut self, batches: impl IntoIterator<Item = &'a Batch>) -> Result<(), WriteError> {
+        self.write(|writer| batches.into_iter().try_for_each(|batch| writer.apply(batch)))
     }
 
     pub fn mark_expired(&mut self, source: &str, item: &str) -> Result<(), WriteError> {
