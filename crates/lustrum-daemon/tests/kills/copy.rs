@@ -26,7 +26,7 @@ pub fn log_length(folder: &DataFolder) -> Option<u64> {
     Some(fs::metadata(log(&folder.copy())).ok()?.len())
 }
 
-/// Identifies the checkpoint that was cut short, if one was. Only for when no worker is running.
+/// Identifies the checkpoint that has begun but not ended, if there is one. Without a worker, it was cut short.
 pub fn unfinished_checkpoint(folder: &DataFolder) -> Option<(u64, Vec<u8>)> {
     let mut log = File::open(log(&folder.copy())).ok()?;
     let length = log.metadata().unwrap().len();
@@ -36,6 +36,13 @@ pub fn unfinished_checkpoint(folder: &DataFolder) -> Option<(u64, Vec<u8>)> {
     end.windows(CHECKPOINT_ENTRY.len())
         .any(|bytes| bytes == CHECKPOINT_ENTRY)
         .then_some((length, end))
+}
+
+/// Also true once the checkpoint has ended.
+pub fn has_begun_checkpoint(folder: &DataFolder, old_log_length: Option<u64>) -> bool {
+    // The commit that sets off the checkpoint makes the log grow first, and takes milliseconds to reach the disk.
+    let length = log_length(folder);
+    length < old_log_length || (length > old_log_length && unfinished_checkpoint(folder).is_some())
 }
 
 fn lock_file(folder: &DataFolder) -> PathBuf {
@@ -83,15 +90,15 @@ pub fn retry_while<T, E>(is_in_use: impl Fn(&E) -> bool, mut try_open: impl FnMu
     }
 }
 
-/// Makes the next commit start a checkpoint that has many rows to write, without changing what the copy holds.
+/// Makes the next commit start a checkpoint that lasts far longer than it takes to kill a worker.
 pub fn fill_log(folder: &DataFolder) {
     let copy = open(&folder.copy());
+    // Fewer rows than a row group, because DuckDB writes whole ones straight to the database instead of the log.
     copy.execute_batch(&format!(
         "SET checkpoint_threshold = '1GB';
          PRAGMA disable_checkpoint_on_shutdown;
-         CREATE TABLE padding (value VARCHAR);
-         INSERT INTO padding SELECT repeat('x', 1024) FROM range({CHECKPOINT_BYTES} // 1024);
-         DROP TABLE padding;"
+         CREATE OR REPLACE TABLE padding (value VARCHAR);
+         INSERT INTO padding SELECT repeat(md5(row::VARCHAR), 8) FROM range({CHECKPOINT_BYTES} // 256) AS rows (row);"
     ))
     .unwrap();
     for table in LARGEST_TABLES {

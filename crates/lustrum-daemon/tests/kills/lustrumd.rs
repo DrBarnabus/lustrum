@@ -241,6 +241,13 @@ impl Lustrumd {
         }
     }
 
+    /// A worker can open the copy before `lustrumd` says that it has started.
+    pub fn wait_for_worker(&mut self) {
+        while self.worker.is_none() {
+            self.next().expect("lustrumd stopped by itself");
+        }
+    }
+
     pub fn wait_for_new_worker_to_answer(&mut self) {
         while self.answered_by.is_none() || self.answered_by == self.killed_worker {
             self.next().expect("lustrumd stopped by itself");

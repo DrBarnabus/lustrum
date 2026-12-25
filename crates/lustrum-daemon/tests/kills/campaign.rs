@@ -210,9 +210,10 @@ impl Rounds {
         let folder = self.home.data();
         self.prepare_copy_for(moment);
         let old_checkpoint = copy::unfinished_checkpoint(&folder);
+        let old_log_length = copy::log_length(&folder);
 
         let mut lustrumd = self.start();
-        self.wait_for(moment, &mut lustrumd);
+        self.wait_for(moment, &mut lustrumd, old_log_length);
         thread::sleep(latest.mul_f64(self.random.fraction()));
 
         let is_copy_in_use = copy::is_in_use(&folder);
@@ -302,7 +303,7 @@ impl Rounds {
         }
     }
 
-    fn wait_for(&mut self, moment: Moment, lustrumd: &mut Lustrumd) {
+    fn wait_for(&mut self, moment: Moment, lustrumd: &mut Lustrumd, old_log_length: Option<u64>) {
         let folder = self.home.data();
         match moment {
             Moment::OpeningTheDatabase => lustrumd.wait_for(|_, event| matches!(event, Event::Opening)),
@@ -316,10 +317,13 @@ impl Rounds {
             }
             Moment::BuildingTheCopy | Moment::OpeningTheCopy => {
                 wait_closely("a worker opens the copy", || copy::is_in_use(&folder));
+                lustrumd.wait_for_worker();
             }
             Moment::CheckpointingTheCopy => {
-                let full = copy::log_length(&folder);
-                wait_closely("a checkpoint begins", || copy::log_length(&folder) != full);
+                lustrumd.wait_for_worker();
+                wait_closely("a checkpoint begins", || {
+                    copy::has_begun_checkpoint(&folder, old_log_length)
+                });
             }
             Moment::ShuttingDown => {
                 lustrumd.wait_for(|_, event| matches!(event, Event::Answered { .. }));
