@@ -155,7 +155,7 @@ pub fn read(text: &str) -> Result<PriceFile, PriceFileError> {
     if !is_commit {
         return Err(PriceFileError::Commit);
     }
-    let web_search = whole(file.web_search * NANODOLLARS).ok_or(PriceFileError::WebSearch)?;
+    let web_search = nanodollars(file.web_search).ok_or(PriceFileError::WebSearch)?;
     let mut names = BTreeSet::new();
     let mut prices = Vec::new();
     let mut unlike_litellm = BTreeMap::new();
@@ -222,16 +222,7 @@ impl Model {
 
 impl DatedRates {
     fn starts_at(&self, model: &str) -> Result<Timestamp, PriceFileError> {
-        let midnight = || {
-            let (Some(date), None, None) = (self.from.date, self.from.time, self.from.offset) else {
-                return None;
-            };
-            let year = i16::try_from(date.year).ok()?;
-            let month = i8::try_from(date.month).ok()?;
-            let date = Date::new(year, month, i8::try_from(date.day).ok()?).ok()?;
-            Some(date.to_zoned_datetime(TimeZone::UTC).ok()?.timestamp().as_millisecond())
-        };
-        midnight().ok_or_else(|| PriceFileError::NotADate {
+        start_of_day(&self.from).ok_or_else(|| PriceFileError::NotADate {
             model: model.to_owned(),
             from: self.from.to_string(),
         })
@@ -255,7 +246,7 @@ impl DatedRates {
 
     fn token_rates(&self, model: &str, rates: &Rates) -> Result<TokenRates, PriceFileError> {
         let nanodollars = |dollars: f64| {
-            whole(dollars * NANODOLLARS).ok_or_else(|| PriceFileError::Rate {
+            nanodollars(dollars).ok_or_else(|| PriceFileError::Rate {
                 model: model.to_owned(),
                 from: self.from.to_string(),
             })
@@ -290,6 +281,22 @@ fn multipliers(model: &str, value: &str, times: Option<f64>) -> Result<BTreeMap<
             value: value.to_owned(),
         })?;
     Ok([(value.to_owned(), millionths)].into())
+}
+
+/// 00:00 UTC on that date, which is when a price starts. `None` unless it is a plain date.
+pub fn start_of_day(date: &Datetime) -> Option<Timestamp> {
+    let (Some(date), None, None) = (date.date, date.time, date.offset) else {
+        return None;
+    };
+    let year = i16::try_from(date.year).ok()?;
+    let month = i8::try_from(date.month).ok()?;
+    let date = Date::new(year, month, i8::try_from(date.day).ok()?).ok()?;
+    Some(date.to_zoned_datetime(TimeZone::UTC).ok()?.timestamp().as_millisecond())
+}
+
+/// `None` unless it is above zero and has no part smaller than a nano-dollar.
+pub fn nanodollars(dollars: f64) -> Option<u64> {
+    whole(dollars * NANODOLLARS)
 }
 
 /// The whole number above zero that this stands for, allowing for the inexactness of a decimal fraction.
