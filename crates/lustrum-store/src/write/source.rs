@@ -1,4 +1,4 @@
-use lustrum_model::{Batch, Source, SourceMode, SourceState};
+use lustrum_model::{Batch, Source};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::Writer;
@@ -49,15 +49,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<(i64, i64, SourceItem)> {
 
 impl Writer<'_> {
     pub fn register_source(&mut self, source: &Source) -> Result<(), WriteError> {
-        let mode = match source.mode {
-            SourceMode::Auto => "auto",
-            SourceMode::Watch => "watch",
-            SourceMode::Poll => "poll",
-        };
-        let state = match source.state {
-            SourceState::Online => "online",
-            SourceState::Offline => "offline",
-        };
+        let (mode, state) = (source.mode.name(), source.state.name());
         let is_stored = self.find(
             "SELECT 1 FROM source WHERE (name, path, agent_type, mode, state) = (?1, ?2, ?3, ?4, ?5)",
             params![source.name, source.path, source.agent_type, mode, state],

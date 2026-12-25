@@ -1,0 +1,37 @@
+/// For an enum that derives `IntoStaticStr` and `VariantArray`, and that is stored and serialised by the same names.
+macro_rules! named {
+    ($($type:ty),*) => {$(
+        impl $type {
+            pub const ALL: &[Self] = <Self as strum::VariantArray>::VARIANTS;
+
+            pub fn name(self) -> &'static str {
+                self.into()
+            }
+        }
+    )*};
+}
+
+pub(crate) use named;
+
+#[cfg(test)]
+mod tests {
+    use serde::Serialize;
+
+    use crate::{ModelCallKind, Outcome, PriceOrigin, SourceMode, SourceState, ToolKind};
+
+    fn assert_serialised_by_name<T: Copy + Serialize>(all: &[T], name: fn(T) -> &'static str) {
+        for &value in all {
+            assert_eq!(serde_json::to_value(value).unwrap(), name(value));
+        }
+    }
+
+    #[test]
+    fn named_values_are_serialised_by_name() {
+        assert_serialised_by_name(ModelCallKind::ALL, ModelCallKind::name);
+        assert_serialised_by_name(Outcome::ALL, Outcome::name);
+        assert_serialised_by_name(PriceOrigin::ALL, PriceOrigin::name);
+        assert_serialised_by_name(SourceMode::ALL, SourceMode::name);
+        assert_serialised_by_name(SourceState::ALL, SourceState::name);
+        assert_serialised_by_name(ToolKind::ALL, ToolKind::name);
+    }
+}

@@ -1,4 +1,4 @@
-use lustrum_model::{Outcome, ToolCall, ToolResult, ToolStart};
+use lustrum_model::{ToolCall, ToolResult, ToolStart};
 use rusqlite::{Row, params};
 
 use super::{
@@ -161,13 +161,8 @@ impl Writer<'_> {
     pub fn store_tool_result(&mut self, item: &Item<'_>, result: &ToolResult) -> Result<(), WriteError> {
         let stored = self.load_tool_call(&result.tool_call)?;
         let mut described = stored.described.clone();
-        let outcome = match result.outcome {
-            Outcome::Succeeded => "succeeded",
-            Outcome::Failed => "failed",
-            Outcome::Denied => "denied",
-        };
         let read_now = Finish {
-            end: (result.ended_at, outcome.to_owned()),
+            end: (result.ended_at, result.outcome.name().to_owned()),
             result_bytes: optional_integer(result.result_bytes)?,
         };
         let age = item.parser_version.cmp(&described.result_parser_version);

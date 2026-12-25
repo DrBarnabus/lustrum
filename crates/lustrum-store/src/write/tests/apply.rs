@@ -885,6 +885,77 @@ fn every_kind_of_tool_can_be_stored() {
     assert_eq!(stored, ToolKind::ALL.len() as i64);
 }
 
+#[test]
+fn every_kind_of_model_call_can_be_stored() {
+    let mut store = empty_store();
+    let mut batch = batch("item-1");
+    let calls = ModelCallKind::ALL.iter().map(|&kind| ModelCall {
+        kind,
+        ..model_call("model-a", 1, 1)
+    });
+    batch.messages.push(Message {
+        model_calls: calls.collect(),
+        ..message("message-1", 0, 100)
+    });
+
+    store.apply(&batch).unwrap();
+
+    let stored = column::<String>(&store, "SELECT kind FROM model_call ORDER BY position");
+    let names: Vec<_> = ModelCallKind::ALL.iter().map(|kind| kind.name()).collect();
+    assert_eq!(stored, names);
+}
+
+#[test]
+fn every_outcome_can_be_stored() {
+    let mut store = empty_store();
+    let mut batch = batch("item-1");
+    let results = Outcome::ALL.iter().map(|&outcome| ToolResult {
+        outcome,
+        ..tool_result(outcome.name(), 100)
+    });
+    batch.tool_results.extend(results);
+
+    store.apply(&batch).unwrap();
+
+    let stored = value::<i64>(&store, "SELECT count(*) FROM tool_call WHERE outcome = external_id");
+    assert_eq!(stored, Outcome::ALL.len() as i64);
+}
+
+#[test]
+fn a_price_of_every_origin_can_be_stored() {
+    let mut store = empty_store();
+    let prices: Vec<_> = PriceOrigin::ALL
+        .iter()
+        .map(|&origin| price(origin.name(), 0, origin))
+        .collect();
+
+    store.store_prices(&prices).unwrap();
+
+    let stored = value::<i64>(
+        &store,
+        "SELECT count(*) FROM price JOIN model ON model.id = model_id WHERE origin = name",
+    );
+    assert_eq!(stored, PriceOrigin::ALL.len() as i64);
+}
+
+#[test]
+fn a_source_can_have_every_mode_and_state() {
+    let mut store = empty_store();
+    for &mode in SourceMode::ALL {
+        for &state in SourceState::ALL {
+            let source = Source {
+                mode,
+                state,
+                ..source("home")
+            };
+            store.register_source(&source).unwrap();
+
+            let stored = value::<String>(&store, "SELECT mode || ' ' || state FROM source WHERE name = 'home'");
+            assert_eq!(stored, format!("{} {}", mode.name(), state.name()));
+        }
+    }
+}
+
 const SHARED_VALUES: [&str; 8] = [
     "SELECT json_array(child.subagent_type, parent.external_id) FROM (SELECT * FROM thread WHERE external_id = 'agent-1')
      AS child JOIN thread AS parent ON parent.id = child.parent_thread_id",

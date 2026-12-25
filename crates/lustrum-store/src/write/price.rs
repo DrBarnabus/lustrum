@@ -65,8 +65,6 @@ pub struct StoredPrice {
 
 const SPEED: &str = "speed";
 const INFERENCE_REGION: &str = "inference_region";
-const OVERRIDE: &str = "override";
-const BUNDLED: &str = "bundled";
 
 /// The latest override that had started, or else the latest other price that had. A call from before every price takes
 /// the first one.
@@ -76,7 +74,7 @@ fn in_force(prices: &[StoredPrice], at: i64) -> Option<&StoredPrice> {
         .filter(|price| price.terms.starts_at <= at)
         .max_by_key(|price| {
             (
-                price.terms.origin == OVERRIDE,
+                price.terms.origin == PriceOrigin::Override.name(),
                 price.terms.starts_at,
                 Reverse(price.rank()),
             )
@@ -85,12 +83,12 @@ fn in_force(prices: &[StoredPrice], at: i64) -> Option<&StoredPrice> {
 }
 
 impl StoredPrice {
-    fn rank(&self) -> u8 {
-        match self.terms.origin.as_str() {
-            OVERRIDE => 0,
-            BUNDLED => 1,
-            _ => 2,
-        }
+    fn rank(&self) -> usize {
+        let origins = [PriceOrigin::Override, PriceOrigin::Bundled];
+        origins
+            .iter()
+            .position(|origin| origin.name() == self.terms.origin)
+            .unwrap_or(origins.len())
     }
 
     /// In nano-dollars, rounded once to the nearest whole one, with halves rounded up. `None` if a rate that the call
@@ -162,15 +160,10 @@ impl Rates {
 
 impl Terms {
     fn new(price: &Price) -> Result<Self, WriteError> {
-        let origin = match price.origin {
-            PriceOrigin::Bundled => BUNDLED,
-            PriceOrigin::Downloaded => "downloaded",
-            PriceOrigin::Override => OVERRIDE,
-        };
         let long_context = price.long_context.as_ref();
         Ok(Self {
             starts_at: price.starts_at,
-            origin: origin.to_owned(),
+            origin: price.origin.name().to_owned(),
             withdrawn: price.withdrawn,
             rates: Rates::new(&price.rates)?,
             web_search: optional_integer(price.web_search_nanodollars)?,

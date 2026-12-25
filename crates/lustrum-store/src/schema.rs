@@ -278,6 +278,7 @@ mod tests {
             "UPDATE price SET origin = 'other'",
             "UPDATE price SET long_context_threshold_tokens = 200000",
             "UPDATE source SET mode = 'other'",
+            "UPDATE source SET state = 'other'",
             "UPDATE tool SET kind = 'guessed'",
         ] {
             assert_rejected(&connection, statement);

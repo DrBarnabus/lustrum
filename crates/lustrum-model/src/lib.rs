@@ -1,5 +1,6 @@
 mod batch;
 mod filter;
+mod named;
 mod overview;
 mod price;
 mod report;

@@ -24,7 +24,7 @@ CREATE TABLE source (
     path TEXT NOT NULL,
     agent_type TEXT NOT NULL,
     mode TEXT NOT NULL CHECK (mode IN ('auto', 'watch', 'poll')),
-    state TEXT NOT NULL
+    state TEXT NOT NULL CHECK (state IN ('online', 'offline'))
 ) STRICT;
 
 CREATE TABLE source_item (

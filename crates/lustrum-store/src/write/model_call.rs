@@ -1,4 +1,4 @@
-use lustrum_model::{ModelCall, ModelCallKind};
+use lustrum_model::ModelCall;
 use rusqlite::{Row, params};
 
 use super::{
@@ -59,12 +59,8 @@ pub enum Calls {
 
 impl Writer<'_> {
     pub fn describe_model_call(&mut self, call: &ModelCall) -> Result<Facts, WriteError> {
-        let kind = match call.kind {
-            ModelCallKind::Message => "message",
-            ModelCallKind::Advisor => "advisor",
-        };
         Ok(Facts {
-            kind: kind.to_owned(),
+            kind: call.kind.name().to_owned(),
             model_id: match &call.model {
                 Some(model) => Some(self.model(model)?),
                 None => None,

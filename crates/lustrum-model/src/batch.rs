@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
-use crate::{Timestamp, share};
+use crate::{Timestamp, named::named, share};
 
 /// What was read from one source item since its last checkpoint.
 ///
@@ -149,8 +149,9 @@ pub struct ModelCall {
     pub tokens: Tokens,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum ModelCallKind {
     Message,
     Advisor,
@@ -218,12 +219,6 @@ pub enum ToolKind {
 }
 
 impl ToolKind {
-    pub const ALL: &[Self] = Self::VARIANTS;
-
-    pub fn name(self) -> &'static str {
-        self.into()
-    }
-
     pub fn from_name(name: &str) -> Option<Self> {
         name.parse().ok()
     }
@@ -243,8 +238,9 @@ pub struct ToolResult {
     pub result_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Outcome {
     Succeeded,
     Failed,
@@ -290,16 +286,11 @@ pub struct RecordedUsage {
     pub cost_nanodollars: Option<u64>,
 }
 
+named!(ModelCallKind, Outcome, ToolKind);
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tool_kinds_are_serialised_by_name() {
-        for &kind in ToolKind::ALL {
-            assert_eq!(serde_json::to_value(kind).unwrap(), kind.name());
-        }
-    }
 
     #[test]
     fn the_cache_hit_rate_is_the_share_of_all_input_read_from_the_cache() {
