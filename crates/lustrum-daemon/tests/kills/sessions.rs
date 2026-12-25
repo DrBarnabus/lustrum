@@ -1,0 +1,258 @@
+//! Made-up sessions that keep changing on disk, as if Claude Code were running.
+
+use std::{collections::BTreeSet, iter, mem};
+
+use crate::{
+    fixtures::{
+        AGENT, Main, SESSION, Subagent, Writer, agent_metadata, cost_state, shell_input, text, title, tool_use,
+        turn_duration,
+    },
+    random::Random,
+    support::Claude,
+};
+
+/// The fixtures play within one hour.
+const MOST_TURNS: u32 = 700;
+const SECONDS_IN_A_TURN: u32 = 5;
+/// What follows the first group in the ID of every record.
+const UUID_END: &str = "-0000-4000-8000-";
+
+struct Transcript {
+    path: String,
+    writer: Writer,
+    session: String,
+    agent: String,
+    /// Part of every ID in the file, and different each time that the file is replaced.
+    mark: String,
+    turns: u32,
+    /// What is still missing from the last line.
+    rest: String,
+}
+
+struct Session {
+    main: Transcript,
+    subagents: Vec<Transcript>,
+    /// Metadata that hasn't been written yet.
+    late_metadata: Option<(String, String)>,
+}
+
+pub struct Sessions {
+    pub claude: Claude,
+    random: Random,
+    /// The first one always stays as it is, apart from growing.
+    sessions: Vec<Session>,
+    /// What only files that no longer exist could tell mentions one of these.
+    pub vanished: BTreeSet<String>,
+    marks: u32,
+    pub changes: u32,
+}
+
+impl Sessions {
+    pub fn new(claude: Claude, random: Random, count: u32, turns: u32) -> Self {
+        let mut sessions = Self {
+            claude,
+            random,
+            sessions: Vec::new(),
+            vanished: BTreeSet::new(),
+            marks: 0,
+            changes: 0,
+        };
+        for number in 0..count {
+            sessions.add_session(turns);
+            if number % 3 == 0 {
+                sessions.add_subagent(number as usize, turns);
+            }
+        }
+        sessions
+    }
+
+    pub fn files(&self) -> usize {
+        self.sessions.iter().map(|session| 1 + session.subagents.len()).sum()
+    }
+
+    pub fn change(&mut self) {
+        self.changes += 1;
+        let session = self.random.below(self.sessions.len() as u64) as usize;
+        let is_first = session == 0;
+        match self.random.below(100) {
+            0..10 => self.add_session(3),
+            10..20 => self.add_subagent(session, 3),
+            20..30 => self.replace(session),
+            30..36 if !is_first => self.delete(session),
+            _ => self.grow(session),
+        }
+    }
+
+    /// Completes every line and writes what is still missing.
+    pub fn settle(&mut self) {
+        for session in &mut self.sessions {
+            for transcript in session.transcripts() {
+                self.claude.append(&transcript.path, mem::take(&mut transcript.rest));
+            }
+            if let Some((path, metadata)) = session.late_metadata.take() {
+                self.claude.write(&path, metadata);
+            }
+        }
+    }
+
+    fn mark(&mut self) -> String {
+        self.marks += 1;
+        format!("{:08x}", 0xab00_0000 + self.marks)
+    }
+
+    fn add_session(&mut self, turns: u32) {
+        let mark = self.mark();
+        let session = SESSION.replace("5e550000", &mark);
+        let mut main = Transcript {
+            path: format!("projects/C--dev-orchard/{session}.jsonl"),
+            writer: Main,
+            session,
+            agent: String::new(),
+            mark,
+            turns: 0,
+            rest: String::new(),
+        };
+        self.claude.write(&main.path.clone(), main.next_turns(turns));
+        self.sessions.push(Session {
+            main,
+            subagents: Vec::new(),
+            late_metadata: None,
+        });
+    }
+
+    fn add_subagent(&mut self, session: usize, turns: u32) {
+        let mark = self.mark();
+        let session = &mut self.sessions[session];
+        let folder = session.main.path.replace(".jsonl", "/subagents");
+        let agent = format!("a{mark}{mark}");
+        let mut subagent = Transcript {
+            path: format!("{folder}/agent-{agent}.jsonl"),
+            writer: Subagent,
+            session: session.main.session.clone(),
+            agent,
+            mark,
+            turns: 0,
+            rest: String::new(),
+        };
+        let call = format!("toolu_{}", subagent.agent);
+        let spawning = session.main.spawn(&call);
+        self.claude.append(&session.main.path, spawning);
+        self.claude.write(&subagent.path.clone(), subagent.next_turns(turns));
+        let metadata = (
+            subagent.path.replace(".jsonl", ".meta.json"),
+            agent_metadata().replace("toolu_spawn", &call),
+        );
+        if let Some((path, metadata)) = session.late_metadata.replace(metadata) {
+            self.claude.write(&path, metadata);
+        }
+        session.subagents.push(subagent);
+    }
+
+    fn grow(&mut self, session: usize) {
+        let which = self.random.below(4) as usize;
+        let session = &mut self.sessions[session];
+        let mut transcripts: Vec<_> = session.transcripts().collect();
+        let which = which % transcripts.len();
+        let transcript = &mut transcripts[which];
+        if transcript.turns >= MOST_TURNS {
+            return;
+        }
+        let mut new = mem::take(&mut transcript.rest) + &transcript.next_turns(1);
+        // Often in the middle of a line, or even of a character.
+        let cut = new.len() - self.random.below(400).min(new.len() as u64 - 1) as usize;
+        let cut = new.floor_char_boundary(cut);
+        transcript.rest = new.split_off(cut);
+        self.claude.append(&transcript.path, new);
+    }
+
+    /// Leaves the main thread of a session with subagents alone, because it names them.
+    fn replace(&mut self, session: usize) {
+        let mark = self.mark();
+        let turns = 1 + self.random.below(40) as u32;
+        let is_first = session == 0;
+        let session = &mut self.sessions[session];
+        let transcript = match session.subagents.last_mut() {
+            Some(subagent) => subagent,
+            None if is_first => return,
+            None => &mut session.main,
+        };
+        self.vanished.insert(mem::replace(&mut transcript.mark, mark));
+        transcript.turns = 0;
+        transcript.rest.clear();
+        let new = transcript.next_turns(turns);
+        self.claude.write(&transcript.path, new);
+    }
+
+    fn delete(&mut self, session: usize) {
+        let mut session = self.sessions.swap_remove(session);
+        let folder = session.main.path.replace(".jsonl", "");
+        self.claude.remove(&session.main.path);
+        if !session.subagents.is_empty() {
+            self.claude.remove(&folder);
+        }
+        self.vanished.insert(session.main.session.clone());
+        let marks = session.transcripts().map(|transcript| transcript.mark.clone());
+        self.vanished.extend(marks);
+    }
+}
+
+impl Session {
+    fn transcripts(&mut self) -> impl Iterator<Item = &mut Transcript> {
+        iter::once(&mut self.main).chain(&mut self.subagents)
+    }
+}
+
+impl Transcript {
+    fn next_turns(&mut self, count: u32) -> String {
+        (0..count).map(|_| self.next_turn()).collect()
+    }
+
+    fn next_turn(&mut self) -> String {
+        let (writer, mark, turn) = (self.writer, &self.mark, self.turns);
+        self.turns += 1;
+        let second = turn * SECONDS_IN_A_TURN;
+        let prompt = format!("prompt_{mark}_{turn}");
+        let message = format!("msg_{mark}_{turn}");
+        let call = format!("toolu_{mark}_{turn}");
+        let mut lines = vec![
+            writer.prompt(second, &prompt),
+            writer.reply(second + 1, &message, &text()),
+            writer.reply(second + 2, &message, &tool_use(&call, "Bash", &shell_input())),
+            writer.shell_result(second + 3, &prompt, &call),
+        ];
+        if writer == Main {
+            lines.push(turn_duration(second + 4, 3_000));
+            match turn % 10 {
+                2 => lines.push(title(&format!("Pears {mark} {turn}"))),
+                4 => lines.push(cost_state().replace("-9\"", &format!("-{mark}\""))),
+                6 => lines.push(writer.compaction(second + 4)),
+                _ => {}
+            }
+        }
+        self.written(&lines)
+    }
+
+    fn spawn(&mut self, call: &str) -> String {
+        let second = self.turns * SECONDS_IN_A_TURN;
+        self.turns += 1;
+        let prompt = format!("prompt_{}_{call}", self.mark);
+        let message = format!("msg_{}_{call}", self.mark);
+        let lines = [
+            self.writer.prompt(second, &prompt),
+            self.writer
+                .reply(second + 1, &message, &tool_use(call, "Agent", &shell_input())),
+        ];
+        mem::take(&mut self.rest) + &self.written(&lines)
+    }
+
+    fn written(&self, lines: &[String]) -> String {
+        let mark = format!("{}{UUID_END}", self.mark);
+        lines
+            .iter()
+            .map(|line| {
+                let line = line.replace(SESSION, &self.session).replace(AGENT, &self.agent);
+                line.replace(&format!("00000000{UUID_END}"), &mark) + "\n"
+            })
+            .collect()
+    }
+}

@@ -1,4 +1,4 @@
-use std::{fs, thread};
+use std::{fs, path::Path, thread};
 
 use lustrum_query::{Replica, ReplicaError};
 use lustrum_store::ReadOnlyStore;
@@ -28,7 +28,16 @@ pub fn check(home: &Home, reference: &mut Reference, committed: u64, is_caught_u
 
 fn check_database(home: &Home, reference: &mut Reference, committed: u64) -> bool {
     let database = home.data().database();
-    let connection = rusqlite::Connection::open(&database).unwrap();
+    assert_sound(&database);
+
+    reference.advance_to(committed);
+    let has_unreported_batch = reference.advance_if_stored_in(&home.store());
+    reference.assert_same_database(&database);
+    has_unreported_batch
+}
+
+pub fn assert_sound(database: &Path) {
+    let connection = rusqlite::Connection::open(database).unwrap();
     let integrity: String = connection
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .unwrap();
@@ -40,11 +49,6 @@ fn check_database(home: &Home, reference: &mut Reference, committed: u64) -> boo
             .exists([])
             .unwrap()
     );
-
-    reference.advance_to(committed);
-    let has_unreported_batch = reference.advance_if_stored_in(&home.store());
-    reference.assert_same_database(&database);
-    has_unreported_batch
 }
 
 fn check_copy(home: &Home, is_caught_up: bool) -> Option<String> {
@@ -69,7 +73,8 @@ fn check_copy(home: &Home, is_caught_up: bool) -> Option<String> {
     })
 }
 
-fn duplicate(home: &Home) -> Home {
+/// Every process that used the files must have gone.
+pub fn duplicate(home: &Home) -> Home {
     let duplicate = Home::new();
     let _lock = copy::lock(&home.data());
     for file in home.data().path().read_dir().unwrap() {

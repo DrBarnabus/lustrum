@@ -6,15 +6,12 @@ use std::{
 
 use clap::Parser;
 use lustrum_dataset::Spec;
-use rand_xoshiro::{
-    Xoshiro256PlusPlus,
-    rand_core::{Rng as _, SeedableRng},
-};
 
 use crate::{
     checks::{check, processes_using},
     copy,
     lustrumd::{Analysing, Lustrumd, Writing, wait_closely},
+    random::Random,
     reference::Reference,
     report::{Report, count},
     service::Event,
@@ -83,9 +80,9 @@ const KILLS: [Kill; 14] = [
 #[derive(Debug, Clone, Copy, Parser)]
 pub struct Campaign {
     #[arg(long)]
-    rounds: u32,
+    pub rounds: u32,
     #[arg(long)]
-    seed: u64,
+    pub seed: u64,
     /// Messages and tool calls stored before the first round.
     #[arg(long)]
     events: u64,
@@ -121,25 +118,6 @@ impl Campaign {
     }
 }
 
-struct Random(Xoshiro256PlusPlus);
-
-impl Random {
-    fn fraction(&mut self) -> f64 {
-        (self.0.next_u64() >> 11) as f64 / (1_u64 << 53) as f64
-    }
-
-    fn below(&mut self, bound: u64) -> u64 {
-        self.0.next_u64() % bound
-    }
-
-    fn shuffled(&mut self, mut kills: [Kill; KILLS.len()]) -> Vec<Kill> {
-        for last in (1..kills.len()).rev() {
-            kills.swap(last, self.below(last as u64 + 1) as usize);
-        }
-        kills.to_vec()
-    }
-}
-
 struct Rounds {
     campaign: Campaign,
     spec: Spec,
@@ -168,7 +146,7 @@ impl Rounds {
         Self {
             campaign,
             spec,
-            random: Random(Xoshiro256PlusPlus::seed_from_u64(campaign.seed)),
+            random: Random::new(campaign.seed),
             reference: Reference::new(&home, spec),
             committed: 0,
             is_copy_usable: false,
