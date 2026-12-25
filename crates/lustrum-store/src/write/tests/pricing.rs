@@ -4,9 +4,13 @@ use super::*;
 
 const MODEL: &str = "model-a";
 
-fn cost_at(prices: &[Price], call: &ModelCall, occurred_at: i64) -> Option<i64> {
+fn cost_at(prices: &[(PriceOrigin, Price)], call: &ModelCall, occurred_at: i64) -> Option<i64> {
     let mut store = empty_store();
-    store.store_prices(prices).unwrap();
+    for origin in [PriceOrigin::Override, PriceOrigin::Downloaded, PriceOrigin::Bundled] {
+        let of_origin = prices.iter().filter(|(listed, _)| *listed == origin);
+        let listed: Vec<_> = of_origin.map(|(_, price)| price.clone()).collect();
+        store.replace_prices(origin, &listed).unwrap();
+    }
     let mut batch = batch("item-1");
     batch.messages.push(Message {
         model_calls: vec![call.clone()],
@@ -17,11 +21,11 @@ fn cost_at(prices: &[Price], call: &ModelCall, occurred_at: i64) -> Option<i64> 
 }
 
 fn cost(price: Price, call: &ModelCall) -> Option<i64> {
-    cost_at(&[price], call, 100)
+    cost_at(&[(PriceOrigin::Bundled, price)], call, 100)
 }
 
 fn bundled() -> Price {
-    price(MODEL, 0, PriceOrigin::Bundled)
+    price(MODEL, 0)
 }
 
 fn input_only(price: Price, dollars: u64) -> Price {
@@ -145,7 +149,7 @@ fn long_context_rates_apply_to_each_step_from_its_own_input() {
     over_by_1h_writes.tokens.cache_write_1h = 10_001;
 
     let mut store = empty_store();
-    store.store_prices(&[price]).unwrap();
+    store.replace_prices(PriceOrigin::Bundled, &[price]).unwrap();
     let mut batch = batch("item-1");
     batch.messages.push(Message {
         model_calls: vec![at_threshold, over, over_by_5m_writes, over_by_1h_writes],
@@ -186,15 +190,12 @@ fn a_missing_long_context_rate_is_not_replaced_by_the_ordinary_one() {
 
 #[test]
 fn the_price_in_force_when_the_call_was_made_is_used() {
-    let bundled = |starts_at, dollars| input_only(price(MODEL, starts_at, PriceOrigin::Bundled), dollars);
-    let downloaded = |starts_at, dollars| input_only(price(MODEL, starts_at, PriceOrigin::Downloaded), dollars);
-    let overridden = |starts_at, dollars| input_only(price(MODEL, starts_at, PriceOrigin::Override), dollars);
-    let withdrawn = |price: Price| Price {
-        withdrawn: true,
-        ..price
-    };
+    let of = |origin| move |starts_at, dollars| (origin, input_only(price(MODEL, starts_at), dollars));
+    let bundled = of(PriceOrigin::Bundled);
+    let downloaded = of(PriceOrigin::Downloaded);
+    let overridden = of(PriceOrigin::Override);
     let call = &model_call(MODEL, 1_000, 0);
-    let millions = |prices: &[Price], at| cost_at(prices, call, at).map(|cost| cost / 1_000_000);
+    let millions = |prices: &[(PriceOrigin, Price)], at| cost_at(prices, call, at).map(|cost| cost / 1_000_000);
 
     let dated = [bundled(100, 1), bundled(200, 2), downloaded(300, 3)];
     for (at, expected) in [(50, 1), (100, 1), (199, 1), (200, 2), (299, 2), (300, 3), (900, 3)] {
@@ -206,18 +207,9 @@ fn the_price_in_force_when_the_call_was_made_is_used() {
     assert_eq!(millions(&[overridden(500, 9), bundled(100, 1)], 300), Some(1));
     assert_eq!(millions(&[overridden(500, 9), bundled(600, 1)], 300), Some(9));
     let same_start = [downloaded(100, 3), bundled(100, 1), overridden(100, 9)];
-    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
-        let prices = order.map(|index| same_start[index].clone());
-        assert_eq!(millions(&prices, 50), Some(9), "{order:?}");
-    }
-    for prices in [
-        [downloaded(100, 3), bundled(100, 1)],
-        [bundled(100, 1), downloaded(100, 3)],
-    ] {
-        assert_eq!(millions(&prices, 50), Some(1));
-    }
-    assert_eq!(millions(&[withdrawn(bundled(200, 2)), bundled(100, 1)], 900), Some(1));
-    assert_eq!(millions(&[withdrawn(bundled(200, 2))], 900), None);
+    assert_eq!(millions(&same_start, 50), Some(9));
+    assert_eq!(millions(&same_start[..2], 50), Some(1));
+    assert_eq!(millions(&[bundled(100, 1), bundled(100, 2)], 100), Some(2));
 }
 
 #[test]
@@ -236,7 +228,7 @@ fn a_cost_too_large_to_store_is_unpriced() {
 #[test]
 fn a_known_cost_stays_until_something_that_sets_it_changes() {
     let mut store = empty_store();
-    store.store_prices(&[bundled()]).unwrap();
+    store.replace_prices(PriceOrigin::Bundled, &[bundled()]).unwrap();
     let mut first = batch("item-1");
     first.messages.push(Message {
         model_calls: vec![model_call(MODEL, 1_000, 0)],
@@ -246,7 +238,9 @@ fn a_known_cost_stays_until_something_that_sets_it_changes() {
     let cost = |store: &Store| value::<Option<i64>>(store, "SELECT cost_nanodollars FROM model_call");
     assert_eq!(cost(&store), Some(3_000_000));
 
-    store.store_prices(&[input_only(bundled(), 5)]).unwrap();
+    store
+        .replace_prices(PriceOrigin::Bundled, &[input_only(bundled(), 5)])
+        .unwrap();
     let before = change_number(&store);
     store.apply(&first).unwrap();
     assert_eq!((cost(&store), change_number(&store)), (Some(3_000_000), before));
@@ -281,7 +275,7 @@ fn an_unpriced_call_is_priced_when_it_is_applied_again_after_its_price_arrives()
         None
     );
 
-    store.store_prices(&[bundled()]).unwrap();
+    store.replace_prices(PriceOrigin::Bundled, &[bundled()]).unwrap();
     store.apply(&batch).unwrap();
 
     assert_eq!(
@@ -295,13 +289,13 @@ fn storing_the_same_prices_again_changes_nothing_and_dropped_multipliers_stop_co
     let mut store = empty_store();
     let mut price = bundled();
     price.speed_multipliers.insert("fast".to_owned(), 6_000_000);
-    store.store_prices(&[price.clone()]).unwrap();
+    store.replace_prices(PriceOrigin::Bundled, &[price.clone()]).unwrap();
     let before = dump(&store);
-    store.store_prices(&[price.clone()]).unwrap();
+    store.replace_prices(PriceOrigin::Bundled, &[price.clone()]).unwrap();
     assert_eq!(dump(&store), before);
 
     price.speed_multipliers.clear();
-    store.store_prices(&[price.clone()]).unwrap();
+    store.replace_prices(PriceOrigin::Bundled, &[price.clone()]).unwrap();
     assert_eq!(value::<i64>(&store, "SELECT withdrawn FROM price_multiplier"), 1);
     let mut batch = batch("item-1");
     let fast = ModelCall {
@@ -316,5 +310,42 @@ fn storing_the_same_prices_again_changes_nothing_and_dropped_multipliers_stop_co
     assert_eq!(
         value::<Option<i64>>(&store, "SELECT cost_nanodollars FROM model_call"),
         None
+    );
+}
+
+#[test]
+fn a_price_that_is_no_longer_listed_is_withdrawn_until_it_is_listed_again() {
+    let mut store = empty_store();
+    let (first, second) = (input_only(price(MODEL, 0), 1), input_only(price(MODEL, 50), 2));
+    let other = price("model-b", 0);
+    let overridden = input_only(price(MODEL, 60), 9);
+    store.replace_prices(PriceOrigin::Override, &[overridden]).unwrap();
+    let all = [first.clone(), second, other];
+    store.replace_prices(PriceOrigin::Bundled, &all).unwrap();
+    let listed = "SELECT name || ' ' || starts_at || ' ' || origin FROM price JOIN model ON model.id = model_id
+                  WHERE NOT withdrawn ORDER BY name, starts_at";
+    let everything = [
+        "model-a 0 bundled",
+        "model-a 50 bundled",
+        "model-a 60 override",
+        "model-b 0 bundled",
+    ];
+    assert_eq!(column::<String>(&store, listed), everything);
+
+    store.replace_prices(PriceOrigin::Bundled, &[first]).unwrap();
+    assert_eq!(
+        column::<String>(&store, listed),
+        ["model-a 0 bundled", "model-a 60 override"]
+    );
+    assert_eq!(value::<i64>(&store, "SELECT count(*) FROM price"), 4);
+
+    store.replace_prices(PriceOrigin::Bundled, &all).unwrap();
+    assert_eq!(column::<String>(&store, listed), everything);
+    assert_eq!(value::<i64>(&store, "SELECT count(*) FROM price"), 4);
+
+    store.replace_prices(PriceOrigin::Override, &[]).unwrap();
+    assert_eq!(
+        column::<String>(&store, listed),
+        ["model-a 0 bundled", "model-a 50 bundled", "model-b 0 bundled"]
     );
 }

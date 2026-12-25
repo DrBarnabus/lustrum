@@ -15,7 +15,7 @@ mod tool_call;
 
 use std::mem;
 
-use lustrum_model::{Batch, Price, Source, SourceItem};
+use lustrum_model::{Batch, Price, PriceOrigin, Source, SourceItem};
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior};
 
 pub use cache::Caches;
@@ -28,9 +28,10 @@ impl Store {
         self.write(|writer| writer.register_source(source))
     }
 
-    /// Adds prices, or replaces those with the same model, start and origin. Costs already stored stay as they are.
-    pub fn store_prices(&mut self, prices: &[Price]) -> Result<(), WriteError> {
-        self.write(|writer| prices.iter().try_for_each(|price| writer.store_price(price)))
+    /// Takes these as every price of the origin, and withdraws those that are no longer among them. If two have the same
+    /// model and start, the last one counts.
+    pub fn replace_prices(&mut self, origin: PriceOrigin, prices: &[Price]) -> Result<(), WriteError> {
+        self.write(|writer| writer.replace_prices(origin, prices))
     }
 
     /// Stores everything in the batch together with its checkpoint, or nothing at all.

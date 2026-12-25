@@ -786,8 +786,6 @@ fn price(model: &str, short: TokenRates, long: TokenRates, web_search: Option<u6
     Price {
         model: model.to_owned(),
         starts_at: 0,
-        origin: PriceOrigin::Bundled,
-        withdrawn: false,
         rates: short,
         long_context: Some(LongContext {
             threshold_tokens: 1_000,
@@ -838,7 +836,7 @@ fn costs_are_worked_out_as_the_store_does() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("prices.db");
     let mut store = Store::open(&path).unwrap();
-    store.store_prices(&prices).unwrap();
+    store.replace_prices(PriceOrigin::Bundled, &prices).unwrap();
     let [source, _] = crate::sources();
     store.register_source(&source).unwrap();
     let calls = every_kind_of_call();
@@ -906,6 +904,6 @@ fn every_platform_generates_the_same_data() {
     let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(
         digest,
-        "0532b9305556d8e51f34ea2a38a688f87c7789abfbd7bfcb7bf018d73900ba96"
+        "1e130504bcfc6c41af0297c66a2415b96d7bcc33d9e208a2c82cbe3c5cb2adb8"
     );
 }

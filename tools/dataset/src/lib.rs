@@ -18,7 +18,7 @@ mod thread;
 
 use std::{collections::BTreeMap, fs::File, io, path::Path};
 
-use lustrum_model::{Batch, Price, Source, SourceMode, SourceState, Timestamp};
+use lustrum_model::{Batch, Price, PriceOrigin, Source, SourceMode, SourceState, Timestamp};
 use lustrum_store::{OpenError, Store, WriteError};
 
 pub use live::Live;
@@ -139,7 +139,7 @@ pub fn live(spec: Spec) -> Live {
 
 /// Stores the whole dataset, with its sources and prices.
 pub fn load(store: &mut Store, spec: Spec) -> Result<Summary, Error> {
-    store.store_prices(&prices(&spec))?;
+    store.replace_prices(PriceOrigin::Bundled, &prices(&spec))?;
     for source in sources() {
         store.register_source(&source)?;
     }

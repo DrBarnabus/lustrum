@@ -1,4 +1,4 @@
-use lustrum_model::{Batch, Location, Message, Outcome, ToolResult};
+use lustrum_model::{Batch, Location, Message, Outcome, PriceOrigin, ToolResult};
 
 use super::{
     Fixture,
@@ -12,7 +12,10 @@ const STATE: &str = "SELECT write_run, change_number FROM copy_state";
 #[test]
 fn a_new_copy_has_a_row_in_every_table() {
     let mut fixture = Fixture::new();
-    fixture.store.store_prices(&[price("model-a")]).unwrap();
+    fixture
+        .store
+        .replace_prices(PriceOrigin::Bundled, &[price("model-a")])
+        .unwrap();
     fixture.store.apply(&busy_batch()).unwrap();
 
     let (replica, _) = fixture.rebuild();

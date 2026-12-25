@@ -6,8 +6,8 @@ mod runs;
 use std::collections::BTreeMap;
 
 use lustrum_model::{
-    Batch, Location, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, Session, Source, SourceMode,
-    SourceState, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
+    Batch, Location, Message, ModelCall, ModelCallKind, Positions, Price, Session, Source, SourceMode, SourceState,
+    Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
 };
 use rusqlite::{
     Connection,
@@ -307,12 +307,10 @@ fn location(directory: &str, branch: &str) -> Location {
 const DOLLAR: u64 = 1_000_000_000;
 
 /// 3 dollars per million input tokens and 15 per million output tokens.
-fn price(model: &str, starts_at: i64, origin: PriceOrigin) -> Price {
+fn price(model: &str, starts_at: i64) -> Price {
     Price {
         model: model.to_owned(),
         starts_at,
-        origin,
-        withdrawn: false,
         rates: TokenRates {
             input: 3 * DOLLAR,
             output: 15 * DOLLAR,

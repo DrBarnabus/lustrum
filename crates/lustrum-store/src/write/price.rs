@@ -1,6 +1,6 @@
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeMap};
 
-use lustrum_model::{Price, PriceOrigin, TokenRates};
+use lustrum_model::{Price, PriceOrigin, Timestamp, TokenRates};
 use rusqlite::{Row, params};
 
 use super::{Writer, integer, optional_integer};
@@ -159,12 +159,12 @@ impl Rates {
 }
 
 impl Terms {
-    fn new(price: &Price) -> Result<Self, WriteError> {
+    fn new(origin: PriceOrigin, price: &Price) -> Result<Self, WriteError> {
         let long_context = price.long_context.as_ref();
         Ok(Self {
             starts_at: price.starts_at,
-            origin: price.origin.name().to_owned(),
-            withdrawn: price.withdrawn,
+            origin: origin.name().to_owned(),
+            withdrawn: false,
             rates: Rates::new(&price.rates)?,
             web_search: optional_integer(price.web_search_nanodollars)?,
             long_context_threshold: optional_integer(long_context.map(|long| long.threshold_tokens))?,
@@ -244,25 +244,62 @@ impl Writer<'_> {
         )
     }
 
-    pub fn store_price(&mut self, price: &Price) -> Result<(), WriteError> {
-        let model_id = self.model(&price.model)?;
+    pub fn replace_prices(&mut self, origin: PriceOrigin, prices: &[Price]) -> Result<(), WriteError> {
+        let mut listed: BTreeMap<i64, BTreeMap<Timestamp, &Price>> = self
+            .list(
+                "SELECT DISTINCT model_id FROM price WHERE origin = ?1 AND NOT withdrawn",
+                [origin.name()],
+                |row| Ok((row.get(0)?, BTreeMap::new())),
+            )?
+            .into_iter()
+            .collect();
+        for price in prices {
+            let model_id = self.model(&price.model)?;
+            listed.entry(model_id).or_default().insert(price.starts_at, price);
+        }
+        for (model_id, listed) in listed {
+            self.replace_prices_of(model_id, origin, &listed)?;
+        }
+        Ok(())
+    }
+
+    fn replace_prices_of(
+        &mut self,
+        model_id: i64,
+        origin: PriceOrigin,
+        listed: &BTreeMap<Timestamp, &Price>,
+    ) -> Result<(), WriteError> {
+        let stored = self.load_prices(model_id)?;
+        let stored = || stored.iter().filter(|price| price.terms.origin == origin.name());
         self.caches.prices.remove(&model_id);
-        let terms = Terms::new(price)?;
-        let stored = self.find(
-            "SELECT * FROM price WHERE model_id = ?1 AND starts_at = ?2 AND origin = ?3",
-            params![model_id, terms.starts_at, terms.origin],
-            |row| Ok((row.get("id")?, Terms::read(row)?)),
-        )?;
-        let price_id = match stored {
-            Some((id, stored)) if stored == terms => id,
-            Some((id, _)) => {
-                self.save_price(model_id, &terms)?;
-                id
-            }
-            None => {
-                self.save_price(model_id, &terms)?;
-                self.connection.last_insert_rowid()
-            }
+        for price in stored().filter(|price| !price.terms.withdrawn && !listed.contains_key(&price.terms.starts_at)) {
+            self.withdraw_price(price.id)?;
+        }
+        for price in listed.values() {
+            self.store_price(
+                model_id,
+                origin,
+                price,
+                stored().find(|stored| stored.terms.starts_at == price.starts_at),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn store_price(
+        &self,
+        model_id: i64,
+        origin: PriceOrigin,
+        price: &Price,
+        stored: Option<&StoredPrice>,
+    ) -> Result<(), WriteError> {
+        let terms = Terms::new(origin, price)?;
+        if stored.is_none_or(|stored| stored.terms != terms) {
+            self.save_price(model_id, &terms)?;
+        }
+        let (price_id, stored) = match stored {
+            Some(stored) => (stored.id, stored.multipliers.as_slice()),
+            None => (self.connection.last_insert_rowid(), [].as_slice()),
         };
 
         let mut multipliers = Vec::new();
@@ -279,8 +316,7 @@ impl Writer<'_> {
                 });
             }
         }
-        let stored = self.load_multipliers(price_id)?;
-        for old in &stored {
+        for old in stored {
             if !multipliers
                 .iter()
                 .any(|new| (&new.applies_to, &new.value) == (&old.applies_to, &old.value))
@@ -295,6 +331,13 @@ impl Writer<'_> {
             self.save_multiplier(price_id, multiplier)?;
         }
         Ok(())
+    }
+
+    fn withdraw_price(&self, id: i64) -> Result<(), WriteError> {
+        self.execute(
+            "UPDATE price SET change_number = ?2, withdrawn = 1 WHERE id = ?1",
+            [id, self.changes.next()],
+        )
     }
 
     fn save_price(&self, model_id: i64, terms: &Terms) -> Result<(), WriteError> {

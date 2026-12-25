@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use lustrum_model::{LongContext, ModelCall, Price, PriceOrigin, Timestamp, TokenRates};
+use lustrum_model::{LongContext, ModelCall, Price, Timestamp, TokenRates};
 
 use crate::DAY_MS;
 
@@ -37,8 +37,6 @@ pub fn prices(end: Timestamp) -> Vec<Price> {
             [(end - 1_100 * DAY_MS, early), (end - 365 * DAY_MS, late)].map(|(starts_at, input)| Price {
                 model: model.to_owned(),
                 starts_at,
-                origin: PriceOrigin::Bundled,
-                withdrawn: false,
                 rates: rates(input),
                 long_context: (model == LONG_CONTEXT_MODEL).then(|| LongContext {
                     threshold_tokens: 200_000,

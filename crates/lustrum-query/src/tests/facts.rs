@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use lustrum_model::{
-    Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, Project,
-    RecordedTotal, RecordedUsage, Session, StartedBy, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall,
-    ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
+    Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, Project, RecordedTotal,
+    RecordedUsage, Session, StartedBy, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
+    ToolResult, ToolStart, Turn, TurnSpan,
 };
 
 pub const AGENT: &str = "agent-a";
@@ -86,8 +86,6 @@ pub fn price(model: &str) -> Price {
     Price {
         model: model.to_owned(),
         starts_at: 0,
-        origin: PriceOrigin::Bundled,
-        withdrawn: false,
         rates: TokenRates {
             input: 3_000_000_000,
             output: 15_000_000_000,

@@ -10,8 +10,6 @@ use crate::{Timestamp, named::named};
 pub struct Price {
     pub model: String,
     pub starts_at: Timestamp,
-    pub origin: PriceOrigin,
-    pub withdrawn: bool,
     pub rates: TokenRates,
     pub long_context: Option<LongContext>,
     pub web_search_nanodollars: Option<u64>,

@@ -3,8 +3,8 @@
 use std::fs;
 
 use lustrum_model::{
-    Batch, Compaction, Location, Message, Outcome, Project, RecordedTotal, RecordedUsage, Session, Thread, ThreadId,
-    ThreadKey, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
+    Batch, Compaction, Location, Message, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, Session, Thread,
+    ThreadId, ThreadKey, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
 use lustrum_store::Store;
 use proptest::{collection::vec, option, prelude::*};
@@ -276,7 +276,7 @@ proptest! {
                     continue;
                 }
                 Step::StorePrice(model) => {
-                    fixture.store.store_prices(&[price(&model)]).unwrap();
+                    fixture.store.replace_prices(PriceOrigin::Bundled, &[price(&model)]).unwrap();
                     continue;
                 }
                 Step::MarkExpired(source, item) => {

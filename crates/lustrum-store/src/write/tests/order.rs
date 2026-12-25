@@ -4,7 +4,8 @@ use std::{
 };
 
 use lustrum_model::{
-    Compaction, Outcome, Project, RecordedTotal, RecordedUsage, StartedBy, ToolResult, ToolStart, Turn, TurnSpan,
+    Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, StartedBy, ToolResult, ToolStart, Turn,
+    TurnSpan,
 };
 use proptest::{
     collection::vec,
@@ -520,16 +521,16 @@ fn merge_message(known: &mut Message, next: Message) {
 
 fn priced_store() -> Store {
     let mut store = empty_store();
-    let mut dear = price("model-0", 3, PriceOrigin::Downloaded);
+    let mut dear = price("model-0", 3);
     dear.rates.input *= 2;
     dear.speed_multipliers.insert("speed-0".to_owned(), 2_000_000);
-    store
-        .store_prices(&[
-            price("model-0", 1, PriceOrigin::Bundled),
-            dear,
-            price("model-1", 2, PriceOrigin::Override),
-        ])
-        .unwrap();
+    for (origin, price) in [
+        (PriceOrigin::Bundled, price("model-0", 1)),
+        (PriceOrigin::Downloaded, dear),
+        (PriceOrigin::Override, price("model-1", 2)),
+    ] {
+        store.replace_prices(origin, &[price]).unwrap();
+    }
     store
 }
 

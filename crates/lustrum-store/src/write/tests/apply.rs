@@ -1,6 +1,6 @@
 use lustrum_model::{
-    Compaction, Outcome, Project, RecordedTotal, RecordedUsage, SourceItem, StartedBy, ToolResult, ToolStart, Turn,
-    TurnSpan,
+    Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, SourceItem, StartedBy, ToolResult,
+    ToolStart, Turn, TurnSpan,
 };
 use rusqlite::ErrorCode;
 
@@ -88,7 +88,7 @@ fn busy_batch() -> Batch {
 fn a_batch_applied_twice_changes_nothing() {
     let mut store = empty_store();
     store
-        .store_prices(&[price("model-a", 0, PriceOrigin::Bundled)])
+        .replace_prices(PriceOrigin::Bundled, &[price("model-a", 0)])
         .unwrap();
     store.apply(&busy_batch()).unwrap();
     let before = dump(&store);
@@ -1121,12 +1121,9 @@ fn a_turn_can_be_started_by_anything_on_the_list() {
 #[test]
 fn a_price_of_every_origin_can_be_stored() {
     let mut store = empty_store();
-    let prices: Vec<_> = PriceOrigin::ALL
-        .iter()
-        .map(|&origin| price(origin.name(), 0, origin))
-        .collect();
-
-    store.store_prices(&prices).unwrap();
+    for &origin in PriceOrigin::ALL {
+        store.replace_prices(origin, &[price(origin.name(), 0)]).unwrap();
+    }
 
     let stored = value::<i64>(
         &store,

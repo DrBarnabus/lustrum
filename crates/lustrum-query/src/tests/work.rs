@@ -2,8 +2,9 @@
 
 use lustrum_model::{
     Batch, BreakdownRow, Cost, DateRange, Dimension, Filter, Group, Location, Message, ModelCall, Outcome, Overview,
-    OverviewRequest, Price, Project, Report, ReportRequest, Session, StackBy, Thread, ThreadId, ThreadKey, Timestamp,
-    TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolReport, ToolResult, ToolStart, Turn, TurnSpan, UsageReport,
+    OverviewRequest, Price, PriceOrigin, Project, Report, ReportRequest, Session, StackBy, Thread, ThreadId, ThreadKey,
+    Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolReport, ToolResult, ToolStart, Turn, TurnSpan,
+    UsageReport,
 };
 
 use super::{
@@ -47,7 +48,7 @@ pub fn prices() -> [Price; 2] {
 
 pub fn fixture(batches: impl IntoIterator<Item = Batch>) -> Fixture {
     let mut fixture = Fixture::new();
-    fixture.store.store_prices(&prices()).unwrap();
+    fixture.store.replace_prices(PriceOrigin::Bundled, &prices()).unwrap();
     for batch in batches {
         fixture.store.apply(&batch).unwrap();
     }

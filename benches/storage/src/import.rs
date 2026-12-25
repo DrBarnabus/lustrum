@@ -1,7 +1,7 @@
 use std::{path::Path, time::Instant};
 
 use lustrum_dataset::Spec;
-use lustrum_model::Batch;
+use lustrum_model::{Batch, PriceOrigin};
 use lustrum_store::Store;
 
 use crate::{
@@ -48,7 +48,7 @@ pub fn run(folder: &Path, spec: Spec, samples: usize) -> Result<(), Error> {
 
 fn import(folder: &Path, spec: Spec, items: &[Vec<Batch>], size: usize) -> Result<Timings, Error> {
     let mut store = Store::open(empty_folder(folder)?.join("import.db"))?;
-    store.store_prices(&lustrum_dataset::prices(&spec))?;
+    store.replace_prices(PriceOrigin::Bundled, &lustrum_dataset::prices(&spec))?;
     for source in lustrum_dataset::sources() {
         store.register_source(&source)?;
     }
