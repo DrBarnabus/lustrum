@@ -1,7 +1,7 @@
 use std::{env, io, process::ExitCode, sync::mpsc};
 
 use clap::Parser;
-use lustrum_daemon::{Daemon, DataFolder, Limits, StartError, WorkerMode};
+use lustrum_daemon::{Daemon, Folders, Limits, StartError, WorkerMode};
 
 /// Collects and stores Lustrum's data, and answers its clients.
 #[derive(Parser)]
@@ -48,9 +48,9 @@ fn run() -> Result<(), RunError> {
     ctrlc::set_handler(move || {
         let _ = stop.send(());
     })?;
-    let folder = DataFolder::from_environment().map_err(StartError::from)?;
+    let folders = Folders::from_environment().map_err(StartError::from)?;
     let program = env::current_exe().map_err(RunError::Executable)?;
-    let daemon = Daemon::start(&folder, program, Limits::default())?;
+    let daemon = Daemon::start(&folders.data, program, Limits::default())?;
     tracing::info!("ready");
     let _ = stopped.recv();
     drop(daemon);

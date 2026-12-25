@@ -1,0 +1,475 @@
+use std::{collections::BTreeMap, fs};
+
+use lustrum_model::{LongContext, SourceMode, TokenRates};
+
+use super::*;
+
+#[cfg(windows)]
+const HOME: &str = r"C:\Users\sam";
+#[cfg(not(windows))]
+const HOME: &str = "/home/sam";
+
+fn at_home(folder: &str) -> String {
+    let path = Path::new(HOME).join(folder);
+    path.to_str().unwrap().to_owned()
+}
+
+fn surroundings() -> Surroundings {
+    Surroundings {
+        home: Some(HOME.into()),
+        claude_folder: None,
+    }
+}
+
+fn parse(text: &str) -> Result<Config, ConfigError> {
+    Config::parse(text, &surroundings(), &[])
+}
+
+#[track_caller]
+fn refusal(text: &str) -> String {
+    parse(text).unwrap_err().to_string()
+}
+
+fn names_and_paths(config: &Config) -> Vec<(&str, &str)> {
+    let sources = config.sources.iter();
+    sources
+        .map(|source| (source.name.as_str(), source.path.as_str()))
+        .collect()
+}
+
+fn source(name: &str, path: &str) -> String {
+    format!("[[source]]\nname = '{name}'\npath = '{path}'\n")
+}
+
+/// 1 December 2026 at 00:00 UTC.
+const DECEMBER: i64 = 1_796_083_200_000;
+
+#[test]
+fn the_documented_example_is_understood() {
+    let config = parse(&format!(
+        r#"
+        [[source]]
+        name = "windows"
+        path = "~/.claude"
+
+        [[source]]
+        name = "wsl"
+        path = '{}'
+        mode = "poll"
+
+        [prices.models."claude-example"]
+        input = 5.0      # dollars per million tokens
+        output = 25.0
+        from = 2026-12-01   # optional; without it, applies to all dates
+        "#,
+        at_home("elsewhere")
+    ))
+    .unwrap();
+
+    assert_eq!(
+        names_and_paths(&config),
+        [
+            ("windows", at_home(".claude").as_str()),
+            ("wsl", at_home("elsewhere").as_str())
+        ]
+    );
+    let modes: Vec<_> = config.sources.iter().map(|source| source.mode).collect();
+    assert_eq!(modes, [SourceMode::Auto, SourceMode::Poll]);
+    let [price] = &config.price_overrides[..] else {
+        panic!("{:?}", config.price_overrides);
+    };
+    assert_eq!((price.model.as_str(), price.starts_at), ("claude-example", DECEMBER));
+    assert_eq!(
+        price.rates,
+        TokenRates {
+            input: 5_000_000_000,
+            output: 25_000_000_000,
+            cache_read: None,
+            cache_write_5m: None,
+            cache_write_1h: None,
+        }
+    );
+    let warnings: Vec<_> = config.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        warnings,
+        [
+            "the price of claude-example in config.toml from 2026-12-01 doesn't say what these cost, so calls that need \
+          them are left unpriced: cache_read, cache_write_5m, cache_write_1h, web_search"
+        ]
+    );
+}
+
+#[test]
+fn without_sources_the_users_own_folder_is_collected() {
+    for text in ["", "[prices.models]"] {
+        let config = parse(text).unwrap();
+        assert_eq!(names_and_paths(&config), [("default", at_home(".claude").as_str())]);
+        assert_eq!((config.price_overrides, config.warnings), (vec![], vec![]));
+    }
+
+    let elsewhere = Surroundings {
+        claude_folder: Some(at_home("elsewhere").into()),
+        ..surroundings()
+    };
+    let config = Config::parse("", &elsewhere, &[]).unwrap();
+    assert_eq!(names_and_paths(&config), [("default", at_home("elsewhere").as_str())]);
+    let config = Config::parse(&source("own", "~/.claude"), &elsewhere, &[]).unwrap();
+    assert_eq!(names_and_paths(&config), [("own", at_home(".claude").as_str())]);
+
+    assert_eq!(parse("source = []").unwrap().sources, []);
+    assert_eq!(parse("\u{feff}source = []").unwrap().sources, []);
+}
+
+#[test]
+fn a_missing_file_means_the_defaults_and_an_unreadable_one_does_not() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("config.toml");
+    assert_eq!(Config::read(&file).unwrap().sources.len(), 1);
+
+    fs::write(&file, b"# \xFF").unwrap();
+    assert!(matches!(Config::read(&file), Err(ConfigError::Unreadable(_))));
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(matches!(Config::read(&file), Err(ConfigError::Unreadable(_))));
+}
+
+#[test]
+fn a_tilde_stands_for_the_home_folder_only_at_the_start() {
+    for (path, expected) in [
+        ("~", HOME.to_owned()),
+        ("~/", HOME.to_owned()),
+        ("~/.claude/", at_home(".claude")),
+        (
+            "~//a/./b",
+            at_home("a").to_owned() + std::path::MAIN_SEPARATOR_STR + "b",
+        ),
+        (&at_home("~"), at_home("~")),
+    ] {
+        let config = parse(&source("home", path)).unwrap();
+        assert_eq!(config.sources[0].path, expected, "{path}");
+    }
+    for path in [".claude", "~sam/.claude", "./~/.claude"] {
+        assert_eq!(
+            refusal(&source("home", path)),
+            r#"the path of the source "home" must be absolute, or start with ~/"#
+        );
+    }
+    let nowhere = Surroundings::default();
+    for text in ["", &source("home", "~/.claude")] {
+        assert!(matches!(
+            Config::parse(text, &nowhere, &[]),
+            Err(ConfigError::HomeUnknown)
+        ));
+    }
+}
+
+#[test]
+fn unknown_keys_are_named_and_have_no_effect() {
+    let config = parse(
+        r#"
+        colour = "green"
+        [[source]]
+        name = "home"
+        path = "~/.claude"
+        pth = 1
+        [prices]
+        auto_update = true
+        [prices.models.pear]
+        input = 1
+        output = 2
+        cache_read = 0
+        cache_write_5m = 1.25
+        cache_write_1h = 2
+        web_search = 0.01
+        inptu = 3
+        [[prices.models.plum]]
+        input = 1
+        output = 2
+        cache_read = 0.1
+        cache_write_5m = 1.25
+        cache_write_1h = 2
+        web_search = 0.01
+        until = 2027-01-01
+        "#,
+    )
+    .unwrap();
+
+    let mut unknown: Vec<_> = config.warnings.iter().map(ToString::to_string).collect();
+    unknown.sort();
+    let expected = [
+        "colour",
+        "prices.auto_update",
+        "prices.models.pear.inptu",
+        "prices.models.plum.0.until",
+        "source.0.pth",
+    ];
+    assert_eq!(
+        unknown,
+        expected.map(|key| format!("config.toml has a key that isn't known and has no effect: {key}"))
+    );
+    assert_eq!(config.sources.len(), 1);
+    let pear = &config.price_overrides[0];
+    assert_eq!(pear.starts_at, 0);
+    assert_eq!(pear.rates.cache_read, Some(0));
+    assert_eq!(pear.rates.cache_write_5m, Some(1_250_000_000));
+    assert_eq!(pear.web_search_nanodollars, Some(10_000_000));
+}
+
+#[test]
+fn what_cannot_be_understood_is_refused_with_its_place_and_without_being_quoted() {
+    for (text, message) in [
+        (
+            "[[source]]\nname = \"home\"\npath = \"C:\\Users\\secret\"\n",
+            "config.toml can't be understood at line 3, column 13: ",
+        ),
+        (
+            "[[source]]\nname = \"home\"\nname = \"secret\"\n",
+            "config.toml can't be understood at line 3, column 1: duplicate key",
+        ),
+        (
+            "[prices.models.pear]\n[prices.models.pear]\n",
+            "config.toml can't be understood at line 2, column 16: duplicate key",
+        ),
+        (
+            "[[source]\nsecret",
+            "config.toml can't be understood at line 1, column 10: ",
+        ),
+        (
+            "source = \"secret\"",
+            "config.toml has a value of the wrong type at line 1, column 10",
+        ),
+        (
+            "[source]\npath = \"secret\"",
+            "config.toml has a value of the wrong type at line 1, column 1",
+        ),
+        (
+            "[prices.models]\npear = \"secret\"",
+            "config.toml has a value of the wrong type at line 2, column 8",
+        ),
+        (
+            "[prices.models]\npear = { input = \"secret\" }",
+            "config.toml has a value of the wrong type at line 2, column 18",
+        ),
+        (
+            "[prices.models]\npear = [{ input = 1, output = 2, from = \"secret\" }]",
+            "config.toml has a value of the wrong type at line 2, column 41",
+        ),
+    ] {
+        let refusal = refusal(text);
+        assert!(refusal.starts_with(message), "{refusal}");
+        assert!(!refusal.contains("secret"), "{refusal}");
+    }
+}
+
+#[test]
+fn a_source_without_a_usable_name_path_or_mode_is_refused() {
+    for (text, message) in [
+        ("[[source]]\npath = '~/a'", "a source in config.toml has no name"),
+        (
+            "[[source]]\nname = ' '\npath = '~/a'",
+            "a source in config.toml has no name",
+        ),
+        (
+            "[[source]]\nname = 'home'",
+            r#"the source "home" in config.toml has no path"#,
+        ),
+        (
+            "[[source]]\nname = 'home'\npath = ''",
+            r#"the source "home" in config.toml has no path"#,
+        ),
+        (
+            "[[source]]\nname = 'home'\npath = '~/a'\nmode = 'Poll'",
+            r#"the mode of the source "home" in config.toml must be auto, watch or poll"#,
+        ),
+    ] {
+        assert_eq!(refusal(text), message);
+    }
+}
+
+#[test]
+fn two_sources_with_the_same_name_or_folder_are_refused() {
+    let real = tempfile::tempdir().unwrap();
+    let folder = real.path().join("Claude");
+    fs::create_dir(&folder).unwrap();
+    let folder = folder.to_str().unwrap();
+    let sources = |one: &str, other: &str| source("one", one) + &source("other", other);
+
+    assert_eq!(
+        refusal(&(source("home", "~/a") + &source("home", "~/b"))),
+        r#"config.toml has two sources with the name "home""#
+    );
+    let mut same = vec![
+        ("~/a".to_owned(), at_home("a")),
+        ("~/a".to_owned(), "~/a/.".to_owned()),
+        (folder.to_owned(), format!("{folder}/../Claude")),
+    ];
+    if cfg!(windows) {
+        same.push(("~/a".to_owned(), at_home("A").replace('\\', "/")));
+        same.push((
+            r"\\wsl$\Ubuntu\home\me".to_owned(),
+            r"\\wsl.localhost\ubuntu\home\me\".to_owned(),
+        ));
+    }
+    for (one, other) in same {
+        assert_eq!(
+            refusal(&sources(&one, &other)),
+            r#"the sources "one" and "other" in config.toml are the same folder"#,
+            "{one} {other}"
+        );
+    }
+
+    assert!(parse(&sources("~/a", "~/b")).is_ok());
+    assert!(parse(&sources(folder, real.path().to_str().unwrap())).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_another_source_is_the_same_folder() {
+    let real = tempfile::tempdir().unwrap();
+    let link = real.path().join("link");
+    std::os::unix::fs::symlink(real.path(), &link).unwrap();
+    let text = source("one", real.path().to_str().unwrap()) + &source("other", link.to_str().unwrap());
+    assert!(matches!(parse(&text), Err(ConfigError::SameFolder(..))));
+}
+
+#[test]
+fn a_price_needs_a_model_and_its_input_and_output_rates() {
+    for (text, message) in [
+        (
+            "[prices.models.'']\ninput = 1\noutput = 2",
+            "a price in config.toml has no model name",
+        ),
+        (
+            "[prices.models.pear]\noutput = 2",
+            "the price of pear in config.toml needs a rate for input",
+        ),
+        (
+            "[prices.models.pear]\ninput = 2",
+            "the price of pear in config.toml needs a rate for output",
+        ),
+        (
+            "[prices.models.pear]\ninput = 1\noutput = 2\nfrom = 2026-12-01T10:00:00Z",
+            "the price of pear in config.toml must start on a plain date, such as 2026-12-01",
+        ),
+    ] {
+        assert_eq!(refusal(text), message);
+    }
+    for rate in ["-1", "nan", "inf", "1e-10", "1e300"] {
+        assert_eq!(
+            refusal(&format!(
+                "[prices.models.pear]\ninput = 1\noutput = 2\ncache_read = {rate}"
+            )),
+            "the price of pear in config.toml has a rate for cache_read that isn't zero or more, to the nano-dollar"
+        );
+    }
+}
+
+#[test]
+fn a_model_can_have_prices_with_different_starts_but_not_with_the_same() {
+    let prices = |starts: [&str; 2]| {
+        starts
+            .map(|from| format!("[[prices.models.pear]]\ninput = 1\noutput = 2\n{from}\n"))
+            .concat()
+    };
+
+    let config = parse(&prices(["", "from = 2026-12-01"])).unwrap();
+    let starts: Vec<_> = config.price_overrides.iter().map(|price| price.starts_at).collect();
+    assert_eq!(starts, [0, DECEMBER]);
+    assert_eq!(config.warnings.len(), 2);
+
+    for same in ["", "from = 2026-12-01"] {
+        assert_eq!(
+            refusal(&prices([same, same])),
+            "config.toml has two prices for pear with the same start"
+        );
+    }
+}
+
+/// Starts at that time, and has a multiplier for each speed and region.
+fn bundled(starts_at: i64, long_context: Option<u64>, speeds: &[&str], regions: &[&str]) -> Price {
+    let rates = TokenRates {
+        input: 1,
+        output: 5,
+        cache_read: None,
+        cache_write_5m: None,
+        cache_write_1h: None,
+    };
+    let multipliers = |names: &[&str]| -> BTreeMap<_, _> { names.iter().map(|name| (name.to_string(), 2)).collect() };
+    Price {
+        model: "pear".to_owned(),
+        starts_at,
+        rates,
+        long_context: long_context.map(|threshold_tokens| LongContext {
+            threshold_tokens,
+            rates,
+        }),
+        web_search_nanodollars: None,
+        speed_multipliers: multipliers(speeds),
+        inference_region_multipliers: multipliers(regions),
+    }
+}
+
+#[test]
+fn what_an_override_hides_in_its_time_is_named() {
+    const LONG: &str = "calls with over 200000 tokens of input cost its normal rates";
+    const FAST: &str = "calls at fast speed are left unpriced";
+    const US: &str = "calls in the us region are left unpriced";
+    let day = 24 * 60 * 60 * 1000;
+    let prices = [
+        bundled(DECEMBER + 10 * day, None, &[], &["us"]),
+        bundled(DECEMBER, Some(200_000), &["fast"], &[]),
+        bundled(DECEMBER + 20 * day, None, &[], &[]),
+    ];
+    let effects = |model: &str, starts: &[&str]| -> Vec<String> {
+        let entry = |start: &&str| format!("[[prices.models.{model}]]\ninput = 1\noutput = 2\n{start}\n");
+        let text: String = starts.iter().map(entry).collect();
+        let config = Config::parse(&text, &surroundings(), &prices).unwrap();
+        let hidden = config
+            .warnings
+            .iter()
+            .filter(|warning| matches!(warning, Warning::HiddenPrices { .. }));
+        hidden.map(ToString::to_string).collect()
+    };
+    let warning = |from: &str, effects: &[&str]| {
+        let effects = effects.join(", and ");
+        format!(
+            "the price of pear in config.toml{from} replaces everything that Lustrum knows about its price, so {effects}"
+        )
+    };
+
+    assert_eq!(effects("pear", &[""]), [warning("", &[LONG, FAST, US])]);
+    assert_eq!(
+        effects("pear", &["from = 2026-12-11"]),
+        [warning(" from 2026-12-11", &[US])]
+    );
+    assert_eq!(effects("pear", &["from = 2026-12-21"]), [""; 0]);
+    assert_eq!(
+        effects("pear", &["", "from = 2026-11-01", "from = 2026-12-15"]),
+        [
+            warning("", &[LONG, FAST]),
+            warning(" from 2026-11-01", &[LONG, FAST, US]),
+            warning(" from 2026-12-15", &[US])
+        ]
+    );
+    assert_eq!(effects("plum", &[""]), [""; 0]);
+}
+
+#[test]
+fn an_unknown_key_beside_no_source_is_refused() {
+    for (text, keys) in [
+        ("[[sources]]\nname = 'home'\npath = '~/a'", "sources"),
+        ("colour = 1\n[Source]\n[prices.models]", "Source, colour"),
+    ] {
+        assert_eq!(
+            refusal(text),
+            format!("config.toml has no source, but a key that isn't known: {keys}. A source starts with [[source]]")
+        );
+    }
+
+    for text in [
+        "source = []\n[[sources]]\nname = 'home'",
+        "[prices]\nauto_update = false",
+    ] {
+        assert_eq!(parse(text).unwrap().warnings.len(), 1, "{text}");
+    }
+}
