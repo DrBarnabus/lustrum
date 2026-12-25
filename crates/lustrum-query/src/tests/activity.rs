@@ -299,6 +299,27 @@ fn a_long_call_over_midnight_counts_on_each_day() {
 }
 
 #[test]
+fn calls_that_end_before_they_start_still_count_from_when_they_start() {
+    let call = |id: &str, called_at: &str| tool_call(id, "Shell", called_at);
+    let ended = |id: &str| result(id, "2026-11-10T23:40Z", Outcome::Succeeded, None);
+    let (_fixture, replica) = copy_of([Batch {
+        messages: vec![calling(
+            vec![call("first", "2026-11-11T00:10Z"), call("second", "2026-11-11T00:12Z")],
+            said(
+                "message-1",
+                one_agent(),
+                "2026-11-10T23:00Z",
+                "2026-11-10T23:00Z",
+                Vec::new(),
+            ),
+        )],
+        tool_results: vec![ended("first"), ended("second")],
+        ..batch("item-1")
+    }]);
+    assert_eq!(active_minutes(&replica, day("2026-11-11")), 2);
+}
+
+#[test]
 fn the_rest_of_a_long_call_belongs_to_a_message_that_appears_during_it() {
     let (_fixture, replica) = copy_of([Batch {
         messages: vec![

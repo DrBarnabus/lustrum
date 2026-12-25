@@ -113,7 +113,7 @@ fn query(selection: &Selection) -> String {
              UNION ALL
              SELECT thread_id, turn_id FROM message WHERE ended_at >= $1 AND occurred_at <= $2
              UNION ALL
-             SELECT thread_id, turn_id FROM tool_call WHERE coalesce(ended_at, started_at) >= $1 AND started_at <= $2
+             SELECT thread_id, turn_id FROM tool_call WHERE (started_at >= $1 OR ended_at >= $1) AND started_at <= $2
              UNION ALL
              SELECT thread_id, NULL FROM compaction WHERE occurred_at BETWEEN $1 AND $2
          ),

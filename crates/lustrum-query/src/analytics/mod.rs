@@ -234,7 +234,7 @@ fn recorded(connection: &Connection, calendar: &Calendar) -> Result<Option<Perio
     let (first, last): (Option<Timestamp>, Option<Timestamp>) = connection.query_row(
         "SELECT min(first), max(last) FROM (
              SELECT min(occurred_at) AS first, max(ended_at) AS last FROM message
-             UNION ALL SELECT min(started_at), max(greatest(started_at, ended_at)) FROM tool_call
+             UNION ALL SELECT min(started_at), greatest(max(started_at), max(ended_at)) FROM tool_call
              UNION ALL SELECT min(started_at), max(started_at) FROM turn
              UNION ALL SELECT min(ended_at - duration_ms), max(ended_at) FROM turn_span
              UNION ALL SELECT min(occurred_at), max(occurred_at) FROM compaction
