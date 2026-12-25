@@ -63,7 +63,10 @@ fn check_copy(home: &Home, is_caught_up: bool) -> Option<String> {
     if !is_caught_up {
         assert_same_facts(&connection, &copy::open(&analytics));
     }
-    opened.rebuilt.map(|reason| format!("{reason:?}").to_lowercase())
+    opened.rebuilt.map(|reason| {
+        let reason = format!("{reason:?}").to_lowercase();
+        reason.split('(').next().unwrap().to_owned()
+    })
 }
 
 fn duplicate(home: &Home) -> Home {

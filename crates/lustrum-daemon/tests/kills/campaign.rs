@@ -147,6 +147,8 @@ struct Rounds {
     reference: Reference,
     committed: u64,
     is_copy_usable: bool,
+    /// At the start of the round, or after its kill.
+    has_lacked_headers: bool,
     last_checkpointed: SystemTime,
     /// How long after the start of a moment its kill may come. It adapts to how long that lasts on this machine.
     latest: BTreeMap<Moment, Duration>,
@@ -169,6 +171,7 @@ impl Rounds {
             reference: Reference::new(&home, spec),
             committed: 0,
             is_copy_usable: false,
+            has_lacked_headers: false,
             last_checkpointed: sqlite::last_checkpointed(&home.data()),
             latest: BTreeMap::new(),
             latest_kill: None,
@@ -181,6 +184,7 @@ impl Rounds {
 
     fn start(&mut self) -> Lustrumd {
         self.last_checkpointed = sqlite::last_checkpointed(&self.home.data());
+        self.has_lacked_headers = copy::lacks_headers(&self.home.data());
         Lustrumd::start(&self.home, self.spec, self.committed)
     }
 
@@ -220,10 +224,12 @@ impl Rounds {
         let (writing, analysing, checkpoint) = match victim {
             Victim::Lustrumd => {
                 let writing = self.kill_lustrumd(&mut lustrumd);
+                self.has_lacked_headers |= copy::lacks_headers(&folder);
                 (writing, lustrumd.analysing(), copy::unfinished_checkpoint(&folder))
             }
             Victim::Worker => {
                 let analysing = lustrumd.kill_worker();
+                self.has_lacked_headers |= copy::lacks_headers(&folder);
                 let checkpoint = copy::unfinished_checkpoint(&folder);
                 let is_stopping = self.random.fraction() < 0.5;
                 if is_stopping {
@@ -253,8 +259,14 @@ impl Rounds {
 
     fn restart_at_once(&mut self, latest: Duration) -> bool {
         let folder = self.home.data();
+        if !self.is_copy_usable {
+            copy::remove(&folder);
+        }
         let mut killed = self.start();
-        wait_closely("a worker opens the copy", || copy::is_in_use(&folder));
+        // Without them it would look damaged, and the next worker could replace it before that was seen.
+        wait_closely("a worker opens a copy that has its headers", || {
+            copy::is_in_use(&folder) && copy::has_headers(&folder)
+        });
         thread::sleep(latest.mul_f64(self.random.fraction()));
         killed.kill();
         let had_worker = killed.analysing() != Analysing::NoWorker;
@@ -363,7 +375,7 @@ impl Rounds {
             let may_find_copy_in_use = !cfg!(windows) && met_old_worker && index > 0;
             for reason in lustrumd.rebuilds() {
                 assert!(
-                    is_expected(reason, is_usable) || (may_find_copy_in_use && reason == DAMAGED),
+                    self.is_expected(reason, is_usable) || (may_find_copy_in_use && reason == DAMAGED),
                     "a usable copy was rebuilt: {reason}"
                 );
                 // A worker only logs a rebuild once it is committed.
@@ -383,12 +395,21 @@ impl Rounds {
 
         if let Some(reason) = &found.rebuild_reason {
             assert!(
-                is_expected(reason, is_usable),
+                self.is_expected(reason, is_usable),
                 "a usable copy must be rebuilt: {reason}"
             );
         }
         self.is_copy_usable = found.rebuild_reason.is_none();
         found.rebuild_reason
+    }
+
+    fn is_expected(&self, rebuild_reason: &str, was_copy_usable: bool) -> bool {
+        let was_cut_short = match rebuild_reason {
+            "missing" | "unfinished" => true,
+            DAMAGED => self.has_lacked_headers,
+            _ => false,
+        };
+        was_cut_short && !was_copy_usable
     }
 
     fn run_without_a_kill(&mut self) {
@@ -405,10 +426,6 @@ impl Rounds {
         self.report.batches = self.committed;
         println!("{}", self.report);
     }
-}
-
-fn is_expected(rebuild_reason: &str, was_copy_usable: bool) -> bool {
-    !was_copy_usable && ["missing", "unfinished"].contains(&rebuild_reason)
 }
 
 impl Drop for Rounds {

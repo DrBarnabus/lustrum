@@ -16,6 +16,8 @@ const CHECKPOINT_BYTES: u64 = 16 * 1024 * 1024;
 /// The start of the log entry that DuckDB writes when it begins a checkpoint. The log is removed when it is complete.
 const CHECKPOINT_ENTRY: &[u8] = &[100, 0, 99];
 const END_BYTES: u64 = 128;
+/// DuckDB writes three headers, one after another, when it creates a database.
+const HEADER_BYTES: u64 = 3 * 4096;
 const LARGEST_TABLES: &[&str] = &["message", "model_call", "tool_call"];
 
 fn log(copy: &Path) -> PathBuf {
@@ -61,6 +63,15 @@ pub fn is_in_use(folder: &DataFolder) -> bool {
         return false;
     };
     matches!(lock.try_lock(), Err(TryLockError::WouldBlock))
+}
+
+/// DuckDB can't tell such a file from a damaged one.
+pub fn lacks_headers(folder: &DataFolder) -> bool {
+    fs::metadata(folder.copy()).is_ok_and(|copy| copy.len() < HEADER_BYTES)
+}
+
+pub fn has_headers(folder: &DataFolder) -> bool {
+    fs::metadata(folder.copy()).is_ok_and(|copy| copy.len() >= HEADER_BYTES)
 }
 
 pub fn remove(folder: &DataFolder) {
