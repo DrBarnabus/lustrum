@@ -61,6 +61,7 @@ pub struct Item {
     pub batch: Batch,
     /// What was skipped in this batch.
     pub report: Report,
+    /// When the transcript or its metadata last changed, whichever is later.
     pub modified_at: Timestamp,
 }
 
@@ -376,7 +377,8 @@ impl Collector {
         if let Some(resolver) = &mut self.resolver {
             resolver.resolve(&mut batch);
         }
-        let modified_at = checkpoint.file.modified_at;
+        let metadata = checkpoint.metadata.map(|metadata| metadata.modified_at);
+        let modified_at = checkpoint.file.modified_at.max(metadata.unwrap_or(Timestamp::MIN));
         let known = Known {
             reading: batch.reading,
             is_expired: false,

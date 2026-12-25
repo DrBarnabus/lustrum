@@ -412,3 +412,18 @@ fn an_append_that_the_folder_does_not_list_yet_is_read() {
         assert_eq!(database.look(&mut collector, scope).messages().len(), 1);
     }
 }
+
+#[test]
+fn an_item_is_as_recent_as_its_transcript_or_its_metadata() {
+    for (transcript, metadata) in [(5, 3), (3, 5)] {
+        let home = Home::with(SUBAGENT, &[Subagent.reply(3, "msg_1", &text())]);
+        home.write(SUBAGENT_METADATA, agent_metadata());
+        home.touch(SUBAGENT, transcript);
+        home.touch(SUBAGENT_METADATA, metadata);
+
+        let look = home.database().import();
+
+        let age = milliseconds(SystemTime::now()) - look.only().modified_at;
+        assert_eq!(age / (60 * 60 * 1000), 3);
+    }
+}
