@@ -385,6 +385,8 @@ impl Collecting<'_> {
             };
             added.push((source, known));
         }
+        // Nothing has changed yet if this fails, so what is said about the sources always agrees with what is stored.
+        self.store.expire_other_sources(&config.source_names())?;
         self.sources.retain(|followed| {
             let name = &followed.source.name;
             let is_kept = config.sources.contains(&followed.source);

@@ -228,6 +228,30 @@ fn sources_come_and_go_without_disturbing_the_others() {
 }
 
 #[test]
+fn files_expire_with_their_source_and_carry_on_when_it_is_added_again() {
+    let service = Service::with(&["home", "away"]);
+    let lines: String = (10..50).map(|second| reply(second, &format!("msg_{second}"))).collect();
+    service.append("away", MAIN, &lines);
+    service.wait_for("SELECT count(*) FROM message", &42);
+    service.wait_for(READ_IN, &"away:orcha home:orcha".to_owned());
+    let home = service.entry("home", "home");
+
+    service.configure(&home);
+    service.wait_for(READ_IN, &"home:orcha".to_owned());
+    service.wait_until("status and database agree", |status| names(status) == ["home"]);
+    // An edit that keeps the size and both ends only shows if the file is read from the start.
+    let content = fs::read_to_string(service.path("away", MAIN)).unwrap();
+    let content = content.replace("msg_30", "msg_xx") + &reply(50, "msg_new");
+    service.write("away", MAIN, &content);
+
+    service.configure(&(home + &service.entry("away", "away")));
+    service.wait_for(READ_IN, &"away:orcha home:orcha".to_owned());
+    service.wait_for("SELECT count(*) FROM message WHERE external_id = 'msg_new'", &1);
+    assert_eq!(service.find::<i64>("SELECT count(*) FROM message"), 43);
+    service.stop();
+}
+
+#[test]
 fn a_source_with_another_mode_or_folder_is_followed_anew() {
     let service = Service::with(&["home"]);
     let entry = service.entry("home", "home");
@@ -329,12 +353,13 @@ fn a_configuration_that_cannot_be_stored_is_tried_again_until_it_can() {
         status.configuration.waiting.as_ref().unwrap().reason,
         WaitingReason::NotStored
     );
-    assert_eq!(names(&status), ["home"]);
+    assert_eq!(names(&status), ["home", "away"]);
     other.execute_batch("ROLLBACK").unwrap();
     service.wait_for(COSTS, &"20847500 20847500".to_owned());
-    service.wait_until("nothing fails", |status| {
+    let status = service.wait_until("nothing fails", |status| {
         status.storing_failure.is_none() && status.configuration.waiting.is_none()
     });
+    assert_eq!(names(&status), ["home"]);
     drop(other);
     service.stop();
 }

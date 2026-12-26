@@ -177,6 +177,10 @@ impl Config {
         Self::parse(text, &surroundings, &PriceFile::bundled()?.prices)
     }
 
+    pub(crate) fn source_names(&self) -> Vec<&str> {
+        self.sources.iter().map(|source| source.name.as_str()).collect()
+    }
+
     pub fn log_warnings(&self) {
         for warning in &self.warnings {
             tracing::warn!("{warning}");
