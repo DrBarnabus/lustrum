@@ -19,13 +19,13 @@ pub enum SessionColumn {
     Title,
     Project,
     Branches,
-    Start,
-    ActiveTime,
+    StartedAt,
+    ActiveMs,
     Cost,
     Tokens,
     CacheHitRate,
     ToolCalls,
-    Failures,
+    FailedToolCalls,
     Subagents,
 }
 

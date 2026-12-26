@@ -286,13 +286,13 @@ fn every_column_sorts_both_ways_with_unknown_values_last() {
         (SessionColumn::Title, "521634", "152634"),
         (SessionColumn::Project, "213564", "321564"),
         (SessionColumn::Branches, "215634", "125634"),
-        (SessionColumn::Start, "126534", "562134"),
-        (SessionColumn::ActiveTime, "564321", "123564"),
+        (SessionColumn::StartedAt, "126534", "562134"),
+        (SessionColumn::ActiveMs, "564321", "123564"),
         (SessionColumn::Cost, "435126", "215346"),
         (SessionColumn::Tokens, "463512", "215364"),
         (SessionColumn::CacheHitRate, "621354", "562134"),
         (SessionColumn::ToolCalls, "562431", "135624"),
-        (SessionColumn::Failures, "562413", "315624"),
+        (SessionColumn::FailedToolCalls, "562413", "315624"),
         (SessionColumn::Subagents, "562341", "156234"),
     ] {
         for (direction, expected) in [(Direction::Ascending, ascending), (Direction::Descending, descending)] {

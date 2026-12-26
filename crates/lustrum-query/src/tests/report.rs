@@ -124,7 +124,7 @@ fn by_model_divides_active_time_between_messages() {
 #[test]
 fn by_subagent_counts_the_main_threads_separately() {
     let (_fixture, replica) = copy_of(weekend());
-    let subagent = |name: &str| Group::Subagent(Some(name.to_owned()));
+    let subagent = |name: &str| Group::SubagentType(Some(name.to_owned()));
     assert_eq!(
         numbers(&report(&replica, sunday(), Dimension::Subagent)),
         [

@@ -230,7 +230,7 @@ fn a_request_of_a_subagent_counts_for_its_type() {
         .iter()
         .map(|row| (row.group.clone(), row.totals.usage.cost));
     let expected = [
-        (Group::Subagent(Some("reviewer".to_owned())), priced(5)),
+        (Group::SubagentType(Some("reviewer".to_owned())), priced(5)),
         (Group::MainThread, priced(3)),
     ];
     assert_eq!(costs.collect::<Vec<_>>(), expected);

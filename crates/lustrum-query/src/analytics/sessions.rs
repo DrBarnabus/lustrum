@@ -65,7 +65,7 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
         direction: request.direction,
     };
     match request.sort_by {
-        SessionColumn::Title | SessionColumn::Project | SessionColumn::Start => {}
+        SessionColumn::Title | SessionColumn::Project | SessionColumn::StartedAt => {}
         SessionColumn::Branches => {
             let branches = usage.branches(connection, &everything)?;
             order.sort_by(|session| branches.get(&session), Ord::cmp);
@@ -84,13 +84,13 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
                 f64::total_cmp,
             );
         }
-        SessionColumn::ActiveTime => {
+        SessionColumn::ActiveMs => {
             let active_ms = all_active_ms.insert(read_active_ms(&selection)?);
             order.sort_by(|session| Some(active_ms.get(&session).copied().unwrap_or(0)), Ord::cmp);
         }
-        SessionColumn::ToolCalls | SessionColumn::Failures => {
+        SessionColumn::ToolCalls | SessionColumn::FailedToolCalls => {
             let calls = all_calls.insert(read_calls(&selection)?);
-            let is_by_failures = request.sort_by == SessionColumn::Failures;
+            let is_by_failures = request.sort_by == SessionColumn::FailedToolCalls;
             let count = |session| {
                 let counts = calls.get(&session).copied().unwrap_or_default();
                 Some(if is_by_failures { counts.failed } else { counts.calls })
@@ -153,14 +153,14 @@ fn in_order(connection: &Connection, column: SessionColumn, direction: Direction
     let columns: &[&str] = match column {
         SessionColumn::Title => &["lower(title)"],
         SessionColumn::Project => &["lower(display_name)", "root_path", "project.host"],
-        SessionColumn::Start => &["first_event_at"],
+        SessionColumn::StartedAt => &["first_event_at"],
         SessionColumn::Branches
-        | SessionColumn::ActiveTime
+        | SessionColumn::ActiveMs
         | SessionColumn::Cost
         | SessionColumn::Tokens
         | SessionColumn::CacheHitRate
         | SessionColumn::ToolCalls
-        | SessionColumn::Failures
+        | SessionColumn::FailedToolCalls
         | SessionColumn::Subagents => &[],
     };
     let direction = match direction {

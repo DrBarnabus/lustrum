@@ -22,8 +22,8 @@ const DIMENSIONS: [(&str, Dimension); 7] = [
 ];
 
 const SESSION_ORDERS: [(&str, SessionColumn); 3] = [
-    ("sessions by start", SessionColumn::Start),
-    ("sessions by active time", SessionColumn::ActiveTime),
+    ("sessions by start", SessionColumn::StartedAt),
+    ("sessions by active time", SessionColumn::ActiveMs),
     ("sessions by tool calls", SessionColumn::ToolCalls),
 ];
 const SESSIONS_ON_A_PAGE: u32 = 50;

@@ -679,8 +679,8 @@ fn breakdowns_of_a_day() {
         costs_and_sessions(&overview.by_subagent),
         [
             (Group::MainThread, main_threads, 3),
-            (Group::Subagent(Some("explorer".to_owned())), priced(90), 1),
-            (Group::Subagent(Some("reviewer".to_owned())), priced(60), 1),
+            (Group::SubagentType(Some("explorer".to_owned())), priced(90), 1),
+            (Group::SubagentType(Some("reviewer".to_owned())), priced(60), 1),
         ]
     );
 }

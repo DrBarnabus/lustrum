@@ -275,7 +275,7 @@ pub fn session_page(
 
 /// All of them on one page, the latest to begin first.
 pub fn sessions(replica: &Replica, filter: Filter) -> SessionPage {
-    let latest_first = (SessionColumn::Start, Direction::Descending);
+    let latest_first = (SessionColumn::StartedAt, Direction::Descending);
     session_page(replica, filter, latest_first, 0, u32::MAX)
 }
 

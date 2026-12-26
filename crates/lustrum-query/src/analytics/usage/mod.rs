@@ -138,7 +138,7 @@ impl Usage {
     pub fn subagents(&self, connection: &Connection, sessions: &HashSet<i64>) -> Result<HashMap<i64, u64>, QueryError> {
         let mut threads: HashMap<_, HashSet<_>> = HashMap::new();
         self.visit_groups(connection, sessions, Grouping::Subagent, |used, group| {
-            if matches!(group, Group::Subagent(_)) {
+            if matches!(group, Group::SubagentType(_)) {
                 threads.entry(used.session_id).or_default().insert(used.thread_id);
             }
         })?;

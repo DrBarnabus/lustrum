@@ -168,7 +168,7 @@ mod tests {
             | Group::Model(_)
             | Group::Skill(_)
             | Group::MainThread
-            | Group::Subagent(_) => {}
+            | Group::SubagentType(_) => {}
         };
         let _ = |error| match error {
             RequestError::Superseded

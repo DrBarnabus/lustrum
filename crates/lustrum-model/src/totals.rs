@@ -70,5 +70,5 @@ pub enum Group {
     Skill(Option<String>),
     MainThread,
     /// Every subagent of one type.
-    Subagent(Option<String>),
+    SubagentType(Option<String>),
 }

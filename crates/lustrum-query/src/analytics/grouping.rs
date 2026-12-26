@@ -87,7 +87,7 @@ impl Grouping {
             Self::Model => Group::Model(row.get(0)?),
             Self::Skill => Group::Skill(row.get(0)?),
             Self::Subagent if row.get(0)? => Group::MainThread,
-            Self::Subagent => Group::Subagent(row.get(1)?),
+            Self::Subagent => Group::SubagentType(row.get(1)?),
         })
     }
 }
