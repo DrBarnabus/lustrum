@@ -1,3 +1,4 @@
+pub mod comparison;
 pub mod rows;
 #[cfg(test)]
 mod tests;

@@ -1,11 +1,14 @@
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use lustrum_model::{
-    Batch, ClientRequest, LongContext, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, RecordedTotal,
-    RecordedUsage, RequestPurpose, Source, SourceMode, SourceState, StartedBy, ThreadId, ThreadKey, Timestamp,
-    TokenRates, Tokens, Turn,
+    Batch, ClientRequest, LongContext, Measure, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin,
+    RecordedTotal, RecordedUsage, RequestPurpose, Source, SourceMode, SourceState, StartedBy, ThreadId, ThreadKey,
+    Timestamp, TokenRates, Tokens, Turn,
 };
-use lustrum_store::{ReadOnlyStore, Store};
+use lustrum_store::{
+    ReadOnlyStore, Store,
+    comparison::{Recorded, Subject},
+};
 
 #[allow(dead_code)]
 #[path = "../../../crates/lustrum-collect/src/claude_code/tests/fixtures.rs"]
@@ -17,7 +20,7 @@ use fixtures::{MARKER, SESSION, request_answer, request_prompt, request_sent};
 use unreadable::Unreadable;
 
 use crate::{
-    compare::{Compared, Comparison, Measure, Recorded, Subject, compare},
+    compare::{Compared, Comparison, compare},
     import::Skipped,
     limits::{Fault, Limit, are_met, faults},
     reconcile,

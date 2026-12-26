@@ -1,12 +1,14 @@
 use std::{
     collections::BTreeMap,
-    fmt::{self, Display, Write},
+    fmt::{self, Write},
 };
 
 use comfy_table::{CellAlignment, Table, presets::ASCII_MARKDOWN};
+use lustrum_model::Measure;
+use lustrum_store::comparison::Subject;
 
 use crate::{
-    compare::{Compared, ComparedSession, Comparison, Measure, Subject},
+    compare::{Compared, ComparedSession, Comparison},
     import::Skipped,
     limits::{self, CACHE_WRITES_IN_A_SESSION, CACHE_WRITES_OVERALL, Fault, Limit, OUTPUT_OVERALL, Shortfall},
 };
@@ -286,7 +288,7 @@ fn usage_rows(model: &str, compared: &[&Compared]) -> Vec<Vec<String>> {
         if (computed, recorded) != (0, 0) {
             rows.push(vec![
                 model.to_owned(),
-                measure.to_string(),
+                title(measure),
                 sessions.to_string(),
                 exceeded.to_string(),
                 amount(measure, recorded),
@@ -326,7 +328,7 @@ fn distribution_row(measure: Measure, sessions: &[ComparedSession]) -> Vec<Strin
     }
     let counts = [exceeded, equal].into_iter().chain(groups.map(|(_, count)| count));
     let counts: Vec<usize> = counts.collect();
-    let mut row = vec![measure.to_string(), counts.iter().sum::<usize>().to_string()];
+    let mut row = vec![title(measure), counts.iter().sum::<usize>().to_string()];
     row.extend(counts.iter().map(usize::to_string));
     row
 }
@@ -368,7 +370,7 @@ fn fault_row(case: usize, limit: usize, fault: &Fault<'_>) -> Vec<String> {
         limit.to_string(),
         fault.session.to_string(),
         fault.subject.map_or_else(|| "All".to_owned(), name),
-        fault.measure.to_string(),
+        title(fault.measure),
         amount(fault.measure, fault.recorded),
         optional(fault.ours),
         optional(fault.beyond),
@@ -424,15 +426,14 @@ fn ratio(part: i128, whole: i128) -> Option<f64> {
     (whole != 0).then(|| part as f64 / whole as f64)
 }
 
-impl Display for Measure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Input => "Input",
-            Self::Output => "Output",
-            Self::CacheRead => "Cache read",
-            Self::CacheWrite => "Cache write",
-            Self::WebSearches => "Web searches",
-            Self::Cost => "Cost",
-        })
-    }
+fn title(measure: Measure) -> String {
+    let title = match measure {
+        Measure::Input => "Input",
+        Measure::Output => "Output",
+        Measure::CacheRead => "Cache read",
+        Measure::CacheWrite => "Cache write",
+        Measure::WebSearches => "Web searches",
+        Measure::Cost => "Cost",
+    };
+    title.to_owned()
 }

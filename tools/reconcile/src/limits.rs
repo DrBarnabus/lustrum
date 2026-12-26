@@ -1,5 +1,8 @@
+use lustrum_model::Measure;
+use lustrum_store::comparison::{Subject, excess};
+
 use crate::{
-    compare::{Compared, Comparison, Measure, Subject},
+    compare::{Compared, Comparison},
     import::Skipped,
 };
 
@@ -44,7 +47,6 @@ pub struct Share(i128);
 pub const CACHE_WRITES_OVERALL: Share = Share(10);
 pub const CACHE_WRITES_IN_A_SESSION: Share = Share(80);
 pub const OUTPUT_OVERALL: Share = Share(10);
-const EXCESS: Share = Share(10);
 const PRICE_DIFFERENCE: Share = Share(5);
 
 impl Share {
@@ -141,7 +143,7 @@ fn faults_of_model(session: usize, is_sdk: bool, compared: &Compared) -> Vec<Fau
         let Some((computed, recorded)) = compared.numbers(measure) else {
             continue;
         };
-        if let Some(beyond) = EXCESS.beyond(computed - recorded, recorded) {
+        if let Some(beyond) = excess(computed, recorded) {
             faults.push(fault(Limit::Excess, measure, recorded, Some(computed), Some(beyond)));
         }
         if is_sdk && !is_haiku(&compared.subject) && computed != recorded {

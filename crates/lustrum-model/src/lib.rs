@@ -1,4 +1,5 @@
 mod batch;
+mod defect;
 mod efficiency;
 mod filter;
 mod named;
@@ -15,6 +16,7 @@ pub use batch::{
     RecordedTotal, RecordedUsage, RequestPurpose, Session, SkipReason, Skipped, SkippedCount, StartedBy, Thread,
     ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
+pub use defect::{Defect, Measure};
 pub use efficiency::{Efficiency, EfficiencyBucket, EfficiencyRequest};
 pub use filter::{DateRange, Filter, Period, ProjectKey};
 pub use overview::{
