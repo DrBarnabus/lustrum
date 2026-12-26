@@ -4583,6 +4583,7 @@ dependencies = [
  "libtest-mimic",
  "lustrum-daemon",
  "lustrum-protocol",
+ "sysinfo 0.40.5",
  "tempfile",
  "winreg 0.56.0",
 ]

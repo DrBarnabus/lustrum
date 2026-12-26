@@ -1,0 +1,357 @@
+use std::{
+    env::{self, consts::EXE_EXTENSION},
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+use super::{
+    checkout, eventually, output_of,
+    script::{Run, Script, Shell, Start, forget_folders},
+    support::assert_is_a_ci_machine,
+    system,
+};
+
+/// The quote and the accent are written to `folders.toml`, which the scripts read.
+const DATA_HOME: &str = "Zoë's data";
+
+const NOTICES: [&str; 3] = ["LICENSE-APACHE", "LICENSE-LITELLM", "LICENSE-MIT"];
+
+/// A home folder that the workflow has made for this, on a computer that is otherwise real.
+pub struct Machine {
+    home: PathBuf,
+    temporary: PathBuf,
+}
+
+impl Machine {
+    pub fn new() -> Self {
+        assert_is_a_ci_machine();
+        let temporary = fs::canonicalize(env::var_os("RUNNER_TEMP").unwrap()).unwrap();
+        let home = env::home_dir().unwrap();
+        assert!(
+            fs::canonicalize(&home).unwrap().starts_with(&temporary),
+            "HOME and USERPROFILE must be a folder in RUNNER_TEMP"
+        );
+        let machine = Self {
+            temporary: home.parent().unwrap().to_owned(),
+            home,
+        };
+        machine.assert_has_no_file();
+        assert!(!system::is_registered(), "Lustrum is installed here");
+        assert_eq!(services(), [], "a lustrumd runs here");
+        machine
+    }
+
+    pub fn script(&self, shell: Shell, script: Script) -> Start {
+        Start::new(shell, script, self.temporary.join("other data"))
+            .env("LUSTRUM_HOME", self.separate_copy())
+            .env("XDG_DATA_HOME", self.data_home())
+    }
+
+    fn separate_copy(&self) -> PathBuf {
+        self.temporary.join("separate copy")
+    }
+
+    /// Cargo puts the programs there, without building again what is in the usual folder.
+    pub fn other_build_output(&self) -> [(&'static str, PathBuf); 2] {
+        [
+            ("CARGO_TARGET_DIR", self.temporary.join("build output")),
+            ("CARGO_BUILD_BUILD_DIR", checkout::folder().join("target")),
+        ]
+    }
+
+    fn data_home(&self) -> PathBuf {
+        self.temporary.join(DATA_HOME)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.home.join(".config").join("lustrum")
+    }
+
+    fn data(&self) -> PathBuf {
+        self.data_home().join("lustrum")
+    }
+
+    /// `lustrum` itself says this, so every shell shows the same.
+    #[track_caller]
+    pub fn assert_installation_names_folders(&self, run: &Run) {
+        for (what, folder) in [
+            ("Configuration", self.config()),
+            ("Database and logs", self.data()),
+            ("Claude Code", self.home.join(".claude")),
+        ] {
+            run.assert_names_folder(what, &folder.display().to_string());
+        }
+    }
+
+    #[track_caller]
+    pub fn assert_removal_names_folders(&self, run: &Run, shell: Shell) {
+        for (what, folder) in [
+            ("Configuration", self.config()),
+            ("Database and logs", self.data()),
+            ("State", self.state()),
+        ] {
+            run.assert_names_folder(what, &shell.spelling_of(&folder));
+        }
+    }
+
+    pub fn programs(&self) -> PathBuf {
+        self.home.join(".local").join("bin")
+    }
+
+    pub fn program(&self, name: &str) -> PathBuf {
+        self.programs().join(name).with_extension(EXE_EXTENSION)
+    }
+
+    fn state(&self) -> PathBuf {
+        self.home.join(".local").join("state").join("lustrum")
+    }
+
+    fn notices(&self) -> PathBuf {
+        let share = self.home.join(".local").join("share");
+        share.join("doc").join("lustrum")
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self.data().join("lustrum.db")
+    }
+
+    fn client(&self, command: &str) -> Command {
+        let mut client = Command::new(self.program("lustrum"));
+        forget_folders(client.args(["service", command]));
+        client
+    }
+
+    pub fn lustrum(&self, command: &str) -> String {
+        output_of(&mut self.client(command))
+    }
+
+    pub fn enable_login_start(&self) {
+        output_of(self.client("enable").env("XDG_DATA_HOME", self.data_home()));
+        system::assert_is_registered(&self.program("lustrumd"));
+    }
+
+    /// The only service that runs, which must be the installed one.
+    #[track_caller]
+    pub fn service(&self) -> Pid {
+        let services = services();
+        let [(id, program)] = services.as_slice() else {
+            panic!("there should be one service: {services:?}");
+        };
+        assert_eq!(
+            fs::canonicalize(program).unwrap(),
+            fs::canonicalize(self.program("lustrumd")).unwrap()
+        );
+        *id
+    }
+
+    #[track_caller]
+    pub fn assert_is_installed(&self, version: &str) {
+        for name in ["lustrum", "lustrumd"] {
+            let answer = output_of(Command::new(self.program(name)).arg("--version"));
+            assert_eq!(answer.trim_end(), format!("{name} {version}"));
+        }
+        self.service();
+        let answer = self.lustrum("start");
+        assert!(answer.contains(&format!("version {version} ")), "{answer}");
+        for notice in NOTICES {
+            assert!(fs::metadata(self.notices().join(notice)).unwrap().len() > 0);
+        }
+        self.assert_has_no_leftovers();
+        assert!(!self.separate_copy().exists(), "LUSTRUM_HOME was used");
+    }
+
+    #[track_caller]
+    pub fn assert_uses_the_folders_of_the_shell(&self) {
+        assert!(self.database().exists());
+        assert!(!self.temporary.join("other data").exists());
+    }
+
+    #[track_caller]
+    fn assert_has_no_leftovers(&self) {
+        let is_leftover =
+            |name: &OsStr| name.to_string_lossy().starts_with(".lustrum-") || name == "lustrumd.upgrading";
+        let leftovers: Vec<_> = names_in(&self.programs())
+            .into_iter()
+            .filter(|name| is_leftover(OsStr::new(name)))
+            .collect();
+        assert_eq!(leftovers, [""; 0]);
+    }
+
+    #[track_caller]
+    pub fn assert_is_uninstalled(&self) {
+        for name in ["lustrum", "lustrumd"] {
+            assert!(!self.program(name).exists());
+        }
+        self.assert_has_no_leftovers();
+        assert!(!self.notices().exists());
+        assert!(!system::is_registered(), "it still starts at login");
+        eventually("the service has ended", || services().is_empty());
+    }
+
+    /// It answers `--version`, but in its own way.
+    pub fn add_foreign_program(&self, name: &str) -> PathBuf {
+        let file = self.program(name);
+        fs::create_dir_all(self.programs()).unwrap();
+        let other = if cfg!(windows) {
+            r"C:\Windows\System32\where.exe"
+        } else {
+            "/bin/ls"
+        };
+        fs::copy(other, &file).unwrap();
+        file
+    }
+
+    /// As if the last removal had been killed after it moved the programs away.
+    pub fn cut_off_removal(&self) {
+        let folder = self.programs().join(".lustrum-killed");
+        fs::create_dir(&folder).unwrap();
+        for name in ["lustrum", "lustrumd"] {
+            let program = self.program(name);
+            fs::rename(&program, folder.join(program.file_name().unwrap())).unwrap();
+        }
+    }
+
+    pub fn delete_programs(&self) {
+        self.lustrum("stop");
+        for name in ["lustrum", "lustrumd"] {
+            eventually("the program can be deleted", || {
+                fs::remove_file(self.program(name)).is_ok()
+            });
+        }
+    }
+
+    /// When each was written, too, so that a program that was replaced by the same one shows.
+    pub fn contents_of_programs(&self) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
+        let read = |name: String| {
+            let file = self.programs().join(&name);
+            let written = fs::metadata(&file).unwrap().modified().unwrap();
+            (name, fs::read(&file).unwrap(), written)
+        };
+        names_in(&self.programs()).into_iter().map(read).collect()
+    }
+
+    /// Neither renaming nor deleting it is allowed for as long as this exists.
+    #[cfg(windows)]
+    pub fn hold(&self, name: &str) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 1;
+        let mut options = fs::File::options();
+        options.read(true).share_mode(FILE_SHARE_READ);
+        options.open(self.program(name)).unwrap()
+    }
+
+    pub fn keep_connecting(&self) -> BusyClient {
+        let program = self.program("lustrum");
+        let is_done = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&is_done);
+        let connecting = thread::spawn(move || {
+            let mut answers = 0;
+            while !stop.load(Ordering::Relaxed) {
+                let mut client = Command::new(&program);
+                forget_folders(client.args(["service", "start"]));
+                // The program itself is away for a moment.
+                if let Ok(output) = client.output() {
+                    assert!(output.status.success(), "a client failed: {output:?}");
+                    answers += 1;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            answers
+        });
+        BusyClient { is_done, connecting }
+    }
+
+    /// Some look like Lustrum's own, or are where those are.
+    pub fn add_files_of_others(&self) -> Vec<PathBuf> {
+        let data = self.data();
+        let files = [
+            data.join("Cargo.toml"),
+            data.join("logs").join("lustrumd.log"),
+            self.home.join(".claude").join("projects").join("session.jsonl"),
+            self.config().join("notes.txt"),
+        ];
+        for file in &files {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        fs::write(self.config().join("config.toml"), "").unwrap();
+        files.into()
+    }
+
+    /// Apart from those that belong to the test of PATH, and to other programs that the scripts use.
+    #[track_caller]
+    pub fn assert_has_no_file(&self) {
+        for folder in [
+            self.home.join(".local"),
+            self.config(),
+            self.home.join(".claude"),
+            self.data_home(),
+        ] {
+            let files = files_in(&folder);
+            assert!(files.is_empty(), "{files:?}");
+        }
+        assert!(!self.state().exists());
+    }
+}
+
+pub struct BusyClient {
+    is_done: Arc<AtomicBool>,
+    connecting: JoinHandle<u32>,
+}
+
+impl BusyClient {
+    pub fn stop(self) {
+        self.is_done.store(true, Ordering::Relaxed);
+        let answers = self.connecting.join().unwrap();
+        println!("The client connected {answers} times.");
+        assert!(answers > 0);
+    }
+}
+
+/// Without their workers, which are the same program.
+fn services() -> Vec<(Pid, PathBuf)> {
+    let mut system = System::new().unwrap();
+    let wanted = ProcessRefreshKind::nothing()
+        .with_exe(UpdateKind::Always)
+        .without_tasks();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, wanted);
+    let is_service = |id: Pid| {
+        let process = system.process(id)?;
+        let program = process.exe()?;
+        (program.file_stem()? == "lustrumd").then(|| program.to_owned())
+    };
+    system
+        .processes()
+        .iter()
+        .filter(|(_, process)| process.parent().is_none_or(|parent| is_service(parent).is_none()))
+        .filter_map(|(id, _)| Some((*id, is_service(*id)?)))
+        .collect()
+}
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let paths = names_in(folder).into_iter().map(|name| folder.join(name));
+    paths
+        .flat_map(|path| if path.is_dir() { files_in(&path) } else { vec![path] })
+        .collect()
+}

@@ -22,6 +22,7 @@ lustrum-protocol = { workspace = true, features = ["connection"] }
 [dev-dependencies]
 lustrum-daemon.workspace = true
 libtest-mimic.workspace = true
+sysinfo = { workspace = true, features = ["system"] }
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]

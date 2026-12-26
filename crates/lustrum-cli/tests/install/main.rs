@@ -1,0 +1,208 @@
+#![allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "clippy.toml allows them only in test functions, not in their helpers"
+)]
+
+mod checkout;
+mod machine;
+#[cfg_attr(windows, path = "path_of_windows.rs")]
+#[cfg_attr(unix, path = "path_of_unix.rs")]
+mod path;
+mod script;
+#[path = "../support/mod.rs"]
+mod support;
+#[cfg_attr(windows, path = "../login/windows.rs")]
+#[cfg_attr(target_os = "macos", path = "../login/macos.rs")]
+#[cfg_attr(target_os = "linux", path = "../login/linux.rs")]
+#[allow(dead_code, reason = "the test of the login start uses the rest")]
+mod system;
+
+use std::fs;
+
+use checkout::Checkout;
+use machine::Machine;
+use script::{Script, Shell};
+use support::{eventually, output_of};
+
+fn step(shell: Shell, what: &str) {
+    println!("\n##### {shell:?}: {what}");
+}
+
+fn install_upgrade_and_uninstall(shell: Shell) {
+    let checkout = Checkout::of_this_test();
+    let machine = Machine::new();
+    let path = path::Path::with_awkward_content(machine.programs());
+    let install = || machine.script(shell, Script::Install);
+    let uninstall = || machine.script(shell, Script::Uninstall);
+
+    step(shell, "programs of somebody else with the same names");
+    for name in ["lustrum", "lustrumd"] {
+        let foreign = machine.add_foreign_program(name);
+        let before = machine.contents_of_programs();
+        for run in [install().run(), uninstall().deleting_data().run()] {
+            run.assert_failed();
+            run.assert_says("so it may be something else");
+        }
+        assert_eq!(machine.contents_of_programs(), before);
+        fs::remove_file(foreign).unwrap();
+    }
+
+    step(shell, "a first installation");
+    let run = install().run();
+    run.assert_succeeded();
+    run.assert_says("LUSTRUM_HOME is set");
+    path.assert_is_explained(&run);
+    machine.assert_installation_names_folders(&run);
+    machine.assert_is_installed(&checkout.version());
+    machine.assert_uses_the_folders_of_the_shell();
+    system::assert_is_registered(&machine.program("lustrumd"));
+    path.assert_is_as_before();
+    let first = machine.service();
+
+    step(shell, "following the advice about PATH");
+    path.assert_advice_works(shell, install);
+    path.assert_is_as_before();
+
+    step(
+        shell,
+        "the same again, with other folders in the shell, and with the programs on PATH",
+    );
+    let script = install().with_other_data_home();
+    #[cfg(windows)]
+    let script = script.in_redirecting_session(Script::Install);
+    let run = script.with_programs_on_path(machine.programs()).run();
+    run.assert_succeeded();
+    run.assert_never_says("on your PATH");
+    machine.assert_is_installed(&checkout.version());
+    machine.assert_uses_the_folders_of_the_shell();
+    system::assert_is_registered(&machine.program("lustrumd"));
+    path.assert_is_as_before();
+    let second = machine.service();
+    assert_ne!(first, second, "the service wasn't replaced");
+
+    step(
+        shell,
+        "an upgrade while a client keeps connecting, after turning off the login start, with another build folder",
+    );
+    machine.lustrum("disable");
+    let old_version = checkout.version();
+    checkout.raise_version();
+    let client = machine.keep_connecting();
+    let mut script = install();
+    for (name, folder) in machine.other_build_output() {
+        script = script.env(name, folder);
+    }
+    let run = script.run();
+    client.stop();
+    run.assert_succeeded();
+    path.assert_is_explained(&run);
+    assert_ne!(old_version, checkout.version());
+    machine.assert_is_installed(&checkout.version());
+    assert!(
+        !system::is_registered(),
+        "the upgrade has turned the login start on again"
+    );
+    path.assert_is_as_before();
+    let upgraded = machine.service();
+    assert_ne!(second, upgraded, "the service wasn't replaced");
+
+    step(shell, "an older version");
+    let before = machine.contents_of_programs();
+    let installed_version = checkout.version();
+    checkout.set_version(&old_version);
+    let run = install().run();
+    run.assert_failed();
+    run.assert_says(&format!("this is the older {old_version}"));
+    run.assert_says("Nothing was changed.");
+    checkout.set_version(&installed_version);
+    assert_eq!(machine.contents_of_programs(), before);
+    assert_eq!(machine.service(), upgraded, "the service was disturbed");
+
+    step(shell, "an upgrade whose build fails");
+    let run = install().env("RUSTFLAGS", "--no-such-option").run();
+    run.assert_failed();
+    run.assert_says("Nothing was changed.");
+    assert_eq!(machine.contents_of_programs(), before);
+    assert_eq!(machine.service(), upgraded, "the service was disturbed");
+
+    #[cfg(unix)]
+    {
+        step(shell, "an upgrade that is interrupted while it builds");
+        checkout.raise_version();
+        let run = install().interrupt_after("Building Lustrum");
+        assert_eq!(run.code, Some(130));
+        run.assert_says("Nothing was changed.");
+        assert_eq!(machine.contents_of_programs(), before);
+        machine.assert_is_installed(&installed_version);
+        assert_eq!(machine.service(), upgraded, "the service was disturbed");
+    }
+
+    #[cfg(windows)]
+    {
+        step(shell, "an upgrade while another program holds one of the files");
+        let holder = machine.hold("lustrum");
+        let run = install().run();
+        run.assert_failed();
+        run.assert_says("can't be replaced");
+        run.assert_says("Nothing was changed.");
+        assert_eq!(machine.contents_of_programs(), before);
+        machine.assert_is_installed(&checkout.version());
+        drop(holder);
+    }
+
+    step(shell, "uninstalling, which keeps the data");
+    machine.enable_login_start();
+    let run = uninstall().run();
+    run.assert_succeeded();
+    run.assert_says("The data was kept.");
+    machine.assert_removal_names_folders(&run, shell);
+    machine.assert_is_uninstalled();
+    path.assert_is_as_before();
+    assert!(machine.database().exists());
+
+    step(shell, "uninstalling again, which finds nothing to do");
+    uninstall().run().assert_succeeded();
+    assert!(machine.database().exists());
+
+    step(shell, "uninstalling after somebody deleted the programs");
+    install().run().assert_succeeded();
+    machine.delete_programs();
+    let run = uninstall().run();
+    run.assert_failed();
+    run.assert_says("Lustrum is still set to start when you log in");
+    assert!(system::is_registered());
+
+    step(shell, "installing again, beside another program");
+    let other = machine.programs().join("other-program");
+    fs::write(&other, "").unwrap();
+    install().run().assert_succeeded();
+    machine.assert_is_installed(&checkout.version());
+    system::assert_is_registered(&machine.program("lustrumd"));
+    path.assert_is_as_before();
+
+    step(
+        shell,
+        "finishing a removal that was cut off, with the data, beside files of others",
+    );
+    machine.cut_off_removal();
+    let kept = machine.add_files_of_others();
+    let run = uninstall().deleting_data().run();
+    run.assert_succeeded();
+    machine.assert_removal_names_folders(&run, shell);
+    machine.assert_is_uninstalled();
+    path.assert_is_as_before();
+    for file in kept.iter().chain([&other]) {
+        assert!(file.exists(), "{} is gone", file.display());
+        fs::remove_file(file).unwrap();
+    }
+    machine.assert_has_no_file();
+}
+
+#[test]
+#[ignore = "it installs Lustrum for real, so it only runs on a CI machine"]
+fn the_scripts_install_upgrade_and_uninstall() {
+    for shell in Shell::all() {
+        install_upgrade_and_uninstall(*shell);
+    }
+}

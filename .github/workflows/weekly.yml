@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
+    inputs:
+      only_install:
+        description: Only try the install scripts
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,6 +16,7 @@ permissions:
 jobs:
   release:
     name: Release build (${{ matrix.name }})
+    if: ${{ !inputs.only_install }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -40,3 +46,53 @@ jobs:
           tool: just
 
       - run: just build-release
+
+  install:
+    name: Install, upgrade and uninstall (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-26.04
+            shell: /bin/bash
+          - name: Windows
+            runner: windows-2025
+            shell: /usr/bin/bash
+          - name: macOS
+            runner: macos-26
+            shell: /bin/zsh
+    defaults:
+      run:
+        shell: bash
+    env:
+      USER_SHELL: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - name: Start the systemd of the user, which a login would do
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+
+      # The programs find the real login start whatever the home folder is, so this never runs anywhere else.
+      - name: Install, upgrade and uninstall, with a home folder of its own
+        run: |
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" SHELL="$USER_SHELL"
+          if [[ $RUNNER_OS == Windows ]]; then
+            export HOME="$(cygpath -u "$RUNNER_TEMP")/Zoë Müller"
+            export USERPROFILE="$(cygpath -w "$HOME")"
+          else
+            export HOME="$RUNNER_TEMP/Zoë Müller"
+          fi
+          mkdir -p "$HOME"
+          cargo test --release --locked --package lustrum-cli --test install -- \
+            --ignored --nocapture --exact the_scripts_install_upgrade_and_uninstall | tee "$RUNNER_TEMP/install.log"
+          grep -q '^test result: ok. 1 passed' "$RUNNER_TEMP/install.log"
