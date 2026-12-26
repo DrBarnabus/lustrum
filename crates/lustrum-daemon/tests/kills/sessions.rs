@@ -4,8 +4,8 @@ use std::{collections::BTreeSet, iter, mem};
 
 use crate::{
     fixtures::{
-        AGENT, Main, SESSION, Subagent, Writer, agent_metadata, cost_state, shell_input, text, title, tool_use,
-        turn_duration,
+        AGENT, Main, SESSION, Subagent, Writer, agent_metadata, compaction_sent, cost_state, request_aborted,
+        request_answer, request_prompt, request_sent, shell_input, text, title, tool_use, turn_duration, usage,
     },
     random::Random,
     support::Claude,
@@ -19,7 +19,8 @@ const UUID_END: &str = "-0000-4000-8000-";
 
 struct Transcript {
     path: String,
-    writer: Writer,
+    /// `None` for the log of what the client asked for itself.
+    writer: Option<Writer>,
     session: String,
     agent: String,
     /// Part of every ID in the file, and different each time that the file is replaced.
@@ -31,6 +32,7 @@ struct Transcript {
 
 struct Session {
     main: Transcript,
+    client_requests: Option<Transcript>,
     subagents: Vec<Transcript>,
     /// Metadata that hasn't been written yet.
     late_metadata: Option<(String, String)>,
@@ -62,12 +64,16 @@ impl Sessions {
             if number % 3 == 0 {
                 sessions.add_subagent(number as usize, turns);
             }
+            if number % 2 == 0 {
+                sessions.add_client_requests(number as usize, turns);
+            }
         }
         sessions
     }
 
     pub fn files(&self) -> usize {
-        self.sessions.iter().map(|session| 1 + session.subagents.len()).sum()
+        let files = |session: &Session| 1 + session.client_requests.iter().len() + session.subagents.len();
+        self.sessions.iter().map(files).sum()
     }
 
     pub fn change(&mut self) {
@@ -76,7 +82,8 @@ impl Sessions {
         let is_first = session == 0;
         match self.random.below(100) {
             0..10 => self.add_session(3),
-            10..20 => self.add_subagent(session, 3),
+            10..17 => self.add_subagent(session, 3),
+            17..20 => self.add_client_requests(session, 3),
             20..30 => self.replace(session),
             30..36 if !is_first => self.delete(session),
             _ => self.grow(session),
@@ -105,7 +112,7 @@ impl Sessions {
         let session = SESSION.replace("5e550000", &mark);
         let mut main = Transcript {
             path: format!("projects/C--dev-orchard/{session}.jsonl"),
-            writer: Main,
+            writer: Some(Main),
             session,
             agent: String::new(),
             mark,
@@ -115,9 +122,32 @@ impl Sessions {
         self.claude.write(&main.path.clone(), main.next_turns(turns));
         self.sessions.push(Session {
             main,
+            client_requests: None,
             subagents: Vec::new(),
             late_metadata: None,
         });
+    }
+
+    /// Does nothing if the session has some already.
+    fn add_client_requests(&mut self, session: usize, turns: u32) {
+        let mark = self.mark();
+        let session = &mut self.sessions[session];
+        if session.client_requests.is_some() {
+            return;
+        }
+        let folder = session.main.path.replace(".jsonl", "/subagents/model-calls");
+        let mut log = Transcript {
+            path: format!("{folder}/calls.jsonl.record"),
+            writer: None,
+            session: session.main.session.clone(),
+            // The subagent that some of its compactions belong to.
+            agent: format!("a{mark}{mark}"),
+            mark,
+            turns: 0,
+            rest: String::new(),
+        };
+        self.claude.write(&log.path.clone(), log.next_turns(turns));
+        session.client_requests = Some(log);
     }
 
     fn add_subagent(&mut self, session: usize, turns: u32) {
@@ -127,7 +157,7 @@ impl Sessions {
         let agent = format!("a{mark}{mark}");
         let mut subagent = Transcript {
             path: format!("{folder}/agent-{agent}.jsonl"),
-            writer: Subagent,
+            writer: Some(Subagent),
             session: session.main.session.clone(),
             agent,
             mark,
@@ -170,11 +200,13 @@ impl Sessions {
         let mark = self.mark();
         let turns = 1 + self.random.below(40) as u32;
         let is_first = session == 0;
+        let picks_requests = self.random.below(2) == 0;
         let session = &mut self.sessions[session];
-        let transcript = match session.subagents.last_mut() {
-            Some(subagent) => subagent,
-            None if is_first => return,
-            None => &mut session.main,
+        let transcript = match (&mut session.client_requests, session.subagents.last_mut()) {
+            (Some(log), _) if picks_requests => log,
+            (_, Some(subagent)) => subagent,
+            _ if is_first => return,
+            _ => &mut session.main,
         };
         self.vanished.insert(mem::replace(&mut transcript.mark, mark));
         transcript.turns = 0;
@@ -187,7 +219,7 @@ impl Sessions {
         let mut session = self.sessions.swap_remove(session);
         let folder = session.main.path.replace(".jsonl", "");
         self.claude.remove(&session.main.path);
-        if !session.subagents.is_empty() {
+        if session.client_requests.is_some() || !session.subagents.is_empty() {
             self.claude.remove(&folder);
         }
         self.vanished.insert(session.main.session.clone());
@@ -198,7 +230,8 @@ impl Sessions {
 
 impl Session {
     fn transcripts(&mut self) -> impl Iterator<Item = &mut Transcript> {
-        iter::once(&mut self.main).chain(&mut self.subagents)
+        let logs = iter::once(&mut self.main).chain(&mut self.client_requests);
+        logs.chain(&mut self.subagents)
     }
 }
 
@@ -208,9 +241,12 @@ impl Transcript {
     }
 
     fn next_turn(&mut self) -> String {
-        let (writer, mark, turn) = (self.writer, &self.mark, self.turns);
+        let (mark, turn) = (&self.mark, self.turns);
         self.turns += 1;
         let second = turn * SECONDS_IN_A_TURN;
+        let Some(writer) = self.writer else {
+            return self.written(&next_client_request(mark, turn, second));
+        };
         let prompt = format!("prompt_{mark}_{turn}");
         let message = format!("msg_{mark}_{turn}");
         let call = format!("toolu_{mark}_{turn}");
@@ -232,15 +268,15 @@ impl Transcript {
         self.written(&lines)
     }
 
+    /// Only for a main thread.
     fn spawn(&mut self, call: &str) -> String {
         let second = self.turns * SECONDS_IN_A_TURN;
         self.turns += 1;
         let prompt = format!("prompt_{}_{call}", self.mark);
         let message = format!("msg_{}_{call}", self.mark);
         let lines = [
-            self.writer.prompt(second, &prompt),
-            self.writer
-                .reply(second + 1, &message, &tool_use(call, "Agent", &shell_input())),
+            Main.prompt(second, &prompt),
+            Main.reply(second + 1, &message, &tool_use(call, "Agent", &shell_input())),
         ];
         mem::take(&mut self.rest) + &self.written(&lines)
     }
@@ -255,4 +291,29 @@ impl Transcript {
             })
             .collect()
     }
+}
+
+/// Each is answered or aborted only after the next one has started.
+fn next_client_request(mark: &str, turn: u32, second: u32) -> Vec<String> {
+    let source = |turn: u32| ["compact", "WebFetch", "WebSearch"][turn as usize % 3];
+    let sent = match turn % 6 {
+        0 => compaction_sent(second, &[None]),
+        _ => request_sent(second, source(turn)),
+    };
+    let mut lines = vec![
+        sent,
+        request_prompt(second + 1, second, &format!("prompt_{mark}_{turn}")),
+    ];
+    if let Some(turn) = turn.checked_sub(1) {
+        let prompt = turn * SECONDS_IN_A_TURN + 1;
+        let request = format!("req_{mark}_{turn}");
+        lines.push(match turn % 8 {
+            5 => request_aborted(second + 2, prompt, source(turn)),
+            _ => {
+                let usage = usage(12, 340, 5_600, 78, 900, 150);
+                request_answer(second + 2, prompt, source(turn), &request, &usage)
+            }
+        });
+    }
+    lines
 }
