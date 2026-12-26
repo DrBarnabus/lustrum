@@ -319,8 +319,12 @@ impl Daemon {
     /// Prices what is stored, then collects from every source on this thread until it is told to stop. From then on, it
     /// takes up whatever changes in the configuration file, of which `config` is what it said before.
     pub fn collect(&mut self, config: &Config, inbox: Inbox) -> Result<(), CollectError> {
-        self.store
-            .replace_prices(PriceOrigin::Bundled, &PriceFile::bundled()?.prices)?;
+        let bundled = PriceFile::bundled()?;
+        let downloaded = bundled.without_judged(self.store.prices(PriceOrigin::Downloaded)?);
+        self.store.replace_prices_together(&[
+            (PriceOrigin::Bundled, &bundled.prices),
+            (PriceOrigin::Downloaded, &downloaded),
+        ])?;
         let folders = &self.claim.folders;
         let live = LiveTracker::start(folders.data.database(), Arc::clone(&self.live)).map_err(CollectError::Live)?;
         let defects = DefectFinder::start(

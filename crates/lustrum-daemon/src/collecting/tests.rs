@@ -1,3 +1,5 @@
+mod prices;
+
 use std::{
     fs::{self, OpenOptions},
     io::Write,
