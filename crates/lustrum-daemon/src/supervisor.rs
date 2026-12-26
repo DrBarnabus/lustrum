@@ -7,10 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lustrum_query::worker::{
-    Answer, Failure, Refusal, Reply, Request,
-    frame::{Frame, FrameError},
-};
+use lustrum_protocol::frame::{Frame, FrameError};
+use lustrum_query::worker::{Answer, Failure, Refusal, Reply, Request};
 
 use crate::{
     DataFolder,

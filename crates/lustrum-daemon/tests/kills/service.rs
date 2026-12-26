@@ -14,7 +14,8 @@ use std::{
 use clap::Parser;
 use lustrum_daemon::{Claim, Daemon, Environment, Limits, Supervisor};
 use lustrum_dataset::Spec;
-use lustrum_query::worker::{Request, frame::Frame};
+use lustrum_protocol::frame::Frame;
+use lustrum_query::worker::Request;
 use serde::{Deserialize, Serialize};
 
 use crate::{platform::keep_standard_output_from_children, reference::is_stored, support::WORKER_PROGRAM};

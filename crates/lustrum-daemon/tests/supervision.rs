@@ -25,12 +25,10 @@ use lustrum_daemon::{Daemon, DataFolder, Limits, RequestError, Supervisor, Worke
 use lustrum_model::{
     DateRange, Dimension, Filter, Location, Message, Overview, OverviewRequest, Report, ReportRequest, StackBy, Totals,
 };
+use lustrum_protocol::frame::{self, Frame};
 use lustrum_query::{
     Replica,
-    worker::{
-        Answer, CopyPosition, Failure, Refusal, Reply, Request,
-        frame::{self, Frame},
-    },
+    worker::{Answer, CopyPosition, Failure, Refusal, Reply, Request},
 };
 use lustrum_store::ReadOnlyStore;
 use support::{Home, WORKER_PROGRAM, claim, commit, eventually, is_running, kill};

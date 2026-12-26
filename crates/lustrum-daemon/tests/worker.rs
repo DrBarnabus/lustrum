@@ -12,10 +12,8 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Stdio},
 };
 
-use lustrum_query::worker::{
-    Answer, CopyPosition, Failure, Reply, Request,
-    frame::{self, Frame},
-};
+use lustrum_protocol::frame::{self, Frame};
+use lustrum_query::worker::{Answer, CopyPosition, Failure, Reply, Request};
 use support::{Home, commit, eventually, logged_by};
 
 /// Enough for copying them to take far longer than noticing that the input has closed.

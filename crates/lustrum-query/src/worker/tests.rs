@@ -1,18 +1,13 @@
-use std::{
-    io::{Cursor, Read},
-    sync::mpsc,
-};
+use std::{io::Cursor, sync::mpsc};
 
 use lustrum_model::{
     DateRange, Dimension, Direction, EfficiencyRequest, Filter, ReportRequest, SelectedTool, SessionColumn,
     SessionsRequest, ToolsRequest,
 };
+use lustrum_protocol::frame::{MAX_FRAME_BYTES, read};
 use lustrum_store::Store;
 
-use super::{
-    frame::{MAX_FRAME_BYTES, read},
-    *,
-};
+use super::*;
 
 fn frames(replies: &[u8]) -> Vec<Reply> {
     let mut input = replies;
@@ -21,54 +16,6 @@ fn frames(replies: &[u8]) -> Vec<Reply> {
         replies.push(reply);
     }
     replies
-}
-
-#[test]
-fn messages_are_read_back_until_the_input_closes() {
-    let mut output = Vec::new();
-    for message in ["first", "", "third"] {
-        Frame::new(&message).unwrap().write(&mut output).unwrap();
-    }
-
-    let mut input = output.as_slice();
-
-    for message in ["first", "", "third"] {
-        assert_eq!(read::<String>(&mut input).unwrap().unwrap(), message);
-    }
-    assert!(read::<String>(&mut input).unwrap().is_none());
-}
-
-#[test]
-fn a_message_cut_short_is_not_mistaken_for_a_closed_input() {
-    let mut whole = Vec::new();
-    Frame::new(&"message").unwrap().write(&mut whole).unwrap();
-
-    for length in 1..whole.len() {
-        let result = read::<String>(&mut &whole[..length]);
-        assert!(matches!(result, Err(FrameError::Truncated)), "{length}");
-    }
-}
-
-#[test]
-fn an_oversized_message_is_refused_before_it_is_read_or_sent() {
-    let mut input = Cursor::new((MAX_FRAME_BYTES + 1).to_le_bytes().to_vec()).chain(std::io::repeat(b' '));
-    assert!(matches!(read::<String>(&mut input), Err(FrameError::TooLarge)));
-
-    let largest = "x".repeat(MAX_FRAME_BYTES as usize - 2);
-    let mut output = Vec::new();
-    Frame::new(&largest).unwrap().write(&mut output).unwrap();
-    assert_eq!(read::<String>(&mut output.as_slice()).unwrap().unwrap(), largest);
-    assert!(matches!(Frame::new(&(largest + "x")), Err(FrameError::TooLarge)));
-}
-
-#[test]
-fn a_malformed_message_is_not_quoted() {
-    let mut input = b"\x08\0\0\0\"secret\"".as_slice();
-
-    let error = read::<Request>(&mut input).unwrap_err();
-
-    assert!(matches!(error, FrameError::Malformed));
-    assert!(!format!("{error} {error:?}").contains("secret"));
 }
 
 #[test]

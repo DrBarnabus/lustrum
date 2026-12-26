@@ -30,6 +30,7 @@ jiff = { workspace = true, features = ["std"] }
 lustrum-collect.workspace = true
 lustrum-model.workspace = true
 lustrum-prices.workspace = true
+lustrum-protocol.workspace = true
 lustrum-query.workspace = true
 lustrum-store.workspace = true
 serde = { workspace = true, features = ["derive", "std"] }

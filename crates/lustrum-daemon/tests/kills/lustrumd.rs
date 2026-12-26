@@ -8,7 +8,7 @@ use std::{
 
 use lustrum_daemon::RequestError;
 use lustrum_dataset::Spec;
-use lustrum_query::worker::frame;
+use lustrum_protocol::frame;
 
 use crate::{
     platform::Worker,

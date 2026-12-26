@@ -1,4 +1,3 @@
-pub mod frame;
 mod message;
 #[cfg(test)]
 mod tests;
@@ -12,11 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lustrum_protocol::frame::{self, Frame, FrameError};
 use lustrum_store::{OpenError, ReadOnlyStore};
 use serde::Serialize;
 
 use crate::{QueryError, RebuildReason, Replica, ReplicaError};
-use frame::{Frame, FrameError};
 pub use message::{Answer, CopyPosition, Failure, Refusal, Reply, Request};
 
 const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(20);

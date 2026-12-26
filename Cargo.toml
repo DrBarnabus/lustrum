@@ -26,6 +26,7 @@ lustrum-daemon = { path = "crates/lustrum-daemon" }
 lustrum-dataset = { path = "tools/dataset" }
 lustrum-model = { path = "crates/lustrum-model" }
 lustrum-prices = { path = "crates/lustrum-prices" }
+lustrum-protocol = { path = "crates/lustrum-protocol" }
 lustrum-query = { path = "crates/lustrum-query" }
 lustrum-store = { path = "crates/lustrum-store" }
 memchr = { version = "2.8.4", default-features = false }

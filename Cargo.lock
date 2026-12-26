@@ -4521,6 +4521,7 @@ dependencies = [
  "lustrum-dataset",
  "lustrum-model",
  "lustrum-prices",
+ "lustrum-protocol",
  "lustrum-query",
  "lustrum-store",
  "rand_xoshiro",
@@ -4588,6 +4589,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lustrum-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "lustrum-query"
 version = "0.1.0"
 dependencies = [
@@ -4595,6 +4605,7 @@ dependencies = [
  "jiff 1.1.1",
  "lustrum-dataset",
  "lustrum-model",
+ "lustrum-protocol",
  "lustrum-store",
  "proptest",
  "rusqlite",
