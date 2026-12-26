@@ -1,5 +1,6 @@
 use std::{
     path::Path,
+    process,
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
@@ -25,14 +26,28 @@ pub struct Memory {
     resident: u64,
 }
 
-impl Memory {
-    fn of(system: &mut System, process: u32) -> Option<Self> {
-        let process = Pid::from_u32(process);
-        system.refresh_processes(ProcessesToUpdate::Some(&[process]), true);
-        system.process(process).map(|process| Self {
+fn look_at(system: &mut System, process: u32) -> Option<(Memory, Duration)> {
+    let process = Pid::from_u32(process);
+    system.refresh_processes(ProcessesToUpdate::Some(&[process]), true);
+    system.process(process).map(|process| {
+        let memory = Memory {
             own: process.virtual_memory(),
             resident: process.memory(),
-        })
+        };
+        (memory, Duration::from_millis(process.accumulated_cpu_time()))
+    })
+}
+
+/// What all threads of this process have used since it started.
+pub fn processor_time_so_far() -> Result<Duration, Error> {
+    let (_, processor_time) =
+        look_at(&mut System::new()?, process::id()).ok_or(Error::Unexpected("this process can't be examined"))?;
+    Ok(processor_time)
+}
+
+impl Memory {
+    pub fn own_mebibytes(self) -> f64 {
+        self.own as f64 / f64::from(1 << 20)
     }
 
     pub fn highest(self, other: Self) -> Self {
@@ -52,6 +67,8 @@ pub struct Watched {
     pub afterwards: Memory,
     /// As seen every 20 ms, so a shorter peak can be missed.
     pub highest: Memory,
+    /// Of all its threads since it started.
+    pub processor_time: Duration,
 }
 
 /// Watches a process for as long as `work` takes. `process` finds its ID, if it is running.
@@ -66,7 +83,8 @@ pub fn watch<T>(
             let mut watched = Watched::default();
             loop {
                 let was_done = is_done.load(Ordering::Relaxed);
-                if let Some(memory) = process().and_then(|id| Memory::of(&mut system, id)) {
+                if let Some((memory, processor_time)) = process().and_then(|id| look_at(&mut system, id)) {
+                    watched.processor_time = processor_time;
                     watched.afterwards = memory;
                     watched.highest = watched.highest.highest(memory);
                 }
@@ -89,5 +107,7 @@ pub fn watch<T>(
 pub fn of_idle_lustrumd(program: &Path, home: &Path) -> Result<Memory, Error> {
     let lustrumd = Lustrumd::start(program, home)?;
     thread::sleep(TIME_TO_SETTLE);
-    Memory::of(&mut System::new()?, lustrumd.id()).ok_or(Error::Unexpected("lustrumd stopped while idle"))
+    let (memory, _) =
+        look_at(&mut System::new()?, lustrumd.id()).ok_or(Error::Unexpected("lustrumd stopped while idle"))?;
+    Ok(memory)
 }

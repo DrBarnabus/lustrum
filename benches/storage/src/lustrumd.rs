@@ -41,6 +41,10 @@ impl Lustrumd {
     pub fn id(&self) -> u32 {
         self.0.id()
     }
+
+    pub fn has_stopped(&mut self) -> Result<bool, Error> {
+        Ok(self.0.try_wait()?.is_some())
+    }
 }
 
 impl Drop for Lustrumd {

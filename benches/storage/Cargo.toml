@@ -9,22 +9,34 @@ publish.workspace = true
 [[bin]]
 name = "storage-bench"
 path = "src/main.rs"
-test = false
 
 [dependencies]
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 comfy-table.workspace = true
+ctrlc = { workspace = true, features = ["termination"] }
 jiff = { workspace = true, features = ["alloc", "tzdb-bundle-always"] }
+lustrum-collect.workspace = true
 lustrum-daemon.workspace = true
 lustrum-dataset.workspace = true
 lustrum-model.workspace = true
+lustrum-prices.workspace = true
 lustrum-query.workspace = true
 lustrum-store.workspace = true
+rusqlite.workspace = true
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json.workspace = true
 sha2.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
 thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["fs", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

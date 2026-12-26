@@ -1,8 +1,10 @@
-//! Measures the storage from end to end on the standard dataset, and prints what it finds as Markdown.
+//! Measures the storage from end to end on the standard dataset, or the first import of a real Claude Code folder, and
+//! prints what it finds as Markdown.
 
 mod dataset;
 mod error;
 mod events;
+mod first_import;
 mod home;
 mod import;
 mod live;
@@ -15,7 +17,7 @@ mod profile;
 mod queries;
 mod requests;
 
-use std::{env, error::Error as _, path::PathBuf, process::ExitCode};
+use std::{env, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use lustrum_daemon::DataFolder;
@@ -51,6 +53,14 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Mode {
+    /// Measures the first import of a real Claude Code folder instead, and prints Markdown.
+    FirstImport {
+        #[arg(long, default_value_t = 5)]
+        samples: usize,
+        /// `CLAUDE_CONFIG_DIR` or `~/.claude` if it isn't given.
+        #[arg(long)]
+        folder: Option<PathBuf>,
+    },
     #[command(name = profile::MODE, hide = true)]
     Profile { data_folder: PathBuf },
 }
@@ -59,6 +69,9 @@ fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let result = match arguments.mode {
         Some(Mode::Profile { data_folder }) => profile::answer_with_profiles(&DataFolder::new(data_folder)),
+        Some(Mode::FirstImport { samples, folder }) => {
+            Programs::find().and_then(|programs| first_import::run(&programs, folder.as_deref(), samples.max(1)))
+        }
         None => {
             let spec = Spec {
                 seed: arguments.seed,
@@ -71,25 +84,36 @@ fn main() -> ExitCode {
     let Err(error) = result else {
         return ExitCode::SUCCESS;
     };
-    eprintln!("error: {error}");
-    let mut cause = error.source();
-    while let Some(error) = cause {
-        eprintln!("  caused by: {error}");
-        cause = error.source();
-    }
+    eprintln!("error: {}", error.messages().join("\n  caused by: "));
     ExitCode::FAILURE
 }
 
+/// The folder in the build folder that holds this program and `lustrumd`.
+struct Programs(PathBuf);
+
+impl Programs {
+    fn find() -> Result<Self, Error> {
+        let program = env::current_exe()?;
+        let folder = program
+            .parent()
+            .ok_or(Error::Unexpected("this program has no folder"))?;
+        Ok(Self(folder.to_owned()))
+    }
+
+    fn lustrumd(&self) -> PathBuf {
+        self.0.join("lustrumd").with_extension(env::consts::EXE_EXTENSION)
+    }
+
+    /// Where the benchmarks keep their own files.
+    fn files(&self) -> PathBuf {
+        self.0.with_file_name("benches").join("storage")
+    }
+}
+
 fn run(spec: Spec, samples: usize) -> Result<(), Error> {
-    let programs = env::current_exe()?;
-    let programs = programs
-        .parent()
-        .ok_or(Error::Unexpected("this program has no folder"))?;
-    let target = programs
-        .parent()
-        .ok_or(Error::Unexpected("this program isn't in a build folder"))?;
-    let lustrumd = programs.join("lustrumd").with_extension(env::consts::EXE_EXTENSION);
-    let files = target.join("benches").join("storage");
+    let programs = Programs::find()?;
+    let lustrumd = programs.lustrumd();
+    let files = programs.files();
     let dataset = dataset::find_or_generate(&files.join("datasets"), spec)?;
 
     println!("# Storage benchmarks\n");

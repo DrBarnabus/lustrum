@@ -72,7 +72,12 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            let name = self.0.file_name().unwrap_or_default().display();
+            eprintln!(
+                "error: the temporary folder benches/storage/{name} in the build folder must be removed by hand: {error}"
+            );
+        }
     }
 }
 

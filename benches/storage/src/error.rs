@@ -1,6 +1,8 @@
-use std::io;
+use std::{error::Error as _, io};
 
-use lustrum_daemon::RequestError;
+use lustrum_collect::{UnreachableSource, claude_code::CollectError};
+use lustrum_daemon::{ConfigError, RequestError};
+use lustrum_prices::PriceFileError;
 use lustrum_query::{QueryError, ReplicaError};
 use lustrum_store::{OpenError, ReadError, WriteError};
 
@@ -8,8 +10,9 @@ use lustrum_store::{OpenError, ReadError, WriteError};
 pub enum Error {
     #[error("the dataset could not be generated")]
     Dataset(#[from] lustrum_dataset::Error),
-    #[error(transparent)]
-    Open(#[from] OpenError),
+    /// Its cause is left out, because that can quote the path of the database.
+    #[error("{0}")]
+    Open(OpenError),
     #[error(transparent)]
     Read(#[from] ReadError),
     #[error(transparent)]
@@ -20,6 +23,14 @@ pub enum Error {
     Copy(#[from] ReplicaError),
     #[error(transparent)]
     Query(#[from] QueryError),
+    #[error(transparent)]
+    Source(#[from] UnreachableSource),
+    #[error("{0} files or folders of the Claude Code folder could not be read, so the import would be incomplete")]
+    Unreadable(usize),
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("the bundled prices could not be read")]
+    Prices(#[from] PriceFileError),
     #[error("a file or process could not be used")]
     Io(#[from] io::Error),
     #[error("a request or profile could not be read or written")]
@@ -28,6 +39,46 @@ pub enum Error {
     Dates(#[from] jiff::Error),
     #[error("the system could not be examined: {0}")]
     System(#[from] sysinfo::Error),
+    #[error("Ctrl+C could not be listened for")]
+    Signal(#[from] ctrlc::Error),
+    #[error("interrupted")]
+    Interrupted,
     #[error("{0}")]
     Unexpected(&'static str),
+}
+
+impl From<OpenError> for Error {
+    fn from(error: OpenError) -> Self {
+        Self::Open(error)
+    }
+}
+
+/// Keeps SQLite's code and leaves out the message, which can quote the path of the database.
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Read(error.into())
+    }
+}
+
+impl From<CollectError<Self>> for Error {
+    fn from(error: CollectError<Self>) -> Self {
+        match error {
+            CollectError::Unreachable(error) => error.into(),
+            CollectError::Thread(error) => error.into(),
+            CollectError::HandOver(error) => error,
+        }
+    }
+}
+
+impl Error {
+    /// What went wrong, and then the cause of each before it.
+    pub fn messages(&self) -> Vec<String> {
+        let mut messages = vec![self.to_string()];
+        let mut cause = self.source();
+        while let Some(error) = cause {
+            messages.push(error.to_string());
+            cause = error.source();
+        }
+        messages
+    }
 }

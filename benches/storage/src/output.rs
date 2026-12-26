@@ -49,6 +49,38 @@ impl Timings {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Numbers(Vec<f64>);
+
+impl FromIterator<f64> for Numbers {
+    fn from_iter<T: IntoIterator<Item = f64>>(numbers: T) -> Self {
+        let mut numbers: Vec<_> = numbers.into_iter().collect();
+        numbers.sort_by(f64::total_cmp);
+        Self(numbers)
+    }
+}
+
+impl Numbers {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn median(&self) -> Option<f64> {
+        let last = self.0.len().checked_sub(1)?;
+        Some((self.0.get(last / 2)? + self.0.get(last.div_ceil(2))?) / 2.0)
+    }
+
+    pub fn cells(&self, decimals: usize) -> [String; 2] {
+        let (Some(median), Some(smallest), Some(largest)) = (self.median(), self.0.first(), self.0.last()) else {
+            return Default::default();
+        };
+        [
+            format!("{median:.decimals$}"),
+            format!("{smallest:.decimals$} to {largest:.decimals$}"),
+        ]
+    }
+}
+
 pub fn milliseconds(time: Duration) -> String {
     format!("{:.1}", time.as_secs_f64() * 1_000.0)
 }
@@ -65,4 +97,22 @@ pub fn print_table(names: usize, header: &[&str], rows: impl IntoIterator<Item =
         column.set_cell_alignment(CellAlignment::Right);
     }
     println!("{table}\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_summed_up_by_their_median_and_range() {
+        for (numbers, median, range) in [
+            (&[2.5][..], "2.5", "2.5 to 2.5"),
+            (&[3.0, 1.0, 9.0], "3.0", "1.0 to 9.0"),
+            (&[4.0, 1.0, 9.0, 2.0], "3.0", "1.0 to 9.0"),
+            (&[], "", ""),
+        ] {
+            let numbers: Numbers = numbers.iter().copied().collect();
+            assert_eq!(numbers.cells(1), [median, range]);
+        }
+    }
 }
