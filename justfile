@@ -56,6 +56,11 @@ reconcile folder="":
 install:
     @scripts/install.sh
 
+[doc("Run a development copy of the service until Ctrl+C, apart from an installed one")]
+dev:
+    cargo build --package lustrum-daemon --package lustrum-cli
+    LUSTRUM_HOME=target/dev-home target/debug/lustrumd
+
 [doc("Build for release with the lockfile as it is")]
 build-release:
     cargo build --workspace --release --locked
