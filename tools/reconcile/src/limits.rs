@@ -172,7 +172,13 @@ fn faults_of_model(session: usize, is_sdk: bool, compared: &Compared) -> Vec<Fau
         let ours = compared.recorded_usage_cost;
         let beyond = ours.map(|ours| PRICE_DIFFERENCE.beyond((ours - recorded).abs(), recorded));
         if beyond != Some(None) {
-            faults.push(fault(Limit::Price, Measure::Cost, recorded, ours, beyond.flatten()));
+            faults.push(fault(
+                Limit::Price,
+                Measure::CostNanodollars,
+                recorded,
+                ours,
+                beyond.flatten(),
+            ));
         }
     }
     faults

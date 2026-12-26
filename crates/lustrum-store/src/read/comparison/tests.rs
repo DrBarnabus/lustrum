@@ -59,7 +59,7 @@ impl Database {
         names.collect()
     }
 
-    fn defect(&mut self, session: &str) -> Option<(Measure, u64, u64)> {
+    fn defect(&mut self, session: &str) -> Option<(Option<String>, Measure, u64, u64)> {
         let id = "SELECT id FROM session WHERE external_id = ?1";
         let id = self
             .store
@@ -72,7 +72,7 @@ impl Database {
             id: session.to_owned(),
         };
         assert_eq!(defect.session, expected);
-        Some((defect.measure, defect.computed, defect.recorded))
+        Some((defect.model, defect.measure, defect.computed, defect.recorded))
     }
 }
 
@@ -197,9 +197,9 @@ fn a_session_that_exceeds_its_total_by_over_a_hundredth_has_a_defect() {
 
         let defect = database.defect("pear");
 
-        let measures = [Measure::Input, Measure::Cost];
+        let measures = [Measure::Input, Measure::CostNanodollars];
         assert_eq!(defect.is_some(), is_defect, "{computed} {recorded}");
-        assert!(defect.is_none_or(|(measure, ..)| measures.contains(&measure)));
+        assert!(defect.is_none_or(|(_, measure, ..)| measures.contains(&measure)));
     }
 }
 
@@ -212,7 +212,10 @@ fn a_defect_shows_the_largest_excess_for_what_was_recorded() {
         vec![total("pear", 100, recorded)],
     ));
 
-    assert_eq!(database.defect("pear"), Some((Measure::Output, 300, 100)));
+    assert_eq!(
+        database.defect("pear"),
+        Some((Some("model-a".to_owned()), Measure::Output, 300, 100))
+    );
 }
 
 #[test]
@@ -255,7 +258,7 @@ fn a_call_without_a_model_is_only_compared_with_a_total_without_one() {
         (vec![of_model_a(), usage(None, 200, 0)], None),
         (
             vec![of_model_a(), usage(None, 100, 0)],
-            Some((Measure::Input, 200, 100)),
+            Some((None, Measure::Input, 200, 100)),
         ),
     ] {
         let mut database = Database::with(&batch(
@@ -279,7 +282,10 @@ fn a_total_without_usage_is_compared_with_the_cost_of_the_whole_session() {
         vec![total("pear", 100, vec![only_cost])],
     ));
 
-    assert_eq!(database.defect("pear"), Some((Measure::Cost, 240, 200)));
+    assert_eq!(
+        database.defect("pear"),
+        Some((None, Measure::CostNanodollars, 240, 200))
+    );
 
     let overrides = [price("model-b", 9)];
     database
@@ -300,17 +306,21 @@ fn a_price_that_the_user_has_set_is_no_defect() {
     let set = |database: &mut Database, prices: &[Price]| {
         database.store.replace_prices(PriceOrigin::Override, prices).unwrap();
     };
+    let model_a = || Some("model-a".to_owned());
     assert_eq!(database.defect("pear"), None);
 
     set(&mut database, &[price("model-a", 50)]);
     assert_eq!(database.defect("pear"), None);
-    assert_eq!(database.defect("plum"), Some((Measure::Input, 200, 100)));
+    assert_eq!(database.defect("plum"), Some((model_a(), Measure::Input, 200, 100)));
 
     // Without the override, a price that is too high is one.
     set(&mut database, &[]);
     let bundled = [price("model-a", 50)];
     database.store.replace_prices(PriceOrigin::Bundled, &bundled).unwrap();
-    assert_eq!(database.defect("pear"), Some((Measure::Cost, 5_000, 200)));
+    assert_eq!(
+        database.defect("pear"),
+        Some((model_a(), Measure::CostNanodollars, 5_000, 200))
+    );
 }
 
 #[test]

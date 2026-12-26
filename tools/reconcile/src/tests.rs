@@ -396,7 +396,7 @@ fn a_record_under_two_sources_counts_once() {
 
     let compared = only(&comparison);
     assert_eq!(compared.numbers(Measure::Input), Some((10, 10)));
-    assert_eq!(compared.numbers(Measure::Cost), Some((60_000, 60_000)));
+    assert_eq!(compared.numbers(Measure::CostNanodollars), Some((60_000, 60_000)));
 }
 
 #[test]
@@ -411,7 +411,7 @@ fn a_total_is_exceeded_by_more_than_a_hundredth_of_it_however_small() {
         cases(&computed(1_011, 1_000)),
         [
             (Limit::Excess, Measure::Output, Some(1)),
-            (Limit::Excess, Measure::Cost, Some(20_000)),
+            (Limit::Excess, Measure::CostNanodollars, Some(20_000)),
         ]
     );
     assert_eq!(cases(&computed(3, 2)).len(), 2);
@@ -560,7 +560,7 @@ fn a_session_run_through_the_sdk_must_be_equal_on_every_measure() {
                 Measure::CacheRead => &mut other.cache_read_tokens,
                 Measure::CacheWrite => &mut other.cache_write_tokens,
                 Measure::WebSearches => &mut other.web_searches,
-                Measure::Cost => other.cost_nanodollars.as_mut().unwrap(),
+                Measure::CostNanodollars => other.cost_nanodollars.as_mut().unwrap(),
             };
             *number = number.checked_add_signed(difference).unwrap();
 
@@ -766,13 +766,13 @@ fn a_model_that_is_only_computed_or_only_recorded_is_compared_with_nothing() {
         [
             (Limit::Excess, Measure::Input, Some(10)),
             (Limit::Excess, Measure::Output, Some(1)),
-            (Limit::Excess, Measure::Cost, Some(60_000)),
+            (Limit::Excess, Measure::CostNanodollars, Some(60_000)),
         ]
     );
     assert_eq!(recorded.subject, Subject::Model("claude-long".to_owned()));
     assert_eq!(recorded.numbers(Measure::Input), Some((0, 500)));
     // 500 x 4,000 + 30 x 20,000
-    assert_eq!(recorded.numbers(Measure::Cost), Some((0, 2_600_000)));
+    assert_eq!(recorded.numbers(Measure::CostNanodollars), Some((0, 2_600_000)));
     assert_eq!(recorded.recorded_usage_cost, Some(2_600_000));
 }
 
@@ -800,7 +800,7 @@ fn a_total_without_a_model_is_compared_with_the_cost_of_the_whole_session() {
     );
     assert_eq!(compared.numbers(Measure::Output), None);
     // 10 x 4,000 + 1 x 20,000, and 10 x 4,000 + 5 x 20,000
-    assert_eq!(compared.numbers(Measure::Cost), Some((200_000, 200_000)));
+    assert_eq!(compared.numbers(Measure::CostNanodollars), Some((200_000, 200_000)));
     assert_eq!(cases(&comparison), []);
 }
 
@@ -849,7 +849,7 @@ fn only_calls_with_a_long_context_are_priced_as_such() {
         (10_464_322, false),
     ] {
         let faults = cases(&session_of(calls(), vec![recorded(recorded_cost)]));
-        let expected = (Limit::Price, Measure::Cost, Some(1));
+        let expected = (Limit::Price, Measure::CostNanodollars, Some(1));
         assert_eq!(faults, if is_right { vec![] } else { vec![expected] });
     }
 }
@@ -912,7 +912,7 @@ fn a_recorded_cost_without_a_price_to_check_it_with_fails() {
     );
 
     assert_eq!(only(&comparison).computed.unpriced_calls, 1);
-    assert_eq!(cases(&comparison), [(Limit::Price, Measure::Cost, None)]);
+    assert_eq!(cases(&comparison), [(Limit::Price, Measure::CostNanodollars, None)]);
 }
 
 #[test]

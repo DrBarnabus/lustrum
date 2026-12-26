@@ -1106,8 +1106,13 @@ fn a_session_that_exceeds_its_recorded_total_is_a_defect() {
     };
     // Three replies write 978 tokens to the cache each.
     assert_eq!(
-        (defect.measure, defect.computed, defect.recorded),
-        (Measure::CacheWrite, 2_934, 1_718)
+        (
+            defect.model.as_deref(),
+            defect.measure,
+            defect.computed,
+            defect.recorded
+        ),
+        (Some("claude-alder-9"), Measure::CacheWrite, 2_934, 1_718)
     );
 }
 

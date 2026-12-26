@@ -174,6 +174,7 @@ fn only_other_defects_than_before_are_news() {
             agent_type: "claude-code".to_owned(),
             id: session.to_owned(),
         },
+        model: Some("model-a".to_owned()),
         measure: Measure::Output,
         computed,
         recorded: 100,

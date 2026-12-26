@@ -320,8 +320,13 @@ mod tests {
         home.wait_until_found(&["pear"]);
         let [defect] = home.status.describe().defects.unwrap().first.try_into().unwrap();
         assert_eq!(
-            (defect.measure, defect.computed, defect.recorded),
-            (Measure::Output, 200, 100)
+            (
+                defect.model.as_deref(),
+                defect.measure,
+                defect.computed,
+                defect.recorded
+            ),
+            (Some("model-a"), Measure::Output, 200, 100)
         );
 
         home.store("fig", 1, 300, Some(100));

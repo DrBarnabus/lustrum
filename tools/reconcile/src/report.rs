@@ -353,8 +353,8 @@ fn price_row(subject: &Subject, compared: &[&Compared]) -> Option<Vec<String>> {
     Some(vec![
         name(subject),
         sessions.to_string(),
-        amount(Measure::Cost, recorded),
-        amount(Measure::Cost, ours),
+        amount(Measure::CostNanodollars, recorded),
+        amount(Measure::CostNanodollars, ours),
         percentage(ours - recorded, recorded),
         largest.map_or_else(
             || NONE.to_owned(),
@@ -410,7 +410,7 @@ fn is_plain(name: &str) -> bool {
 
 fn amount(measure: Measure, amount: i128) -> String {
     match measure {
-        Measure::Cost => format!("${:.6}", amount as f64 / NANODOLLARS),
+        Measure::CostNanodollars => format!("${:.6}", amount as f64 / NANODOLLARS),
         _ => amount.to_string(),
     }
 }
@@ -434,7 +434,7 @@ fn title(measure: Measure) -> String {
         Measure::CacheRead => "Cache read",
         Measure::CacheWrite => "Cache write",
         Measure::WebSearches => "Web searches",
-        Measure::Cost => "Cost",
+        Measure::CostNanodollars => "Cost",
     };
     title.to_owned()
 }

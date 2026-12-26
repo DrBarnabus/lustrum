@@ -77,7 +77,7 @@ impl Computed {
             Measure::CacheRead => self.cache_read,
             Measure::CacheWrite => self.cache_write_5m + self.cache_write_1h,
             Measure::WebSearches => self.web_searches,
-            Measure::Cost => self.cost,
+            Measure::CostNanodollars => self.cost,
         }
     }
 
@@ -123,7 +123,7 @@ impl Recorded {
             Measure::CacheRead => Some(self.usage?.cache_read),
             Measure::CacheWrite => Some(self.usage?.cache_write),
             Measure::WebSearches => Some(self.usage?.web_searches),
-            Measure::Cost => self.cost,
+            Measure::CostNanodollars => self.cost,
         }
     }
 }
@@ -279,15 +279,15 @@ impl Snapshot<'_> {
         let SessionComparison::Current { models, .. } = self.compare_with_total(session_id)? else {
             return Ok(None);
         };
-        let numbers = models.values().flat_map(|(computed, recorded)| {
+        let numbers = models.iter().flat_map(|(subject, (computed, recorded))| {
             Measure::ALL
                 .into_iter()
-                .filter_map(|measure| Some((measure, computed.of(measure), recorded.of(measure)?)))
+                .filter_map(move |measure| Some((subject, measure, computed.of(measure), recorded.of(measure)?)))
         });
-        let exceeded = numbers.filter(|(_, computed, recorded)| excess(*computed, *recorded).is_some());
+        let exceeded = numbers.filter(|(.., computed, recorded)| excess(*computed, *recorded).is_some());
         let share = |computed: i128, recorded: i128| computed as f64 / recorded as f64;
-        let Some((measure, computed, recorded)) =
-            exceeded.max_by(|one, other| share(one.1, one.2).total_cmp(&share(other.1, other.2)))
+        let Some((subject, measure, computed, recorded)) =
+            exceeded.max_by(|one, other| share(one.2, one.3).total_cmp(&share(other.2, other.3)))
         else {
             return Ok(None);
         };
@@ -302,6 +302,10 @@ impl Snapshot<'_> {
             })?;
         Ok(Some(Defect {
             session,
+            model: match subject {
+                Subject::Model(model) => Some(model.clone()),
+                Subject::UnnamedModel | Subject::WholeSession => None,
+            },
             measure,
             computed: u64::try_from(computed).unwrap_or(u64::MAX),
             recorded: u64::try_from(recorded).unwrap_or(u64::MAX),

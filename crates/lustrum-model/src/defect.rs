@@ -11,8 +11,7 @@ pub enum Measure {
     CacheRead,
     CacheWrite,
     WebSearches,
-    /// In nano-dollars.
-    Cost,
+    CostNanodollars,
 }
 
 impl Measure {
@@ -22,7 +21,7 @@ impl Measure {
         Self::CacheRead,
         Self::CacheWrite,
         Self::WebSearches,
-        Self::Cost,
+        Self::CostNanodollars,
     ];
 }
 
@@ -30,8 +29,9 @@ impl Measure {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Defect {
     pub session: SessionKey,
-    /// Where the excess is largest compared with what was recorded. Both numbers are those of a single model, unless the
-    /// agent recorded only the cost of the whole session.
+    /// The one whose excess is largest compared with what was recorded. Both numbers are its own. `None` if the agent
+    /// recorded usage without a model, or only the cost of the whole session.
+    pub model: Option<String>,
     pub measure: Measure,
     pub computed: u64,
     pub recorded: u64,
