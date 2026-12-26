@@ -50,6 +50,7 @@ fn importing_twice_changes_nothing() {
     assert_eq!((look.read.len(), look.failures.len()), (18, 0));
     let before = (database.contents(), database.items());
 
+    assert!(database.collector().plan(Scope::Everything).tasks.is_empty());
     assert!(database.import().is_empty());
     assert_eq!((database.contents(), database.items()), before);
 }

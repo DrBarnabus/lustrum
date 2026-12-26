@@ -103,6 +103,40 @@ fn a_subagent_can_start_a_run() {
 }
 
 #[test]
+fn of_two_calls_that_started_a_run_the_same_one_always_counts() {
+    let resuming = |call| {
+        text_of(&[
+            Subagent.reply(5, "msg_9", &tool_use(call, "Workflow", "{}")),
+            Subagent.spawn_result(6, "p1", call, &workflow(RUN)),
+        ])
+    };
+    for (call, expected) in [
+        ("toolu_a", linked_to("", WORKFLOW_CALL)),
+        ("toolu_z", linked_to(AGENT, "toolu_z")),
+    ] {
+        for is_main_first in [false, true] {
+            let home = Home::new();
+            let mut files = [(SUBAGENT, resuming(call)), (MAIN, text_of(&starting()))];
+            if is_main_first {
+                files.reverse();
+            }
+            let mut database = home.database();
+            let mut collector = database.collector();
+            for (path, lines) in files {
+                home.write(path, lines);
+                database.look(&mut collector, Scope::Everything);
+            }
+            write_worker(&home, &IN_RUN.replace(AGENT, OTHER_AGENT));
+
+            let look = database.look(&mut collector, Scope::Everything);
+
+            assert_eq!(look.only().batch.threads.len(), 2);
+            assert_eq!(database.link(), expected);
+        }
+    }
+}
+
+#[test]
 fn a_call_named_by_the_metadata_counts_before_that_of_the_run() {
     for is_subagent_first in [false, true] {
         let home = Home::new();

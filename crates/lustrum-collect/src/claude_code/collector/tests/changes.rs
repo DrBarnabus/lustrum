@@ -305,9 +305,24 @@ fn only_files_with_events_in_the_range_are_read_again() {
         assert_eq!(database.look(&mut collector, Scope::Everything).names(), expected);
     }
 
-    let mut collector = database.collector();
-    collector.read_again(time(13)..time(100));
-    assert!(database.look(&mut collector, Scope::Everything).is_empty());
+    let after = |second| (Bound::Excluded(time(second)), Bound::Unbounded);
+    let before = |second| (Bound::Unbounded, Bound::Excluded(time(second)));
+    for (range, expected) in [
+        (after(11), vec![MAIN, &other]),
+        (after(12), vec![&other]),
+        (after(100), vec![]),
+        (before(1), vec![]),
+        (before(100), vec![MAIN]),
+        (before(101), vec![MAIN, &other]),
+    ] {
+        let mut collector = database.collector();
+        collector.read_again(range);
+        assert_eq!(
+            database.look(&mut collector, Scope::Everything).names(),
+            expected,
+            "{range:?}"
+        );
+    }
 }
 
 /// Makes it look as if an older parser had read it.

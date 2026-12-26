@@ -94,12 +94,16 @@ fn only_the_given_files_and_folders_are_looked_at() {
         home.write(path, &reply);
     }
     home.write(SUBAGENT_METADATA, agent_metadata());
+    let subagents = format!("{SESSION_FOLDER}/subagents");
+    let workflows = format!("{subagents}/workflows");
 
     for (paths, expected) in [
         (vec![MAIN], vec![MAIN]),
         (vec![SUBAGENT_METADATA], vec![SUBAGENT]),
         (vec![SUBAGENT, SUBAGENT_METADATA, SUBAGENT], vec![SUBAGENT]),
         (vec![SESSION_FOLDER], vec![SUBAGENT, IN_RUN]),
+        (vec![&subagents], vec![SUBAGENT, IN_RUN]),
+        (vec![&workflows], vec![IN_RUN]),
         (vec!["projects/C--dev-orchard"], vec![MAIN, SUBAGENT, IN_RUN, &other]),
         (vec!["projects"], vec![MAIN, SUBAGENT, IN_RUN, &other]),
         (vec![""], vec![MAIN, SUBAGENT, IN_RUN, &other]),
@@ -249,12 +253,15 @@ fn files_that_nobody_reads_are_noticed_unless_they_are_known() {
     // Its main thread is gone, but it still has subagents.
     let of_another = "projects/C--dev-hedge/5e55/pears.txt".to_owned();
     home.write("projects/C--dev-hedge/5e55/subagents/agent-a1.jsonl", "");
+    let without_subagents = "projects/C--dev-hedge/5e56/pears.txt".to_owned();
+    home.write("projects/C--dev-hedge/5e56.jsonl", "");
     for path in [
         &beside_subagents,
         &json_beside_subagents,
         &outside,
         &json_outside,
         &of_another,
+        &without_subagents,
     ] {
         home.write(path, "");
     }
@@ -271,6 +278,7 @@ fn files_that_nobody_reads_are_noticed_unless_they_are_known() {
         outside.clone(),
         json_outside.clone(),
         of_another.clone(),
+        without_subagents.clone(),
     ];
     expected.sort_unstable();
     assert_eq!(unread(&collector), expected);
@@ -281,7 +289,7 @@ fn files_that_nobody_reads_are_noticed_unless_they_are_known() {
     database.look(&mut collector, Scope::Only(&[home.path(MAIN)]));
     assert_eq!(unread(&collector), expected);
     database.look(&mut collector, Scope::Everything);
-    assert_eq!(unread(&collector), [of_another]);
+    assert_eq!(unread(&collector), [of_another, without_subagents]);
 }
 
 #[test]

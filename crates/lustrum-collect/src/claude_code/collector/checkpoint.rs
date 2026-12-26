@@ -80,3 +80,23 @@ impl Ends {
             .fold(0, |number, byte| (number << 8) | u64::from(*byte))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn different_ends_have_different_hashes() {
+        let hashes: BTreeSet<_> = (0..1000)
+            .map(|number| {
+                let mut ends = Ends::default();
+                ends.extend(format!("pear {number}\n").as_bytes());
+                ends.hash()
+            })
+            .collect();
+
+        assert_eq!(hashes.len(), 1000);
+    }
+}
