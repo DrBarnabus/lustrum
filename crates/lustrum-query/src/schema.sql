@@ -39,6 +39,8 @@ CREATE TABLE session (
 CREATE TABLE thread (
     id BIGINT NOT NULL,
     session_id BIGINT NOT NULL,
+    -- Empty for the main thread.
+    external_id VARCHAR NOT NULL,
     is_main BOOLEAN NOT NULL,
     subagent_type VARCHAR,
     parent_thread_id BIGINT
@@ -93,6 +95,7 @@ CREATE TABLE model_call (
 -- Calls that were only mentioned, such as by a result, are left out until the call itself is seen.
 CREATE TABLE tool_call (
     id BIGINT NOT NULL,
+    external_id VARCHAR NOT NULL,
     message_id BIGINT NOT NULL,
     session_id BIGINT NOT NULL,
     thread_id BIGINT NOT NULL,

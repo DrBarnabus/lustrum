@@ -14,7 +14,7 @@ pub const FACTS: &[(&str, &str)] = &[
     ),
     (
         "thread",
-        "SELECT id, session_id, length(external_id) = 0 AS is_main, subagent_type, parent_thread_id FROM thread",
+        "SELECT id, session_id, external_id, length(external_id) = 0 AS is_main, subagent_type, parent_thread_id FROM thread",
     ),
     (
         "turn",
@@ -46,8 +46,8 @@ pub const FACTS: &[(&str, &str)] = &[
     ),
     (
         "tool_call",
-        "SELECT tool_call.id, message_id, tool_id, descriptor_id, started_at, tool_call.ended_at, outcome,
-                result_bytes, timing_source = 'exact' AS has_exact_start, thread_id, turn_id, location_id,
+        "SELECT tool_call.id, tool_call.external_id, message_id, tool_id, descriptor_id, started_at,
+                tool_call.ended_at, outcome, result_bytes, timing_source = 'exact' AS has_exact_start, thread_id, turn_id, location_id,
                 skill_id,
                 (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id,
                 (SELECT source_id FROM source_item WHERE source_item.id = message.source_item_id) AS source_id

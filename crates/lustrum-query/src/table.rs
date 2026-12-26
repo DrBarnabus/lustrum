@@ -84,7 +84,7 @@ copied_rows! {
     Session as "session" by (id) => {
         id, agent_type, external_id, project_id, title, first_event_at, last_event_at,
     }
-    Thread as "thread" by (id) => { id, session_id, is_main, subagent_type, parent_thread_id }
+    Thread as "thread" by (id) => { id, session_id, external_id, is_main, subagent_type, parent_thread_id }
     Turn as "turn" by (id) => { id, session_id, thread_id, started_at }
     TurnSpan as "turn_span" by (turn_id, external_id) => {
         turn_id, external_id, session_id, thread_id, ended_at, duration_ms,
@@ -98,8 +98,8 @@ copied_rows! {
         cache_write_1h_tokens, cost_nanodollars,
     }
     ToolCall as "tool_call" by (id) if |call| call.message_id.is_some() => {
-        id, message_id, session_id, thread_id, turn_id, location_id, source_id, skill_id, tool_id, descriptor_id,
-        started_at, has_exact_start, ended_at, outcome, result_bytes,
+        id, external_id, message_id, session_id, thread_id, turn_id, location_id, source_id, skill_id, tool_id,
+        descriptor_id, started_at, has_exact_start, ended_at, outcome, result_bytes,
     }
     Compaction as "compaction" by (thread_id, external_id) => {
         thread_id, external_id, session_id, occurred_at, tokens_before,

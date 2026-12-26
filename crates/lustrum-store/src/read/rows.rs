@@ -111,6 +111,8 @@ rows! {
     Thread from "thread" counted by "SELECT max(id) FROM thread" {
         id: i64 = "id",
         session_id: i64 = "session_id",
+        /// Empty for the main thread.
+        external_id: String = "external_id",
         is_main: bool = "external_id = ''",
         subagent_type: Option<String> = "subagent_type",
         parent_thread_id: Option<i64> = "parent_thread_id",
@@ -196,6 +198,7 @@ rows! {
         including changes of "message"
         counted by "SELECT max(id) - (SELECT count(*) FROM tool_call WHERE message_id IS NULL) FROM tool_call" {
         id: i64 = "tool_call.id",
+        external_id: String = "tool_call.external_id",
         /// `None` until the call itself has been seen, and so are the other values that come from it or its message.
         message_id: Option<i64> = "tool_call.message_id",
         session_id: Option<i64> = "thread.session_id",
