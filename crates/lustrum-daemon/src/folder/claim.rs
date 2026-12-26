@@ -15,6 +15,7 @@ pub struct Claim {
     pub folders: Folders,
     pub(crate) state: PathBuf,
     pub(crate) had_saved_folders: bool,
+    /// The one of the state folder is released last, because whoever gets it expects to get the other one too.
     _locks: [File; 2],
 }
 
@@ -44,7 +45,7 @@ impl Claim {
             folders,
             state,
             had_saved_folders,
-            _locks: [state_lock, data_lock],
+            _locks: [data_lock, state_lock],
         })
     }
 }
