@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lustrum_model::{
-    Batch, LongContext, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, ThreadId, ThreadKey,
-    TokenRates, Tokens,
+    Batch, LongContext, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, RequestPurpose,
+    ThreadId, ThreadKey, TokenRates, Tokens,
 };
 use lustrum_store::Store;
 use rusqlite::{Connection, types::Value};
@@ -111,6 +111,10 @@ fn rows_in(spec: Spec) -> BTreeMap<&'static str, usize> {
         for span in batch.turn_spans {
             turn_spans.insert((span.thread, span.turn, span.id));
         }
+        for request in batch.client_requests {
+            model_calls += request.model_calls.len();
+            messages.insert(request.id);
+        }
         for message in batch.messages {
             model_calls += message.model_calls.len();
             tool_calls.extend(message.tool_calls.into_iter().map(|call| call.id));
@@ -137,12 +141,18 @@ fn rows_in(spec: Spec) -> BTreeMap<&'static str, usize> {
 
 fn costs_in(spec: Spec) -> BTreeMap<String, Vec<Option<u64>>> {
     let prices = crate::prices(&spec);
-    crate::batches(spec)
-        .flat_map(|batch| batch.messages)
-        .map(|message| {
-            let cost = |call| prices::cost(&prices, call, message.occurred_at);
-            let costs = message.model_calls.iter().map(cost).collect();
-            (message.id, costs)
+    let mut calls = Vec::new();
+    for batch in crate::batches(spec) {
+        let messages = batch.messages.into_iter();
+        calls.extend(messages.map(|message| (message.id, message.occurred_at, message.model_calls)));
+        let requests = batch.client_requests.into_iter();
+        calls.extend(requests.map(|request| (request.id, request.started_at, request.model_calls)));
+    }
+    calls
+        .into_iter()
+        .map(|(id, at, calls)| {
+            let costs = calls.iter().map(|call| prices::cost(&prices, call, at)).collect();
+            (id, costs)
         })
         .collect()
 }
@@ -200,8 +210,11 @@ fn the_event_count_is_met() {
         let rows = rows_in(spec);
         let summary = tally(spec);
 
-        let made = (rows["message"] + rows["tool_call"]) as u64;
-        assert_eq!(made, summary.messages + summary.tool_calls);
+        let made = summary.messages + summary.tool_calls;
+        assert_eq!(
+            (rows["message"] + rows["tool_call"]) as u64,
+            made + summary.client_requests
+        );
         assert!(made.abs_diff(events) <= events / 1_000, "{made} of {events}");
     }
 }
@@ -210,6 +223,7 @@ fn the_event_count_is_met() {
 fn proportions_are_within_bounds() {
     let summary = tally(Spec::new(4, EVENTS));
     for (name, low, high) in [
+        ("client requests per 1,000 messages", 1.0, 20.0),
         ("messages per main thread, mean", 30.0, 90.0),
         ("messages per subagent thread, mean", 17.0, 35.0),
         ("subagents per session, mean", 2.0, 7.0),
@@ -240,6 +254,12 @@ fn the_rarer_things_are_present() {
     let mut calls = BTreeSet::new();
     let mut spawning = Vec::new();
     for batch in crate::batches(spec) {
+        present.extend(batch.client_requests.iter().map(|request| match request.purpose {
+            RequestPurpose::Compaction => "request to compact",
+            RequestPurpose::WebFetch => "request to fetch",
+            RequestPurpose::WebSearch => "request to search",
+            RequestPurpose::Other => "unknown request",
+        }));
         for message in &batch.messages {
             for call in &message.model_calls {
                 let price = prices
@@ -299,6 +319,9 @@ fn the_rarer_things_are_present() {
         "fast",
         "in the US",
         "long context",
+        "request to compact",
+        "request to fetch",
+        "request to search",
         "second host",
         "spawned thread",
         "turn span",
@@ -316,6 +339,7 @@ fn times_are_in_order_and_end_by_the_end() {
     let mut seen = Seen::default();
     let mut covered = BTreeMap::new();
     let mut ended = BTreeMap::new();
+    let mut requests = Vec::new();
     let mut earliest = spec.end;
     let mut latest = 0;
     for batch in crate::batches(spec) {
@@ -332,6 +356,7 @@ fn times_are_in_order_and_end_by_the_end() {
             let newest = ended.entry(message.thread.session).or_insert(message.ended_at);
             *newest = message.ended_at.max(*newest);
         }
+        requests.extend(batch.client_requests);
         for result in batch.tool_results {
             latest = latest.max(result.ended_at);
         }
@@ -340,6 +365,10 @@ fn times_are_in_order_and_end_by_the_end() {
     assert!(!covered.is_empty());
     for (session, at) in covered {
         assert!(ended[&session] <= at, "{session}");
+    }
+    assert!(!requests.is_empty());
+    for request in requests {
+        assert!(request.started_at <= request.ended_at && request.ended_at <= ended[&request.thread.session]);
     }
     assert!(latest <= spec.end);
     assert!(spec.end - earliest < 1_100 * 86_400_000);
@@ -370,6 +399,12 @@ fn recorded_and_computed_costs(spec: Spec, batches: impl Iterator<Item = Batch>)
             let cost = message.model_calls.iter().filter_map(cost).sum();
             let session = messages.entry(message.thread.session).or_default();
             session.insert(message.id, (message.ended_at, cost));
+        }
+        for request in batch.client_requests {
+            let cost = |call| prices::cost(&prices, call, request.started_at);
+            let cost = request.model_calls.iter().filter_map(cost).sum();
+            let session = messages.entry(request.thread.session).or_default();
+            session.insert(request.id, (request.ended_at, cost));
         }
         totals.extend(batch.recorded_totals);
     }
@@ -478,6 +513,11 @@ impl Seen {
                     .open_calls
                     .insert(call.id.clone(), (batch.item.clone(), call.called_at));
                 assert!(known.is_none());
+            }
+        }
+        for request in &batch.client_requests {
+            if let Some(previous) = self.positions.insert(item.clone(), request.position) {
+                assert!(previous < request.position, "positions rise");
             }
         }
         for start in &batch.tool_starts {
@@ -602,7 +642,9 @@ fn the_live_stream_inserts_and_updates_facts() {
 fn assert_newest_first(batches: impl Iterator<Item = Batch>) {
     let mut files = BTreeMap::new();
     for (order, batch) in batches.enumerate() {
-        let ended = batch.messages.iter().map(|message| message.ended_at).max();
+        let messages = batch.messages.iter().map(|message| message.ended_at);
+        let requests = batch.client_requests.iter().map(|request| request.ended_at);
+        let ended = messages.chain(requests).max();
         let file = files.entry(batch.item).or_insert((order, None));
         file.1 = file.1.max(ended);
     }
@@ -904,6 +946,6 @@ fn every_platform_generates_the_same_data() {
     let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(
         digest,
-        "1e130504bcfc6c41af0297c66a2415b96d7bcc33d9e208a2c82cbe3c5cb2adb8"
+        "144cee156d5f78b48913d77b8c80c4d0624bf88f8d03eff3ed2c70200d635c0d"
     );
 }

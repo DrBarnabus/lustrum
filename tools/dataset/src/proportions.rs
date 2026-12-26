@@ -1,6 +1,6 @@
 //! The shape of the dataset: how use is spread across sessions, messages, tokens, tools and time.
 
-use lustrum_model::{StartedBy, ToolKind};
+use lustrum_model::{RequestPurpose, StartedBy, ToolKind};
 
 use crate::sample::Curve;
 
@@ -483,6 +483,121 @@ pub const RECORDED_TOTALS: &[(usize, f64)] = &[(1, 45.0), (2, 30.0), (3, 15.0), 
 /// Background requests that no transcript shows.
 pub const SESSIONS_WITH_UNSEEN_USAGE: f64 = 0.4;
 pub const MOST_EXCESS_OF_RECORDED_TOTALS: f64 = 0.02;
+
+pub const SESSIONS_WITH_CLIENT_REQUESTS: f64 = 0.125;
+pub const CLIENT_REQUESTS: Curve = &[(0.0, 1.0), (0.5, 2.0), (0.9, 18.0), (1.0, 34.0)];
+
+/// The tokens are those of each step.
+pub struct RequestProfile {
+    /// `None` for the model of the session.
+    pub model: Option<&'static str>,
+    pub milliseconds: Curve,
+    pub input: Curve,
+    pub cache_read: Curve,
+    pub output: Curve,
+    pub thinking: Curve,
+}
+
+const NO_TOKENS: Curve = &[(1.0, 0.0)];
+
+pub const REQUEST_PROFILES: &[((RequestPurpose, RequestProfile), f64)] = &[
+    (
+        (
+            RequestPurpose::WebFetch,
+            RequestProfile {
+                model: Some("claude-haiku-5-5"),
+                milliseconds: &[
+                    (0.0, 1_200.0),
+                    (0.1, 1_900.0),
+                    (0.5, 4_400.0),
+                    (0.9, 11_000.0),
+                    (1.0, 34_000.0),
+                ],
+                input: &[
+                    (0.0, 280.0),
+                    (0.1, 1_700.0),
+                    (0.5, 7_100.0),
+                    (0.9, 13_000.0),
+                    (1.0, 42_000.0),
+                ],
+                cache_read: NO_TOKENS,
+                output: &[
+                    (0.0, 180.0),
+                    (0.1, 340.0),
+                    (0.5, 1_000.0),
+                    (0.9, 2_700.0),
+                    (1.0, 9_000.0),
+                ],
+                thinking: &[(0.0, 120.0), (0.1, 220.0), (0.5, 670.0), (0.9, 1_900.0), (1.0, 6_700.0)],
+            },
+        ),
+        45.0,
+    ),
+    (
+        (
+            RequestPurpose::Compaction,
+            RequestProfile {
+                model: None,
+                milliseconds: &[
+                    (0.0, 39_000.0),
+                    (0.1, 44_000.0),
+                    (0.5, 57_000.0),
+                    (0.9, 72_000.0),
+                    (1.0, 83_000.0),
+                ],
+                input: &[
+                    (0.0, 1_800.0),
+                    (0.1, 2_000.0),
+                    (0.5, 2_700.0),
+                    (0.9, 14_000.0),
+                    (1.0, 32_000.0),
+                ],
+                cache_read: &[
+                    (0.0, 170_000.0),
+                    (0.1, 320_000.0),
+                    (0.5, 490_000.0),
+                    (0.9, 520_000.0),
+                    (1.0, 560_000.0),
+                ],
+                output: &[
+                    (0.0, 4_900.0),
+                    (0.1, 6_100.0),
+                    (0.5, 7_400.0),
+                    (0.9, 9_000.0),
+                    (1.0, 12_000.0),
+                ],
+                thinking: &[(0.8, 0.0), (0.9, 730.0), (1.0, 1_900.0)],
+            },
+        ),
+        30.0,
+    ),
+    (
+        (
+            RequestPurpose::WebSearch,
+            RequestProfile {
+                model: Some("claude-haiku-5-5"),
+                milliseconds: &[
+                    (0.0, 3_400.0),
+                    (0.1, 4_100.0),
+                    (0.5, 5_300.0),
+                    (0.9, 6_800.0),
+                    (1.0, 7_100.0),
+                ],
+                input: &[
+                    (0.0, 2_900.0),
+                    (0.5, 3_000.0),
+                    (0.6, 10_000.0),
+                    (0.9, 14_000.0),
+                    (1.0, 24_000.0),
+                ],
+                cache_read: NO_TOKENS,
+                output: &[(0.0, 280.0), (0.1, 350.0), (0.5, 500.0), (0.9, 700.0), (1.0, 750.0)],
+                thinking: &[(0.0, 65.0), (0.1, 80.0), (0.5, 160.0), (0.9, 260.0), (1.0, 350.0)],
+            },
+        ),
+        25.0,
+    ),
+];
 
 pub const SECOND_SOURCE_SESSIONS: f64 = 0.08;
 pub const FAST_CALLS: f64 = 0.005;

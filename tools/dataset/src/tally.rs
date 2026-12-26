@@ -71,6 +71,8 @@ pub struct Tally {
     previous_in_thread: BTreeMap<(String, String), i64>,
     gaps: Vec<u64>,
     messages: u64,
+    client_requests: u64,
+    sessions_with_requests: BTreeSet<String>,
     tool_calls: u64,
     two_steps: u64,
     advised: u64,
@@ -110,6 +112,10 @@ impl Tally {
         }
         for start in &batch.tool_starts {
             self.starts.insert(start.tool_call.clone(), start.started_at);
+        }
+        for request in &batch.client_requests {
+            self.client_requests += 1;
+            self.sessions_with_requests.insert(request.thread.session.clone());
         }
         for message in &batch.messages {
             self.messages += 1;
@@ -229,6 +235,7 @@ impl Tally {
             items: self.items.len() as u64,
             sessions: self.sessions.len() as u64,
             messages: self.messages,
+            client_requests: self.client_requests,
             tool_calls: self.tool_calls,
             comparisons: rows,
         }
@@ -285,6 +292,18 @@ impl Tally {
             "compactions per session",
             0.15,
             compactions as f64 / self.sessions.len().max(1) as f64,
+        );
+        push(
+            rows,
+            "sessions with a client request %",
+            12.5,
+            percent(self.sessions_with_requests.len() as u64, self.sessions.len() as u64),
+        );
+        push(
+            rows,
+            "client requests per 1,000 messages",
+            5.0,
+            self.client_requests as f64 * 1_000.0 / self.messages.max(1) as f64,
         );
         let threads = |main: bool, of: fn(&ThreadCounts) -> u64| -> Vec<u64> {
             self.threads
@@ -534,6 +553,8 @@ pub struct Summary {
     pub items: u64,
     pub sessions: u64,
     pub messages: u64,
+    /// These are no events.
+    pub client_requests: u64,
     pub tool_calls: u64,
     pub comparisons: Vec<Comparison>,
 }
@@ -549,8 +570,8 @@ impl fmt::Display for Summary {
         )?;
         writeln!(
             f,
-            "{} sessions, {} files, {} batches\n",
-            self.sessions, self.items, self.batches
+            "{} sessions, {} files, {} client requests, {} batches\n",
+            self.sessions, self.items, self.client_requests, self.batches
         )?;
         writeln!(f, "{:<52} {:>12} {:>12}", "", "target", "generated")?;
         for row in &self.comparisons {

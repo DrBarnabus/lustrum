@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
 use lustrum_model::{
-    Batch, ModelCall, Price, RecordedTotal, RecordedUsage, Session, Thread, ThreadId, ThreadKey, Timestamp,
+    Batch, ClientRequest, ModelCall, Price, RecordedTotal, RecordedUsage, Session, Thread, ThreadId, ThreadKey,
+    Timestamp,
 };
 
 use crate::{
-    Spec, ids, names,
+    Spec, client_requests, ids, names,
     plan::{self, Shape},
     prices,
     project::Workspace,
@@ -15,6 +16,7 @@ use crate::{
 };
 
 const DETAILS: u64 = 4;
+const CLIENT_REQUESTS: u64 = 6;
 const MESSAGES_IN_A_BATCH: usize = 200;
 pub const PARSER_VERSION: u32 = 1;
 const WEEK_MS: i64 = 7 * crate::DAY_MS;
@@ -222,7 +224,10 @@ pub fn build(spec: &Spec, index: u64, shape: &Shape, start: Timestamp) -> Built 
         client_version: Some(format!("2.1.{}", 200 + weeks)),
     };
     let prices = prices::prices(spec.end);
-    let calls = priced_calls(&prices, &files);
+    let main = files.last().map(|file| file.steps.as_slice()).unwrap_or_default();
+    let own_rng = &mut Rng::new(spec.seed, CLIENT_REQUESTS, index);
+    let requests = client_requests::client_requests(own_rng, &main_plan.key, model, effort, main);
+    let calls = priced_calls(&prices, &files, &requests);
     let usage = usage_until(&calls, Timestamp::MAX);
     let latest_message_at = files
         .last()
@@ -236,7 +241,7 @@ pub fn build(spec: &Spec, index: u64, shape: &Shape, start: Timestamp) -> Built 
         .unwrap_or_default();
 
     let source = workspace.source();
-    let items = files
+    let mut items: Vec<_> = files
         .into_iter()
         .map(|file| {
             let is_main = file.thread.key.thread == ThreadId::Main;
@@ -244,6 +249,8 @@ pub fn build(spec: &Spec, index: u64, shape: &Shape, start: Timestamp) -> Built 
             item_of(rng, source, &session, file, totals)
         })
         .collect();
+    let requests_item = format!("{folder}/subagents/model-calls/calls.jsonl.record");
+    items.extend(item_of_requests(own_rng, source, requests_item, requests));
     Built {
         items,
         tail: Tail {
@@ -329,21 +336,41 @@ fn item_of(rng: &mut Rng, source: &str, session: &Session, file: ThreadFile, tot
     }
 }
 
+fn item_of_requests(rng: &mut Rng, source: &str, item: String, requests: Vec<ClientRequest>) -> Option<Item> {
+    let last = requests.last()?;
+    let modified = last.ended_at;
+    let batch = Batch {
+        source: source.to_owned(),
+        item,
+        parser_version: PARSER_VERSION,
+        checkpoint: ids::checkpoint(rng, last.position + 1, modified),
+        client_requests: requests,
+        ..Batch::default()
+    };
+    Some(Item {
+        modified,
+        batches: vec![batch],
+    })
+}
+
 struct PricedCall<'a> {
     ended_at: Timestamp,
     call: &'a ModelCall,
     cost: Option<u64>,
 }
 
-fn priced_calls<'a>(prices: &[Price], files: &'a [ThreadFile]) -> Vec<PricedCall<'a>> {
-    files
-        .iter()
-        .flat_map(|file| &file.steps)
-        .flat_map(|step| {
-            step.message.model_calls.iter().map(|call| PricedCall {
-                ended_at: step.message.ended_at,
+fn priced_calls<'a>(prices: &[Price], files: &'a [ThreadFile], requests: &'a [ClientRequest]) -> Vec<PricedCall<'a>> {
+    let messages = files.iter().flat_map(|file| &file.steps).map(|step| &step.message);
+    let of_messages = messages.map(|message| (message.occurred_at, message.ended_at, &message.model_calls));
+    let of_requests = requests.iter();
+    let of_requests = of_requests.map(|request| (request.started_at, request.ended_at, &request.model_calls));
+    of_messages
+        .chain(of_requests)
+        .flat_map(|(started_at, ended_at, calls)| {
+            calls.iter().map(move |call| PricedCall {
+                ended_at,
                 call,
-                cost: prices::cost(prices, call, step.message.occurred_at),
+                cost: prices::cost(prices, call, started_at),
             })
         })
         .collect()

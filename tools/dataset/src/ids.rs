@@ -15,6 +15,10 @@ pub fn message(rng: &mut Rng) -> String {
     format!("msg_01{}", rng.hex(22))
 }
 
+pub fn request(rng: &mut Rng) -> String {
+    format!("req_01{}", rng.hex(22))
+}
+
 pub fn tool_call(rng: &mut Rng) -> String {
     format!("toolu_01{}", rng.hex(22))
 }
