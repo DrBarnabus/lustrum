@@ -9,8 +9,11 @@ use lustrum_store::{ReadOnlyStore, Store};
 #[allow(dead_code)]
 #[path = "../../../crates/lustrum-collect/src/claude_code/tests/fixtures.rs"]
 mod fixtures;
+#[path = "../../../crates/lustrum-collect/src/claude_code/collector/tests/unreadable.rs"]
+mod unreadable;
 
 use fixtures::{MARKER, SESSION, request_answer, request_prompt, request_sent};
+use unreadable::Unreadable;
 
 use crate::{
     compare::{Compared, Comparison, Measure, Recorded, Subject, compare},
@@ -277,19 +280,62 @@ fn what_one_model_exceeds_hides_nothing_that_another_lacks() {
     assert!(text.contains("1.6% overall, and it is 1.250%."), "{text}");
     let rows = text.lines().filter(|line| line.contains("| Output "));
     let rows: Vec<_> = rows
-        .map(|line| line.split('|').skip(1).take(4).map(str::trim).collect::<Vec<_>>())
+        .map(|line| line.split('|').skip(1).take(7).map(str::trim).collect::<Vec<_>>())
         .collect();
     assert_eq!(
         rows,
         [
-            // Model, measure, sessions, exceeded.
-            ["claude-a", "Output", "1", "1"],
-            ["claude-long", "Output", "1", "0"],
-            ["All", "Output", "2", "1"],
-            // Measure, sessions, exceeded, none.
-            ["Output", "1", "1", "0"],
+            // Model, measure, sessions, exceeded, recorded, computed, shortfall.
+            ["claude-a", "Output", "1", "1", "1000", "1009", "0.000%"],
+            ["claude-long", "Output", "1", "0", "1000", "975", "2.500%"],
+            ["All", "Output", "2", "1", "2000", "1984", "1.250%"],
+            // Measure, sessions, exceeded, none, up to 1%, up to 5%, up to 10%.
+            ["Output", "1", "1", "0", "0", "0", "0"],
         ]
     );
+}
+
+#[test]
+fn every_measure_is_compared_with_what_was_recorded_of_it() {
+    let tokens = Tokens {
+        input: 10,
+        output: 20,
+        thinking: None,
+        cache_read: 30,
+        cache_write_5m: 40,
+        cache_write_1h: 50,
+    };
+    let call = ModelCall {
+        web_searches: 2,
+        ..call("claude-a", tokens)
+    };
+    let recorded = RecordedUsage {
+        web_searches: 5,
+        cache_read_tokens: 61,
+        cache_write_tokens: 182,
+        cache_write_5m_tokens: Some(81),
+        cache_write_1h_tokens: Some(101),
+        cost_nanodollars: Some(50_000_000),
+        ..usage("claude-a", 21, 41)
+    };
+
+    let comparison = session_of(vec![call.clone(), call], vec![recorded]);
+
+    let compared = only(&comparison);
+    assert_eq!(
+        Measure::ALL.map(|measure| compared.numbers(measure).unwrap()),
+        [
+            (20, 21),
+            (40, 41),
+            (60, 61),
+            (180, 182),
+            (4, 5),
+            // 2 x (10 x 4,000 + 20 x 20,000 + 30 x 400 + 40 x 5,000 + 50 x 8,000 + 2 x 10,000,000)
+            (42_104_000, 50_000_000),
+        ]
+    );
+    // One more of each: 4,000 + 20,000 + 400 + 5,000 + 8,000 + 10,000,000
+    assert_eq!(compared.recorded_usage_cost, Some(52_141_400));
 }
 
 #[test]
@@ -451,6 +497,20 @@ fn a_total_without_a_model_is_compared_with_the_cost_of_the_whole_session() {
 }
 
 #[test]
+fn usage_without_a_model_is_compared_on_its_own() {
+    let unnamed = |input| RecordedUsage {
+        model: None,
+        ..usage("", input, 0)
+    };
+    for recorded in [vec![unnamed(10)], vec![unnamed(0), usage("claude-a", 10, 0)]] {
+        let comparison = session_of(vec![call("claude-a", tokens(10, 0))], recorded);
+
+        let subjects: Vec<_> = comparison.compared.iter().map(|one| one.subject.clone()).collect();
+        assert_eq!(subjects, [Subject::Model("claude-a".to_owned()), Subject::UnnamedModel]);
+    }
+}
+
+#[test]
 fn only_calls_with_a_long_context_are_priced_as_such() {
     let long = Tokens {
         cache_read: 1_000,
@@ -554,6 +614,39 @@ fn a_recorded_cost_without_a_price_to_check_it_with_fails() {
             recorded: 24_000
         }]
     );
+}
+
+#[test]
+fn a_missing_rate_matters_only_for_usage_that_no_call_has() {
+    let incomplete = Price {
+        web_search_nanodollars: None,
+        ..price(
+            "claude-a",
+            0,
+            TokenRates {
+                cache_read: None,
+                ..rates()
+            },
+        )
+    };
+    let cost = |cache_read_tokens, web_searches| {
+        let recorded = RecordedUsage {
+            cache_read_tokens,
+            web_searches,
+            ..usage("claude-a", 12, 1)
+        };
+        let calls = vec![call("claude-a", tokens(10, 1))];
+        let work = batch(
+            vec![message("session-1", ThreadId::Main, 100, calls)],
+            vec![total("session-1", 100, vec![recorded])],
+        );
+        only(&comparison_of(&[work], std::slice::from_ref(&incomplete))).recorded_usage_cost
+    };
+
+    // 12 x 4,000 + 1 x 20,000
+    assert_eq!(cost(0, 0), Some(68_000));
+    assert_eq!(cost(1, 0), None);
+    assert_eq!(cost(0, 1), None);
 }
 
 #[test]
@@ -677,6 +770,34 @@ fn a_claude_code_folder_is_compared_without_being_changed_or_quoted() {
         assert_eq!(entries, 1 + usize::from(has_request));
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
+}
+
+#[test]
+fn what_an_import_could_not_use_is_counted() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("projects").join("C--dev-orchard");
+    let subagents = project.join(SESSION).join("subagents");
+    fs::create_dir_all(&subagents).unwrap();
+    let main = transcript(340, "0.015558") + "not a record\n{\"type\":\"fruit-basket\"}\n";
+    fs::write(project.join(format!("{SESSION}.jsonl")), main).unwrap();
+    fs::write(subagents.join("agent-a1.jsonl"), "").unwrap();
+    fs::write(subagents.join("agent-a1.meta.json"), "{").unwrap();
+    fs::write(subagents.join("agent-a2.jsonl"), "").unwrap();
+    let _unreadable = Unreadable::make(&subagents.join("agent-a2.jsonl"));
+
+    let (comparison, skipped) = reconcile(folder.path()).unwrap();
+
+    assert_eq!(
+        skipped,
+        Skipped {
+            files: 1,
+            lines: 1,
+            metadata: 1,
+            unknown: 1,
+            ..Skipped::default()
+        }
+    );
+    assert!(are_met(&comparison, &Skipped::default()) && !are_met(&comparison, &skipped));
 }
 
 #[test]
