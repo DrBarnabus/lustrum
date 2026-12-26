@@ -13,8 +13,26 @@ struct Described {
     model: Versioned<String>,
     effort: Versioned<String>,
     depth: Versioned<u32>,
-    parent: Versioned<String>,
-    spawning_call: Versioned<String>,
+    start: Start,
+}
+
+/// The parent and the call that started the thread. Those that were described together stay together, and count before
+/// any that was described alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Start {
+    Together(Pair),
+    Apart {
+        parent: Versioned<String>,
+        call: Versioned<String>,
+    },
+}
+
+/// The greatest counts, so the order of the fields matters.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Pair {
+    parser_version: u32,
+    call: String,
+    parent: String,
 }
 
 fn value<T>(versioned: &Versioned<T>) -> Option<&T> {
@@ -25,6 +43,88 @@ fn version<T>(versioned: &Versioned<T>) -> Option<u32> {
     versioned.as_ref().map(|(version, _)| *version)
 }
 
+impl Start {
+    fn new(parser_version: u32, parent: Option<&str>, call: Option<&str>) -> Self {
+        match (parent, call) {
+            (Some(parent), Some(call)) => Self::Together(Pair {
+                parser_version,
+                call: call.to_owned(),
+                parent: parent.to_owned(),
+            }),
+            _ => Self::Apart {
+                parent: parent.map(|parent| (parser_version, parent.to_owned())),
+                call: call.map(|call| (parser_version, call.to_owned())),
+            },
+        }
+    }
+
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let parent: Option<String> = row.get("parent")?;
+        let parent_version: Option<u32> = row.get("parent_parser_version")?;
+        let call = row
+            .get::<_, Option<u32>>("spawning_parser_version")?
+            .zip(row.get("spawning_call")?);
+        Ok(match (parent, parent_version, call) {
+            (Some(parent), None, Some((parser_version, call))) => Self::Together(Pair {
+                parser_version,
+                call,
+                parent,
+            }),
+            (parent, parent_version, call) => Self::Apart {
+                parent: parent_version.zip(parent),
+                call,
+            },
+        })
+    }
+
+    fn combined_with(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Together(one), Self::Together(other)) => Self::Together(one.max(other)),
+            (Self::Together(pair), Self::Apart { .. }) | (Self::Apart { .. }, Self::Together(pair)) => {
+                Self::Together(pair)
+            }
+            (
+                Self::Apart { parent, call },
+                Self::Apart {
+                    parent: other_parent,
+                    call: other_call,
+                },
+            ) => Self::Apart {
+                parent: parent.max(other_parent),
+                call: call.max(other_call),
+            },
+        }
+    }
+
+    fn parent(&self) -> Option<&str> {
+        match self {
+            Self::Together(pair) => Some(&pair.parent),
+            Self::Apart { parent, .. } => value(parent).map(String::as_str),
+        }
+    }
+
+    fn call(&self) -> Option<&str> {
+        match self {
+            Self::Together(pair) => Some(&pair.call),
+            Self::Apart { call, .. } => value(call).map(String::as_str),
+        }
+    }
+
+    fn parent_version(&self) -> Option<u32> {
+        match self {
+            Self::Together(_) => None,
+            Self::Apart { parent, .. } => version(parent),
+        }
+    }
+
+    fn call_version(&self) -> Option<u32> {
+        match self {
+            Self::Together(pair) => Some(pair.parser_version),
+            Self::Apart { call, .. } => version(call),
+        }
+    }
+}
+
 impl Described {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         let version = |column: &str| row.get::<_, Option<u32>>(column);
@@ -33,8 +133,7 @@ impl Described {
             model: version("model_parser_version")?.zip(row.get("model")?),
             effort: version("effort_parser_version")?.zip(row.get("effort")?),
             depth: version("depth_parser_version")?.zip(row.get("depth")?),
-            parent: version("parent_parser_version")?.zip(row.get("parent")?),
-            spawning_call: version("spawning_parser_version")?.zip(row.get("spawning_call")?),
+            start: Start::read(row)?,
         })
     }
 
@@ -44,8 +143,7 @@ impl Described {
             model: self.model.max(other.model),
             effort: self.effort.max(other.effort),
             depth: self.depth.max(other.depth),
-            parent: self.parent.max(other.parent),
-            spawning_call: self.spawning_call.max(other.spawning_call),
+            start: self.start.combined_with(other.start),
         }
     }
 
@@ -54,8 +152,8 @@ impl Described {
             && value(&self.model) == value(&other.model)
             && value(&self.effort) == value(&other.effort)
             && value(&self.depth) == value(&other.depth)
-            && value(&self.parent) == value(&other.parent)
-            && value(&self.spawning_call) == value(&other.spawning_call)
+            && self.start.parent() == other.start.parent()
+            && self.start.call() == other.start.call()
     }
 }
 
@@ -78,8 +176,7 @@ impl Writer<'_> {
             model: from_this(thread.model.as_deref()),
             effort: from_this(thread.effort.as_deref()),
             depth: thread.depth.map(|depth| (item.parser_version, depth)),
-            parent: from_this(parent),
-            spawning_call: from_this(thread.spawning_tool_call.as_deref()),
+            start: Start::new(item.parser_version, parent, thread.spawning_tool_call.as_deref()),
         };
         let (change_number, stored) = self.connection.prepare_cached(
             "SELECT thread.*, model.name AS model, parent.external_id AS parent, tool_call.external_id AS spawning_call
@@ -97,8 +194,8 @@ impl Writer<'_> {
         let [model_id, parent_thread_id, spawning_tool_call_id] = self.thread_references(
             session_id,
             value(&described.model).map(String::as_str),
-            value(&described.parent).map(String::as_str),
-            value(&described.spawning_call).map(String::as_str),
+            described.start.parent(),
+            described.start.call(),
         )?;
         self.execute(
             "UPDATE thread SET change_number = ?2, subagent_type = ?3, model_id = ?4, effort = ?5, depth = ?6,
@@ -119,8 +216,8 @@ impl Writer<'_> {
                 version(&described.model),
                 version(&described.effort),
                 version(&described.depth),
-                version(&described.parent),
-                version(&described.spawning_call)
+                described.start.parent_version(),
+                described.start.call_version()
             ],
         )
     }

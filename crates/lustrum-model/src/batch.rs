@@ -42,7 +42,7 @@ pub struct Positions {
     pub last: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ThreadId {
     Main,
     /// Never empty.
@@ -85,6 +85,9 @@ pub struct Project {
 }
 
 /// Holds only facts fixed at creation: what can change later, such as the model in use, comes from the model calls.
+///
+/// A parent and a call that are described together stay together. Whatever the parser versions, they count before a
+/// parent or a call that is described alone, which only fills in what is missing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
     pub key: ThreadKey,

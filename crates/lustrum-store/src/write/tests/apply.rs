@@ -654,6 +654,55 @@ fn a_thread_can_name_a_parent_and_a_call_that_have_not_been_imported() {
 }
 
 #[test]
+fn a_parent_and_a_call_that_were_described_together_stay_together() {
+    let main = || Some(ThreadId::Main);
+    let agent = || Some(ThreadId::Subagent("agent-2".to_owned()));
+    let described = |item: &str, parser_version, parent: Option<ThreadId>, call: Option<&str>| {
+        let mut batch = batch(item);
+        batch.parser_version = parser_version;
+        batch.threads.push(Thread {
+            parent,
+            spawning_tool_call: call.map(str::to_owned),
+            ..thread("session-1", "agent-1")
+        });
+        batch
+    };
+    for (one, other, expected) in [
+        (
+            (1, main(), Some("call-z")),
+            (1, agent(), Some("call-a")),
+            ("", "call-z"),
+        ),
+        (
+            (1, main(), Some("call-a")),
+            (1, agent(), Some("call-a")),
+            ("agent-2", "call-a"),
+        ),
+        (
+            (1, main(), Some("call-z")),
+            (2, agent(), Some("call-a")),
+            ("agent-2", "call-a"),
+        ),
+        ((1, main(), Some("call-a")), (2, None, Some("call-z")), ("", "call-a")),
+        ((1, main(), Some("call-a")), (1, agent(), None), ("", "call-a")),
+        ((1, main(), None), (2, None, Some("call-a")), ("", "call-a")),
+    ] {
+        let one = described("item-1", one.0, one.1, one.2);
+        let other = described("item-2", other.0, other.1, other.2);
+        for order in [[&one, &other], [&other, &one]] {
+            let mut store = empty_store();
+            for batch in order {
+                store.apply(batch).unwrap();
+            }
+            assert_eq!(
+                start_of(&store, "agent-1"),
+                (Some(expected.0.to_owned()), Some(expected.1.to_owned()))
+            );
+        }
+    }
+}
+
+#[test]
 fn a_failed_batch_leaves_nothing_behind_and_the_next_one_is_not_affected() {
     let mut store = empty_store();
     store.apply(&batch("item-1")).unwrap();

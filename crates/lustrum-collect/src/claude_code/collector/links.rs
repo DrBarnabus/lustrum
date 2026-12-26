@@ -11,10 +11,11 @@ struct Run {
     id: String,
 }
 
-#[derive(Debug, Clone)]
+/// The greatest counts, which is also the one that the store keeps, so the order of the fields matters.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Call {
-    thread: ThreadId,
     id: String,
+    thread: ThreadId,
 }
 
 /// Links the subagents of a workflow run to the call that started it. A run's call is in one transcript and its
@@ -59,12 +60,11 @@ impl Links {
                 id: started.run.clone(),
             };
             let call = Call {
-                thread: thread.thread.clone(),
                 id: started.tool_call.clone(),
+                thread: thread.thread.clone(),
             };
-            // The same one that the store keeps when it is told of both.
             let known = self.calls.entry(run.clone()).or_insert_with(|| call.clone());
-            if call.id > known.id {
+            if call > *known {
                 *known = call;
             }
             run

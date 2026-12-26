@@ -114,24 +114,28 @@ fn of_two_calls_that_started_a_run_the_same_one_always_counts() {
         ("toolu_a", linked_to("", WORKFLOW_CALL)),
         ("toolu_z", linked_to(AGENT, "toolu_z")),
     ] {
-        for is_main_first in [false, true] {
+        for order in [
+            [SUBAGENT, MAIN, IN_RUN],
+            [MAIN, SUBAGENT, IN_RUN],
+            [SUBAGENT, IN_RUN, MAIN],
+            [MAIN, IN_RUN, SUBAGENT],
+            [IN_RUN, SUBAGENT, MAIN],
+            [IN_RUN, MAIN, SUBAGENT],
+        ] {
             let home = Home::new();
-            let mut files = [(SUBAGENT, resuming(call)), (MAIN, text_of(&starting()))];
-            if is_main_first {
-                files.reverse();
-            }
             let mut database = home.database();
             let mut collector = database.collector();
-            for (path, lines) in files {
-                home.write(path, lines);
+            for path in order {
+                match path {
+                    MAIN => home.write(MAIN, text_of(&starting())),
+                    SUBAGENT => home.write(SUBAGENT, resuming(call)),
+                    _ => write_worker(&home, &IN_RUN.replace(AGENT, OTHER_AGENT)),
+                }
                 database.look(&mut collector, Scope::Everything);
             }
-            write_worker(&home, &IN_RUN.replace(AGENT, OTHER_AGENT));
 
-            let look = database.look(&mut collector, Scope::Everything);
-
-            assert_eq!(look.only().batch.threads.len(), 2);
-            assert_eq!(database.link(), expected);
+            assert_eq!(database.link(), expected, "{order:?}");
+            assert_eq!(database.facts(), home.facts_when_imported_at_once());
         }
     }
 }

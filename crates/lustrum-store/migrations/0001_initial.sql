@@ -170,6 +170,7 @@ CREATE TABLE thread (
     model_parser_version INTEGER,
     effort_parser_version INTEGER,
     depth_parser_version INTEGER,
+    -- NULL for a parent that was described together with the call, whose version then counts for both.
     parent_parser_version INTEGER,
     spawning_parser_version INTEGER,
     UNIQUE (session_id, external_id)

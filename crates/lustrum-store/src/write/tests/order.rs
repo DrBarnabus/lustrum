@@ -858,6 +858,37 @@ proptest! {
     }
 
     #[test]
+    fn how_a_thread_was_started_does_not_depend_on_what_was_read_first(
+        (told, shuffled) in vec((1..3_u32, option::of(thread_id()), option::of(tool_call_id())), 1..6)
+            .prop_flat_map(|told| (Just(told.clone()), Just(told).prop_shuffle())),
+    ) {
+        let start_when_told = |told: &[(u32, Option<ThreadId>, Option<String>)]| {
+            let mut store = empty_store();
+            for (index, (parser_version, parent, spawning_tool_call)) in told.iter().cloned().enumerate() {
+                let mut batch = Batch { parser_version, ..batch(&format!("item-{index}")) };
+                batch.threads.push(Thread { parent, spawning_tool_call, ..thread("session-1", "agent-9") });
+                store.apply(&batch).unwrap();
+            }
+            start_of(&store, "agent-9")
+        };
+        let (parent, call) = start_when_told(&told);
+        prop_assert_eq!(start_when_told(&shuffled), (parent.clone(), call.clone()));
+
+        let name = |parent: &ThreadId| match parent {
+            ThreadId::Main => String::new(),
+            ThreadId::Subagent(id) => id.clone(),
+        };
+        let mut pairs = told.iter().filter_map(|(_, parent, call)| parent.as_ref().map(name).zip(call.clone())).peekable();
+        if pairs.peek().is_some() {
+            let stored = parent.zip(call);
+            prop_assert!(pairs.any(|pair| Some(&pair) == stored.as_ref()), "{:?}", stored);
+        } else {
+            prop_assert_eq!(parent.is_some(), told.iter().any(|(_, parent, _)| parent.is_some()));
+            prop_assert_eq!(call.is_some(), told.iter().any(|(.., call)| call.is_some()));
+        }
+    }
+
+    #[test]
     fn reading_everything_again_changes_nothing(
         files in any_files(),
         picks in vec((any::<Index>(), 1..5_usize), 1..40),

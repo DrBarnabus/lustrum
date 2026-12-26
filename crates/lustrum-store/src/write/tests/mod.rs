@@ -11,7 +11,7 @@ use lustrum_model::{
     Source, SourceMode, SourceState, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
 };
 use rusqlite::{
-    Connection,
+    Connection, Row,
     types::{FromSql, Value},
 };
 
@@ -245,6 +245,16 @@ fn thread(session: &str, id: &str) -> Thread {
         parent: None,
         spawning_tool_call: None,
     }
+}
+
+/// The parent of the thread and the call that started it.
+fn start_of(store: &Store, thread: &str) -> (Option<String>, Option<String>) {
+    let query = "SELECT parent.external_id, tool_call.external_id
+                 FROM thread LEFT JOIN thread AS parent ON parent.id = thread.parent_thread_id
+                 LEFT JOIN tool_call ON tool_call.id = thread.spawning_tool_call_id
+                 WHERE thread.external_id = ?1";
+    let read = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?));
+    store.connection.query_row(query, [thread], read).unwrap()
 }
 
 fn message(id: &str, position: u64, occurred_at: i64) -> Message {
