@@ -1,5 +1,6 @@
 //! The prices that Lustrum ships with, each from the day it applied, and newer ones from LiteLLM's list.
 
+mod download;
 mod downloaded;
 mod file;
 pub mod litellm;
@@ -10,6 +11,7 @@ use std::collections::BTreeMap;
 
 use lustrum_model::{Price, Timestamp};
 
+pub use download::{DownloadError, download};
 pub use downloaded::{ListError, Update};
 pub use file::{PriceFileError, Ratio, nanodollars, start_of_day};
 

@@ -1,0 +1,230 @@
+use std::{
+    env,
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    process::Command,
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::{Duration, Instant},
+};
+
+use ureq::Proxy;
+
+use super::*;
+
+/// `{"pears": 3}`, compressed.
+const COMPRESSED: [u8; 32] = [
+    0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xab, 0x56, 0x2a, 0x48, 0x4d, 0x2c, 0x2a, 0x56, 0xb2,
+    0x52, 0x30, 0xae, 0x05, 0x00, 0x48, 0xc0, 0x45, 0x3c, 0x0c, 0x00, 0x00, 0x00,
+];
+
+/// Gives the same answer to every request, and passes on what it was sent.
+fn serve(answer: impl Into<Vec<u8>>) -> (String, Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let answer = answer.into();
+    let (sender, requests) = mpsc::channel();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            if sender.send(read_request(&mut stream)).is_err() || stream.write_all(&answer).is_err() {
+                return;
+            }
+        }
+    });
+    (address, requests)
+}
+
+/// Up to the empty line, or only the first byte of something other than HTTP.
+fn read_request(stream: &mut TcpStream) -> String {
+    let mut request = Vec::new();
+    let mut byte = [0];
+    while !request.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+        request.push(byte[0]);
+        if !request[0].is_ascii_alphabetic() {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&request).into_owned()
+}
+
+fn answer(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+    let length = body.len();
+    let head = format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {length}\r\nConnection: close\r\n\r\n");
+    [head.as_bytes(), body].concat()
+}
+
+fn local() -> ConfigBuilder<AgentScope> {
+    config().https_only(false).proxy(None)
+}
+
+fn get_from(address: &str, largest_bytes: u64) -> Result<Vec<u8>, DownloadError> {
+    get(&format!("http://{address}/list.json"), local().build(), largest_bytes)
+}
+
+#[test]
+fn a_request_says_nothing_about_the_user_or_the_machine() {
+    let (address, requests) = serve(answer("200 OK", "", b"{}"));
+
+    assert_eq!(get_from(&address, 100).unwrap(), b"{}");
+
+    let request = requests.recv().unwrap().to_lowercase();
+    let mut lines: Vec<_> = request.trim_end().lines().collect();
+    lines[1..].sort_unstable();
+    let host = format!("host: {address}");
+    assert_eq!(
+        lines,
+        [
+            "get /list.json http/1.1",
+            "accept-encoding: gzip",
+            "accept: */*",
+            &host,
+            "user-agent: lustrum",
+        ]
+    );
+}
+
+#[test]
+fn the_size_limit_counts_what_was_decompressed() {
+    const LIST: &[u8] = br#"{"pears": 3}"#;
+    let compressed = answer("200 OK", "Content-Encoding: gzip\r\n", &COMPRESSED);
+    for (what, answer) in [("plain", answer("200 OK", "", LIST)), ("compressed", compressed)] {
+        let (address, _requests) = serve(answer);
+
+        assert_eq!(get_from(&address, 12).unwrap(), LIST, "{what}");
+        let error = get_from(&address, 11).unwrap_err();
+        assert!(
+            matches!(error, DownloadError(ureq::Error::BodyExceedsLimit(_))),
+            "{what}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn an_answer_that_is_not_the_whole_list_is_an_error() {
+    let cut_off = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"pears\": 3";
+    for answer in [
+        answer("404 Not Found", "", b"pears"),
+        answer("503 Service Unavailable", "", b"pears"),
+        cut_off.into(),
+        b"pears".to_vec(),
+        Vec::new(),
+    ] {
+        let (address, _requests) = serve(answer);
+
+        let error = get_from(&address, 1_000).unwrap_err().to_string();
+
+        assert!(
+            error.starts_with("LiteLLM's price list can't be downloaded: "),
+            "{error}"
+        );
+        assert!(!error.contains("pears"), "{error}");
+    }
+}
+
+#[test]
+fn a_server_that_stops_answering_is_given_up_on() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        read_request(&mut stream);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")
+            .unwrap();
+        while stream.write_all(b" ").is_ok() {
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let impatient = local().timeout_global(Some(Duration::from_millis(300))).build();
+    let start = Instant::now();
+
+    let error = get(&url, impatient, 1_000_000).unwrap_err();
+
+    assert!(matches!(error, DownloadError(ureq::Error::Timeout(_))), "{error:?}");
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert_eq!(config().build().timeouts().global, Some(TIME_LIMIT));
+}
+
+#[test]
+fn only_https_is_used_with_the_certificates_of_the_operating_system() {
+    let (address, requests) = serve("pears");
+    let config = || config().proxy(None).build();
+
+    let error = get(&format!("http://{address}/"), config(), 1_000).unwrap_err();
+    assert!(
+        matches!(error, DownloadError(ureq::Error::RequireHttpsOnly(_))),
+        "{error:?}"
+    );
+    assert!(requests.try_recv().is_err());
+
+    get(&format!("https://{address}/"), config(), 1_000).unwrap_err();
+    let handshake = requests.recv().unwrap();
+    assert!(handshake.starts_with('\u{16}'), "{handshake:?}");
+    let tls = config();
+    assert!(matches!(tls.tls_config().root_certs(), RootCerts::PlatformVerifier));
+    assert!(!tls.tls_config().disable_verification());
+}
+
+const PROXIED: &str = "PRICE_DOWNLOAD_TEST_PROXY";
+
+/// Runs itself again as someone who has a proxy, so that the real address is only ever asked of that proxy.
+fn requests_through_proxy(test: &str, scheme: &str) -> Vec<String> {
+    let (address, requests) = serve(answer("403 Forbidden", "", b""));
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", &format!("download::tests::{test}")])
+        .env(PROXIED, "1")
+        .env("ALL_PROXY", format!("{scheme}://{address}"))
+        .env("NO_PROXY", "")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    requests.try_iter().collect()
+}
+
+#[test]
+fn the_list_is_fetched_from_github_through_the_users_proxy() {
+    if env::var_os(PROXIED).is_some() {
+        download().unwrap_err();
+        return;
+    }
+
+    let requests = requests_through_proxy("the_list_is_fetched_from_github_through_the_users_proxy", "http");
+
+    let expected = "CONNECT raw.githubusercontent.com:443 HTTP/1.1\r\nHost: raw.githubusercontent.com:443\r\n\
+                    User-Agent: lustrum\r\nProxy-Connection: Keep-Alive\r\n\r\n";
+    assert_eq!(requests, [expected]);
+}
+
+/// Only with the kind that leaves it to the proxy to look up GitHub's address.
+#[test]
+fn the_list_is_fetched_through_the_users_socks_proxy() {
+    if env::var_os(PROXIED).is_some() {
+        download().unwrap_err();
+        return;
+    }
+
+    let requests = requests_through_proxy("the_list_is_fetched_through_the_users_socks_proxy", "socks5h");
+
+    assert_eq!(requests, ["\u{5}"]);
+}
+
+#[test]
+fn no_kind_of_socks_proxy_is_bypassed() {
+    for (scheme, version) in [
+        ("socks4", "\u{4}"),
+        ("socks4a", "\u{4}"),
+        ("socks5", "\u{5}"),
+        ("socks5h", "\u{5}"),
+    ] {
+        let (proxy, proxied) = serve("");
+        let (address, direct) = serve(answer("200 OK", "", b"{}"));
+        let proxy = Proxy::new(&format!("{scheme}://{proxy}")).unwrap();
+        let config = local().proxy(Some(proxy)).build();
+
+        get(&format!("http://{address}/"), config, 1_000).unwrap_err();
+
+        assert_eq!(proxied.recv().unwrap(), version, "{scheme}");
+        assert!(direct.try_recv().is_err(), "{scheme}");
+    }
+}

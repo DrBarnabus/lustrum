@@ -49,6 +49,7 @@ thiserror = "2.0.24"
 toml = { version = "1.2.3", default-features = false }
 tracing = { version = "0.1.45", default-features = false }
 tracing-subscriber = { version = "0.3.24", default-features = false }
+ureq = { version = "3.6.0", default-features = false }
 url = { version = "2.5.9", default-features = false }
 widestring = "1.2.1"
 windows-sys = "0.61.2"
