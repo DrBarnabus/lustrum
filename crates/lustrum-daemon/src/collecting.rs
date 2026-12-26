@@ -126,7 +126,7 @@ impl Daemon {
         self.store
             .replace_prices(PriceOrigin::Override, &config.price_overrides)?;
         self.status.list(&config.sources);
-        self.changes.tell(self.store.last_change()?, self.status.is_importing());
+        self.changes.tell(self.store.last_change()?, &self.status);
         let database = self.claim.folders.data.database();
         let defects = DefectFinder::start(database, Arc::clone(&self.status), Arc::clone(&self.changes))
             .map_err(CollectError::DefectFinder)?;
@@ -217,7 +217,6 @@ impl Collecting<'_> {
             let Some(followed) = self.sources.get_mut(source) else {
                 continue;
             };
-            let failure = self.status.storing_failure();
             let result = followed
                 .store(&news, self.store, &self.status)
                 .and_then(|()| self.store.last_change());
@@ -225,7 +224,7 @@ impl Collecting<'_> {
                 Ok(last_change) => {
                     let _ = stored.send(());
                     followed.note(news, self.store, &self.status);
-                    self.changes.tell(last_change, self.status.is_importing());
+                    self.changes.tell(last_change, &self.status);
                     self.defects.wake();
                 }
                 Err(error) if error.is_corruption() => return Err(error.into()),
@@ -236,11 +235,8 @@ impl Collecting<'_> {
                         "what was collected could not be stored, and is collected again later: {error}"
                     );
                     self.status.note_storing_failure(source, error.reason(), now);
-                    self.changes.tell_of_import(self.status.is_importing());
+                    self.changes.tell_of_failure(&self.status);
                 }
-            }
-            if self.status.storing_failure() != failure {
-                self.changes.tell_of_status();
             }
         }
     }

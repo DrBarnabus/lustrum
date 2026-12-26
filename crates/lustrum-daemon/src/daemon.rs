@@ -63,7 +63,7 @@ impl Daemon {
     /// together with the same configuration.
     pub fn listen(&mut self, config: &Config, inbox: &Inbox) -> Result<(), StartError> {
         self.status.list(&config.sources);
-        self.changes.tell(self.store.last_change()?, self.status.is_importing());
+        self.changes.tell(self.store.last_change()?, &self.status);
         let services = Services {
             analytics: self.analytics.asker(),
             changes: Arc::clone(&self.changes),

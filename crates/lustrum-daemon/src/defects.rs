@@ -146,9 +146,8 @@ impl Search {
         }
         let known = mem::replace(&mut self.defects, defects).len();
         self.checked = Some(latest);
-        if self.status.note_defects(largest_first(&self.defects).into_iter()) {
-            self.changes.tell_of_status();
-        }
+        self.status.note_defects(largest_first(&self.defects).into_iter());
+        self.changes.tell_of_status(&self.status);
         let milliseconds = started.elapsed().as_millis();
         tracing::debug!(
             sessions = looked_at,

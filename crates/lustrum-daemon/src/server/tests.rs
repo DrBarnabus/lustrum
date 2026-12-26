@@ -4,9 +4,10 @@ use std::{
     time::Instant,
 };
 
+use lustrum_collect::Online;
 use lustrum_model::{
-    DateRange, Dimension, Filter, OverviewRequest, Report, ReportRequest, StackBy, Tool, ToolKind, ToolReport, ToolRow,
-    ToolTotals,
+    DateRange, Dimension, Filter, Following, OverviewRequest, Report, ReportRequest, Source, SourceMode, SourceState,
+    StackBy, Tool, ToolKind, ToolReport, ToolRow, ToolTotals,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
@@ -33,6 +34,7 @@ struct Service {
     listening: Option<Listening>,
     connections: Option<Connections>,
     changes: Arc<ChangeFeed>,
+    status: Arc<StatusBoard>,
     analytics: Receiver<Event>,
     inbox: Inbox,
 }
@@ -52,6 +54,15 @@ impl Service {
             default_source: "/claude".into(),
         };
         let status = Arc::new(StatusBoard::new(folder.path(), &folders, 1));
+        status.list(&[Source {
+            name: "home".to_owned(),
+            path: "/home/sam/.claude".to_owned(),
+            agent_type: "claude-code".to_owned(),
+            mode: SourceMode::Auto,
+            state: SourceState::Online,
+        }]);
+        status.note_online("home", online(true), 1);
+        changes.tell(None, &status);
         let services = Services {
             analytics: Asker {
                 events,
@@ -68,6 +79,7 @@ impl Service {
             connections: Some(connections),
             folder,
             changes,
+            status,
             analytics,
             inbox,
         }
@@ -106,7 +118,12 @@ impl Service {
 
     fn change(&self, number: i64) {
         let stored_at = 1_000 + number;
-        self.changes.tell(Some(LastChange { number, stored_at }), false);
+        self.changes.tell(Some(LastChange { number, stored_at }), &self.status);
+    }
+
+    fn importing(&self, is_importing: bool) {
+        self.status.note_online("home", online(!is_importing), 1);
+        self.changes.tell(None, &self.status);
     }
 }
 
@@ -130,6 +147,16 @@ impl RawClient {
     /// `None` once the connection has closed.
     fn next(&self) -> Option<ServiceMessage> {
         frame::read(&mut &self.0).unwrap()
+    }
+}
+
+fn online(is_complete: bool) -> Online {
+    Online {
+        following: Following::Watching,
+        failures: Vec::new(),
+        unread_files: Vec::new(),
+        has_sessions_folder: true,
+        is_complete,
     }
 }
 
@@ -660,7 +687,7 @@ fn a_subscriber_hears_when_an_import_begins_and_ends() {
     let changes = client.subscribe_to_changes().unwrap();
 
     for is_importing in [true, false] {
-        service.changes.tell(None, is_importing);
+        service.importing(is_importing);
         let changed_at = None;
         assert_eq!(
             changes.next().unwrap(),
@@ -681,8 +708,11 @@ fn a_subscriber_hears_of_news_in_the_status_at_most_twice_a_second() {
     assert_eq!(changes.next().unwrap(), fresh(Some(1_001)));
 
     let started = Instant::now();
-    for _ in 0..50 {
-        service.changes.tell_of_status();
+    for since in 0..25 {
+        service.status.note_reindex(None, since);
+        service.changes.tell_of_status(&service.status);
+        service.status.note_reindexed("home", 1);
+        service.changes.tell_of_status(&service.status);
     }
 
     assert_eq!(changes.next().unwrap(), fresh(Some(1_001)));
@@ -696,10 +726,10 @@ fn an_answer_is_incomplete_if_an_import_was_under_way_at_any_time() {
     let service = Service::start();
     let client = service.client();
     for (before, after) in [(false, false), (true, false), (false, true), (true, true)] {
-        service.changes.tell(None, before);
+        service.importing(before);
         let pending = client.report(report_request("UTC"), None).unwrap();
         let job = service.next_job();
-        service.changes.tell(None, after);
+        service.importing(after);
         job.finish(answered(1, None));
 
         let freshness = pending.wait().unwrap().freshness;
@@ -710,7 +740,7 @@ fn an_answer_is_incomplete_if_an_import_was_under_way_at_any_time() {
 #[test]
 fn the_status_is_answered_without_the_analytics() {
     let service = Service::start();
-    service.changes.tell(None, true);
+    service.importing(true);
     let client = service.client();
     let _waiting = client.report(report_request("UTC"), None).unwrap();
 

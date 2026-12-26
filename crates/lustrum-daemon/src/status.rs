@@ -137,11 +137,6 @@ impl StatusBoard {
         });
     }
 
-    /// The one that has lasted longest.
-    pub fn storing_failure(&self) -> Option<StoringFailure> {
-        longest_failure(&self.lock())
-    }
-
     /// Returns whether any source that is meant wasn't waiting for one already, or `None` if there is no source of that
     /// name. Without a name, every source is meant.
     pub fn note_reindex(&self, source: Option<&str>, now: Timestamp) -> Option<bool> {
@@ -165,13 +160,8 @@ impl StatusBoard {
         });
     }
 
-    /// Returns whether any have come, gone or changed.
-    pub fn note_defects(&self, defects: impl ExactSizeIterator<Item = Defect>) -> bool {
-        let found = FirstOf::new(defects);
-        let mut known = self.lock_defects();
-        let is_news = known.as_ref().map_or(found.total > 0, |known| *known != found);
-        *known = Some(found);
-        is_news
+    pub fn note_defects(&self, defects: impl ExactSizeIterator<Item = Defect>) {
+        *self.lock_defects() = Some(FirstOf::new(defects));
     }
 
     pub fn is_importing(&self) -> bool {
@@ -189,6 +179,15 @@ impl StatusBoard {
             defects: self.lock_defects().clone(),
             storing_failure: longest_failure(&entries),
         }
+    }
+
+    /// Everything that is worth telling a client of without being asked.
+    pub fn describe_without_progress(&self) -> ServiceStatus {
+        let mut status = self.describe();
+        for source in &mut status.sources {
+            source.remaining = None;
+        }
+        status
     }
 
     fn change<T>(&self, source: &str, change: impl FnOnce(&mut Entry) -> T) -> Option<T> {

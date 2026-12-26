@@ -24,12 +24,12 @@ use std::{
 use fixtures::*;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, Measure,
+    DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, Measure,
     OverviewRequest, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn,
     SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest,
 };
 use lustrum_protocol::{
-    ALREADY_RUNNING, Client, ClientError, ClientMessage, Hello, Request, RequestError,
+    ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, Request, RequestError,
     connection::Stream,
     frame::{self, Frame},
     stop_service,
@@ -1091,13 +1091,12 @@ fn a_session_that_exceeds_its_recorded_total_is_a_defect() {
         let _running = Running::start(&home.path());
         let client = Client::connect(&state_of(&home)).unwrap();
         let changes = client.subscribe_to_changes().unwrap();
-        // Asks only when told to, so it would wait for ever if nobody said that the defects have changed.
-        let defects_are_told = |total: u64| loop {
-            changes.next().unwrap();
-            let defects = client.status().unwrap().wait().unwrap().value.defects;
-            if let Some(defects) = defects.filter(|defects| defects.total == total) {
-                break defects.first;
-            }
+        let defects_are_told = |total: u64| {
+            let is_total = |defects: &FirstOf<Defect>| defects.total == total;
+            let status = next_status(&client, &changes, |status| {
+                status.defects.as_ref().is_some_and(is_total)
+            });
+            status.defects.unwrap().first
         };
         let defect = defects_are_told(1).remove(0);
         home.claude().append(MAIN, reply(10, "msg_later"));
@@ -1116,6 +1115,17 @@ fn a_session_that_exceeds_its_recorded_total_is_a_defect() {
     );
 }
 
+/// Asks only when told to, so it waits for ever if nobody says that something has changed.
+fn next_status(client: &Client, changes: &Changes, is_awaited: impl Fn(&ServiceStatus) -> bool) -> ServiceStatus {
+    loop {
+        changes.next().unwrap();
+        let status = client.status().unwrap().wait().unwrap().value;
+        if is_awaited(&status) {
+            break status;
+        }
+    }
+}
+
 #[test]
 fn clients_hear_when_nothing_can_be_stored_and_when_it_works_again() {
     let home = Home::new();
@@ -1124,14 +1134,7 @@ fn clients_hear_when_nothing_can_be_stored_and_when_it_works_again() {
     imported(&home);
     let client = Client::connect(&state_of(&home)).unwrap();
     let changes = client.subscribe_to_changes().unwrap();
-    // Asks only when told to, so it would wait for ever if nobody said that something has changed.
-    let next_status = |is_awaited: fn(&ServiceStatus) -> bool| loop {
-        changes.next().unwrap();
-        let status = client.status().unwrap().wait().unwrap().value;
-        if is_awaited(&status) {
-            break status;
-        }
-    };
+    let next_status = |is_awaited: fn(&ServiceStatus) -> bool| next_status(&client, &changes, is_awaited);
     let other = Connection::open(home.data().database()).unwrap();
 
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -1185,6 +1188,28 @@ fn a_reindex_reads_everything_that_is_meant_again_and_changes_nothing_else() {
         matches!(refused, ClientError::Refused(RequestError::UnknownSource)),
         "{refused}"
     );
+}
+
+#[test]
+fn clients_hear_of_a_reindex_and_of_what_cannot_be_read() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let _running = Running::start(&home.path());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+    eventually("the first search has ended", || status_of(&home).defects.is_some());
+    let last_change = || find::<i64>(&home, "SELECT value FROM meta WHERE key = 'change_number'");
+    let before = last_change();
+
+    client.reindex(reindex(None, None, "UTC")).unwrap();
+    next_status(&client, &changes, |status| status.sources[0].reindexing_since.is_none());
+
+    let unreadable = Unreadable::make(&home.claude().path(MAIN));
+    client.reindex(reindex(None, None, "UTC")).unwrap();
+    next_status(&client, &changes, |status| status.sources[0].unreadable.total == 1);
+    drop(unreadable);
+    next_status(&client, &changes, |status| status.sources[0].unreadable.total == 0);
+    assert_eq!(last_change(), before);
 }
 
 #[test]

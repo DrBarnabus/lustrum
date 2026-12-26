@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 
 use lustrum_collect::claude_code::Failure;
-use lustrum_model::{Following, Measure, PollReason, SessionKey, SourceMode};
+use lustrum_model::{Following, PollReason, SourceMode};
 
 use super::*;
 use crate::DataFolder;
@@ -109,6 +109,11 @@ fn a_source_is_up_to_date_from_when_it_is_complete_until_it_goes_offline() {
     assert_eq!(complete.remaining, Some(Remaining::default()));
     assert_eq!(complete.following, Some(polling.following));
     assert_eq!(complete.has_sessions_folder, Some(true));
+    let without_progress = SourceStatus {
+        remaining: None,
+        ..complete
+    };
+    assert_eq!(board.describe_without_progress().sources, [without_progress]);
 
     board.note_offline(HOME);
     assert!(!board.is_importing());
@@ -167,38 +172,13 @@ fn a_reindex_lasts_until_every_one_that_was_asked_for_is_carried_out() {
 }
 
 #[test]
-fn only_other_defects_than_before_are_news() {
-    let board = board(&[]);
-    let defect = |session: &str, computed| Defect {
-        session: SessionKey {
-            agent_type: "claude-code".to_owned(),
-            id: session.to_owned(),
-        },
-        model: Some("model-a".to_owned()),
-        measure: Measure::Output,
-        computed,
-        recorded: 100,
-    };
-    let note = |defects: Vec<Defect>| board.note_defects(defects.into_iter());
-
-    assert!(!note(vec![]));
-    assert_eq!(board.describe().defects.unwrap().total, 0);
-    assert!(note(vec![defect("pear", 200)]));
-    assert!(!note(vec![defect("pear", 200)]));
-    assert!(note(vec![defect("pear", 300)]));
-    assert!(note(vec![defect("plum", 300)]));
-    assert!(note(vec![]));
-    assert!(!note(vec![]));
-}
-
-#[test]
 fn a_failure_to_store_lasts_until_everything_was_looked_at_again() {
     let board = board(&["work", HOME]);
     for source in ["work", HOME] {
         board.note_online(source, online(true), 1);
     }
     let failure = |since, reason| Some(StoringFailure { since, reason });
-    assert_eq!(board.storing_failure(), None);
+    assert_eq!(board.describe().storing_failure, None);
 
     board.note_storing_failure(HOME, StoringFailureReason::DatabaseLocked, 2);
     assert!(board.is_importing());
@@ -206,13 +186,15 @@ fn a_failure_to_store_lasts_until_everything_was_looked_at_again() {
     board.note_storing_failure(HOME, StoringFailureReason::DiskFull, 4);
     board.note_online(HOME, online(false), 5);
     let longest = failure(2, StoringFailureReason::DiskFull);
-    assert_eq!(board.storing_failure(), longest);
     assert_eq!(board.describe().storing_failure, longest);
 
     board.note_online(HOME, online(true), 6);
-    assert_eq!(board.storing_failure(), failure(3, StoringFailureReason::Other));
+    assert_eq!(
+        board.describe().storing_failure,
+        failure(3, StoringFailureReason::Other)
+    );
     board.note_offline("work");
-    assert_eq!(board.storing_failure(), None);
+    assert_eq!(board.describe().storing_failure, None);
     assert!(!board.is_importing());
 }
 

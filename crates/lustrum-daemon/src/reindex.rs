@@ -4,17 +4,23 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use lustrum_model::{DateRange, ReindexRequest};
 use lustrum_protocol::RequestError;
 
-use crate::{collecting::Rereader, status::StatusBoard};
+use crate::{collecting::Rereader, server::ChangeFeed, status::StatusBoard};
 
 /// In milliseconds since the Unix epoch.
 pub type During = (Bound<i64>, Bound<i64>);
 
 /// Lets every source that is meant read its files again after what it is doing now.
-pub fn begin(request: ReindexRequest, status: &StatusBoard, rereader: &Rereader) -> Result<(), RequestError> {
+pub fn begin(
+    request: ReindexRequest,
+    status: &StatusBoard,
+    changes: &ChangeFeed,
+    rereader: &Rereader,
+) -> Result<(), RequestError> {
     let during = moments_of(request.dates, &request.time_zone)?;
     let now = Timestamp::now().as_millisecond();
     let source = request.source.as_deref();
     let is_first = status.note_reindex(source, now).ok_or(RequestError::UnknownSource)?;
+    changes.tell_of_status(status);
     if is_first {
         tracing::info!(source, "a client asked to have what there is read again");
     }

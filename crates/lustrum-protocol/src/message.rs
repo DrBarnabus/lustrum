@@ -33,7 +33,8 @@ pub enum Request {
     #[serde(rename = "efficiency")]
     Efficiency(EfficiencyRequest),
     /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed, an import begins or ends,
-    /// defects come or go, or storing fails or works again. A connection has one subscription, and a new one ends the last.
+    /// or anything in the status changes. The exception is how much of a source is `remaining`, so a client that shows it
+    /// has to ask from time to time. A connection has one subscription, and a new one ends the last.
     #[serde(rename = "changes.subscribe")]
     SubscribeToChanges,
     /// Answered as soon as it is accepted. The status shows how it is getting on. If one is still running, this one follows

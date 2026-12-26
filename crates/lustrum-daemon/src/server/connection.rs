@@ -151,14 +151,16 @@ impl Connection {
             Request::SubscribeToChanges => return services.changes.subscribe(self, id, slot),
             Request::Reindex(request) => {
                 let freshness = services.changes.freshness();
-                return self.send(match reindex::begin(request, &services.status, &services.rereader) {
-                    Ok(()) => ServiceMessage::Answer {
-                        id,
-                        freshness,
-                        answer: Answer::Reindexing,
+                return self.send(
+                    match reindex::begin(request, &services.status, &services.changes, &services.rereader) {
+                        Ok(()) => ServiceMessage::Answer {
+                            id,
+                            freshness,
+                            answer: Answer::Reindexing,
+                        },
+                        Err(reason) => error(id, reason),
                     },
-                    Err(reason) => error(id, reason),
-                });
+                );
             }
             Request::Stop => {
                 self.lock().must_stop = true;

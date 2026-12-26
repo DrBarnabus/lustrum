@@ -3,12 +3,14 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
+use lustrum_model::ServiceStatus;
 use lustrum_protocol::Freshness;
 use lustrum_store::LastChange;
 
 use super::connection::Connection;
+use crate::status::StatusBoard;
 
-/// Tells subscribed clients that stored data or something in the status that they should know of has changed.
+/// Tells subscribed clients that stored data or anything in the status has changed, apart from progress.
 #[derive(Default)]
 pub struct ChangeFeed(Mutex<Feed>);
 
@@ -16,28 +18,35 @@ pub struct ChangeFeed(Mutex<Feed>);
 struct Feed {
     last_change: Option<LastChange>,
     is_importing: bool,
+    /// As it was last told of, without progress.
+    status: Option<ServiceStatus>,
     subscribers: Vec<Weak<Connection>>,
 }
 
 impl ChangeFeed {
     /// Never waits for a client. The same change can be told of any number of times.
-    pub fn tell(&self, last_change: Option<LastChange>, is_importing: bool) {
+    pub fn tell(&self, last_change: Option<LastChange>, status: &StatusBoard) {
         let mut feed = self.lock();
-        if (feed.last_change, feed.is_importing) == (last_change, is_importing) {
-            return;
-        }
+        let is_importing = status.is_importing();
+        let has_changed = (feed.last_change, feed.is_importing) != (last_change, is_importing);
         (feed.last_change, feed.is_importing) = (last_change, is_importing);
-        feed.notify();
+        if feed.has_news(status) || has_changed {
+            feed.notify();
+        }
     }
 
-    pub fn tell_of_import(&self, is_importing: bool) {
+    /// As [`Self::tell`], for something that could not be stored.
+    pub fn tell_of_failure(&self, status: &StatusBoard) {
         let last_change = self.lock().last_change;
-        self.tell(last_change, is_importing);
+        self.tell(last_change, status);
     }
 
-    /// Says that the status has news, even though the data is as fresh as before. Never waits for a client.
-    pub fn tell_of_status(&self) {
-        self.lock().notify();
+    /// Tells of news in the status, even though the data is as fresh as before. Never waits for a client.
+    pub fn tell_of_status(&self, status: &StatusBoard) {
+        let mut feed = self.lock();
+        if feed.has_news(status) {
+            feed.notify();
+        }
     }
 
     pub fn freshness(&self) -> Freshness {
@@ -60,6 +69,13 @@ impl ChangeFeed {
 }
 
 impl Feed {
+    fn has_news(&mut self, status: &StatusBoard) -> bool {
+        let status = Some(status.describe_without_progress());
+        let has_news = self.status != status;
+        self.status = status;
+        has_news
+    }
+
     fn notify(&mut self) {
         let freshness = self.freshness();
         self.subscribers.retain(|subscriber| match subscriber.upgrade() {
@@ -82,5 +98,111 @@ impl Feed {
 impl fmt::Debug for ChangeFeed {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("ChangeFeed").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{io::ErrorKind, path::Path};
+
+    use lustrum_collect::{Online, claude_code::Failure};
+    use lustrum_model::{
+        Defect, Following, Measure, PollReason, SessionKey, SkipReason, SkippedCount, Source, SourceMode, SourceState,
+        StoringFailureReason,
+    };
+
+    use super::*;
+    use crate::{DataFolder, Folders};
+
+    fn online() -> Online {
+        Online {
+            following: Following::Watching,
+            failures: Vec::new(),
+            unread_files: Vec::new(),
+            has_sessions_folder: true,
+            is_complete: true,
+        }
+    }
+
+    #[test]
+    fn whatever_the_status_says_differently_is_news_once() {
+        let folders = Folders {
+            config: "/config".into(),
+            data: DataFolder::new("/data"),
+            default_source: "/claude".into(),
+        };
+        let status = StatusBoard::new(Path::new("/state"), &folders, 1);
+        status.list(&[Source {
+            name: "home".to_owned(),
+            path: "/home/sam/.claude".to_owned(),
+            agent_type: "claude-code".to_owned(),
+            mode: SourceMode::Auto,
+            state: SourceState::Online,
+        }]);
+        let told = |online| drop(status.note_online("home", online, 1));
+        let unreadable = || Failure {
+            path: "projects/orchard".to_owned(),
+            error: ErrorKind::PermissionDenied,
+        };
+        let malformed = || SkippedCount {
+            reason: SkipReason::Malformed {
+                error: "invalid_json".to_owned(),
+            },
+            times: 1,
+        };
+        let defect = |computed| Defect {
+            session: SessionKey {
+                agent_type: "claude-code".to_owned(),
+                id: "pear".to_owned(),
+            },
+            model: Some("model-a".to_owned()),
+            measure: Measure::Output,
+            computed,
+            recorded: 100,
+        };
+        let feed = ChangeFeed::default();
+        let has_news = || feed.lock().has_news(&status);
+        assert!(has_news());
+
+        let happenings: [(&str, &dyn Fn()); 13] = [
+            ("online", &|| told(online())),
+            ("unreadable", &|| {
+                told(Online {
+                    failures: vec![unreadable()],
+                    ..online()
+                });
+            }),
+            ("readable again", &|| told(online())),
+            ("unrecognised", &|| {
+                told(Online {
+                    unread_files: vec!["pears.bin".to_owned()],
+                    ..online()
+                });
+            }),
+            ("polling", &|| {
+                told(Online {
+                    following: Following::Polling(PollReason::MissedChange),
+                    ..online()
+                });
+            }),
+            ("malformed", &|| {
+                status.note_skipped("home", [("item".to_owned(), vec![malformed()])].into());
+            }),
+            ("a reindex", &|| assert_eq!(status.note_reindex(None, 2), Some(true))),
+            ("its end", &|| status.note_reindexed("home", 1)),
+            ("the first search", &|| status.note_defects([].into_iter())),
+            ("a defect", &|| status.note_defects([defect(200)].into_iter())),
+            ("a larger defect", &|| status.note_defects([defect(300)].into_iter())),
+            ("a storing failure", &|| {
+                status.note_storing_failure("home", StoringFailureReason::DiskFull, 3);
+            }),
+            ("offline", &|| status.note_offline("home")),
+        ];
+        for (what, happen) in happenings {
+            assert!(!has_news(), "before {what}");
+            happen();
+            assert!(has_news(), "{what}");
+        }
+        assert!(!has_news());
     }
 }
