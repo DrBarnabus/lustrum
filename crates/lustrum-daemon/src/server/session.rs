@@ -63,8 +63,8 @@ impl SessionDesk {
         syncing: Option<Syncing>,
         is_wanted: impl FnOnce() -> bool,
     ) -> Result<(Box<SessionDetail>, Freshness), RequestError> {
-        let is_synced = match syncing {
-            Some(syncing) => Some(self.wait_for(&syncing, request)?),
+        let is_done = match &syncing {
+            Some(syncing) => Some(self.wait_for(syncing, request)?),
             None => None,
         };
         self.read(|store| {
@@ -73,7 +73,11 @@ impl SessionDesk {
             }
             let was_importing = self.changes.freshness().is_importing;
             let snapshot = store.snapshot()?;
-            let Some(id) = snapshot.find_session(&request.id, request.agent_type.as_deref())? else {
+            let id = snapshot.find_session(&request.id, request.agent_type.as_deref())?;
+            // Not before the snapshot was read, because that can already have a part of what a new source has.
+            let is_outdated = syncing.as_ref().is_some_and(Syncing::is_outdated);
+            let is_synced = is_done.map(|is_done| is_done && !is_outdated);
+            let Some(id) = id else {
                 let may_exist = is_synced.map_or(was_importing, |is_synced| !is_synced);
                 return Ok(Err(if may_exist {
                     RequestError::SessionNotReadYet

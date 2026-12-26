@@ -7,9 +7,10 @@ use std::{
 
 use fixtures::*;
 use lustrum_model::{
-    DateRange, ReindexRequest, ServiceStatus, SourceMode, SourceStatus, StoringFailureReason, WaitingReason,
+    DateRange, ReindexRequest, ServiceStatus, SessionRequest, SourceMode, SourceStatus, StoringFailureReason,
+    WaitingReason,
 };
-use lustrum_protocol::Home;
+use lustrum_protocol::{Client, Home};
 use rusqlite::{Connection, types::FromSql};
 use tempfile::TempDir;
 
@@ -64,6 +65,7 @@ impl Service {
         let config = Config::read(&claim.folders.config_file(), &claim.folders.default_source).unwrap();
         let mut daemon = Daemon::start(claim, "nowhere".into(), Limits::default()).unwrap();
         let inbox = Inbox::default();
+        daemon.listen(&config, &inbox).unwrap();
         Self {
             folder,
             status: Arc::clone(&daemon.status),
@@ -145,6 +147,10 @@ impl Service {
             assert!(started.elapsed() < PATIENCE, "still waiting: {what}: {status:?}");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    fn client(&self) -> Client {
+        Client::connect(&self.folder.path().join("state")).unwrap()
     }
 
     fn reindex(&self, source: Option<&str>) {
@@ -249,6 +255,57 @@ fn files_expire_with_their_source_and_carry_on_when_it_is_added_again() {
     service.wait_for("SELECT count(*) FROM message WHERE external_id = 'msg_new'", &1);
     assert_eq!(service.find::<i64>("SELECT count(*) FROM message"), 43);
     service.stop();
+}
+
+/// The source of the session is always followed, but in every round as another one.
+#[test]
+fn a_session_is_never_called_synced_wrongly_while_its_source_changes() {
+    let service = Service::with(&["home", "away"]);
+    let service = &service;
+    let configs = [
+        service.entry("home", "home"),
+        service.entry("work", "home"),
+        service.entry("work", "home") + "mode = 'poll'\n" + &service.entry("home", "away"),
+        service.entry("home", "home") + &service.entry("work", "away"),
+    ];
+    let client = service.client();
+    let started = Instant::now();
+    let (mut synced, mut second) = (0, 1);
+
+    thread::scope(|scope| {
+        let changing = scope.spawn(|| {
+            for config in configs.iter().cycle().take(12) {
+                service.configure(config);
+                thread::sleep(Duration::from_millis(400));
+            }
+        });
+        while !changing.is_finished() {
+            second += 1;
+            let message = format!("msg_line_{second}");
+            service.append("home", MAIN, &reply(second % 3_000, &message));
+            let request = SessionRequest {
+                id: SESSION.to_owned(),
+                agent_type: None,
+                sync: true,
+            };
+            let asked = Instant::now();
+            let session = client.session(request, None).unwrap().wait().unwrap().value;
+            // A sync may take 2s.
+            assert!(asked.elapsed() < Duration::from_secs(10), "{:?}", asked.elapsed());
+            if session.is_synced == Some(true) {
+                let messages: usize = session
+                    .threads
+                    .iter()
+                    .map(|thread| thread.context_over_time.len())
+                    .sum();
+                // One each was in both folders from the beginning.
+                assert_eq!(messages, second as usize + 1, "after {:?}", started.elapsed());
+                synced += 1;
+            }
+        }
+    });
+
+    assert!(synced > 0);
 }
 
 #[test]

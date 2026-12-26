@@ -6,7 +6,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -75,6 +75,8 @@ pub struct Inbox {
     sender: Sender<Event>,
     events: Receiver<Event>,
     must_stop: Arc<AtomicBool>,
+    /// How often other sources than before were followed since the start.
+    source_changes: Arc<AtomicU64>,
 }
 
 /// Ends [`Daemon::collect`] from another thread, even before it has begun.
@@ -90,13 +92,18 @@ pub struct Rereader(Sender<Event>);
 
 /// Has the sources read what is new in a session, for as long as [`Daemon::collect`] runs.
 #[derive(Debug, Clone)]
-pub struct Syncer(Sender<Event>);
+pub struct Syncer {
+    events: Sender<Event>,
+    source_changes: Arc<AtomicU64>,
+}
 
 /// A sync that someone waits for. Once it is dropped, sources that haven't begun with it leave it out.
 #[derive(Debug)]
 pub struct Syncing {
     heard: Receiver<SyncNews>,
     _wanted: Arc<()>,
+    changes_before: u64,
+    source_changes: Arc<AtomicU64>,
 }
 
 /// Ends the wait for a sync from another thread.
@@ -181,6 +188,7 @@ impl Default for Inbox {
             sender,
             events,
             must_stop: Arc::default(),
+            source_changes: Arc::default(),
         }
     }
 }
@@ -198,12 +206,20 @@ impl Inbox {
     }
 
     pub(crate) fn syncer(&self) -> Syncer {
-        Syncer(self.sender.clone())
+        Syncer {
+            events: self.sender.clone(),
+            source_changes: Arc::clone(&self.source_changes),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn is_told_to_stop_within(&self, limit: Duration) -> bool {
         matches!(self.events.recv_timeout(limit), Ok(Event::Stop))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_other_sources(&self) {
+        self.source_changes.fetch_add(1, SeqCst);
     }
 
     #[cfg(test)]
@@ -234,14 +250,21 @@ impl Syncer {
         let (news, heard) = mpsc::channel();
         let (news, wanted) = (Arc::new(news), Arc::new(()));
         let canceller = Canceller(Arc::downgrade(&news));
-        let _ = self.0.send(Event::Sync {
+        let changes_before = self.source_changes.load(SeqCst);
+        let _ = self.events.send(Event::Sync {
             session: session.to_owned(),
             waiter: Waiter {
                 news,
                 wanted: Arc::downgrade(&wanted),
             },
         });
-        (Syncing { heard, _wanted: wanted }, canceller)
+        let syncing = Syncing {
+            heard,
+            _wanted: wanted,
+            changes_before,
+            source_changes: Arc::clone(&self.source_changes),
+        };
+        (syncing, canceller)
     }
 }
 
@@ -249,6 +272,11 @@ impl Syncing {
     pub fn next(&self, deadline: Instant) -> Result<SyncNews, RecvTimeoutError> {
         self.heard
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    }
+
+    /// Whether other sources may be followed than when it was asked for. It says nothing about them.
+    pub fn is_outdated(&self) -> bool {
+        self.source_changes.load(SeqCst) != self.changes_before
     }
 }
 
@@ -478,6 +506,11 @@ impl Collecting<'_> {
     fn reconfigure(&mut self, config: Config, pause: Duration) -> Result<(), CollectError> {
         let now = Timestamp::now().as_millisecond();
         self.status.note_configuration_begun(now);
+        let is_kept = |followed: &Followed| config.sources.contains(&followed.source);
+        if self.sources.len() != config.sources.len() || !self.sources.iter().all(is_kept) {
+            // Before anything of theirs is stored.
+            self.inbox.source_changes.fetch_add(1, SeqCst);
+        }
         match self.take_up(&config) {
             Ok(()) => {
                 self.unstored = None;

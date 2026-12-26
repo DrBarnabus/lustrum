@@ -1059,6 +1059,32 @@ fn an_answer_says_if_a_sync_took_too_long_or_failed() {
 }
 
 #[test]
+fn a_sync_says_nothing_about_a_source_that_is_followed_since() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let client = service.client();
+    let ask = |id| client.session(session_request(id, true), None).unwrap();
+    let finish = |id, has_changed| {
+        let waiter = service.next_sync(id);
+        waiter.tell(begun(&["home"]));
+        if has_changed {
+            service.inbox.note_other_sources();
+        }
+        waiter.tell(done("home"));
+    };
+
+    for has_changed in [true, false] {
+        let pending = ask("session-1");
+        finish("session-1", has_changed);
+        assert_eq!(pending.wait().unwrap().value.is_synced, Some(!has_changed));
+    }
+
+    let pending = ask("session-2");
+    finish("session-2", true);
+    assert!(is_refused(pending.wait(), RequestError::SessionNotReadYet));
+}
+
+#[test]
 fn a_session_that_no_source_has_after_a_sync_does_not_exist() {
     let service = Service::start();
     let client = service.client();
