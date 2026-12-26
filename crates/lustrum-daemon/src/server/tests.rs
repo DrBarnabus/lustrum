@@ -1,7 +1,6 @@
 use std::{
     collections::VecDeque,
     io::{Read, Write},
-    iter,
     sync::mpsc::{self, Receiver},
     time::Instant,
 };
@@ -1145,6 +1144,7 @@ fn any_number_of_syncs_in_one_slot_keep_few_threads() {
     let client = service.client();
 
     let mut pending = Vec::new();
+    let mut syncs = 0;
     let mut waiters = VecDeque::new();
     for _ in 0..REQUESTS {
         pending.push(
@@ -1153,6 +1153,7 @@ fn any_number_of_syncs_in_one_slot_keep_few_threads() {
                 .unwrap(),
         );
         while let Some((_, waiter)) = service.inbox.next_sync_within(Duration::ZERO) {
+            syncs += 1;
             waiters.push_back(waiter);
         }
         waiters.retain(Waiter::is_waiting);
@@ -1162,9 +1163,8 @@ fn any_number_of_syncs_in_one_slot_keep_few_threads() {
     for superseded in pending {
         assert!(is_refused(superseded.wait(), RequestError::Superseded));
     }
-    waiters.extend(iter::from_fn(|| {
-        Some(service.inbox.next_sync_within(Duration::ZERO)?.1)
-    }));
+    // The one before is refused first, so the last sync can still be on its way.
+    waiters.extend((syncs..REQUESTS).map(|_| service.next_sync("session-1")));
     for waiter in waiters {
         waiter.tell(begun(&["home"]));
         waiter.tell(done("home"));
