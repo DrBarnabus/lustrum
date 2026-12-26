@@ -76,8 +76,8 @@ pub struct SourceStatus {
     /// Whether it has the folder that its sessions are kept in, which a new one only gets with its first session. `None`
     /// unless it is online.
     pub has_sessions_folder: Option<bool>,
-    /// Since when everything that it had when it came online is stored. Later changes are stored as they are noticed.
-    /// `None` until then, and while it is offline.
+    /// Since when everything that it had when it came online is stored, apart from what is unreadable. Later changes are
+    /// stored as they are noticed. `None` until then, and while it is offline.
     pub up_to_date_since: Option<Timestamp>,
     /// When it was asked for a reindex that hasn't ended. One that is asked for meanwhile follows it.
     pub reindexing_since: Option<Timestamp>,

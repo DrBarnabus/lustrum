@@ -210,7 +210,8 @@ impl Client {
         Ok(Changes { freshness, messages })
     }
 
-    /// Returns once it is certain to be carried out, which happens in the background.
+    /// Returns once it is accepted. It is carried out in the background, and forgotten if the service stops before it has
+    /// ended.
     pub fn reindex(&self, request: ReindexRequest) -> Result<(), ClientError> {
         let reindexing: Pending<Reindexing> = self.ask(Request::Reindex(request), None)?;
         reindexing.wait().map(drop)

@@ -36,8 +36,8 @@ pub enum Request {
     /// defects come or go, or storing fails or works again. A connection has one subscription, and a new one ends the last.
     #[serde(rename = "changes.subscribe")]
     SubscribeToChanges,
-    /// Answered as soon as it is certain to be carried out. The status shows how it is getting on. If one is still running,
-    /// this one follows it, together with any others that wait.
+    /// Answered as soon as it is accepted. The status shows how it is getting on. If one is still running, this one follows
+    /// it, together with any others that wait. It is forgotten if the service stops before it has ended.
     #[serde(rename = "admin.reindex")]
     Reindex(ReindexRequest),
     /// Answered with [`ServiceMessage::Stopping`]. The connection ends once the service has released its locks.
@@ -88,7 +88,8 @@ pub struct Freshness {
     /// another time means other data, but not that it is newer.
     pub changed_at: Option<Timestamp>,
     /// Whether some of what the sources had when the service reached them was still to be stored, so that numbers can be
-    /// too low. A subscriber to changes is told when that ends.
+    /// too low. What can't be read doesn't count, and only the status shows it. A subscriber to changes is told when that
+    /// ends.
     pub is_importing: bool,
 }
 
