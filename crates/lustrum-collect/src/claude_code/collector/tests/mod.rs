@@ -15,7 +15,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use lustrum_model::{SourceMode, SourceState};
+use lustrum_model::{SkipReason, SourceMode, SourceState};
 use lustrum_store::{Store, WriteError};
 use tempfile::TempDir;
 

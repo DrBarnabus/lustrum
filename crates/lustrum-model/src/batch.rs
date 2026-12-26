@@ -30,6 +30,40 @@ pub struct Batch {
     pub tool_results: Vec<ToolResult>,
     pub compactions: Vec<Compaction>,
     pub recorded_totals: Vec<RecordedTotal>,
+    /// At most one for each reason.
+    pub skipped: Vec<Skipped>,
+}
+
+/// Records, or parts of them, that couldn't be used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skipped {
+    pub reason: SkipReason,
+    /// The position of the record, once for each time, in the order they were read. Each time counts once, however often
+    /// it is described in the same reading.
+    pub positions: Vec<u64>,
+}
+
+/// Only fixed words of the collector and names that can't be content.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    Malformed {
+        error: String,
+    },
+    /// The parser has never heard of that type.
+    UnknownType {
+        /// What kind of thing has the type.
+        of: String,
+        /// `None` if it has none, or one that may be content.
+        name: Option<String>,
+    },
+}
+
+/// How often one source item gave the same reason to skip something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedCount {
+    pub reason: SkipReason,
+    pub times: u64,
 }
 
 /// The first and last record that a description was read from. Positions rise in the order an item is read.

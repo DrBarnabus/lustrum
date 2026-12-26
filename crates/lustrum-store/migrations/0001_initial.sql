@@ -311,6 +311,22 @@ CREATE TABLE recorded_total (
     PRIMARY KEY (session_id, source_item_id, source_position, model_id)
 ) STRICT, WITHOUT ROWID;
 
+-- What the current reading of a source item had to skip. Rows of an older reading are deleted, which is safe because
+-- nobody copies this table.
+CREATE TABLE skipped (
+    source_item_id INTEGER NOT NULL REFERENCES source_item (id),
+    reason TEXT NOT NULL CHECK (reason IN ('malformed', 'unknown_type')),
+    -- What is wrong with it, or what kind of thing has the type.
+    detail TEXT NOT NULL,
+    -- That of the type. Empty if it can't be told, because a primary key can't hold a NULL.
+    name TEXT NOT NULL,
+    times INTEGER NOT NULL,
+    -- What is described again up to here has been counted.
+    last_position INTEGER NOT NULL,
+    PRIMARY KEY (source_item_id, reason, detail, name),
+    CHECK (reason = 'unknown_type' OR name = '')
+) STRICT, WITHOUT ROWID;
+
 CREATE INDEX source_item_by_change ON source_item (change_number);
 CREATE INDEX descriptor_by_change ON descriptor (change_number);
 CREATE INDEX location_by_change ON location (change_number);

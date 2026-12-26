@@ -1,3 +1,5 @@
+use lustrum_model::{SkipReason, Skipped};
+
 use super::{fixtures::*, *};
 
 fn unknown(line: &str) -> Vec<UnknownType> {
@@ -103,6 +105,32 @@ fn types_never_seen_before_are_counted_by_name() {
     });
     assert_eq!(parsed.report.unknown_types, expected.into());
     assert!(parsed.report.malformed_lines.is_empty());
+}
+
+#[test]
+fn what_is_skipped_is_described_by_its_reason_and_positions() {
+    let unknown = r#"{"type":"fruit-basket","message":"x"}"#.to_owned();
+    let nameless = format!(r#"{{"type":"{CONTENT}"}}"#);
+    let malformed = format!("{CONTENT} is no JSON");
+    let lines = [unknown.clone(), malformed.clone(), nameless, unknown, malformed];
+
+    let parsed = parse_any(Main, &lines);
+
+    let record = |name: Option<&str>| SkipReason::UnknownType {
+        of: "record".to_owned(),
+        name: name.map(str::to_owned),
+    };
+    let error = "invalid_json".to_owned();
+    let expected = [
+        (record(Some("fruit-basket")), vec![0, 3]),
+        (SkipReason::Malformed { error }, vec![1, 4]),
+        (record(None), vec![2]),
+    ];
+    let expected = expected.map(|(reason, indices)| Skipped {
+        reason,
+        positions: indices.into_iter().map(|index| position(&lines, index)).collect(),
+    });
+    assert_eq!(parsed.batch.skipped, expected);
 }
 
 #[test]

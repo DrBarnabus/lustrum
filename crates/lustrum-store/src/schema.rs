@@ -114,6 +114,7 @@ mod tests {
         INSERT INTO tool_call VALUES
             (1, 1, 'call-1', 1, 1, 1, 2000, 2000, 5000, 'derived', 'succeeded', 40, 900, 1, 512, 1, 1);
         INSERT INTO compaction VALUES (1, 'compaction-1', 1, 8000, 'auto', 150000, 20000, 3000, 1);
+        INSERT INTO skipped VALUES (1, 'unknown_type', 'record', 'pear', 2, 4096);
         INSERT INTO recorded_total VALUES (1, 1, 4096, 1, 1, 2000, 0, 200, 50, 10, 1000, 0, 0, 0, 1350000);
     ";
 
@@ -171,7 +172,7 @@ mod tests {
                  WHERE name = 'change_number' AND \"notnull\"
              )",
         );
-        assert_eq!(without, ["meta", "write_run", "session_part"]);
+        assert_eq!(without, ["meta", "write_run", "session_part", "skipped"]);
     }
 
     #[test]
@@ -229,6 +230,7 @@ mod tests {
                  FROM model_call",
             "INSERT INTO tool_call (change_number, external_id) SELECT 2, external_id FROM tool_call",
             "INSERT INTO compaction SELECT thread_id, external_id, 2, 5, NULL, NULL, NULL, NULL, 1 FROM compaction",
+            "INSERT INTO skipped SELECT source_item_id, reason, detail, name, 1, 1 FROM skipped",
             "INSERT INTO recorded_total
                  SELECT session_id, source_item_id, source_position, model_id, 2, NULL, 0, 0, 0, 0, 0, 0, 0, 0, NULL
                  FROM recorded_total",
@@ -279,6 +281,8 @@ mod tests {
             "UPDATE source SET state = 'other'",
             "UPDATE tool SET kind = 'guessed'",
             "UPDATE turn SET started_by = 'other'",
+            "UPDATE skipped SET reason = 'other'",
+            "UPDATE skipped SET reason = 'malformed'",
             "UPDATE message SET purpose = 'guessed', turn_id = NULL",
             "UPDATE message SET purpose = 'compaction'",
             "UPDATE message SET request_turn = 'turn-1'",

@@ -391,6 +391,52 @@ fn what_an_older_parser_added_is_read_again_by_a_newer_one() {
 }
 
 #[test]
+fn what_is_skipped_is_counted_once_and_until_the_file_or_the_parser_is_another() {
+    let mut lines = conversation();
+    lines.insert(3, r#"{"type":"fruit-basket"}"#.to_owned());
+    lines.insert(1, "not a record".to_owned());
+    let home = Home::with(MAIN, &lines);
+    let mut database = home.database();
+    let mut collector = database.collector();
+    let counted = |database: &Database| {
+        let skipped = database.store.skipped_in("home", MAIN).unwrap();
+        skipped.iter().map(|skipped| skipped.times).collect::<Vec<_>>()
+    };
+
+    database.look(&mut collector, Scope::Everything);
+    assert_eq!(counted(&database), [1, 1]);
+    home.append(MAIN, "not a record either\n{\"type\":\"fruit-basket\"}\n");
+    let batch = database.look(&mut collector, Scope::Everything).read.remove(0).batch;
+    assert_eq!(counted(&database), [2, 2]);
+
+    let before = database.contents();
+    collector.read_again(..);
+    assert_eq!(database.look(&mut collector, Scope::Everything).read.len(), 1);
+    assert_eq!(database.contents(), before);
+
+    // As if an older parser hadn't known the ordinary records either.
+    let mut checkpoint = Checkpoint::decode(&batch.checkpoint).unwrap();
+    checkpoint.parser_version = PARSER_VERSION - 1;
+    let mut older = Batch {
+        checkpoint: checkpoint.encode(),
+        parser_version: PARSER_VERSION - 1,
+        ..batch
+    };
+    older.skipped[0].reason = SkipReason::UnknownType {
+        of: "record".to_owned(),
+        name: Some("assistant".to_owned()),
+    };
+    database.store.apply(&older).unwrap();
+    assert_eq!(counted(&database).len(), 3);
+    database.import();
+    assert_eq!(counted(&database), [2, 2]);
+
+    home.write(MAIN, text_of(&conversation()));
+    database.import();
+    assert!(counted(&database).is_empty());
+}
+
+#[test]
 fn a_checkpoint_that_cannot_be_read_starts_a_new_reading() {
     let home = Home::with(MAIN, &conversation());
     let mut database = home.database();

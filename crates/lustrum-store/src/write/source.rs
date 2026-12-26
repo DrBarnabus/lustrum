@@ -113,6 +113,9 @@ impl Writer<'_> {
                     let changed = stored.expired || stored.parser_version != read_now.parser_version;
                     self.save_item(source_id, self.changes.next_if(changed, change_number), &read_now)?;
                 }
+                if stored.reading < read_now.reading {
+                    self.execute("DELETE FROM skipped WHERE source_item_id = ?1", [id])?;
+                }
                 id
             }
             None => {

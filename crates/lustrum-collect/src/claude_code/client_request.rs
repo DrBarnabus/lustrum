@@ -118,7 +118,7 @@ impl Parser {
             "attachment" => self.read_attachment(position, &record),
             "user" => self.read_question(&record),
             _ => {
-                self.report.add_unknown_type(TypeOf::Record, Some(kind));
+                self.skip_unknown(TypeOf::Record, Some(kind));
                 Ok(())
             }
         }
@@ -134,7 +134,7 @@ impl Parser {
             }
             (Some("model_call"), None, None) => Err(RecordError::MissingValue),
             (kind, ..) => {
-                self.report.add_unknown_type(TypeOf::Record, kind);
+                self.skip_unknown(TypeOf::Record, kind);
                 Ok(())
             }
         }
@@ -221,7 +221,7 @@ impl Parser {
             return ThreadId::Main;
         }
         sent.compacts.clone().unwrap_or_else(|| {
-            self.report.add_unknown_type(TypeOf::CompactedThread, None);
+            self.skip_unknown(TypeOf::CompactedThread, None);
             ThreadId::Main
         })
     }
@@ -238,7 +238,7 @@ impl Parser {
             Some("WebFetch") => RequestPurpose::WebFetch,
             Some("WebSearch") => RequestPurpose::WebSearch,
             _ => {
-                self.report.add_unknown_type(TypeOf::ClientRequest, source);
+                self.skip_unknown(TypeOf::ClientRequest, source);
                 RequestPurpose::Other
             }
         }

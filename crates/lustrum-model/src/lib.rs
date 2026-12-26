@@ -12,8 +12,8 @@ mod totals;
 
 pub use batch::{
     Batch, ClientRequest, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Project,
-    RecordedTotal, RecordedUsage, RequestPurpose, Session, StartedBy, Thread, ThreadId, ThreadKey, Tokens, Tool,
-    ToolCall, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
+    RecordedTotal, RecordedUsage, RequestPurpose, Session, SkipReason, Skipped, SkippedCount, StartedBy, Thread,
+    ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
 pub use efficiency::{Efficiency, EfficiencyBucket, EfficiencyRequest};
 pub use filter::{DateRange, Filter, Period, ProjectKey};

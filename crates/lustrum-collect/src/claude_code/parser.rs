@@ -2,8 +2,8 @@ use std::{borrow::Cow, collections::BTreeSet};
 
 use indexmap::IndexMap;
 use lustrum_model::{
-    Batch, Compaction, Location, Message, Outcome, Positions, RecordedTotal, Session, Thread, ThreadId, ThreadKey,
-    Timestamp, ToolCall, ToolResult, ToolStart, Turn, TurnSpan,
+    Batch, Compaction, Location, Message, Outcome, Positions, RecordedTotal, Session, SkipReason, Skipped, Thread,
+    ThreadId, ThreadKey, Timestamp, ToolCall, ToolResult, ToolStart, Turn, TurnSpan,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -14,7 +14,7 @@ use super::{
     json::{MAX_COUNT, Object, text_length},
     metadata,
     record::{self, CompactMetadata, Record, ResultBlock, Started, Usage},
-    report::{MalformedLine, RecordError, Report, TypeOf},
+    report::{MalformedLine, RecordError, Report, TypeOf, UnknownType},
     tool,
     turn::CurrentTurn,
     usage::{self, Calls},
@@ -103,6 +103,8 @@ pub struct Parser {
     pub(super) thread: ThreadKey,
     content: Content,
     now: Timestamp,
+    /// Of the line that is being read.
+    position: u64,
     pub(super) state: State,
     session: Option<Session>,
     messages: IndexMap<String, Message>,
@@ -118,6 +120,7 @@ impl Parser {
             thread,
             content,
             now,
+            position: 0,
             state,
             session: None,
             messages: IndexMap::new(),
@@ -149,12 +152,14 @@ impl Parser {
         if line.trim_ascii().is_empty() {
             return;
         }
+        self.position = position;
         let read = match self.content {
             Content::Thread => self.read_record(position, line),
             Content::ClientRequests => self.read_client_request(position, line),
         };
         if let Err(error) = read {
             self.report.malformed_lines.push(MalformedLine { position, error });
+            self.skip(error.into());
         }
     }
 
@@ -166,6 +171,23 @@ impl Parser {
             state: self.state,
             report: self.report,
             workflow_runs: self.workflow_runs,
+        }
+    }
+
+    pub(super) fn skip_unknown(&mut self, of: TypeOf, name: Option<&str>) {
+        let unknown = UnknownType::new(of, name);
+        self.skip((&unknown).into());
+        *self.report.unknown_types.entry(unknown).or_default() += 1;
+    }
+
+    fn skip(&mut self, reason: SkipReason) {
+        let skipped = &mut self.batch.skipped;
+        match skipped.iter_mut().find(|skipped| skipped.reason == reason) {
+            Some(same) => same.positions.push(self.position),
+            None => skipped.push(Skipped {
+                reason,
+                positions: vec![self.position],
+            }),
         }
     }
 
@@ -187,7 +209,7 @@ impl Parser {
             }
             _ => {
                 if !UNUSED_RECORDS.contains(&kind) {
-                    self.report.add_unknown_type(TypeOf::Record, Some(kind));
+                    self.skip_unknown(TypeOf::Record, Some(kind));
                 }
                 Ok(())
             }
@@ -200,7 +222,7 @@ impl Parser {
             Some("compact_boundary") => self.read_compaction(record),
             Some(subtype) if UNUSED_SYSTEM_RECORDS.contains(&subtype) => Ok(()),
             subtype => {
-                self.report.add_unknown_type(TypeOf::SystemRecord, subtype);
+                self.skip_unknown(TypeOf::SystemRecord, subtype);
                 Ok(())
             }
         }
@@ -321,7 +343,7 @@ impl Parser {
         for Object(entry) in usage.iterations.iter().flatten() {
             let kind = entry.kind.as_deref();
             if !matches!(kind, Some(usage::STEP | usage::ADVISOR)) {
-                self.report.add_unknown_type(TypeOf::UsageEntry, kind);
+                self.skip_unknown(TypeOf::UsageEntry, kind);
             }
         }
     }

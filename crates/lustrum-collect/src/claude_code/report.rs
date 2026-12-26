@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use lustrum_model::SkipReason;
 use serde_json::error::Category;
 
 /// What was skipped. It never quotes the transcript, so it is safe to log.
@@ -64,10 +65,51 @@ pub enum TypeOf {
     CompactedThread,
 }
 
-impl Report {
-    pub(super) fn add_unknown_type(&mut self, of: TypeOf, name: Option<&str>) {
+impl RecordError {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CutOff => "cut_off",
+            Self::InvalidJson => "invalid_json",
+            Self::UnexpectedValue => "unexpected_value",
+            Self::MissingValue => "missing_value",
+            Self::UnknownTime => "unknown_time",
+        }
+    }
+}
+
+impl TypeOf {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Record => "record",
+            Self::SystemRecord => "system_record",
+            Self::UsageEntry => "usage_entry",
+            Self::ClientRequest => "client_request",
+            Self::CompactedThread => "compacted_thread",
+        }
+    }
+}
+
+impl UnknownType {
+    pub(super) fn new(of: TypeOf, name: Option<&str>) -> Self {
         let name = name.filter(|name| looks_like_a_type(name)).map(str::to_owned);
-        *self.unknown_types.entry(UnknownType { of, name }).or_default() += 1;
+        Self { of, name }
+    }
+}
+
+impl From<RecordError> for SkipReason {
+    fn from(error: RecordError) -> Self {
+        Self::Malformed {
+            error: error.name().to_owned(),
+        }
+    }
+}
+
+impl From<&UnknownType> for SkipReason {
+    fn from(unknown: &UnknownType) -> Self {
+        Self::UnknownType {
+            of: unknown.of.name().to_owned(),
+            name: unknown.name.clone(),
+        }
     }
 }
 

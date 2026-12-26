@@ -7,15 +7,16 @@ mod price;
 mod record;
 mod session;
 mod shared;
+mod skipped;
 mod source;
 #[cfg(test)]
 mod tests;
 mod thread;
 mod tool_call;
 
-use std::mem;
+use std::{collections::BTreeMap, mem};
 
-use lustrum_model::{Batch, Price, PriceOrigin, Source, SourceItem, Timestamp};
+use lustrum_model::{Batch, Price, PriceOrigin, SkippedCount, Source, SourceItem, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior};
 
 pub use cache::Caches;
@@ -88,6 +89,20 @@ impl Store {
         source::list(&self.connection, source)
     }
 
+    /// What each item had to skip, by name. Items that this parser is still to read again are left out, because it may know
+    /// what an older one had to skip.
+    pub fn skipped(
+        &self,
+        source: &str,
+        parser_version: u32,
+    ) -> Result<BTreeMap<String, Vec<SkippedCount>>, WriteError> {
+        skipped::list(&self.connection, source, parser_version)
+    }
+
+    pub fn skipped_in(&self, source: &str, item: &str) -> Result<Vec<SkippedCount>, WriteError> {
+        skipped::list_in(&self.connection, source, item)
+    }
+
     /// `None` if nothing has ever been stored.
     pub fn last_change(&self) -> Result<Option<LastChange>, WriteError> {
         changes::last(&self.connection)
@@ -152,6 +167,9 @@ impl Writer<'_> {
         }
         for total in &batch.recorded_totals {
             self.store_recorded_total(item, total)?;
+        }
+        for skipped in &batch.skipped {
+            self.store_skipped(item, skipped)?;
         }
         Ok(())
     }

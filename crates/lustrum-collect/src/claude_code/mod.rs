@@ -17,8 +17,9 @@ pub use collector::{BUFFER_LENGTH, CollectError, Collected, Collector, Failure, 
 pub(crate) use collector::{Change, Watched};
 pub use report::{MalformedLine, RecordError, Report, TypeOf, UnknownType};
 
-/// Must be raised whenever the same records would be described differently, so that they are read again.
-const PARSER_VERSION: u32 = 1;
+/// Must be raised whenever the same records would be described differently, so that they are read again. That includes
+/// a type that becomes known.
+pub const PARSER_VERSION: u32 = 1;
 
 /// Where in a repository Claude Code keeps the worktrees it makes.
 pub(crate) const WORKTREE_FOLDER: &[&str] = &[".claude", "worktrees"];

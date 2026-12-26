@@ -101,6 +101,12 @@ fn followed_by(mut earlier: Parsed, later: Parsed) -> Parsed {
     }
 
     let (known, new) = (&mut earlier.batch, later.batch);
+    for new in new.skipped {
+        match known.skipped.iter_mut().find(|known| known.reason == new.reason) {
+            Some(known) => known.positions.extend(new.positions),
+            None => known.skipped.push(new),
+        }
+    }
     known.threads.extend(new.threads);
     known.client_requests.extend(new.client_requests);
     known.turns.extend(new.turns);
