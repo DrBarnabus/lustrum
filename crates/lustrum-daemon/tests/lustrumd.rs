@@ -1780,6 +1780,14 @@ fn follow(live: &Live, picture: &mut LivePicture, is_awaited: impl Fn(&LivePictu
     }
 }
 
+/// What a client sees that has only just come.
+fn picture_of(home: &Home) -> LivePicture {
+    let client = Client::connect(&state_of(home)).unwrap();
+    let mut picture = LivePicture::default();
+    picture.apply(client.subscribe_to_live().unwrap().next().unwrap());
+    picture
+}
+
 fn has_messages(picture: &LivePicture, session: &str, count: u64) -> bool {
     let shown = picture
         .sessions
@@ -1787,6 +1795,73 @@ fn has_messages(picture: &LivePicture, session: &str, count: u64) -> bool {
         .find(|shown| shown.summary.session.id == session);
     let cost = shown.and_then(|shown| shown.summary.cost);
     cost.is_some_and(|cost| cost.unpriced_tokens == count * 6_930)
+}
+
+#[test]
+fn a_source_that_is_removed_ends_its_sessions_and_no_others() {
+    let home = Home::new();
+    let agent = Agent::start();
+    let other = Claude::new(home.path().join("elsewhere"));
+    let of_other = OpenSession {
+        session: "5e550000-0000-4000-8000-000000000002",
+        ..agent.open()
+    };
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    home.claude().write(&agent.open().path(), agent.open().json());
+    other.write(&MAIN.replace("0001.jsonl", "0002.jsonl"), reply(2, "msg_2"));
+    other.write(&of_other.path(), of_other.json());
+    home.configure(&(home.claude().as_source("home") + &other.as_source("other")));
+    let _running = Running::start(&home.path());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let live = client.subscribe_to_live().unwrap();
+    let mut picture = LivePicture::default();
+    follow(&live, &mut picture, |picture| {
+        has_messages(picture, SESSION, 1) && has_messages(picture, of_other.session, 1)
+    });
+
+    home.configure(&home.claude().as_source("home"));
+
+    follow(&live, &mut picture, |picture| picture.sessions.len() == 1);
+    assert!(has_messages(&picture, SESSION, 1));
+    assert_eq!(picture_of(&home), picture);
+    assert!(other.path(&of_other.path()).exists());
+    wait_for_messages(&home, "msg_1 msg_2");
+}
+
+#[test]
+fn a_source_that_is_changed_ends_with_the_right_picture() {
+    let home = Home::new();
+    let agent = Agent::start();
+    let file = agent.open();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    home.claude().write(&file.path(), file.json());
+    let _running = Running::start(&home.path());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+    let live = client.subscribe_to_live().unwrap();
+    let mut picture = LivePicture::default();
+    follow(&live, &mut picture, |picture| has_messages(picture, SESSION, 1));
+    let entry = home.claude().as_source("home");
+
+    for (config, name, messages) in [
+        (format!("{entry}mode = 'poll'\n"), "home", 2),
+        (entry.replace("'home'", "'renamed'"), "renamed", 3),
+    ] {
+        home.configure(&config);
+        next_status(&client, &changes, |status| {
+            let source = &status.sources[0];
+            let is_polled = matches!(source.following, Some(Following::Polling(_)));
+            source.name == name && source.up_to_date_since.is_some() && is_polled == config.contains("poll")
+        });
+        home.claude().append(MAIN, reply(messages, &format!("msg_{messages}")));
+
+        follow(&live, &mut picture, |picture| {
+            let sessions = picture.sessions.values();
+            has_messages(picture, SESSION, messages.into())
+                && sessions.map(|shown| &shown.summary.sources).eq([&[name]])
+        });
+        assert_eq!(picture_of(&home), picture);
+    }
 }
 
 #[test]
