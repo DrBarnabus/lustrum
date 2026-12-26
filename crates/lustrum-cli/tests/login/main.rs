@@ -4,6 +4,8 @@
     reason = "clippy.toml allows them only in test functions, not in their helpers"
 )]
 
+#[path = "../support/mod.rs"]
+mod support;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
@@ -15,27 +17,17 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use support::{assert_is_a_ci_machine, eventually, output_of};
 use tempfile::TempDir;
-
-const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Longer than a system would take to start again what has ended.
 const REST: Duration = Duration::from_secs(12);
 
 /// Every character that some format treats in its own way and that all of them can store.
 const AWKWARD: &str = "été & 100%d $HOME; #1";
-
-/// Anywhere else, this would change what somebody's computer starts.
-fn assert_is_a_ci_machine() {
-    let is = |name: &str, value: &str| env::var(name).is_ok_and(|found| found == value);
-    assert!(
-        is("GITHUB_ACTIONS", "true") && is("RUNNER_ENVIRONMENT", "github-hosted"),
-        "this changes the real login start, so it only runs on a machine that GitHub hosts"
-    );
-}
 
 /// The real programs, with the real login start and state folder. The state folder is left behind.
 struct Installation {
@@ -100,22 +92,6 @@ impl Drop for Installation {
                 .output();
         }
     }
-}
-
-#[track_caller]
-fn eventually(what: &str, happens: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !happens() {
-        assert!(started.elapsed() < PATIENCE, "still waiting: {what}");
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
-#[track_caller]
-fn output_of(command: &mut Command) -> String {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{command:?}: {output:?}");
-    String::from_utf8(output.stdout).unwrap()
 }
 
 #[test]
