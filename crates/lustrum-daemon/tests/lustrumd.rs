@@ -300,7 +300,7 @@ fn a_source_that_is_pointed_at_another_folder_says_so_once() {
 
         let running = start();
 
-        running.wait_for_log("the source is another folder than before");
+        running.wait_for_log("the source is another folder than before. What was stored from the old one is kept");
         running.wait_for_log(r#"What was stored from them is kept source="home" files=2"#);
         wait_for_messages(&home, "msg_1 msg_2 msg_3");
         assert_eq!(
@@ -314,6 +314,26 @@ fn a_source_that_is_pointed_at_another_folder_says_so_once() {
         running.wait_for_log("online");
         assert!(!running.log().contains("another folder"), "{}", running.log());
     }
+}
+
+#[test]
+fn another_folder_without_sessions_marks_nothing_as_gone_and_does_not_say_so() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1");
+    drop(running);
+    let new = home.path().join("elsewhere");
+    fs::create_dir(&new).unwrap();
+    home.configure(&Claude::new(new).as_source("home"));
+
+    let running = Running::start(&home.path());
+
+    running.wait_for_log("the source has no projects folder");
+    let log = running.log();
+    assert!(log.contains("the source is another folder than before"), "{log}");
+    assert!(!log.contains("gone"), "{log}");
+    assert_eq!(find(&home, "SELECT max(expired) FROM source_item"), Some(0));
 }
 
 #[test]

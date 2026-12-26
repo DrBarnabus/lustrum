@@ -127,8 +127,7 @@ impl Collecting<'_> {
         if let Some(old_path) = old_path.filter(|old_path| !is_same_folder(Path::new(old_path), Path::new(path))) {
             tracing::warn!(
                 source = name,
-                "the source is another folder than before, so files that only the old one has are marked as gone. What \
-                 was stored from them is kept"
+                "the source is another folder than before. What was stored from the old one is kept"
             );
             tracing::debug!(source = name, old_path, path, "the source was moved");
         }
