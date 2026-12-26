@@ -1,8 +1,8 @@
-use std::fs;
+use std::{fs, time::Duration};
 
 use lustrum_model::{
     Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, RequestPurpose, SourceItem, StartedBy,
-    ToolResult, ToolStart, Turn, TurnSpan,
+    StoringFailureReason, ToolResult, ToolStart, Turn, TurnSpan,
 };
 use rusqlite::ErrorCode;
 
@@ -793,10 +793,31 @@ fn a_full_disk_fails_the_whole_batch_without_repeating_what_was_being_stored() {
 
     assert!(matches!(&error, WriteError::Sqlite(error) if error.code == ErrorCode::DiskFull));
     assert!(!error.is_corruption());
+    assert_eq!(error.reason(), StoringFailureReason::DiskFull);
     for text in [format!("{error:?}"), error.to_string()] {
         assert!(!text.contains("secret") && !text.contains("INSERT"), "{text}");
     }
     assert_eq!(dump(&store), before);
+}
+
+#[test]
+fn a_database_that_is_locked_or_read_only_is_said_to_be_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store.db");
+    let mut store = Store::open(&path).unwrap();
+    store.connection.busy_timeout(Duration::ZERO).unwrap();
+    let mut reason = || store.register_source(&source("home")).map_err(|error| error.reason());
+
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert_eq!(reason(), Err(StoringFailureReason::DatabaseLocked));
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(reason(), Ok(()));
+
+    store.connection.pragma_update(None, "query_only", true).unwrap();
+    let error = store.register_source(&source("work")).unwrap_err();
+    assert_eq!(error.reason(), StoringFailureReason::DatabaseReadOnly);
+    assert_eq!(WriteError::UnknownSource.reason(), StoringFailureReason::Other);
 }
 
 #[test]

@@ -217,6 +217,7 @@ impl Collecting<'_> {
             let Some(followed) = self.sources.get_mut(source) else {
                 continue;
             };
+            let failure = self.status.storing_failure();
             let result = followed
                 .store(&news, self.store, &self.status)
                 .and_then(|()| self.store.last_change());
@@ -228,10 +229,18 @@ impl Collecting<'_> {
                     self.defects.wake();
                 }
                 Err(error) if error.is_corruption() => return Err(error.into()),
-                Err(error) => tracing::error!(
-                    source = followed.source.name,
-                    "what was collected could not be stored, and is collected again later: {error}"
-                ),
+                Err(error) => {
+                    let (source, now) = (&followed.source.name, Timestamp::now().as_millisecond());
+                    tracing::error!(
+                        source,
+                        "what was collected could not be stored, and is collected again later: {error}"
+                    );
+                    self.status.note_storing_failure(source, error.reason(), now);
+                    self.changes.tell_of_import(self.status.is_importing());
+                }
+            }
+            if self.status.storing_failure() != failure {
+                self.changes.tell_of_status();
             }
         }
     }

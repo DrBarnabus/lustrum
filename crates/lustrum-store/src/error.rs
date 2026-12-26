@@ -1,3 +1,4 @@
+use lustrum_model::StoringFailureReason;
 use rusqlite::{ErrorCode, ffi};
 use rusqlite_migration::Error as MigrationError;
 
@@ -90,6 +91,19 @@ impl WriteError {
     /// Whether the database is damaged, so that nothing more may be written to it.
     pub fn is_corruption(&self) -> bool {
         matches!(self, Self::Sqlite(error) if is_damage(error))
+    }
+
+    pub fn reason(&self) -> StoringFailureReason {
+        let Self::Sqlite(error) = self else {
+            return StoringFailureReason::Other;
+        };
+        match error.code {
+            ErrorCode::DiskFull => StoringFailureReason::DiskFull,
+            ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => StoringFailureReason::DatabaseLocked,
+            ErrorCode::ReadOnly | ErrorCode::PermissionDenied => StoringFailureReason::DatabaseReadOnly,
+            ErrorCode::SystemIoFailure => StoringFailureReason::DiskError,
+            _ => StoringFailureReason::Other,
+        }
     }
 }
 

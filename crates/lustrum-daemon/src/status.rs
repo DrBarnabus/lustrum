@@ -11,7 +11,7 @@ use std::{
 use lustrum_collect::{Online, claude_code::Progress};
 use lustrum_model::{
     Defect, FirstOf, MalformedLines, Remaining, ServiceFolders, ServiceStatus, SkipReason, SkippedCount, Source,
-    SourceState, SourceStatus, Timestamp, UnknownType, Unreadable,
+    SourceState, SourceStatus, StoringFailure, StoringFailureReason, Timestamp, UnknownType, Unreadable,
 };
 use lustrum_protocol::PROTOCOL_VERSION;
 
@@ -39,6 +39,7 @@ struct Entry {
     progress: Progress,
     /// By item. Items without any are left out.
     skipped: BTreeMap<String, Vec<SkippedCount>>,
+    storing_failure: Option<StoringFailure>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -77,6 +78,7 @@ impl StatusBoard {
                     reindex: None,
                     progress: Progress::default(),
                     skipped: BTreeMap::new(),
+                    storing_failure: None,
                 });
             }
         }
@@ -107,6 +109,7 @@ impl StatusBoard {
         self.change(source, |entry| {
             entry.state = Some(SourceState::Offline);
             entry.up_to_date_since = None;
+            entry.storing_failure = None;
         });
     }
 
@@ -115,9 +118,26 @@ impl StatusBoard {
         self.change(source, |entry| {
             let was_online = entry.state.replace(SourceState::Online) == Some(SourceState::Online);
             entry.up_to_date_since = online.is_complete.then(|| entry.up_to_date_since.unwrap_or(now));
+            // After a failure, everything is looked at again. Only then has whatever wasn't stored been stored.
+            if online.is_complete {
+                entry.storing_failure = None;
+            }
             let previously = entry.online.replace(online)?;
             Some((previously, was_online))
         })?
+    }
+
+    pub fn note_storing_failure(&self, source: &str, reason: StoringFailureReason, now: Timestamp) {
+        self.change(source, |entry| {
+            entry.up_to_date_since = None;
+            let since = entry.storing_failure.map_or(now, |failure| failure.since);
+            entry.storing_failure = Some(StoringFailure { since, reason });
+        });
+    }
+
+    /// The one that has lasted longest.
+    pub fn storing_failure(&self) -> Option<StoringFailure> {
+        longest_failure(&self.lock())
     }
 
     /// Returns `false` if there is no source of that name. Without a name, every source is meant.
@@ -156,13 +176,15 @@ impl StatusBoard {
     }
 
     pub fn describe(&self) -> ServiceStatus {
+        let entries = self.lock();
         ServiceStatus {
             program_version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol_version: PROTOCOL_VERSION,
             database_version: self.database_version,
             folders: self.folders.clone(),
-            sources: self.lock().iter().map(Entry::describe).collect(),
+            sources: entries.iter().map(Entry::describe).collect(),
             defects: self.lock_defects().clone(),
+            storing_failure: longest_failure(&entries),
         }
     }
 
@@ -179,6 +201,11 @@ impl StatusBoard {
     fn lock(&self) -> MutexGuard<'_, Vec<Entry>> {
         self.sources.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn longest_failure(entries: &[Entry]) -> Option<StoringFailure> {
+    let failures = entries.iter().filter_map(|entry| entry.storing_failure);
+    failures.min_by_key(|failure| failure.since)
 }
 
 impl Entry {

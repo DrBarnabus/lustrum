@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
+use strum::{IntoStaticStr, VariantArray};
 
-use crate::{DateRange, Defect, Following, Remaining, SourceMode, SourceState, Timestamp};
+use crate::{DateRange, Defect, Following, Remaining, SourceMode, SourceState, Timestamp, named::named};
 
 /// Reads files that are still there again from the start. What is stored from others is kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,7 +28,31 @@ pub struct ServiceStatus {
     /// Only sessions whose recorded total is current can have one. `None` until they have been looked for, which waits
     /// until nothing is being imported. They are then looked for again shortly after every change.
     pub defects: Option<FirstOf<Defect>>,
+    /// `None` unless something could not be stored and still has to be. It is tried again.
+    pub storing_failure: Option<StoringFailure>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoringFailure {
+    pub since: Timestamp,
+    /// As of the last time that it was tried.
+    pub reason: StoringFailureReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum StoringFailureReason {
+    DiskFull,
+    /// Another program is using the database.
+    DatabaseLocked,
+    DatabaseReadOnly,
+    /// The operating system could not read or write the database.
+    DiskError,
+    Other,
+}
+
+named!(StoringFailureReason);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceFolders {

@@ -189,6 +189,31 @@ fn only_other_defects_than_before_are_news() {
 }
 
 #[test]
+fn a_failure_to_store_lasts_until_everything_was_looked_at_again() {
+    let board = board(&["work", HOME]);
+    for source in ["work", HOME] {
+        board.note_online(source, online(true), 1);
+    }
+    let failure = |since, reason| Some(StoringFailure { since, reason });
+    assert_eq!(board.storing_failure(), None);
+
+    board.note_storing_failure(HOME, StoringFailureReason::DatabaseLocked, 2);
+    assert!(board.is_importing());
+    board.note_storing_failure("work", StoringFailureReason::Other, 3);
+    board.note_storing_failure(HOME, StoringFailureReason::DiskFull, 4);
+    board.note_online(HOME, online(false), 5);
+    let longest = failure(2, StoringFailureReason::DiskFull);
+    assert_eq!(board.storing_failure(), longest);
+    assert_eq!(board.describe().storing_failure, longest);
+
+    board.note_online(HOME, online(true), 6);
+    assert_eq!(board.storing_failure(), failure(3, StoringFailureReason::Other));
+    board.note_offline("work");
+    assert_eq!(board.storing_failure(), None);
+    assert!(!board.is_importing());
+}
+
+#[test]
 fn long_lists_are_cut_short_and_counted() {
     let board = board(&[HOME]);
     let paths = |count: usize| (0..count).map(|number| format!("projects/orchard/{number:03}"));

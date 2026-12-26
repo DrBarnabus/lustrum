@@ -26,7 +26,7 @@ use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     DateRange, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, Measure,
     OverviewRequest, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn,
-    SessionsRequest, SourceState, SourceStatus, StackBy, ToolsRequest,
+    SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Client, ClientError, ClientMessage, Hello, Request, RequestError,
@@ -1109,6 +1109,39 @@ fn a_session_that_exceeds_its_recorded_total_is_a_defect() {
         (defect.measure, defect.computed, defect.recorded),
         (Measure::CacheWrite, 2_934, 1_718)
     );
+}
+
+#[test]
+fn clients_hear_when_nothing_can_be_stored_and_when_it_works_again() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let _running = Running::start(&home.path());
+    imported(&home);
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+    // Asks only when told to, so it would wait for ever if nobody said that something has changed.
+    let next_status = |is_awaited: fn(&ServiceStatus) -> bool| loop {
+        changes.next().unwrap();
+        let status = client.status().unwrap().wait().unwrap().value;
+        if is_awaited(&status) {
+            break status;
+        }
+    };
+    let other = Connection::open(home.data().database()).unwrap();
+
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    home.claude().append(MAIN, reply(2, "msg_2"));
+
+    let status = next_status(|status| status.storing_failure.is_some());
+    assert_eq!(
+        status.storing_failure.unwrap().reason,
+        StoringFailureReason::DatabaseLocked
+    );
+    assert_eq!(status.sources[0].up_to_date_since, None);
+    other.execute_batch("ROLLBACK").unwrap();
+    let status = next_status(|status| status.storing_failure.is_none());
+    assert!(status.sources[0].up_to_date_since.is_some());
+    assert_eq!(find(&home, MESSAGES), Some("msg_1 msg_2".to_owned()));
 }
 
 #[test]

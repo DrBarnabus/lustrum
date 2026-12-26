@@ -30,6 +30,11 @@ impl ChangeFeed {
         feed.notify();
     }
 
+    pub fn tell_of_import(&self, is_importing: bool) {
+        let last_change = self.lock().last_change;
+        self.tell(last_change, is_importing);
+    }
+
     /// Says that the status has news, even though the data is as fresh as before. Never waits for a client.
     pub fn tell_of_status(&self) {
         self.lock().notify();
