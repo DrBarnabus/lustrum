@@ -57,12 +57,22 @@ fn source(home: &Home, mode: SourceMode) -> Source {
     Source { mode, ..home.source() }
 }
 
+/// Before everything it has is stored.
 fn online(following: Following) -> News {
+    with_everything_stored(following, false)
+}
+
+fn complete(following: Following) -> News {
+    with_everything_stored(following, true)
+}
+
+fn with_everything_stored(following: Following, is_complete: bool) -> News {
     News::Status(Status::Online {
         following,
         failures: vec![],
         unread_files: vec![],
         has_sessions_folder: true,
+        is_complete,
     })
 }
 
@@ -185,16 +195,16 @@ fn only_a_remote_source_in_the_automatic_mode_is_polled_unasked() {
     let polled = |reason| Following::Polling(reason);
     for (mode, is_remote, expected) in [
         (SourceMode::Auto, false, WATCHING),
-        (SourceMode::Auto, true, polled(PollReason::Remote)),
+        (SourceMode::Auto, true, polled(PollReason::RemoteFileSystem)),
         (SourceMode::Watch, true, WATCHING),
-        (SourceMode::Poll, false, polled(PollReason::Chosen)),
+        (SourceMode::Poll, false, polled(PollReason::Configured)),
     ] {
         let volume = Volume {
             is_remote,
             lists_open_files_exactly: true,
         };
         assert_eq!(
-            Following::choose(mode, false, || Ok(volume)).unwrap(),
+            choose_following(mode, false, || Ok(volume)).unwrap(),
             expected,
             "{mode:?}"
         );
@@ -222,7 +232,7 @@ fn a_polled_source_is_read_without_any_notification() {
     let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
     let options = watched_by(without_sweeps(), || panic!("it isn't watched"));
     let mut followed = Followed::start(&home, SourceMode::Poll, options);
-    assert_eq!(followed.next(), online(Following::Polling(PollReason::Chosen)));
+    assert_eq!(followed.next(), online(Following::Polling(PollReason::Configured)));
 
     assert_changes_are_noticed(&home, &mut followed);
 
@@ -238,13 +248,17 @@ fn a_projects_folder_that_appears_or_is_replaced_is_watched() {
         ..Options::default()
     };
     let mut followed = Followed::start(&home, SourceMode::Watch, options);
-    let without_folder = News::Status(Status::Online {
-        following: WATCHING,
-        failures: vec![],
-        unread_files: vec![],
-        has_sessions_folder: false,
-    });
-    assert_eq!(followed.next(), without_folder);
+    let without_folder = |is_complete| {
+        News::Status(Status::Online {
+            following: WATCHING,
+            failures: vec![],
+            unread_files: vec![],
+            has_sessions_folder: false,
+            is_complete,
+        })
+    };
+    assert_eq!(followed.next(), without_folder(false));
+    assert_eq!(followed.next(), without_folder(true));
 
     for (round, message) in ["msg_first", "msg_second"].into_iter().enumerate() {
         home.write(MAIN, reply(1, message));
@@ -255,7 +269,7 @@ fn a_projects_folder_that_appears_or_is_replaced_is_watched() {
             followed.until_read(&message);
         }
         rename_when_possible(&home.path("projects"), &home.path(&format!("old-{round}")));
-        followed.until_told(&without_folder);
+        followed.until_told(&without_folder(true));
     }
 
     assert_eq!(followed.following, Some(WATCHING));
@@ -301,7 +315,7 @@ fn a_source_whose_watcher_fails_later_is_polled() {
     followed.until_read("msg_lost");
     reporter.send(Report::Failed);
 
-    followed.until_told(&online(Following::Polling(PollReason::CannotWatch)));
+    followed.until_told(&complete(Following::Polling(PollReason::CannotWatch)));
     home.append(MAIN, reply(3, "msg_polled"));
     followed.until_read("msg_polled");
     followed.stop();
@@ -350,6 +364,9 @@ fn a_change_that_was_reported_before_a_sweep_found_it_was_not_missed() {
 
     assert_eq!(told.recv_timeout(LIMIT).unwrap(), online(WATCHING));
     for second in 0..5 {
+        if second == 1 {
+            assert_eq!(told.recv_timeout(LIMIT).unwrap(), complete(WATCHING));
+        }
         assert_eq!(messages(&told.recv_timeout(LIMIT).unwrap()), [format!("msg_{second}")]);
         home.append(MAIN, reply(second + 1, &format!("msg_{}", second + 1)));
         reporter.send(Report::Changed(Change::Transcript(home.path(MAIN))));
@@ -407,7 +424,7 @@ fn an_unreachable_source_is_tried_again_until_it_is_back() {
     fs::rename(home.root(), &away).unwrap();
     let options = watched_by(often(), || Ok(()));
     let mut followed = Followed::start(&home, SourceMode::Poll, options);
-    let polling = online(Following::Polling(PollReason::Chosen));
+    let polling = online(Following::Polling(PollReason::Configured));
     assert_eq!(followed.next(), News::Status(Status::Offline));
 
     fs::rename(&away, home.root()).unwrap();
@@ -437,7 +454,7 @@ fn a_source_whose_projects_cannot_be_listed_is_only_offline() {
 
     drop(unreadable);
 
-    assert_eq!(followed.next(), online(Following::Polling(PollReason::Chosen)));
+    assert_eq!(followed.next(), online(Following::Polling(PollReason::Configured)));
     followed.until_read("msg_first");
     followed.stop();
 }
@@ -485,7 +502,7 @@ fn a_slow_and_an_unreachable_source_hold_up_no_other() {
     assert_eq!(missing.next(), News::Status(Status::Offline));
     assert_eq!(
         slow_news.recv_timeout(LIMIT).unwrap(),
-        online(Following::Polling(PollReason::Chosen))
+        online(Following::Polling(PollReason::Configured))
     );
 
     let mut followed = Followed::start(watched, SourceMode::Auto, options());
@@ -553,11 +570,12 @@ fn a_source_that_waits_to_be_tried_again_stops_at_once() {
 fn everything_is_read_again_when_asked_and_only_then() {
     let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
     let mut followed = Followed::start(&home, SourceMode::Watch, watched_by(without_sweeps(), || Ok(())));
-    followed.until_read("msg_first");
+    followed.until_told(&complete(WATCHING));
 
     for _ in 0..2 {
         followed.follower.read_again(..);
         assert_eq!(messages(&followed.next()), ["msg_first"]);
+        assert_eq!(followed.next(), News::HasReadAgain { calls: 1 });
     }
 
     assert_eq!(followed.news.recv_timeout(SHORT * 5), Err(RecvTimeoutError::Timeout));
@@ -629,7 +647,12 @@ fn a_file_that_cannot_be_read_is_told_and_tried_again() {
     let mut followed = Followed::start(&home, SourceMode::Watch, watched_by(without_sweeps(), || Ok(())));
 
     let status = followed.until(|news| *news != online(WATCHING));
-    let News::Status(Status::Online { failures, .. }) = status else {
+    let News::Status(Status::Online {
+        failures,
+        is_complete: true,
+        ..
+    }) = status
+    else {
         panic!("{status:?}");
     };
     assert_eq!(failures.len(), 1);
@@ -637,6 +660,111 @@ fn a_file_that_cannot_be_read_is_told_and_tried_again() {
 
     drop(unreadable);
     followed.until_read("msg_first");
+    assert_eq!(followed.next(), complete(WATCHING));
+    followed.stop();
+}
+
+#[test]
+fn a_source_is_complete_once_everything_it_had_when_it_came_online_is_stored() {
+    let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
+    home.write(OTHER_MAIN, reply(2, "msg_second"));
+    let (options, polling) = (
+        watched_by(often(), || Ok(())),
+        Following::Polling(PollReason::Configured),
+    );
+    let mut followed = Followed::start(&home, SourceMode::Poll, options);
+
+    let mut read = 0;
+    let told = followed.until(|news| {
+        read += messages(news).len();
+        *news == complete(polling)
+    });
+    assert_eq!((told, read), (complete(polling), 2));
+
+    let away = home.root().with_extension("away");
+    rename_when_possible(&home.root(), &away);
+    followed.until_told(&News::Status(Status::Offline));
+    rename_when_possible(&away, &home.root());
+    assert_eq!(followed.next(), online(polling));
+    assert_eq!(followed.next(), complete(polling));
+    followed.stop();
+}
+
+#[test]
+fn a_source_that_could_not_be_stored_in_full_is_not_complete() {
+    let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
+    let (sender, told) = mpsc::channel();
+    let mut can_store_second = false;
+    let hand_over = move |news: News| {
+        let is_refused = messages(&news) == ["msg_second"] && !can_store_second;
+        can_store_second |= is_refused;
+        sender.send(news).unwrap();
+        if is_refused { Err(()) } else { Ok(()) }
+    };
+    let options = watched_by(often(), || Ok(()));
+    let _follower = Follower::start_with(options, &source(&home, SourceMode::Watch), [], hand_over).unwrap();
+    let next = || told.recv_timeout(LIMIT).unwrap();
+    assert_eq!(next(), online(WATCHING));
+    assert_eq!(messages(&next()), ["msg_first"]);
+    assert_eq!(next(), complete(WATCHING));
+
+    home.append(MAIN, reply(2, "msg_second"));
+
+    assert_eq!(messages(&next()), ["msg_second"]);
+    assert_eq!(next(), online(WATCHING));
+    assert_eq!(messages(&next()), ["msg_second"]);
+    assert_eq!(next(), complete(WATCHING));
+}
+
+#[test]
+fn calls_to_read_again_that_come_during_a_look_are_carried_out_together_after_it() {
+    let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
+    let (sender, told) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let hand_over = move |news: News| {
+        let must_wait = !messages(&news).is_empty();
+        sender.send(news).unwrap();
+        if must_wait { released.recv() } else { Ok(()) }
+    };
+    let options = watched_by(without_sweeps(), || Ok(()));
+    let follower = Follower::start_with(options, &source(&home, SourceMode::Watch), [], hand_over).unwrap();
+    let next = || told.recv_timeout(LIMIT).unwrap();
+    assert_eq!(next(), online(WATCHING));
+    assert_eq!(messages(&next()), ["msg_first"]);
+    let left = follower.progress().remaining().unwrap();
+    assert_eq!(
+        (left.files, left.bytes),
+        (1, fs::metadata(home.path(MAIN)).unwrap().len())
+    );
+
+    for _ in 0..3 {
+        follower.read_again(..);
+    }
+    release.send(()).unwrap();
+
+    assert_eq!(next(), complete(WATCHING));
+    assert_eq!(messages(&next()), ["msg_first"]);
+    release.send(()).unwrap();
+    assert_eq!(next(), News::HasReadAgain { calls: 3 });
+    assert_eq!(told.recv_timeout(SHORT * 5), Err(RecvTimeoutError::Timeout));
+    assert_eq!(follower.progress().remaining(), None);
+}
+
+#[test]
+fn a_source_that_is_offline_is_read_again_once_it_is_back() {
+    let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
+    let mut followed = Followed::start(&home, SourceMode::Watch, watched_by(often(), || Ok(())));
+    followed.until_told(&complete(WATCHING));
+    let away = home.root().with_extension("away");
+    rename_when_possible(&home.root(), &away);
+    followed.until_told(&News::Status(Status::Offline));
+
+    followed.follower.read_again(..);
+    rename_when_possible(&away, &home.root());
+
     assert_eq!(followed.next(), online(WATCHING));
+    assert_eq!(messages(&followed.next()), ["msg_first"]);
+    assert_eq!(followed.next(), News::HasReadAgain { calls: 1 });
+    assert_eq!(followed.next(), complete(WATCHING));
     followed.stop();
 }

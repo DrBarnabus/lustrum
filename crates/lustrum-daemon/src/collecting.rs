@@ -11,10 +11,10 @@ use std::{
 };
 
 use lustrum_collect::{
-    Follower, Following, News, PollReason, Status,
+    Follower, News, Status,
     claude_code::{Collected, Failure, Item, RecordError, Report, TypeOf, UnknownType},
 };
-use lustrum_model::{PriceOrigin, Source, SourceState};
+use lustrum_model::{Following, PollReason, PriceOrigin, Source, SourceState};
 use lustrum_prices::{PriceFile, PriceFileError};
 use lustrum_store::{Store, WriteError};
 
@@ -132,6 +132,7 @@ struct Followed {
     unread_files: Vec<String>,
     unknown_types: BTreeSet<UnknownType>,
     has_sessions_folder: bool,
+    is_complete: bool,
 }
 
 impl Collecting<'_> {
@@ -167,6 +168,7 @@ impl Collecting<'_> {
             unread_files: Vec::new(),
             unknown_types: BTreeSet::new(),
             has_sessions_folder: true,
+            is_complete: false,
         });
         Ok(())
     }
@@ -209,6 +211,7 @@ impl Followed {
             }),
             News::Collected(Collected::Read(items)) => store.apply_all(items.iter().map(|item| &item.batch)),
             News::Collected(Collected::Gone(items)) => store.mark_expired(&self.source.name, items),
+            News::HasReadAgain { .. } => Ok(()),
         }
     }
 
@@ -216,6 +219,7 @@ impl Followed {
         match news {
             News::Status(Status::Offline) => {
                 self.following = None;
+                self.is_complete = false;
                 tracing::warn!(
                     source = self.source.name,
                     "the source is offline, and is tried again from time to time"
@@ -226,6 +230,7 @@ impl Followed {
                 failures,
                 unread_files,
                 has_sessions_folder,
+                is_complete,
             }) => {
                 if self.following.replace(following) != Some(following) {
                     tracing::info!(
@@ -243,6 +248,12 @@ impl Followed {
                 }
                 self.log_failures(failures, store);
                 self.log_unread(unread_files);
+                if !mem::replace(&mut self.is_complete, is_complete) && is_complete {
+                    tracing::info!(source = self.source.name, "everything that the source has is stored");
+                }
+            }
+            News::HasReadAgain { .. } => {
+                tracing::info!(source = self.source.name, "what the source still has was read again");
             }
             News::Collected(Collected::Read(items)) => {
                 for item in &items {
@@ -337,8 +348,8 @@ fn id_of(store: &Store, source: &str, item: &str) -> Option<i64> {
 fn name_of(following: Following) -> &'static str {
     match following {
         Following::Watching => "watching",
-        Following::Polling(PollReason::Chosen) => "polling, as configured",
-        Following::Polling(PollReason::Remote) => "polling, because it is on a remote file system",
+        Following::Polling(PollReason::Configured) => "polling, as configured",
+        Following::Polling(PollReason::RemoteFileSystem) => "polling, because it is on a remote file system",
         Following::Polling(PollReason::CannotWatch) => "polling, because it can't be watched",
         Following::Polling(PollReason::MissedChange) => "polling, because watching missed a change",
     }

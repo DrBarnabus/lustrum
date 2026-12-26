@@ -1,6 +1,7 @@
 mod checkpoint;
 mod disk;
 mod links;
+mod progress;
 mod reader;
 mod scan;
 #[cfg(test)]
@@ -23,13 +24,14 @@ use std::{
     time::SystemTime,
 };
 
-use lustrum_model::{Batch, Source, SourceItem, Timestamp};
+use lustrum_model::{Batch, Remaining, Source, SourceItem, Timestamp};
 
 use super::{PARSER_VERSION, WORKTREE_FOLDER, report::Report};
 use crate::{UnreachableSource, project::Resolver};
 use checkpoint::Checkpoint;
 use disk::Disk;
 use links::Links;
+pub use progress::Progress;
 pub use reader::BUFFER_LENGTH;
 use reader::{Known, Outcome, Reading, Task};
 use scan::{Found, Scan};
@@ -121,6 +123,7 @@ pub struct Collector {
     /// Files of sessions that nobody reads, unless they are known to be of no use. `None` before everything has been
     /// looked at.
     unread: Option<BTreeSet<String>>,
+    progress: Progress,
 }
 
 impl Collector {
@@ -145,6 +148,7 @@ impl Collector {
             lists_open_files_exactly: false,
             failing: BTreeMap::new(),
             unread: None,
+            progress: Progress::default(),
         }
     }
 
@@ -176,6 +180,7 @@ impl Collector {
         mut hand_over: impl FnMut(Collected) -> Result<(), E>,
     ) -> Result<Vec<Failure>, CollectError<E>> {
         let result = self.collect_and_store(scope, &mut hand_over);
+        self.progress.set(None);
         if let Err(error) = &result {
             self.links = links_of(&self.items);
             if matches!(error, CollectError::Unreachable(_)) {
@@ -183,6 +188,10 @@ impl Collector {
             }
         }
         result
+    }
+
+    pub(crate) fn progress(&self) -> &Progress {
+        &self.progress
     }
 
     pub(crate) fn check(&self) -> Result<(), UnreachableSource> {
@@ -246,6 +255,10 @@ impl Collector {
                 }
             }
         }
+        self.progress.set(Some(Remaining {
+            files: tasks.len() as u64,
+            bytes: tasks.iter().map(|task| task.bytes).sum(),
+        }));
         let result = self.read_all(&tasks, &mut failures, hand_over);
         if result.is_ok() {
             for path in &retried {
@@ -300,11 +313,15 @@ impl Collector {
             if let Some(transcript) = Transcript::at(path)
                 && self.has_changed(path, found, exact_since)
             {
+                let known = self.items.get(path).cloned();
                 tasks.push(Task {
                     path: path.clone(),
                     transcript,
                     modified_at: found.file.modified_at,
-                    known: self.items.get(path).cloned(),
+                    bytes: known
+                        .as_ref()
+                        .map_or(found.file.size, |known| known.unread_bytes(found.file.size)),
+                    known,
                 });
             }
         }
@@ -386,9 +403,12 @@ impl Collector {
             let mut items = Vec::new();
             let mut read = Vec::new();
             let mut facts = 0;
+            let mut done = Remaining::default();
             let mut reachable = Ok(());
             for (task, outcome) in iter::once(first).chain(outcomes.try_iter()) {
                 let path = &task.path;
+                done.files += 1;
+                done.bytes += task.bytes;
                 let outcome = match outcome {
                     Ok(outcome) => outcome,
                     Err(error) => {
@@ -432,6 +452,7 @@ impl Collector {
                 hand_over(Collected::Read(items)).map_err(CollectError::HandOver)?;
                 self.items.extend(read);
             }
+            self.progress.subtract(done);
             reachable?;
         }
         Ok(())

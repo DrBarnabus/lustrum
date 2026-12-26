@@ -28,12 +28,26 @@ pub struct Known {
     pub checkpoint: Option<Checkpoint>,
 }
 
+impl Known {
+    /// How much there is to read of the transcript, unless it turns out to be another one.
+    pub fn unread_bytes(&self, size: u64) -> u64 {
+        let resumed = self
+            .checkpoint
+            .as_ref()
+            .filter(|checkpoint| !self.read_again && checkpoint.parser_version >= PARSER_VERSION);
+        let read = resumed.map_or(0, |checkpoint| checkpoint.position);
+        size.checked_sub(read).unwrap_or(size)
+    }
+}
+
 #[derive(Debug)]
 pub struct Task {
     pub path: String,
     pub transcript: Transcript,
     pub modified_at: Timestamp,
     pub known: Option<Known>,
+    /// How much of the transcript is expected to be read.
+    pub bytes: u64,
 }
 
 #[derive(Debug)]

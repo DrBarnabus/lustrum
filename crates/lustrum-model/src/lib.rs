@@ -28,7 +28,7 @@ pub use report::{
     Dimension, Report, ReportRequest, ResultSizes, ToolReport, ToolRow, ToolTime, ToolTotals, UsageReport, UsageRow,
 };
 pub use sessions::{Direction, SessionColumn, SessionKey, SessionPage, SessionRow, SessionsRequest};
-pub use source::{Source, SourceItem, SourceMode, SourceState};
+pub use source::{Following, PollReason, Remaining, Source, SourceItem, SourceMode, SourceState};
 pub use tools::{DescriptorRow, SelectedTool, SlowCall, ToolBucket, ToolDetail, ToolSeries, Tools, ToolsRequest};
 pub use totals::{Cost, Group, Totals, Usage};
 

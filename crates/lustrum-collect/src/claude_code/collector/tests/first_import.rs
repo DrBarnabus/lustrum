@@ -55,6 +55,47 @@ fn importing_twice_changes_nothing() {
     assert_eq!((database.contents(), database.items()), before);
 }
 
+#[test]
+fn how_much_is_left_goes_down_to_nothing_as_it_is_stored() {
+    let home = busy_home();
+    home.write(MAIN, text_of(&conversation()).repeat(400));
+    home.touch(MAIN, 5);
+    let mut database = home.database();
+    let mut collector = database.collector();
+    let progress = collector.progress().clone();
+    let plan = collector.plan(Scope::Everything);
+    let sizes = plan.tasks.iter();
+    let sizes = sizes.map(|task| (task.path.clone(), fs::metadata(home.path(&task.path)).unwrap().len()));
+    let sizes: BTreeMap<_, _> = sizes.collect();
+    assert_eq!(progress.remaining(), None);
+
+    let mut left = Remaining {
+        files: sizes.len() as u64,
+        bytes: sizes.values().sum(),
+    };
+    let result = collector.collect(Scope::Everything, |collected| {
+        assert_eq!(progress.remaining(), Some(left));
+        let Collected::Read(items) = &collected else {
+            panic!("nothing has gone");
+        };
+        for item in items {
+            left.files -= 1;
+            left.bytes -= sizes[&item.batch.item];
+        }
+        database.store(&collected)
+    });
+
+    assert_eq!(result.unwrap(), []);
+    assert_eq!((left, progress.remaining()), (Remaining::default(), None));
+
+    let more = text_of(&[Main.reply(30, "msg_more", &text())]);
+    home.append(MAIN, &more);
+    assert_eq!(collector.plan(Scope::Everything).tasks[0].bytes, more.len() as u64);
+    collector.read_again(..);
+    let size = fs::metadata(home.path(MAIN)).unwrap().len();
+    assert_eq!(collector.plan(Scope::Everything).tasks[0].bytes, size);
+}
+
 /// Imports with a stop after that many commits. The next one can't be stored.
 fn stop_after(database: &mut Database, commits: usize) -> bool {
     let mut stored = 0;

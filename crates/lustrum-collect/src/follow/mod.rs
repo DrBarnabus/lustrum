@@ -17,11 +17,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lustrum_model::{Source, SourceItem, SourceMode, Timestamp};
+use lustrum_model::{Following, PollReason, Source, SourceItem, SourceMode, Timestamp};
 
 use crate::{
     UnreachableSource,
-    claude_code::{Change, CollectError, Collected, Collector, Failure, Scope, Watched},
+    claude_code::{Change, CollectError, Collected, Collector, Failure, Progress, Scope, Watched},
     volume::Volume,
 };
 use schedule::{Intervals, Look, Now, Schedule};
@@ -32,6 +32,10 @@ pub enum News {
     /// Told first, and then each time that it changes.
     Status(Status),
     Collected(Collected),
+    /// As many calls of [`Follower::read_again`] have been carried out, and what they led to has been stored.
+    HasReadAgain {
+        calls: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,40 +50,22 @@ pub enum Status {
         unread_files: Vec<String>,
         /// Whether it has the folder that its sessions are kept in. A new one only gets it with its first session.
         has_sessions_folder: bool,
+        /// Whether everything that it had when it came online has been stored, apart from the failures.
+        is_complete: bool,
     },
 }
 
-/// How changes to a source are noticed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Following {
-    Watching,
-    Polling(PollReason),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PollReason {
-    /// The source's own mode asks for it.
-    Chosen,
-    /// The source is on a file system that needn't report every change.
-    Remote,
-    CannotWatch,
-    /// The watcher didn't report a change. Lasts for as long as the source is followed.
-    MissedChange,
-}
-
-impl Following {
-    fn choose(
-        mode: SourceMode,
-        has_missed_change: bool,
-        volume: impl FnOnce() -> Result<Volume, UnreachableSource>,
-    ) -> Result<Self, UnreachableSource> {
-        Ok(match mode {
-            SourceMode::Poll => Self::Polling(PollReason::Chosen),
-            _ if has_missed_change => Self::Polling(PollReason::MissedChange),
-            SourceMode::Auto if volume()?.is_remote => Self::Polling(PollReason::Remote),
-            SourceMode::Auto | SourceMode::Watch => Self::Watching,
-        })
-    }
+fn choose_following(
+    mode: SourceMode,
+    has_missed_change: bool,
+    volume: impl FnOnce() -> Result<Volume, UnreachableSource>,
+) -> Result<Following, UnreachableSource> {
+    Ok(match mode {
+        SourceMode::Poll => Following::Polling(PollReason::Configured),
+        _ if has_missed_change => Following::Polling(PollReason::MissedChange),
+        SourceMode::Auto if volume()?.is_remote => Following::Polling(PollReason::RemoteFileSystem),
+        SourceMode::Auto | SourceMode::Watch => Following::Watching,
+    })
 }
 
 /// Collects from one source in the background until it is dropped.
@@ -90,6 +76,7 @@ impl Following {
 pub struct Follower {
     gate: Gate,
     signals: Sender<Signal>,
+    progress: Progress,
 }
 
 impl Follower {
@@ -114,6 +101,7 @@ impl Follower {
         })))));
         let (signals, received) = mpsc::channel();
         let collector = Collector::new(source, stored);
+        let progress = collector.progress().clone();
         let worker = Worker {
             watched: collector.watched(),
             collector,
@@ -126,16 +114,28 @@ impl Follower {
             received,
             watcher: 0,
             has_missed_change: false,
+            is_complete: false,
+            calls_to_read_again: 0,
             told: None,
         };
         let span = tracing::error_span!("collector", source = source.name);
         thread::Builder::new()
             .name("collector".to_owned())
             .spawn(move || span.in_scope(|| worker.run()))?;
-        Ok(Self { gate, signals })
+        Ok(Self {
+            gate,
+            signals,
+            progress,
+        })
     }
 
-    /// Reads again, from the start, every file with anything in it that may have happened during that time.
+    /// How far the current look has got, for as long as the source is followed.
+    pub fn progress(&self) -> &Progress {
+        &self.progress
+    }
+
+    /// Reads again, from the start, every file with anything in it that may have happened during that time. If files are
+    /// being read, it begins after them. Ends with [`News::HasReadAgain`].
     pub fn read_again(&self, during: impl RangeBounds<Timestamp>) {
         let during = (during.start_bound().cloned(), during.end_bound().cloned());
         let _ = self.signals.send(Signal::ReadAgain(during));
@@ -241,6 +241,8 @@ struct Worker {
     /// The only one that is listened to.
     watcher: WatcherId,
     has_missed_change: bool,
+    is_complete: bool,
+    calls_to_read_again: u64,
     pause: Duration,
     told: Option<Status>,
 }
@@ -260,6 +262,7 @@ impl Worker {
     }
 
     fn follow(&mut self) -> Result<Infallible, Interruption> {
+        self.is_complete = false;
         self.collector.check()?;
         let (mut following, mut watcher) = self.start_following()?;
         let mut is_outdated = false;
@@ -270,6 +273,7 @@ impl Worker {
                 failures: self.collector.failures(),
                 unread_files: self.collector.unread_files().map(str::to_owned).collect(),
                 has_sessions_folder: self.watched.has_projects()?,
+                is_complete: self.is_complete,
             })?;
             let reports = self.receive(schedule.wait(Instant::now()))?;
             let now = Now::read();
@@ -316,7 +320,7 @@ impl Worker {
     }
 
     fn start_following(&mut self) -> Result<(Following, Option<Box<dyn Any>>), UnreachableSource> {
-        let chosen = Following::choose(self.mode, self.has_missed_change, || self.watched.volume())?;
+        let chosen = choose_following(self.mode, self.has_missed_change, || self.watched.volume())?;
         if chosen != Following::Watching {
             return Ok((chosen, None));
         }
@@ -358,6 +362,12 @@ impl Worker {
         })?;
         if *look == Look::Everything {
             self.pause = self.intervals.shortest_pause;
+            self.is_complete = true;
+            if self.calls_to_read_again > 0 {
+                let calls = self.calls_to_read_again;
+                self.gate.hand_over(News::HasReadAgain { calls })?;
+                self.calls_to_read_again = 0;
+            }
         }
         let found = found.into_iter();
         Ok(found.map(|(name, at)| (self.collector.path_of(&name), at)).collect())
@@ -393,6 +403,7 @@ impl Worker {
                 Signal::Stop => return Err(Interruption::Stopped),
                 Signal::ReadAgain(during) => {
                     self.collector.read_again(during);
+                    self.calls_to_read_again += 1;
                     reports.push(Report::Unknown);
                 }
                 Signal::Watcher(watcher, report) if watcher == self.watcher => reports.push(report),

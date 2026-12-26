@@ -13,7 +13,7 @@ mod usage;
 
 #[cfg(test)]
 pub(crate) use collector::tests as collector_tests;
-pub use collector::{BUFFER_LENGTH, CollectError, Collected, Collector, Failure, Item, MOST_READERS, Scope};
+pub use collector::{BUFFER_LENGTH, CollectError, Collected, Collector, Failure, Item, MOST_READERS, Progress, Scope};
 pub(crate) use collector::{Change, Watched};
 pub use report::{MalformedLine, RecordError, Report, TypeOf, UnknownType};
 
