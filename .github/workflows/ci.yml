@@ -65,3 +65,19 @@ jobs:
         run: cargo update --workspace --locked
 
       - run: just ${{ matrix.recipes }}
+
+      - name: Start the systemd of the user, which a login would do
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+
+      # Development builds refuse to touch the real login start, so the crates that decide this are built as for release.
+      - name: Register the real login start, start the service through it, and remove it
+        shell: bash
+        run: >
+          cargo test --workspace --test lustrumd --test login
+          --config 'profile.dev.package.lustrum-daemon.debug-assertions=false'
+          --config 'profile.dev.package.lustrum-protocol.debug-assertions=false'
+          -- --ignored
