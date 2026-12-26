@@ -3,14 +3,15 @@
 mod claude;
 
 use std::{
+    ffi::OsStr,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     thread,
     time::{Duration, Instant},
 };
 
-use lustrum_daemon::DataFolder;
+use lustrum_daemon::{Claim, DataFolder, Environment};
 use lustrum_model::{Source, SourceMode, SourceState};
 use lustrum_store::Store;
 use sysinfo::{Pid, ProcessStatus, ProcessesToUpdate, System};
@@ -23,15 +24,36 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// Only for whoever starts a worker. To collect, it must be started with [`lustrumd`].
 pub const WORKER_PROGRAM: &str = env!("CARGO_BIN_EXE_lustrumd");
 
-/// `lustrumd` as it is installed. Even without a configuration, it can't find the real Claude Code folder.
 pub fn lustrumd() -> Command {
-    let nowhere = concat!(env!("CARGO_TARGET_TMPDIR"), "/nowhere");
-    let mut command = Command::new(WORKER_PROGRAM);
-    for variable in ["CLAUDE_CONFIG_DIR", "HOME", "USERPROFILE"] {
-        command.env(variable, nowhere);
+    isolated(WORKER_PROGRAM)
+}
+
+/// Whatever it does, it can't find the real folders of Claude Code or Lustrum.
+pub fn isolated(program: impl AsRef<OsStr>) -> Command {
+    let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nowhere");
+    let mut command = Command::new(program);
+    for variable in [
+        "CLAUDE_CONFIG_DIR",
+        "HOME",
+        "USERPROFILE",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ] {
+        command.env(variable, &nowhere);
     }
     command.env_remove("LUSTRUM_HOME").env_remove("LUSTRUM_LOG");
     command
+}
+
+/// As the first start in this `LUSTRUM_HOME` would, without looking at the real environment.
+pub fn claim(home: &Path) -> Claim {
+    let environment = Environment {
+        lustrum_home: Some(home.to_owned()),
+        claude_config_dir: Some(home.join("nowhere")),
+        ..Environment::default()
+    };
+    Claim::take(&environment).unwrap()
 }
 
 /// A made-up `LUSTRUM_HOME`, whose configuration names nothing but the made-up [`Claude`] folder in it.

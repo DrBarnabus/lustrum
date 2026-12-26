@@ -21,10 +21,10 @@ use std::{
 };
 
 use fixtures::*;
-use lustrum_daemon::{Config, Daemon, Folders, Inbox, Limits, Supervisor};
+use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_query::worker::Request;
 use rusqlite::{Connection, OpenFlags, types::FromSql};
-use support::{Claude, Home, WORKER_PROGRAM, eventually, lustrumd};
+use support::{Claude, Home, WORKER_PROGRAM, claim, eventually, lustrumd};
 use unreadable::Unreadable;
 
 const MAIN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001.jsonl";
@@ -86,7 +86,11 @@ impl Drop for Running {
 
 /// `None` as long as there is no such row, or no database yet.
 fn find<T: FromSql>(home: &Home, query: &str) -> Option<T> {
-    let connection = Connection::open_with_flags(home.data().database(), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    find_in(&home.data(), query)
+}
+
+fn find_in<T: FromSql>(data: &DataFolder, query: &str) -> Option<T> {
+    let connection = Connection::open_with_flags(data.database(), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     connection.query_row(query, [], |row| row.get(0)).ok()
 }
 
@@ -116,8 +120,9 @@ fn assert_refused(output: &Output, message: &str) {
     assert!(output.stdout.is_empty());
 }
 
+#[cfg(debug_assertions)]
 #[test]
-fn it_does_not_start_without_a_home() {
+fn a_development_build_does_not_start_without_a_home() {
     let elsewhere = tempfile::tempdir().unwrap();
 
     for home in [None, Some("")] {
@@ -126,14 +131,17 @@ fn it_does_not_start_without_a_home() {
         if let Some(home) = home {
             command.env("LUSTRUM_HOME", home);
         }
-        assert_refused(&command.output().unwrap(), "LUSTRUM_HOME must be set");
+        assert_refused(
+            &command.output().unwrap(),
+            "this is a development build, so LUSTRUM_HOME must be set",
+        );
     }
 
     assert_eq!(elsewhere.path().read_dir().unwrap().count(), 0);
 }
 
 #[test]
-fn only_one_runs_for_a_data_folder() {
+fn only_one_runs_for_a_home() {
     let (home, other_home) = (Home::new(), Home::new());
     let first = Running::start(&home.path());
 
@@ -143,6 +151,7 @@ fn only_one_runs_for_a_data_folder() {
     drop(Running::start(&other_home.path()));
     drop(first);
     drop(Running::start(&home.path()));
+    assert!(home.path().join("state").join("lustrumd.lock").exists());
 }
 
 #[test]
@@ -152,7 +161,7 @@ fn it_creates_the_data_folder_and_leaves_analytics_alone_until_asked() {
 
     let running = Running::start(&home);
 
-    let data = lustrum_daemon::DataFolder::new(home.join("data"));
+    let data = DataFolder::new(home.join("data"));
     assert!(data.database().exists());
     assert!(!data.copy().exists());
     drop(running);
@@ -180,7 +189,65 @@ fn a_configuration_that_cannot_be_understood_stops_the_start() {
     let output = lustrumd().env("LUSTRUM_HOME", folder.path()).output().unwrap();
 
     assert_refused(&output, "config.toml can't be understood at line 1, column 10");
-    assert_eq!(folder.path().read_dir().unwrap().count(), 1);
+    let data = DataFolder::new(folder.path().join("data"));
+    assert!(!data.database().exists());
+}
+
+#[test]
+fn the_data_folder_can_also_be_the_state_folder() {
+    let home = Home::new();
+    let state = home.path().join("state");
+    fs::create_dir(&state).unwrap();
+    let folders = "config = ''\ndata = 'state'\ndefault_source = 'nowhere'\n";
+    fs::write(state.join("folders.toml"), folders).unwrap();
+
+    let _running = Running::start(&home.path());
+
+    assert!(DataFolder::new(state).database().exists());
+}
+
+#[test]
+fn a_database_that_has_gone_since_an_earlier_start_is_warned_about() {
+    const WARNING: &str = "its data folder has no database, so a new one is created";
+    let home = Home::new();
+
+    let first = Running::start(&home.path());
+    assert!(!first.log().contains(WARNING), "{}", first.log());
+    drop(first);
+    let second = Running::start(&home.path());
+    assert!(!second.log().contains(WARNING), "{}", second.log());
+    drop(second);
+    fs::remove_dir_all(home.data().path()).unwrap();
+
+    let third = Running::start(&home.path());
+
+    let log = third.log();
+    let folder = home.path().file_name().unwrap().to_string_lossy().into_owned();
+    assert!(log.contains(WARNING) && !log.contains(&folder), "{log}");
+    assert!(home.data().database().exists());
+}
+
+#[test]
+fn the_default_source_of_the_first_start_is_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path().join("home");
+    let [first, second] = ["first", "second"].map(|name| Claude::new(folder.path().join(name)));
+    first.write(MAIN, reply(1, "msg_first"));
+    second.write(MAIN, reply(1, "msg_second"));
+    let data = DataFolder::new(home.join("data"));
+
+    for claude in [&first, &second] {
+        let mut command = lustrumd();
+        command
+            .env("LUSTRUM_HOME", &home)
+            .env("CLAUDE_CONFIG_DIR", claude.root());
+        let running = Running::spawn(&mut command);
+        running.wait_for_log("online");
+        eventually("the first folder is collected", || {
+            find_in(&data, MESSAGES) == Some("msg_first".to_owned())
+        });
+        assert!(!running.log().contains("another folder"), "{}", running.log());
+    }
 }
 
 #[test]
@@ -622,8 +689,9 @@ fn no_content_reaches_a_file_or_the_log() {
         assert!(!log.contains(MARKER), "{log}");
         assert_eq!(log.contains("5e550000"), level == "debug", "{log}");
         assert!(home.data().copy().exists());
-        for file in home.data().path().read_dir().unwrap() {
-            let file = file.unwrap().path();
+        let folders = [home.data().path().to_owned(), home.path().join("state")];
+        let files = folders.iter().flat_map(|folder| folder.read_dir().unwrap());
+        for file in files.map(|file| file.unwrap().path()).filter(|file| file.is_file()) {
             let bytes = fs::read(&file).unwrap();
             let marker = MARKER.as_bytes();
             assert!(
@@ -646,12 +714,9 @@ fn stopping_leaves_the_database_ready_to_carry_on() {
         let path = MAIN.replace("0001.jsonl", &format!("{file:04}.jsonl"));
         home.claude().write(&path, text_of(&lines));
     }
-    let folders = Folders {
-        config: home.path(),
-        data: home.data(),
-    };
-    let config = Config::read(&folders.config_file()).unwrap();
-    let mut daemon = Daemon::start(&folders.data, WORKER_PROGRAM.into(), Limits::default()).unwrap();
+    let claim = claim(&home.path());
+    let config = Config::read(&claim.folders.config_file(), &claim.folders.default_source).unwrap();
+    let mut daemon = Daemon::start(claim, WORKER_PROGRAM.into(), Limits::default()).unwrap();
     let inbox = Inbox::default();
     let stopper = inbox.stopper();
 
@@ -673,19 +738,22 @@ fn stopping_leaves_the_database_ready_to_carry_on() {
 
 #[cfg(unix)]
 #[test]
-fn only_its_user_can_open_the_data_folder_it_creates() {
+fn only_its_user_can_open_the_folders_it_creates() {
     use std::os::unix::fs::PermissionsExt;
 
     let folder = tempfile::tempdir().unwrap();
-    let data = folder.path().join("data");
-    let mode = || fs::metadata(&data).unwrap().permissions().mode() & 0o777;
+    let home = folder.path().join("new");
+    let data = home.join("data");
+    let mode = |folder: &Path| fs::metadata(folder).unwrap().permissions().mode() & 0o777;
 
-    drop(Running::start(folder.path()));
-    assert_eq!(mode(), 0o700);
+    drop(Running::start(&home));
+    for created in [&home, &data, &home.join("state")] {
+        assert_eq!(mode(created), 0o700);
+    }
 
     fs::set_permissions(&data, fs::Permissions::from_mode(0o750)).unwrap();
-    drop(Running::start(folder.path()));
-    assert_eq!(mode(), 0o750);
+    drop(Running::start(&home));
+    assert_eq!(mode(&data), 0o750);
 }
 
 #[cfg(unix)]

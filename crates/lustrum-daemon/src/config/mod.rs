@@ -102,30 +102,24 @@ pub enum ConfigError {
 }
 
 /// What a source's path can depend on.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Surroundings {
     home: Option<PathBuf>,
-    claude_folder: Option<PathBuf>,
-}
-
-impl Surroundings {
-    fn from_environment() -> Self {
-        let claude_folder = env::var_os("CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty());
-        Self {
-            home: env::home_dir(),
-            claude_folder: claude_folder.map(PathBuf::from),
-        }
-    }
+    default_source: PathBuf,
 }
 
 impl Config {
-    /// A missing file means the defaults.
-    pub fn read(file: &Path) -> Result<Self, ConfigError> {
+    /// A missing file means the defaults. `default_source` is collected if no source is named.
+    pub fn read(file: &Path, default_source: &Path) -> Result<Self, ConfigError> {
         let text = match fs::read_to_string(file) {
             Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
             text => text.map_err(ConfigError::Unreadable)?,
         };
-        Self::parse(&text, &Surroundings::from_environment(), &PriceFile::bundled()?.prices)
+        let surroundings = Surroundings {
+            home: env::home_dir(),
+            default_source: default_source.to_owned(),
+        };
+        Self::parse(&text, &surroundings, &PriceFile::bundled()?.prices)
     }
 
     fn parse(text: &str, surroundings: &Surroundings, bundled: &[Price]) -> Result<Self, ConfigError> {

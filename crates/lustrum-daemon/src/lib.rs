@@ -15,7 +15,7 @@ mod worker;
 pub use collecting::{CollectError, Inbox, Stopper};
 pub use config::{Config, ConfigError, Warning};
 pub use daemon::{Daemon, StartError};
-pub use folder::{DataFolder, Folders, HomeNotSet};
+pub use folder::{Claim, DataFolder, Environment, FolderError, Folders};
 pub use setup::set_up_process;
 pub use supervisor::{Limits, RequestError, Supervisor};
 pub use worker::WorkerMode;

@@ -17,7 +17,7 @@ fn at_home(folder: &str) -> String {
 fn surroundings() -> Surroundings {
     Surroundings {
         home: Some(HOME.into()),
-        claude_folder: None,
+        default_source: at_home(".claude").into(),
     }
 }
 
@@ -108,7 +108,7 @@ fn without_sources_the_users_own_folder_is_collected() {
     }
 
     let elsewhere = Surroundings {
-        claude_folder: Some(at_home("elsewhere").into()),
+        default_source: at_home("elsewhere").into(),
         ..surroundings()
     };
     let config = Config::parse("", &elsewhere, &[]).unwrap();
@@ -124,13 +124,19 @@ fn without_sources_the_users_own_folder_is_collected() {
 fn a_missing_file_means_the_defaults_and_an_unreadable_one_does_not() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("config.toml");
-    assert_eq!(Config::read(&file).unwrap().sources.len(), 1);
+    assert_eq!(Config::read(&file, Path::new(HOME)).unwrap().sources.len(), 1);
 
     fs::write(&file, b"# \xFF").unwrap();
-    assert!(matches!(Config::read(&file), Err(ConfigError::Unreadable(_))));
+    assert!(matches!(
+        Config::read(&file, Path::new(HOME)),
+        Err(ConfigError::Unreadable(_))
+    ));
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
-    assert!(matches!(Config::read(&file), Err(ConfigError::Unreadable(_))));
+    assert!(matches!(
+        Config::read(&file, Path::new(HOME)),
+        Err(ConfigError::Unreadable(_))
+    ));
 }
 
 #[test]
@@ -154,13 +160,14 @@ fn a_tilde_stands_for_the_home_folder_only_at_the_start() {
             r#"the path of the source "home" must be absolute, or start with ~/"#
         );
     }
-    let nowhere = Surroundings::default();
-    for text in ["", &source("home", "~/.claude")] {
-        assert!(matches!(
-            Config::parse(text, &nowhere, &[]),
-            Err(ConfigError::HomeUnknown)
-        ));
-    }
+    let nowhere = Surroundings {
+        home: None,
+        ..surroundings()
+    };
+    assert!(matches!(
+        Config::parse(&source("home", "~/.claude"), &nowhere, &[]),
+        Err(ConfigError::HomeUnknown)
+    ));
 }
 
 #[test]

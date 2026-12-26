@@ -1,7 +1,7 @@
 use std::{error::Error as _, io};
 
 use lustrum_collect::{UnreachableSource, claude_code::CollectError};
-use lustrum_daemon::{ConfigError, RequestError};
+use lustrum_daemon::{ConfigError, FolderError, RequestError};
 use lustrum_prices::PriceFileError;
 use lustrum_query::{QueryError, ReplicaError};
 use lustrum_store::{OpenError, ReadError, WriteError};
@@ -29,6 +29,8 @@ pub enum Error {
     Unreadable(usize),
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Folder(#[from] FolderError),
     #[error("the bundled prices could not be read")]
     Prices(#[from] PriceFileError),
     #[error("a file or process could not be used")]

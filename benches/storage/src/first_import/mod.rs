@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use lustrum_daemon::Config;
+use lustrum_daemon::{Config, Environment};
 use lustrum_model::Source;
 
 use crate::{Programs, dataset::Scratch, error::Error, machine};
@@ -116,14 +116,11 @@ fn measure(
 
 /// As `lustrumd` would describe it without a configuration.
 fn source_at(folder: Option<&Path>, home: &Path) -> Result<Source, Error> {
-    let default = Config::read(&home.join("config.toml"))?.sources.into_iter().next();
-    let source = default.ok_or(Error::Unexpected("there is no source by default"))?;
-    let Some(folder) = folder else {
-        return Ok(source);
+    let folder = match folder {
+        Some(folder) => path::absolute(folder)?,
+        None => Environment::read()?.default_source()?,
     };
-    let path = path::absolute(folder)?.into_os_string().into_string();
-    Ok(Source {
-        path: path.map_err(|_| Error::Unexpected("the path of the folder isn't valid Unicode"))?,
-        ..source
-    })
+    let config = Config::read(&home.join("config.toml"), &folder)?;
+    let default = config.sources.into_iter().next();
+    default.ok_or(Error::Unexpected("there is no source by default"))
 }

@@ -10,11 +10,8 @@ const DEFAULT_NAME: &str = "default";
 /// Without any entry, the user's own Claude Code folder is the only source. An empty list means that there is none.
 pub fn sources(entries: Option<&[SourceEntry]>, surroundings: &Surroundings) -> Result<Vec<Source>, ConfigError> {
     let Some(entries) = entries else {
-        let folder = match &surroundings.claude_folder {
-            Some(folder) => folder.clone(),
-            None => home(surroundings)?.join(".claude"),
-        };
-        return Ok(vec![source(DEFAULT_NAME, &folder, SourceMode::Auto)?]);
+        let folder = &surroundings.default_source;
+        return Ok(vec![source(DEFAULT_NAME, folder, SourceMode::Auto)?]);
     };
     let mut sources: Vec<Source> = Vec::with_capacity(entries.len());
     for entry in entries {

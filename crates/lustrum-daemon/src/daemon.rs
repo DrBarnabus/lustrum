@@ -1,56 +1,42 @@
-use std::{
-    fs::{File, TryLockError},
-    io,
-    path::PathBuf,
-};
+use std::{io, path::PathBuf};
 
 use lustrum_store::{OpenError, Store};
 
-use crate::{DataFolder, HomeNotSet, Limits, Supervisor, platform};
+use crate::{Claim, Limits, Supervisor};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StartError {
-    #[error(transparent)]
-    HomeNotSet(#[from] HomeNotSet),
-    #[error("lustrumd is already running for this data folder")]
-    AlreadyRunning,
-    #[error("the data folder could not be prepared: {0}")]
-    Folder(#[source] io::Error),
     #[error(transparent)]
     Database(#[from] OpenError),
     #[error("the analytics worker could not be supervised: {0}")]
     Supervisor(#[source] io::Error),
 }
 
-/// The only process that may write to a data folder, for as long as this exists.
-// Fields are dropped in this order: the lock must outlast everything that uses the folder.
+/// The only process that may write to the data folder, for as long as this exists.
+// Fields are dropped in this order: the claim must outlast everything that uses the folder.
 #[derive(Debug)]
 pub struct Daemon {
     pub analytics: Supervisor,
     pub store: Store,
-    _lock: File,
+    _claim: Claim,
 }
 
 impl Daemon {
-    pub fn start(folder: &DataFolder, worker_program: PathBuf, limits: Limits) -> Result<Self, StartError> {
-        platform::create_private_folder(folder.path()).map_err(StartError::Folder)?;
-        let lock = lock(folder)?;
+    pub fn start(claim: Claim, worker_program: PathBuf, limits: Limits) -> Result<Self, StartError> {
+        let folder = &claim.folders.data;
+        if claim.had_saved_folders && !folder.database().exists() {
+            tracing::warn!(
+                "an earlier start saved which folders it used, but its data folder has no database, so a new one is \
+                 created. Either that start stopped too early to create one, or it has been moved or deleted since"
+            );
+        }
         let store = Store::open(folder.database())?;
         let analytics = Supervisor::start(worker_program, folder.clone(), limits).map_err(StartError::Supervisor)?;
         Ok(Self {
             analytics,
             store,
-            _lock: lock,
+            _claim: claim,
         })
-    }
-}
-
-fn lock(folder: &DataFolder) -> Result<File, StartError> {
-    let lock = File::create(folder.lock()).map_err(StartError::Folder)?;
-    match lock.try_lock() {
-        Ok(()) => Ok(lock),
-        Err(TryLockError::WouldBlock) => Err(StartError::AlreadyRunning),
-        Err(TryLockError::Error(error)) => Err(StartError::Folder(error)),
     }
 }

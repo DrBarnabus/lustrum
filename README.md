@@ -23,15 +23,15 @@ Windows, macOS and Linux are all supported targets.
 
 ## Running it from a checkout
 
-`lustrumd` keeps everything in the folder that `LUSTRUM_HOME` names, and stops with Ctrl+C. The first build takes several minutes, because it compiles DuckDB.
+Set `LUSTRUM_HOME` to a folder for everything that `lustrumd` writes, so that it stays apart from any other copy. It stops with Ctrl+C. The first build takes several minutes, because it compiles DuckDB.
 
 ```sh
 LUSTRUM_HOME=/path/to/a/folder cargo run --release --bin lustrumd
 ```
 
-In PowerShell, set the variable first: `$env:LUSTRUM_HOME = "C:\path\to\a\folder"`.
+In PowerShell, set the variable first: `$env:LUSTRUM_HOME = "C:\path\to\a\folder"`. A development build, without `--release`, doesn't start without it.
 
-It reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the same folder. It is read at the start.
+It reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. It is read at the start.
 
 ```toml
 [[source]]
@@ -53,6 +53,18 @@ from = 2026-12-01    # optional; without it, applies to all dates
 ```
 
 A price here replaces everything that Lustrum knows about the price of that model from then on: calls in fast mode or limited to one region get no cost, and calls with a long context cost the normal rates.
+
+### Folders
+
+They are the same on Windows, macOS and Linux:
+
+| | With `LUSTRUM_HOME` | Without it |
+|---|---|---|
+| Configuration | `$LUSTRUM_HOME` | `$XDG_CONFIG_HOME/lustrum`, or `~/.config/lustrum` |
+| Database | `$LUSTRUM_HOME/data` | `$XDG_DATA_HOME/lustrum`, or `~/.local/share/lustrum` |
+| State | `$LUSTRUM_HOME/state` | `~/.local/state/lustrum` |
+
+The first start saves which configuration, data and Claude Code folders it uses in `folders.toml` in the state folder. Every later start uses the same ones, even if `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `CLAUDE_CONFIG_DIR` has changed. If there is no database in the saved data folder, it warns and creates a new one. Another `LUSTRUM_HOME` is a separate copy with folders of its own.
 
 The log never names a file unless `LUSTRUM_LOG` is set to `debug`.
 

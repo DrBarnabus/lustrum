@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::Parser;
-use lustrum_daemon::{Daemon, Folders, Limits, Supervisor};
+use lustrum_daemon::{Claim, Daemon, Environment, Limits, Supervisor};
 use lustrum_dataset::Spec;
 use lustrum_query::worker::{Request, frame::Frame};
 use serde::{Deserialize, Serialize};
@@ -68,9 +68,9 @@ pub fn run(arguments: &Arguments) {
         input_closed.store(true, Ordering::Relaxed);
     });
 
-    let folder = Folders::from_environment().unwrap().data;
     say(&Event::Opening);
-    let mut daemon = Daemon::start(&folder, WORKER_PROGRAM.into(), limits()).unwrap();
+    let claim = Claim::take(&Environment::read().unwrap()).unwrap();
+    let mut daemon = Daemon::start(claim, WORKER_PROGRAM.into(), limits()).unwrap();
     let Daemon { analytics, store, .. } = &mut daemon;
     let analytics = &*analytics;
     let first = arguments.resume_after + 1;

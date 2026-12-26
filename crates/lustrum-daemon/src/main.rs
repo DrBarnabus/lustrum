@@ -2,7 +2,8 @@ use std::{env, io, process::ExitCode};
 
 use clap::Parser;
 use lustrum_daemon::{
-    CollectError, Config, ConfigError, Daemon, Folders, Inbox, Limits, StartError, WorkerMode, set_up_process,
+    Claim, CollectError, Config, ConfigError, Daemon, Environment, FolderError, Inbox, Limits, StartError, WorkerMode,
+    set_up_process,
 };
 
 /// Collects and stores Lustrum's data, and answers its clients.
@@ -15,6 +16,8 @@ struct Arguments {
 
 #[derive(Debug, thiserror::Error)]
 enum RunError {
+    #[error(transparent)]
+    Folder(#[from] FolderError),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
@@ -49,13 +52,14 @@ fn run() -> Result<(), RunError> {
     let inbox = Inbox::default();
     let stopper = inbox.stopper();
     ctrlc::set_handler(move || stopper.stop())?;
-    let folders = Folders::from_environment().map_err(StartError::from)?;
-    let config = Config::read(&folders.config_file())?;
+    let claim = Claim::take(&Environment::read()?)?;
+    let folders = &claim.folders;
+    let config = Config::read(&folders.config_file(), &folders.default_source)?;
     for warning in &config.warnings {
         tracing::warn!("{warning}");
     }
     let program = env::current_exe().map_err(RunError::Executable)?;
-    let mut daemon = Daemon::start(&folders.data, program, Limits::default())?;
+    let mut daemon = Daemon::start(claim, program, Limits::default())?;
     let result = daemon.collect(&config, inbox);
     drop(daemon);
     result?;

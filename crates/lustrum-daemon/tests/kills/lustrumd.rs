@@ -1,6 +1,6 @@
 use std::{
     io::{BufRead, BufReader},
-    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
+    process::{Child, ChildStdin, ExitStatus, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
@@ -10,7 +10,11 @@ use lustrum_daemon::RequestError;
 use lustrum_dataset::Spec;
 use lustrum_query::worker::frame;
 
-use crate::{platform::Worker, service::Event, support::Home};
+use crate::{
+    platform::Worker,
+    service::Event,
+    support::{Home, isolated},
+};
 
 /// Only reached if something never happens.
 pub const PATIENCE: Duration = Duration::from_mins(2);
@@ -52,7 +56,7 @@ pub struct Lustrumd {
 
 impl Lustrumd {
     pub fn start(home: &Home, spec: Spec, resume_after: u64) -> Self {
-        let mut process = Command::new(std::env::current_exe().unwrap())
+        let mut process = isolated(std::env::current_exe().unwrap())
             .args(["--resume-after", &resume_after.to_string()])
             .args(["--seed", &spec.seed.to_string()])
             .args(["--events", &spec.events.to_string()])

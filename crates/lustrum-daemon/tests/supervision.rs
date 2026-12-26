@@ -33,7 +33,7 @@ use lustrum_query::{
     },
 };
 use lustrum_store::ReadOnlyStore;
-use support::{Home, WORKER_PROGRAM, commit, eventually, is_running, kill};
+use support::{Home, WORKER_PROGRAM, claim, commit, eventually, is_running, kill};
 
 /// This program is also the worker that its tests start, and the owner of a worker that one of them kills.
 fn main() {
@@ -272,7 +272,7 @@ fn requests_are_answered_by_one_worker_with_the_latest_commits() {
 
 fn no_worker_runs_until_something_is_asked() {
     let home = Home::new();
-    let daemon = Daemon::start(&home.data(), this_program(), patient()).unwrap();
+    let daemon = Daemon::start(claim(&home.path()), this_program(), patient()).unwrap();
 
     assert_eq!(daemon.analytics.worker_id(), None);
 
@@ -715,7 +715,7 @@ fn an_orphan_that_never_lets_go_of_the_copy_is_reported() {
 
 fn be_host() {
     let home = PathBuf::from(env::args_os().nth(2).unwrap());
-    let daemon = Daemon::start(&DataFolder::new(home), this_program(), patient()).unwrap();
+    let daemon = Daemon::start(claim(&home), this_program(), patient()).unwrap();
     ask(&daemon.analytics).unwrap();
     println!("{}", daemon.analytics.worker_id().unwrap());
     wait_for_end_of_input();
@@ -725,7 +725,7 @@ fn a_worker_exits_when_its_owner_is_killed() {
     let home = home_where_workers(&[]);
     let mut host = Command::new(this_program())
         .arg(HOST)
-        .arg(home.data().path())
+        .arg(home.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -740,7 +740,7 @@ fn a_worker_exits_when_its_owner_is_killed() {
     host.kill().unwrap();
     host.wait().unwrap();
 
-    let daemon = Daemon::start(&home.data(), this_program(), patient()).unwrap();
+    let daemon = Daemon::start(claim(&home.path()), this_program(), patient()).unwrap();
     ask(&daemon.analytics).unwrap();
     eventually("the orphan exits", || !is_running(worker));
 }

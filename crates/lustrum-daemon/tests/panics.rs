@@ -6,15 +6,11 @@
 
 mod support;
 
-use std::{
-    env,
-    process::{Command, Stdio},
-    thread,
-};
+use std::{env, process::Stdio, thread};
 
 use libtest_mimic::{Arguments, Trial};
-use lustrum_daemon::{Config, Daemon, Folders, Inbox, Limits, set_up_process};
-use support::{Home, WORKER_PROGRAM};
+use lustrum_daemon::{Claim, Config, Daemon, Environment, Inbox, Limits, set_up_process};
+use support::{Home, WORKER_PROGRAM, isolated};
 
 const PANICKING: &str = "--collect-and-panic";
 const SECRET: &str = "Zebra";
@@ -33,9 +29,9 @@ fn main() {
 
 fn collect_and_panic() {
     set_up_process();
-    let folders = Folders::from_environment().unwrap();
-    let config = Config::read(&folders.config_file()).unwrap();
-    let mut daemon = Daemon::start(&folders.data, WORKER_PROGRAM.into(), Limits::default()).unwrap();
+    let claim = Claim::take(&Environment::read().unwrap()).unwrap();
+    let config = Config::read(&claim.folders.config_file(), &claim.folders.default_source).unwrap();
+    let mut daemon = Daemon::start(claim, WORKER_PROGRAM.into(), Limits::default()).unwrap();
     thread::Builder::new()
         .name("reader".to_owned())
         .spawn(|| panic!("{SECRET}"))
@@ -46,7 +42,7 @@ fn collect_and_panic() {
 fn a_panic_in_any_thread_ends_the_process_without_being_quoted() {
     let home = Home::new();
 
-    let output = Command::new(env::current_exe().unwrap())
+    let output = isolated(env::current_exe().unwrap())
         .arg(PANICKING)
         .env("LUSTRUM_HOME", home.path())
         .stdin(Stdio::null())
