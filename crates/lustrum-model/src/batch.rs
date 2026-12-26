@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use strum::{EnumString, IntoStaticStr, VariantArray};
+use strum::{IntoStaticStr, VariantArray};
 
 use crate::{Timestamp, named::named, share};
 
@@ -300,7 +300,7 @@ pub struct Tool {
 }
 
 /// What a tool does, whatever its agent calls it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, EnumString, IntoStaticStr, VariantArray)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum ToolKind {
@@ -331,10 +331,6 @@ impl ToolKind {
             | Self::Subagent
             | Self::Other => false,
         }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        name.parse().ok()
     }
 }
 

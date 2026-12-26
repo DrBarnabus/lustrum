@@ -7,6 +7,10 @@ macro_rules! named {
             pub fn name(self) -> &'static str {
                 self.into()
             }
+
+            pub fn from_name(name: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|value| value.name() == name)
+            }
         }
     )*};
 }
@@ -26,6 +30,14 @@ mod tests {
         for &value in all {
             assert_eq!(serde_json::to_value(value).unwrap(), name(value));
         }
+    }
+
+    #[test]
+    fn a_value_is_found_by_its_name_and_no_other() {
+        for &outcome in Outcome::ALL {
+            assert_eq!(Outcome::from_name(outcome.name()), Some(outcome));
+        }
+        assert_eq!(Outcome::from_name("Failed"), None);
     }
 
     #[test]
