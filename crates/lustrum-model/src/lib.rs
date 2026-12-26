@@ -3,6 +3,7 @@ mod batch;
 mod defect;
 mod efficiency;
 mod filter;
+mod live;
 mod named;
 mod overview;
 mod price;
@@ -22,6 +23,9 @@ pub use batch::{
 pub use defect::{Defect, Measure};
 pub use efficiency::{Efficiency, EfficiencyBucket, EfficiencyRequest};
 pub use filter::{DateRange, Filter, Period, ProjectKey};
+pub use live::{
+    LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, PicturedSession,
+};
 pub use overview::{
     ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, CostBucket, CostSeries, CostStack, Overview,
     OverviewRequest, PreviousPeriod, SessionPeak, StackBy,

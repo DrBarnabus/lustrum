@@ -502,6 +502,39 @@ pub fn team_member_metadata(spawned_type: &str) -> String {
     )
 }
 
+/// What Claude Code keeps for each of its processes, for as long as a session is open in it. Unlike a transcript, it has no
+/// line ending.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenSession<'a> {
+    pub process: u32,
+    pub session: &'a str,
+    pub status: &'a str,
+    /// In milliseconds since the Unix epoch.
+    pub started_at: i64,
+    /// The system and name of the machine.
+    pub domain: &'a str,
+}
+
+impl OpenSession<'_> {
+    pub fn path(&self) -> String {
+        format!("sessions/{}.json", self.process)
+    }
+
+    pub fn json(&self) -> String {
+        let Self {
+            process,
+            session,
+            status,
+            started_at,
+            domain,
+        } = self;
+        let later = started_at + 90_000;
+        format!(
+            r#"{{"pid":{process},"sessionId":"{session}","cwd":"C:\\dev\\{MARKER}","startedAt":{started_at},"procStart":"134100000000000000","version":"9.1.4","peerProtocol":1,"peerFeatures":["{CONTENT}","{CONTENT}"],"kind":"interactive","entrypoint":"cli","pidDomain":"{domain}","asksForConvertedSkills":true,"messagingSocketPath":"\\\\.\\pipe\\{MARKER}","name":"{CONTENT}","nameSource":"user","nameSince":{later},"status":"{status}","updatedAt":{later},"statusUpdatedAt":{later},"bridgeSessionId":"{MARKER}","promptedAt":{later},"formerNames":[{{"name":"{CONTENT}","until":{later},"sessionId":"{SESSION}"}}]}}"#
+        )
+    }
+}
+
 pub trait But {
     /// Replaces a part that must be there exactly once.
     fn but(&self, part: &str, other: &str) -> String;

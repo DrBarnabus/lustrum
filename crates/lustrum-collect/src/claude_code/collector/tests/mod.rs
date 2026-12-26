@@ -76,6 +76,13 @@ impl Home {
         fs::write(path, content).unwrap();
     }
 
+    /// Always with another size than before, because the file system may give both the same time. JSON can end in a space.
+    pub fn write_again(&self, path: &str, json: &str) {
+        let old_size = fs::metadata(self.path(path)).map_or(0, |metadata| metadata.len());
+        let padding = if json.len() as u64 == old_size { " " } else { "" };
+        self.write(path, format!("{json}{padding}"));
+    }
+
     pub fn append(&self, path: &str, content: impl AsRef<[u8]>) {
         let mut file = OpenOptions::new().append(true).open(self.path(path)).unwrap();
         file.write_all(content.as_ref()).unwrap();

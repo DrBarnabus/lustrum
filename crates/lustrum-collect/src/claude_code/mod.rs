@@ -5,6 +5,7 @@ mod metadata;
 mod parser;
 mod record;
 mod report;
+mod running;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tool;
@@ -19,6 +20,8 @@ pub use collector::{
 pub(crate) use collector::{Change, Watched};
 pub use parser::Launch;
 pub use report::{MalformedLine, RecordError, Report, TypeOf, UnknownType};
+pub use running::{RunningSession, SignOfLife};
+pub(crate) use running::{SessionFiles, process_of};
 
 /// Must be raised whenever the same records would be described differently, so that they are read again. That includes
 /// a type that becomes known.

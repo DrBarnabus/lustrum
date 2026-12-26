@@ -1,3 +1,4 @@
+mod running;
 mod schedule;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ use crate::{
     claude_code::{Change, CollectError, Collected, Collector, Failure, Progress, Scope, Watched},
     volume::Volume,
 };
+pub use running::RunningFollower;
 use schedule::{Intervals, Look, Now, Schedule};
 use watcher::{Report, Reporter, WatcherId};
 

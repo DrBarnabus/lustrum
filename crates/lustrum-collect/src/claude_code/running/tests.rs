@@ -1,0 +1,452 @@
+use std::process::{Command, Stdio};
+
+use super::*;
+use crate::claude_code::{collector_tests::Home, tests::fixtures::*};
+
+const MINUTE: Timestamp = 60_000;
+const HERE: bool = true;
+const ELSEWHERE: bool = false;
+
+fn now() -> Timestamp {
+    jiff::Timestamp::now().as_millisecond()
+}
+
+fn domain_of_this_machine() -> String {
+    let (system, host) = this_machine().unwrap();
+    format!("{system}:{}", host.to_lowercase())
+}
+
+/// Of this very process, which began just before it.
+fn open<'a>(domain: &'a str, status: &'a str) -> OpenSession<'a> {
+    OpenSession {
+        process: std::process::id(),
+        session: SESSION,
+        status,
+        started_at: now(),
+        domain,
+    }
+}
+
+fn parsed(status: &str) -> SessionFile {
+    SessionFile::parse(open("linux:orchard", status).json().as_bytes()).unwrap()
+}
+
+/// The ID of a process that has ended.
+fn ended_process() -> u32 {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.wait().unwrap();
+    child.id()
+}
+
+fn look(files: &mut SessionFiles, is_remote: bool) -> Vec<RunningSession> {
+    files.read().unwrap();
+    files.running(is_remote, Instant::now())
+}
+
+#[test]
+fn a_file_says_which_session_is_open_and_how_it_is_doing() {
+    for (status, state) in [
+        ("busy", Some(LiveState::Busy)),
+        ("waiting", Some(LiveState::Waiting)),
+        ("idle", Some(LiveState::Idle)),
+        (CONTENT, None),
+    ] {
+        let file = parsed(status);
+        assert_eq!((file.id.as_str(), file.state), (SESSION, state), "{status}");
+        assert_eq!(file.domain.as_deref(), Some("linux:orchard"));
+        assert!(!format!("{file:?}").contains(MARKER));
+    }
+}
+
+#[test]
+fn only_the_id_of_the_session_is_needed() {
+    let least = SessionFile::parse(format!(r#"{{"sessionId":"{SESSION}"}}"#).as_bytes()).unwrap();
+    let odd = format!(r#"{{"sessionId":"{SESSION}","status":[1],"startedAt":"soon","pidDomain":7}}"#);
+
+    assert_eq!((least.state, least.started_at, &least.domain), (None, None, &None));
+    assert_eq!(SessionFile::parse(odd.as_bytes()), Ok(least));
+    assert_eq!(SessionFile::parse(b"{}"), Err(RecordError::MissingValue));
+    assert_eq!(SessionFile::parse(b""), Err(RecordError::CutOff));
+}
+
+#[test]
+fn only_a_file_that_is_named_after_a_process_is_read() {
+    assert_eq!(process_of("4711.json"), Some(4711));
+    for name in [
+        "4711.key",
+        "4711.json.tmp",
+        ".json",
+        "+1.json",
+        "peers.json",
+        "99999999999.json",
+    ] {
+        assert_eq!(process_of(name), None, "{name}");
+    }
+}
+
+#[test]
+fn the_id_of_a_session_is_short_and_plain() {
+    let parse = |id: &str| {
+        let file = OpenSession {
+            session: id,
+            ..open("", "busy")
+        };
+        SessionFile::parse(file.json().as_bytes()).map(|file| file.id)
+    };
+    let longest = "a".repeat(LONGEST_ID);
+
+    assert_eq!(parse(&longest).as_ref(), Ok(&longest));
+    for odd in [format!("{longest}a").as_str(), "two words", "../pears", "pärchen"] {
+        assert_eq!(parse(odd), Err(RecordError::UnexpectedValue), "{odd}");
+    }
+}
+
+#[test]
+fn an_unknown_state_is_remembered_once_and_only_if_it_looks_like_a_name() {
+    let home = Home::new();
+    let mut files = SessionFiles::new(&home.source());
+    for (status, is_new) in [
+        ("busy", false),
+        ("made-up", true),
+        ("made-up", false),
+        (CONTENT, false),
+        ("other", true),
+    ] {
+        let before = files.logged_states.len();
+        let file = open("", status);
+        home.write(&file.path(), file.json());
+        look(&mut files, false);
+        assert_eq!(files.logged_states.len() > before, is_new, "{status}");
+        home.remove(&file.path());
+        look(&mut files, false);
+    }
+    assert!(files.logged_states.iter().eq(["made-up", "other"]));
+}
+
+fn started(at: Timestamp) -> Process {
+    Process::Running(Some(Start { at, after_own_ms: at }))
+}
+
+/// Of one file about this process, which is written again whenever a test wants.
+struct Followed {
+    files: SessionFiles,
+    now: Instant,
+}
+
+impl Followed {
+    fn of(began_at: Option<Timestamp>, written_at: Timestamp, is_from_here: bool) -> Self {
+        let home = Home::new();
+        let mut files = SessionFiles::new(&home.source());
+        let here = domain_of_this_machine();
+        let file = open(if is_from_here { &here } else { "plan9:orchard" }, "busy");
+        home.write(&file.path(), file.json());
+        files.read().unwrap();
+        let known = files.files.get_mut(&file.process).unwrap();
+        known.file.as_mut().unwrap().started_at = began_at;
+        known.stamp.modified_at = written_at;
+        known.noticed_at = written_at;
+        Self {
+            files,
+            now: Instant::now(),
+        }
+    }
+
+    fn known(&self) -> &Known {
+        self.files.files.values().next().unwrap()
+    }
+
+    /// `None` if nobody asks.
+    fn look(&mut self, process: Process) -> Option<Option<SignOfLife>> {
+        let is_needed = self.known().needs_look(self.now);
+        self.files.settle(false, self.now, |_| process);
+        is_needed.then(|| self.known().sign_of_life)
+    }
+
+    fn look_after(&mut self, pause: Duration, process: Process) -> Option<Option<SignOfLife>> {
+        self.now += pause;
+        self.look(process)
+    }
+}
+
+const RUNNING: Option<SignOfLife> = Some(SignOfLife::Process);
+
+fn written(at: Timestamp) -> Option<SignOfLife> {
+    Some(SignOfLife::File {
+        written_at: at,
+        noticed_at: at,
+    })
+}
+
+#[test]
+fn a_session_runs_for_as_long_as_the_process_that_opened_it() {
+    let (began_at, written_at) = (100 * MINUTE, 200 * MINUTE);
+    let nobody_knows = Process::Running(None);
+    let unsure = written(written_at);
+    for (process, is_from_here, expected) in [
+        (started(began_at - 1), HERE, RUNNING),
+        (started(began_at - 90 * MINUTE), HERE, RUNNING),
+        (started(written_at), HERE, RUNNING),
+        (started(written_at + 1), HERE, None),
+        (nobody_knows, HERE, RUNNING),
+        (Process::Gone, HERE, None),
+        (Process::Unknown, HERE, unsure),
+        (started(began_at - 1), ELSEWHERE, RUNNING),
+        (started(began_at - MINUTE - 1), ELSEWHERE, unsure),
+        (started(began_at + MINUTE + 1), ELSEWHERE, unsure),
+        (nobody_knows, ELSEWHERE, unsure),
+        (Process::Gone, ELSEWHERE, unsure),
+        (Process::Unknown, ELSEWHERE, unsure),
+    ] {
+        let mut followed = Followed::of(Some(began_at), written_at, is_from_here);
+        assert_eq!(followed.look(process), Some(expected), "{process:?} {is_from_here}");
+    }
+    // Its times are rounded, and the file is written soon after the process has started.
+    for (after, expected) in [(MINUTE, RUNNING), (MINUTE + 1, None)] {
+        let mut followed = Followed::of(Some(began_at), began_at, HERE);
+        assert_eq!(followed.look(started(began_at + after)), Some(expected));
+        let mut followed = Followed::of(None, began_at, HERE);
+        assert_eq!(followed.look(started(began_at + after)), Some(expected));
+    }
+}
+
+#[test]
+fn a_look_that_failed_ends_nothing() {
+    let moment = Duration::from_secs(2);
+    let mut followed = Followed::of(Some(1), 1, HERE);
+    assert_eq!(followed.look(Process::Unknown), Some(written(1)));
+    assert!(followed.files.is_unsettled());
+    assert_eq!(
+        followed.look_after(moment, started(1)),
+        Some(RUNNING),
+        "asked again at once"
+    );
+    assert!(!followed.files.is_unsettled());
+
+    assert_eq!(followed.look_after(moment, Process::Unknown), Some(RUNNING));
+    assert_eq!(followed.look_after(moment, Process::Gone), Some(None));
+}
+
+#[test]
+fn a_process_that_seemed_gone_is_looked_for_again_from_time_to_time() {
+    for is_from_here in [HERE, ELSEWHERE] {
+        let mut followed = Followed::of(Some(1), 1, is_from_here);
+        followed.look(Process::Gone);
+
+        assert_eq!(followed.look_after(TIME_TO_DOUBT / 2, started(1)), None);
+        assert_eq!(followed.look_after(TIME_TO_DOUBT / 2, started(1)), Some(RUNNING));
+    }
+}
+
+#[test]
+fn a_process_stays_the_same_when_the_clock_is_changed() {
+    let start = |at, after_own_ms| Process::Running(Some(Start { at, after_own_ms }));
+    let mut followed = Followed::of(Some(1), 1, HERE);
+    assert_eq!(followed.look(start(1, -500)), Some(RUNNING));
+
+    assert_eq!(followed.look(start(90 * MINUTE, -500)), Some(RUNNING));
+    assert_eq!(followed.look(start(90 * MINUTE, 7_000)), Some(None), "another process");
+}
+
+#[test]
+fn what_is_written_while_someone_looks_is_noticed_by_the_local_clock() {
+    let home = Home::new();
+    let mut files = SessionFiles::new(&home.source());
+    let long_ago = |process| {
+        let file = OpenSession {
+            process,
+            ..open("plan9:orchard", "busy")
+        };
+        home.write(&file.path(), file.json());
+        home.touch(&file.path(), 2);
+    };
+    let hours_since_noticed = |files: &mut SessionFiles| {
+        let running = look(files, false).into_iter();
+        let times = running.map(|session| match session.sign_of_life {
+            SignOfLife::File { written_at, noticed_at } => (now() - written_at, now() - noticed_at),
+            SignOfLife::Process => panic!("it is elsewhere"),
+        });
+        let in_hours = |ms: Timestamp| (ms + 30 * MINUTE) / (60 * MINUTE);
+        times
+            .map(|(written, noticed)| (in_hours(written), in_hours(noticed)))
+            .collect::<Vec<_>>()
+    };
+
+    long_ago(1);
+    assert_eq!(hours_since_noticed(&mut files), [(2, 2)]);
+    long_ago(2);
+    assert_eq!(hours_since_noticed(&mut files), [(2, 2), (2, 0)]);
+}
+
+#[test]
+fn a_look_that_failed_forgets_nothing_and_makes_nothing_new() {
+    let home = Home::new();
+    let mut files = SessionFiles::new(&home.source());
+    let file = OpenSession {
+        process: 1,
+        ..open("plan9:orchard", "idle")
+    };
+    home.write(&file.path(), file.json());
+    home.touch(&file.path(), 30);
+    let before = look(&mut files, false);
+    assert_eq!(before.len(), 1);
+
+    std::fs::rename(home.path("sessions"), home.path("away")).unwrap();
+    home.write("sessions", "not a folder");
+    assert_eq!(look(&mut files, false), before);
+    assert!(!files.is_up_to_date);
+
+    home.remove("sessions");
+    std::fs::rename(home.path("away"), home.path("sessions")).unwrap();
+    assert_eq!(look(&mut files, false), before);
+    assert!(files.is_up_to_date);
+}
+
+#[test]
+fn a_file_is_from_here_if_it_names_this_machine_or_none_on_a_disk_of_its_own() {
+    let home = Home::new();
+    let mut files = SessionFiles::new(&home.source());
+    let here = domain_of_this_machine();
+    let (system, host) = here.split_once(':').unwrap();
+    let process = ended_process();
+    let mut signs = |domain: &str, is_remote| {
+        let file = OpenSession {
+            process,
+            ..open(domain, "idle")
+        };
+        home.write_again(&file.path(), &file.json().replace(r#""pidDomain":"","#, ""));
+        let running = look(&mut files, is_remote);
+        running.into_iter().map(|session| session.sign_of_life).next()
+    };
+
+    for (domain, is_remote, is_known_to_have_ended) in [
+        (here.as_str(), false, true),
+        (&format!("{system}:{}", host.to_uppercase()), false, true),
+        (&format!("plan9:{host}"), false, false),
+        (here.as_str(), true, true),
+        (&format!("{here}:4026531836"), false, true),
+        ("", false, true),
+        ("", true, false),
+        ("plan9:orchard", false, false),
+        (&format!("{here}-hedge"), false, false),
+    ] {
+        let sign = signs(domain, is_remote);
+        assert_eq!(sign.is_none(), is_known_to_have_ended, "{domain} {is_remote}");
+        assert!(!matches!(sign, Some(SignOfLife::Process)), "{domain} {is_remote}");
+    }
+}
+
+#[test]
+fn a_process_can_change_its_session_and_a_session_have_several_processes() {
+    let home = Home::new();
+    let here = domain_of_this_machine();
+    let mut files = SessionFiles::new(&home.source());
+    assert_eq!(look(&mut files, false), []);
+
+    let file = open(&here, "busy");
+    home.write(&file.path(), file.json());
+    let expected = RunningSession {
+        id: SESSION.to_owned(),
+        state: Some(LiveState::Busy),
+        since: Some(file.started_at),
+        sign_of_life: SignOfLife::Process,
+    };
+    assert_eq!(look(&mut files, false), [expected]);
+
+    let elsewhere = OpenSession {
+        process: 1,
+        ..open("plan9:orchard", "idle")
+    };
+    home.write(&elsewhere.path(), elsewhere.json());
+    let ids = |running: Vec<RunningSession>| running.into_iter().map(|session| session.id).collect::<Vec<_>>();
+    assert_eq!(ids(look(&mut files, false)), [SESSION, SESSION]);
+
+    home.remove(&elsewhere.path());
+    let next = OpenSession {
+        session: "another",
+        ..file
+    };
+    home.write(&next.path(), next.json());
+    assert_eq!(ids(look(&mut files, false)), ["another"]);
+
+    home.remove("sessions");
+    assert_eq!(look(&mut files, false), []);
+}
+
+#[test]
+fn a_process_is_only_looked_for_as_long_as_it_can_be_running() {
+    let home = Home::new();
+    let here = domain_of_this_machine();
+    let mut files = SessionFiles::new(&home.source());
+    let leftover = OpenSession {
+        process: ended_process(),
+        ..open(&here, "busy")
+    };
+    let elsewhere = OpenSession {
+        process: 1,
+        ..open("plan9:orchard", "busy")
+    };
+    for file in [open(&here, "busy"), leftover, elsewhere] {
+        home.write(&file.path(), file.json());
+    }
+
+    for _ in 0..2 {
+        assert_eq!(look(&mut files, false).len(), 2);
+        let sought = files.files.iter().filter(|(_, known)| known.needs_look(Instant::now()));
+        assert_eq!(sought.map(|(id, _)| *id).collect::<Vec<_>>(), [std::process::id()]);
+    }
+
+    let resumed = OpenSession {
+        process: leftover.process,
+        ..elsewhere
+    };
+    home.write_again(&resumed.path(), &resumed.json());
+    assert_eq!(look(&mut files, false).len(), 3);
+}
+
+#[test]
+fn a_file_that_is_being_written_says_what_it_said_before() {
+    let home = Home::new();
+    let here = domain_of_this_machine();
+    let mut files = SessionFiles::new(&home.source());
+    let file = open(&here, "busy");
+    home.write(&file.path(), &file.json()[..100]);
+    assert_eq!(look(&mut files, false), []);
+
+    home.write(&file.path(), file.json());
+    let whole = look(&mut files, false);
+    assert_eq!(whole.len(), 1);
+    for cut_off in ["", &file.json()[..100]] {
+        home.write(&file.path(), cut_off);
+        assert_eq!(look(&mut files, false), whole);
+    }
+    let idle = OpenSession { status: "idle", ..file };
+    home.write(&idle.path(), idle.json());
+    assert_eq!(look(&mut files, false)[0].state, Some(LiveState::Idle));
+}
+
+#[test]
+fn what_lies_beside_the_files_is_never_opened() {
+    let home = Home::new();
+    home.write("sessions/4711.key", CONTENT);
+    home.write("sessions/peers.json", CONTENT);
+    let mut files = SessionFiles::new(&home.source());
+
+    assert!(files.read().unwrap().is_empty());
+    assert!(files.files.is_empty());
+}
+
+#[test]
+fn a_source_that_is_gone_is_not_one_without_open_sessions() {
+    let home = Home::new();
+    let mut files = SessionFiles::new(&home.source());
+    assert!(files.read().is_ok());
+
+    home.remove("projects");
+    std::fs::remove_dir_all(home.root()).unwrap();
+
+    assert!(files.read().is_err());
+}

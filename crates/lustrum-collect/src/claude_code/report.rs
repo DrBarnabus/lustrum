@@ -113,7 +113,7 @@ impl From<&UnknownType> for SkipReason {
     }
 }
 
-fn looks_like_a_type(name: &str) -> bool {
+pub(super) fn looks_like_a_type(name: &str) -> bool {
     const LONGEST_NAME: usize = 40;
     const MOST_WORDS: usize = 4;
 

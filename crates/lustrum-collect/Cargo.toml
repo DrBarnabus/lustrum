@@ -15,6 +15,7 @@ notify = { workspace = true, features = ["macos_fsevent"] }
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
+sysinfo = { workspace = true, features = ["system"] }
 thiserror.workspace = true
 tracing = { workspace = true, features = ["std"] }
 url = { workspace = true, features = ["std"] }

@@ -1,7 +1,8 @@
-use std::{sync::mpsc::Sender, thread, time::Duration};
+use std::{path::Path, sync::mpsc::Sender, thread, time::Duration};
 
 use notify::{
-    Config, ErrorKind, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind,
+    Config, ErrorKind, Event, EventHandler, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
+    event::ModifyKind,
 };
 
 use super::Signal;
@@ -34,13 +35,17 @@ impl Reporter {
 
 /// Watches until what it returns is dropped.
 pub fn start(watched: &Watched, reporter: &Reporter) -> notify::Result<RecommendedWatcher> {
+    start_patiently(|| start_once(watched.clone(), reporter.clone()))
+}
+
+pub fn start_patiently(start: impl Fn() -> notify::Result<RecommendedWatcher>) -> notify::Result<RecommendedWatcher> {
     const TRIES: u32 = 3;
     const PAUSE: Duration = Duration::from_millis(50);
 
     let mut tries = 0;
     loop {
         tries += 1;
-        match start_once(watched.clone(), reporter.clone()) {
+        match start() {
             // macOS sometimes refuses for a moment.
             Err(error) if matches!(error.kind, ErrorKind::WatchStartFailed) && tries < TRIES => {
                 thread::sleep(PAUSE * tries);
@@ -53,15 +58,30 @@ pub fn start(watched: &Watched, reporter: &Reporter) -> notify::Result<Recommend
 fn start_once(watched: Watched, reporter: Reporter) -> notify::Result<RecommendedWatcher> {
     let (root, projects) = (watched.root().to_owned(), watched.projects());
     let handler = move |event| handle(&watched, event, |report| reporter.send(report));
+    watch(&root, &projects, RecursiveMode::Recursive, handler)
+}
+
+/// Watches what is directly in the root, and a folder in it that may not exist yet.
+pub fn watch(
+    root: &Path,
+    folder: &Path,
+    mode: RecursiveMode,
+    handler: impl EventHandler,
+) -> notify::Result<RecommendedWatcher> {
     // Being told of every file that is opened would include those that Lustrum opens.
     let config = Config::default().with_event_kinds(EventKindMask::CORE);
     let mut watcher = RecommendedWatcher::new(handler, config)?;
     // First, so that it reports a folder that appears just after it was found to be missing.
-    watcher.watch(&root, RecursiveMode::NonRecursive)?;
-    match watcher.watch(&projects, RecursiveMode::Recursive) {
+    watcher.watch(root, RecursiveMode::NonRecursive)?;
+    match watcher.watch(folder, mode) {
         Err(error) if !matches!(error.kind, ErrorKind::PathNotFound) => Err(error),
         _ => Ok(watcher),
     }
+}
+
+/// Whether something may have come, gone or been renamed, rather than been changed where it is.
+pub fn has_moved(kind: EventKind) -> bool {
+    !matches!(kind, EventKind::Modify(kind) if !matches!(kind, ModifyKind::Name(_)))
 }
 
 pub fn handle(watched: &Watched, event: notify::Result<Event>, mut send: impl FnMut(Report)) {
@@ -81,7 +101,7 @@ pub fn handle(watched: &Watched, event: notify::Result<Event>, mut send: impl Fn
         send(Report::Unknown);
         return;
     }
-    let has_moved = !matches!(event.kind, EventKind::Modify(kind) if !matches!(kind, ModifyKind::Name(_)));
+    let has_moved = has_moved(event.kind);
     for path in &event.paths {
         if let Some(change) = watched.change_at(path, has_moved) {
             send(Report::Changed(change));

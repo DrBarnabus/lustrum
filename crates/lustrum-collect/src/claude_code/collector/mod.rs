@@ -29,7 +29,7 @@ use lustrum_model::{Batch, Remaining, Source, SourceItem, ThreadKey, Timestamp};
 use super::{PARSER_VERSION, WORKTREE_FOLDER, parser::Launch, report::Report};
 use crate::{UnreachableSource, project::Resolver};
 use checkpoint::Checkpoint;
-use disk::Disk;
+pub(super) use disk::{Disk, Stamp};
 use links::Links;
 pub use progress::Progress;
 pub use reader::BUFFER_LENGTH;
