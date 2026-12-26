@@ -1,0 +1,31 @@
+[package]
+name = "lustrum-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lustrum"
+path = "src/main.rs"
+
+[[test]]
+name = "service"
+path = "tests/service/main.rs"
+harness = false
+
+[dependencies]
+clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+lustrum-protocol = { workspace = true, features = ["connection"] }
+
+[dev-dependencies]
+lustrum-daemon.workspace = true
+libtest-mimic.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+winreg.workspace = true
+
+[lints]
+workspace = true

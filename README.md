@@ -10,7 +10,7 @@ Lustrum reads the session files Claude Code already writes and turns them into n
 - **`lustrum-app`**: a native desktop app built with [GPUI](https://gpui.rs).
 - **`lustrumd`**: a background service that collects the data and answers both.
 
-Today only `lustrumd` does anything: it imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere, but nothing asks it or shows the numbers yet.
+Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere, but nothing shows the numbers yet. `lustrum` can only [control `lustrumd`](#controlling-the-service).
 
 ## Principles
 
@@ -54,6 +54,24 @@ from = 2026-12-01    # optional; without it, applies to all dates
 
 A price here replaces everything that Lustrum knows about the price of that model from then on: calls in fast mode or limited to one region get no cost, and calls with a long context cost the normal rates.
 
+### Controlling the service
+
+`lustrum` runs the `lustrumd` beside it in the background, so build both with `cargo build --release --workspace`. They are then in `target/release`.
+
+| Command | |
+|---|---|
+| `lustrum service start` | Starts the service, unless it runs already |
+| `lustrum service stop` | Stops it |
+| `lustrum service restart` | Stops it, if it runs, and starts it again |
+| `lustrum service enable` | Starts it whenever you log in, from where it is now, and saves the folders of this shell |
+| `lustrum service disable` | No longer starts it when you log in. One that runs goes on. |
+
+`enable` adds an entry named `Lustrum` to the `Run` key of your part of the Windows registry, a file to `~/Library/LaunchAgents` on macOS, or a systemd unit to `~/.config/systemd/user` on Linux. None of them needs an administrator. Run it again after you move the programs. A Linux system without systemd can't start `lustrumd` at login, and `enable` says so. If you have turned Lustrum off in Windows' settings, it stays off, and `enable` says so. On macOS, `enable` can't see whether you have turned it off under System Settings > General > Login Items, so look there if it doesn't start.
+
+A copy with a `LUSTRUM_HOME` of its own can't be started at login, and neither can a development build.
+
+The exit code is 0 for success, 1 for a failure, 2 for invalid arguments, and 3 if the service couldn't be started or reached.
+
 ### Folders
 
 They are the same on Windows, macOS and Linux:
@@ -64,7 +82,7 @@ They are the same on Windows, macOS and Linux:
 | Database and logs | `$LUSTRUM_HOME/data` | `$XDG_DATA_HOME/lustrum`, or `~/.local/share/lustrum` |
 | State | `$LUSTRUM_HOME/state` | `~/.local/state/lustrum` |
 
-The first start saves which configuration, data and Claude Code folders it uses in `folders.toml` in the state folder. Every later start uses the same ones, even if `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `CLAUDE_CONFIG_DIR` has changed. If there is no database in the saved data folder, it warns and creates a new one. Another `LUSTRUM_HOME` is a separate copy with folders of its own. On macOS and Linux its path can have at most 80 bytes, because a socket is created in the state folder. There, `lustrumd` also refuses to start as root if the home it would use belongs to another user, so don't run it with `sudo`.
+The first start saves which configuration, data and Claude Code folders it uses in `folders.toml` in the state folder. Every later start uses the same ones, even if `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `CLAUDE_CONFIG_DIR` has changed. To use the folders that these variables name now, run `lustrum service enable`, which also restarts a service that runs with others. It doesn't move the database. If there is no database in the saved data folder, it warns and creates a new one. Another `LUSTRUM_HOME` is a separate copy with folders of its own. On macOS and Linux its path can have at most 80 bytes, because a socket is created in the state folder. There, `lustrumd` also refuses to start as root if the home it would use belongs to another user, so don't run it with `sudo`.
 
 `lustrumd` logs to standard error and to the `logs` folder beside the database. It starts a new file each day in UTC, and keeps the last 7. A start that fails before it knows the data folder is logged in the `logs` folder in the state folder instead. The log never names a file unless `LUSTRUM_LOG` is set to `debug`.
 

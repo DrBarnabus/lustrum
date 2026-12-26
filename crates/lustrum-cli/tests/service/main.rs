@@ -1,0 +1,294 @@
+#![allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "clippy.toml allows them only in test functions, not in their helpers"
+)]
+
+#[path = "../../../lustrum-daemon/tests/starting/fake.rs"]
+mod fake;
+mod installation;
+mod registration;
+
+use std::{
+    env, fs,
+    process::{ExitCode, Output},
+    thread,
+    time::Duration,
+};
+
+use installation::Installation;
+use libtest_mimic::{Arguments, Trial};
+use lustrum_protocol::{Client, ClientError, connection::ConnectError};
+
+const OWN_VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"), " with protocol 1");
+
+/// This program is also the `lustrumd` and the `systemctl` of its tests, depending on its file name.
+fn main() -> ExitCode {
+    let program = env::current_exe().unwrap();
+    match program.file_stem().and_then(|name| name.to_str()) {
+        Some(installation::SERVICE) => installation::run_service(),
+        Some(registration::SYSTEMCTL) => registration::run_systemctl(),
+        _ => libtest_mimic::run(&Arguments::from_args(), tests()).exit_code(),
+    }
+}
+
+macro_rules! tests {
+    ($($(#[$attribute:meta])* $name:ident),* $(,)?) => {
+        fn tests() -> Vec<Trial> {
+            vec![$($(#[$attribute])* Trial::test(stringify!($name), || {
+                $name();
+                Ok(())
+            })),*]
+        }
+    };
+}
+
+tests![
+    the_service_is_started_stopped_and_restarted,
+    a_service_that_cannot_be_started_is_told_from_other_failures,
+    #[cfg(debug_assertions)]
+    a_development_build_needs_a_home,
+    invalid_arguments_have_their_own_exit_code,
+    enabling_registers_the_program_and_saves_the_folders_of_this_shell,
+    enabling_leaves_a_service_with_the_same_folders_alone,
+    enabling_restarts_a_service_with_other_folders,
+    enabling_leaves_a_newer_service_alone,
+    enabling_changes_nothing_if_the_entry_is_not_its_own,
+    a_failed_save_undoes_a_new_registration_and_keeps_an_older_one,
+    disabling_leaves_the_service_running,
+    #[cfg(target_os = "linux")]
+    enabling_without_systemd_succeeds_and_says_so,
+    #[cfg(target_os = "linux")]
+    systemd_is_told_of_every_change,
+];
+
+#[track_caller]
+fn success_of(output: &Output) -> String {
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && errors.is_empty(), "{errors}");
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+#[track_caller]
+fn failure_of(output: &Output, code: i32) -> String {
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(code), "{errors}");
+    assert!(output.stdout.is_empty() && errors.starts_with("error: "), "{errors}");
+    errors.into_owned()
+}
+
+#[track_caller]
+fn assert_does_not_run(installation: &Installation) {
+    let connection = Client::connect(&installation.state());
+    assert!(matches!(
+        connection,
+        Err(ClientError::Connect(ConnectError::NotRunning))
+    ));
+}
+
+fn the_service_is_started_stopped_and_restarted() {
+    let installation = Installation::new();
+    let running = format!("The service is running, {OWN_VERSION}.\n");
+
+    assert_eq!(success_of(&installation.service("start")), running);
+    assert_eq!(success_of(&installation.service("start")), running);
+    assert_eq!(installation.starts(), 1);
+
+    assert_eq!(success_of(&installation.service("stop")), "The service has stopped.\n");
+    thread::sleep(Duration::from_millis(500));
+    assert_does_not_run(&installation);
+    assert_eq!(
+        success_of(&installation.service("stop")),
+        "The service wasn't running.\n"
+    );
+    assert_eq!(installation.starts(), 1);
+
+    for starts in [2, 3] {
+        assert_eq!(
+            success_of(&installation.service("restart")),
+            format!("The service has restarted, {OWN_VERSION}.\n")
+        );
+        assert_eq!(installation.starts(), starts);
+    }
+}
+
+fn a_service_that_cannot_be_started_is_told_from_other_failures() {
+    let installation = Installation::new();
+    fs::remove_file(installation.program(installation::SERVICE)).unwrap();
+
+    for command in ["start", "restart", "enable", "disable"] {
+        let error = failure_of(&installation.service(command), 3);
+        assert!(error.contains("lustrumd isn't beside this program"), "{error}");
+    }
+}
+
+#[cfg(debug_assertions)]
+fn a_development_build_needs_a_home() {
+    let installation = Installation::new();
+
+    for command in ["start", "stop", "restart", "enable", "disable"] {
+        let mut command = installation.command(command);
+        let error = failure_of(&command.env_remove("LUSTRUM_HOME").output().unwrap(), 3);
+        assert!(error.contains("LUSTRUM_HOME must be set"), "{error}");
+    }
+
+    assert_eq!(installation.registered(), None);
+}
+
+fn invalid_arguments_have_their_own_exit_code() {
+    let installation = Installation::new();
+
+    let output = installation.service("status");
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!output.stderr.is_empty() && output.stdout.is_empty());
+}
+
+fn enabling_registers_the_program_and_saves_the_folders_of_this_shell() {
+    let installation = Installation::new();
+    let program = installation.program(installation::SERVICE).display().to_string();
+
+    for claude_folder in ["first", "second", "second"] {
+        let claude_folder = installation.folder(claude_folder);
+        let message = success_of(&installation.enable_with(&claude_folder));
+
+        assert!(message.starts_with("Lustrum starts when you log in.\n"), "{message}");
+        assert!(message.contains(&claude_folder.display().to_string()), "{message}");
+        assert!(!message.contains("restarted"), "{message}");
+        assert!(
+            installation
+                .saved_folders()
+                .contains(claude_folder.file_name().unwrap().to_str().unwrap())
+        );
+        let registered = installation.registered().unwrap();
+        assert!(registered.contains(&program), "{registered}");
+    }
+
+    assert_does_not_run(&installation);
+}
+
+fn enabling_leaves_a_service_with_the_same_folders_alone() {
+    let installation = Installation::new();
+    success_of(&installation.service("start"));
+
+    let message = success_of(&installation.service("enable"));
+
+    assert!(!message.contains("restarted"), "{message}");
+    assert_eq!(installation.starts(), 1);
+    assert!(installation.registered().is_some());
+}
+
+fn enabling_restarts_a_service_with_other_folders() {
+    let installation = Installation::new();
+    success_of(&installation.service("start"));
+
+    let message = success_of(&installation.enable_with(&installation.folder("other")));
+
+    assert!(message.ends_with("so it has restarted.\n"), "{message}");
+    assert!(installation.saved_folders().contains("other"));
+    assert_eq!(installation.starts(), 2);
+    Client::connect(&installation.state()).unwrap();
+}
+
+fn enabling_leaves_a_newer_service_alone() {
+    let installation = Installation::of_version("99.0.0 1");
+    success_of(&installation.service("start"));
+    let saved = installation.saved_folders();
+
+    let error = failure_of(&installation.enable_with(&installation.folder("other")), 3);
+
+    assert!(error.contains("version 99.0.0"), "{error}");
+    assert_eq!(installation.saved_folders(), saved);
+    assert_eq!(installation.registered(), None);
+    assert_eq!(installation.starts(), 1);
+    success_of(&installation.service("stop"));
+}
+
+fn enabling_changes_nothing_if_the_entry_is_not_its_own() {
+    let installation = Installation::new();
+    success_of(&installation.service("start"));
+    let saved = installation.saved_folders();
+    installation.register("orchard");
+    let registered = installation.registered();
+
+    for output in [
+        installation.enable_with(&installation.folder("other")),
+        installation.service("disable"),
+    ] {
+        let error = failure_of(&output, 1);
+        assert!(error.contains("belongs to something other than Lustrum"), "{error}");
+        assert_eq!(installation.registered(), registered);
+        assert_eq!(installation.saved_folders(), saved);
+        Client::connect(&installation.state()).unwrap();
+    }
+}
+
+fn a_failed_save_undoes_a_new_registration_and_keeps_an_older_one() {
+    let installation = Installation::new();
+    let in_the_way = installation.state().join("folders.toml.new");
+    fs::create_dir_all(&in_the_way).unwrap();
+
+    let error = failure_of(&installation.service("enable"), 1);
+
+    assert!(error.contains("can't be saved"), "{error}");
+    assert!(error.contains("isn't registered to start"), "{error}");
+    assert_eq!(installation.registered(), None);
+
+    fs::remove_dir(&in_the_way).unwrap();
+    success_of(&installation.service("enable"));
+    let (registered, saved) = (installation.registered(), installation.saved_folders());
+    fs::create_dir(&in_the_way).unwrap();
+
+    let error = failure_of(&installation.enable_with(&installation.folder("other")), 1);
+
+    assert!(error.contains("is still registered to start"), "{error}");
+    assert_eq!(installation.registered(), registered);
+    assert_eq!(installation.saved_folders(), saved);
+}
+
+fn disabling_leaves_the_service_running() {
+    let installation = Installation::new();
+    success_of(&installation.service("start"));
+    success_of(&installation.service("enable"));
+
+    let message = success_of(&installation.service("disable"));
+
+    assert!(message.starts_with("Lustrum no longer starts"), "{message}");
+    assert_eq!(installation.registered(), None);
+    let message = success_of(&installation.service("disable"));
+    assert!(message.contains("so nothing was changed"), "{message}");
+    assert_eq!(installation.starts(), 1);
+    Client::connect(&installation.state()).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+fn enabling_without_systemd_succeeds_and_says_so() {
+    let installation = Installation::new();
+    registration::remove_systemctl(installation.registry());
+
+    let message = success_of(&installation.enable_with(&installation.folder("other")));
+
+    assert!(message.contains("doesn't run systemd"), "{message}");
+    assert!(message.contains("only starts when you use it"), "{message}");
+    assert_eq!(installation.registered(), None);
+    assert!(installation.saved_folders().contains("other"));
+}
+
+#[cfg(target_os = "linux")]
+fn systemd_is_told_of_every_change() {
+    let installation = Installation::new();
+    let unit = installation.registry().join("lustrumd.service");
+
+    success_of(&installation.service("enable"));
+    success_of(&installation.service("disable"));
+
+    let enable = format!("--user enable {}", unit.display());
+    let expected = [
+        enable.as_str(),
+        "--user show --property=LoadState lustrumd.service",
+        "--user disable --no-reload lustrumd.service",
+        "--user daemon-reload",
+    ];
+    let told = registration::told_to_systemctl(installation.registry());
+    assert_eq!(told.lines().collect::<Vec<_>>(), expected);
+}

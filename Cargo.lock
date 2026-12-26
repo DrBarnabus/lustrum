@@ -4576,6 +4576,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lustrum-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "libtest-mimic",
+ "lustrum-daemon",
+ "lustrum-protocol",
+ "tempfile",
+ "winreg 0.56.0",
+]
+
+[[package]]
 name = "lustrum-collect"
 version = "0.1.0"
 dependencies = [
