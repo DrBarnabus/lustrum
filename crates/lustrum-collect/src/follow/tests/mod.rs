@@ -1,6 +1,7 @@
 mod following;
 mod notifications;
 mod schedule;
+mod syncing;
 
 use super::*;
 use crate::claude_code::{

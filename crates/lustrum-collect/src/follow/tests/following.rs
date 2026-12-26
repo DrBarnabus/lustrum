@@ -5,16 +5,16 @@ use lustrum_model::SourceMode;
 use super::*;
 
 /// Only a broken test waits for this long.
-const LIMIT: Duration = Duration::from_secs(60);
-const NEVER: Duration = Duration::from_secs(24 * 60 * 60);
+pub const LIMIT: Duration = Duration::from_secs(60);
+pub const NEVER: Duration = Duration::from_secs(24 * 60 * 60);
 const SHORT: Duration = Duration::from_millis(20);
 
-const OTHER_MAIN: &str = "projects/C--dev-hedge/5e550000-0000-4000-8000-000000000002.jsonl";
+pub const OTHER_MAIN: &str = "projects/C--dev-hedge/5e550000-0000-4000-8000-000000000002.jsonl";
 
 const WATCHING: Following = Following::Watching;
 
 /// Sweeps only at the start, so that everything else must have been noticed in another way.
-fn without_sweeps() -> Intervals {
+pub fn without_sweeps() -> Intervals {
     Intervals {
         sweep_when_watching: NEVER,
         sweep_when_polling: NEVER,
@@ -33,7 +33,7 @@ fn often() -> Intervals {
     }
 }
 
-fn watched_by(intervals: Intervals, start_watcher: impl FnMut() -> notify::Result<()> + Send + 'static) -> Options {
+pub fn watched_by(intervals: Intervals, start_watcher: impl FnMut() -> notify::Result<()> + Send + 'static) -> Options {
     let mut start_watcher = start_watcher;
     Options {
         intervals,
@@ -53,7 +53,7 @@ fn reporting(intervals: Intervals) -> (Options, Receiver<Reporter>) {
     (options, reporters)
 }
 
-fn source(home: &Home, mode: SourceMode) -> Source {
+pub fn source(home: &Home, mode: SourceMode) -> Source {
     Source { mode, ..home.source() }
 }
 
@@ -76,15 +76,15 @@ fn with_everything_stored(following: Following, is_complete: bool) -> News {
     }))
 }
 
-struct Followed {
-    follower: Follower,
-    news: Receiver<News>,
+pub struct Followed {
+    pub follower: Follower,
+    pub news: Receiver<News>,
     /// The last that was told.
     following: Option<Following>,
 }
 
 impl Followed {
-    fn start(home: &Home, mode: SourceMode, options: Options) -> Self {
+    pub fn start(home: &Home, mode: SourceMode, options: Options) -> Self {
         let mut database = home.database();
         let stored = database.items();
         let (sender, news) = mpsc::channel();
@@ -102,7 +102,7 @@ impl Followed {
     }
 
     #[track_caller]
-    fn next(&mut self) -> News {
+    pub fn next(&mut self) -> News {
         let news = self.news.recv_timeout(LIMIT).expect("there should be news");
         if let News::Status(Status::Online(Online { following, .. })) = news {
             self.following = Some(following);
@@ -126,7 +126,7 @@ impl Followed {
     }
 
     #[track_caller]
-    fn until_read(&mut self, message: &str) {
+    pub fn until_read(&mut self, message: &str) {
         self.until(|news| messages(news).contains(&message));
     }
 
@@ -138,7 +138,7 @@ impl Followed {
     }
 
     /// Waits until its thread has ended.
-    fn stop(self) {
+    pub fn stop(self) {
         let gate = Arc::downgrade(&self.follower.gate.0);
         drop(self.follower);
         while let Ok(news) = self.news.try_recv() {
@@ -153,7 +153,7 @@ impl Followed {
     }
 }
 
-fn messages(news: &News) -> Vec<&str> {
+pub fn messages(news: &News) -> Vec<&str> {
     let News::Collected(Collected::Read(items)) = news else {
         return vec![];
     };
@@ -161,7 +161,7 @@ fn messages(news: &News) -> Vec<&str> {
     messages.map(|message| message.id.as_str()).collect()
 }
 
-fn reply(second: u32, message: &str) -> String {
+pub fn reply(second: u32, message: &str) -> String {
     text_of(&[Main.reply(second, message, &text())])
 }
 

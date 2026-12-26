@@ -51,6 +51,8 @@ pub enum Scope<'a> {
     /// Files, and folders with everything in them, whether or not they still exist. Those that hold no transcripts are
     /// ignored. Each must start with the path of the source.
     Only(&'a [PathBuf]),
+    /// Every transcript of the session with that ID, whether or not it is known yet.
+    Session(&'a str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,6 +308,7 @@ impl Collector {
                     scan.find_at(&path, |path| self.items.contains_key(path));
                 }
             }
+            Scope::Session(id) => scan.find_session(id, self.items.keys().map(String::as_str)),
         }
         let mut gone = Vec::new();
         for (path, known) in &self.items {

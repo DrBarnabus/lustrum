@@ -120,6 +120,7 @@ impl Follower {
             is_complete: false,
             calls_to_read_again: 0,
             told: None,
+            syncs: Vec::new(),
         };
         let span = tracing::error_span!("collector", source = source.name);
         thread::Builder::new()
@@ -142,6 +143,21 @@ impl Follower {
     pub fn read_again(&self, during: impl RangeBounds<Timestamp>) {
         let during = (during.start_bound().cloned(), during.end_bound().cloned());
         let _ = self.signals.send(Signal::ReadAgain(during));
+    }
+
+    /// Reads what is new in the transcripts of one session. If files are being read, it begins after them. `done` is
+    /// called once everything that they held is stored, and dropped if that can't be done now or isn't wanted any more.
+    pub fn sync(
+        &self,
+        session: &str,
+        is_wanted: impl Fn() -> bool + Send + 'static,
+        done: impl FnOnce() + Send + 'static,
+    ) {
+        let _ = self.signals.send(Signal::Sync(Sync {
+            session: session.to_owned(),
+            is_wanted: Box::new(is_wanted),
+            done: Box::new(done),
+        }));
     }
 }
 
@@ -184,7 +200,20 @@ impl Gate {
 enum Signal {
     Watcher(WatcherId, Report),
     ReadAgain((Bound<Timestamp>, Bound<Timestamp>)),
+    Sync(Sync),
     Stop,
+}
+
+struct Sync {
+    session: String,
+    is_wanted: Box<dyn Fn() -> bool + Send>,
+    done: Box<dyn FnOnce() + Send>,
+}
+
+impl std::fmt::Debug for Sync {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Sync").finish_non_exhaustive()
+    }
 }
 
 /// Why a source can't be followed for now.
@@ -248,6 +277,8 @@ struct Worker {
     calls_to_read_again: u64,
     pause: Duration,
     told: Option<Status>,
+    /// What was asked for and hasn't been done yet, the oldest first.
+    syncs: Vec<Sync>,
 }
 
 impl Worker {
@@ -278,7 +309,13 @@ impl Worker {
                 has_sessions_folder: self.watched.has_projects()?,
                 is_complete: self.is_complete,
             }))?;
-            let reports = self.receive(schedule.wait(Instant::now()))?;
+            let wait = if self.syncs.is_empty() {
+                schedule.wait(Instant::now())
+            } else {
+                Duration::ZERO
+            };
+            let reports = self.receive(wait)?;
+            self.sync_one()?;
             let now = Now::read();
             let mut fallback = None;
             for report in reports {
@@ -376,6 +413,25 @@ impl Worker {
         Ok(found.map(|(name, at)| (self.collector.path_of(&name), at)).collect())
     }
 
+    /// Reads one session for everyone who waits for it. The others have to wait until everything else that is due has
+    /// had its turn, so that no number of them keeps it from being read.
+    fn sync_one(&mut self) -> Result<(), Interruption> {
+        self.syncs.retain(|sync| (sync.is_wanted)());
+        let Some(session) = self.syncs.first().map(|sync| sync.session.clone()) else {
+            return Ok(());
+        };
+        let of_session: Vec<_> = self.syncs.extract_if(.., |sync| sync.session == session).collect();
+        let failures = self.collector.collect(Scope::Session(&session), |collected| {
+            self.gate.hand_over(News::Collected(collected))
+        })?;
+        if failures.is_empty() {
+            for sync in of_session {
+                (sync.done)();
+            }
+        }
+        Ok(())
+    }
+
     fn tell(&mut self, status: Status) -> Result<(), Interruption> {
         if self.told.as_ref() != Some(&status) {
             self.gate.hand_over(News::Status(status.clone()))?;
@@ -387,8 +443,10 @@ impl Worker {
     fn rest(&mut self) -> Result<(), Interruption> {
         let end = Instant::now() + self.pause;
         self.pause = self.intervals.longer_pause(self.pause);
+        self.syncs.clear();
         while let Some(rest) = end.checked_duration_since(Instant::now()) {
             self.receive(rest)?;
+            self.syncs.clear();
         }
         Ok(())
     }
@@ -409,6 +467,7 @@ impl Worker {
                     self.calls_to_read_again += 1;
                     reports.push(Report::Unknown);
                 }
+                Signal::Sync(sync) => self.syncs.push(sync),
                 Signal::Watcher(watcher, report) if watcher == self.watcher => reports.push(report),
                 Signal::Watcher(..) => {}
             }

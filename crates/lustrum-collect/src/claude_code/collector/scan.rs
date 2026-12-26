@@ -126,6 +126,28 @@ impl<'a> Scan<'a> {
         self.searched.insert(path);
     }
 
+    /// Finds every transcript of a session, whichever projects it is in, and looks again for those that are `known`.
+    pub fn find_session<'k>(&mut self, id: &str, known: impl Iterator<Item = &'k str>) {
+        let known = known.filter(|path| Transcript::at(path).is_some_and(|transcript| transcript.thread.session == id));
+        let mut folders: BTreeSet<_> = known.filter_map(subagents_beside).collect();
+        let main_thread = main_thread_beside(id);
+        for project in self.folders(PROJECTS) {
+            let listing = self.list(&project).unwrap_or_default();
+            if listing.contains_key(&main_thread) || listing.contains_key(id) {
+                folders.extend(subagents_beside(&format!("{project}/{main_thread}")));
+            }
+        }
+        for subagents in folders {
+            if let Some((session, _)) = subagents.rsplit_once('/') {
+                let main_thread = main_thread_beside(session);
+                self.find_file(&main_thread);
+                self.searched.insert(main_thread);
+            }
+            self.find_all_in(&subagents);
+            self.searched.insert(subagents);
+        }
+    }
+
     fn find_file(&mut self, path: &str) {
         match self.disk.stamp(path) {
             Ok(file) => {
