@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lustrum_model::SessionRequest;
 use lustrum_protocol::{
     Answer, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, Request, RequestError, ServiceMessage,
     connection::Stream,
@@ -14,9 +15,11 @@ use lustrum_protocol::{
 use lustrum_query::worker::{self, Failure, Refusal};
 use serde::Deserialize;
 
-use super::Services;
+use super::{Services, SessionDesk};
 use crate::{
-    Stopper, reindex,
+    Stopper,
+    collecting::Canceller,
+    reindex,
     supervisor::{self, JobId, Outcome},
 };
 
@@ -52,6 +55,29 @@ struct Waiting {
     job: JobId,
     id: u64,
     slot: Option<String>,
+    work: Work,
+}
+
+/// Who works on an answer.
+#[derive(Debug)]
+enum Work {
+    Analytics,
+    /// A thread of its own.
+    Session {
+        sync: Option<Canceller>,
+    },
+    /// The thread of a session that isn't needed any more, but hasn't ended yet.
+    Superseded,
+}
+
+impl Work {
+    fn cancel(&self, job: JobId, services: &Services) {
+        match self {
+            Self::Analytics => services.analytics.cancel(job),
+            Self::Session { sync: Some(sync) } => sync.cancel(),
+            Self::Session { sync: None } | Self::Superseded => {}
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -101,7 +127,7 @@ impl Connection {
         self.read_requests(&client, services);
         let waiting = mem::take(&mut self.lock().waiting);
         for waiting in waiting {
-            services.analytics.cancel(waiting.job);
+            waiting.work.cancel(waiting.job, services);
         }
         self.end();
         let _ = writer.join();
@@ -134,8 +160,8 @@ impl Connection {
     }
 
     fn begin(self: &Arc<Self>, ClientMessage { id, slot, request }: ClientMessage, services: &Services) {
-        if let Some(job) = slot.as_deref().and_then(|slot| self.free(slot)) {
-            services.analytics.cancel(job);
+        if let Some((job, work)) = slot.as_deref().and_then(|slot| self.free(slot)) {
+            work.cancel(job, services);
         }
         let request = match request {
             Request::Status => {
@@ -148,6 +174,7 @@ impl Connection {
             Request::Sessions(request) => worker::Request::Sessions(request),
             Request::Tools(request) => worker::Request::Tools(request),
             Request::Efficiency(request) => worker::Request::Efficiency(request),
+            Request::Session(request) => return self.begin_session(id, slot, request, &services.sessions),
             Request::SubscribeToChanges => return services.changes.subscribe(self, id, slot),
             Request::Reindex(request) => {
                 let freshness = services.changes.freshness();
@@ -168,7 +195,12 @@ impl Connection {
             }
         };
         let job = JobId::new();
-        self.lock().waiting.push(Waiting { job, id, slot });
+        self.lock().waiting.push(Waiting {
+            job,
+            id,
+            slot,
+            work: Work::Analytics,
+        });
         let connection = Arc::downgrade(self);
         let changes = Arc::clone(&services.changes);
         // An import that began or ended meanwhile may have been under way when the data was read.
@@ -178,13 +210,49 @@ impl Connection {
             .ask(job, Some(self.number), &request, move |outcome| {
                 if let Some(connection) = connection.upgrade() {
                     let is_importing = was_importing || changes.freshness().is_importing;
-                    connection.finish(job, outcome, is_importing);
+                    connection.finish(job, answer_of(outcome, is_importing));
                 }
             });
     }
 
-    /// Ends what was asked in the slot before, and returns the job that isn't needed for it any more.
-    fn free(&self, slot: &str) -> Option<JobId> {
+    fn begin_session(self: &Arc<Self>, id: u64, slot: Option<String>, request: SessionRequest, desk: &SessionDesk) {
+        let job = JobId::new();
+        let (syncing, sync) = desk.begin(&request).unzip();
+        self.lock().waiting.push(Waiting {
+            job,
+            id,
+            slot,
+            work: Work::Session { sync },
+        });
+        let (connection, desk) = (Arc::downgrade(self), desk.clone());
+        let spawned = thread::Builder::new().name("session".to_owned()).spawn(move || {
+            let is_wanted = || {
+                connection
+                    .upgrade()
+                    .is_some_and(|connection| connection.is_waiting_for(job))
+            };
+            let outcome = desk.answer(&request, syncing, is_wanted);
+            if let Some(connection) = connection.upgrade() {
+                connection.finish(
+                    job,
+                    outcome.map(|(session, freshness)| (Answer::Session(session), freshness)),
+                );
+            }
+        });
+        if let Err(error) = spawned {
+            tracing::warn!("a thread to read a session with couldn't be started: {error}");
+            self.finish(job, Err(RequestError::OutOfThreads));
+        }
+    }
+
+    fn is_waiting_for(&self, job: JobId) -> bool {
+        let state = self.lock();
+        let waiting = state.waiting.iter().find(|waiting| waiting.job == job);
+        waiting.is_some_and(|waiting| !matches!(waiting.work, Work::Superseded))
+    }
+
+    /// Ends what was asked in the slot before, and returns what isn't needed for it any more.
+    fn free(&self, slot: &str) -> Option<(JobId, Work)> {
         let mut state = self.lock();
         if let Some(old) = state.subscription.take_if(|old| old.slot.as_deref() == Some(slot)) {
             self.add(&mut state, superseded(old.id));
@@ -192,28 +260,29 @@ impl Connection {
         let index = state.waiting.iter().position(|old| old.slot.as_deref() == Some(slot))?;
         let old = state.waiting.remove(index);
         self.add(&mut state, superseded(old.id));
-        Some(old.job)
+        if matches!(old.work, Work::Session { .. }) {
+            state.waiting.push(Waiting {
+                slot: None,
+                work: Work::Superseded,
+                ..old
+            });
+        }
+        Some((old.job, old.work))
     }
 
-    fn finish(&self, job: JobId, outcome: Outcome, is_importing: bool) {
+    fn finish(&self, job: JobId, outcome: Result<(Answer, Freshness), RequestError>) {
         let mut state = self.lock();
         let Some(index) = state.waiting.iter().position(|waiting| waiting.job == job) else {
             return;
         };
-        let id = state.waiting.remove(index).id;
+        let Waiting { id, work, .. } = state.waiting.remove(index);
+        if matches!(work, Work::Superseded) {
+            self.has_room.notify_one();
+            return;
+        }
         let message = match outcome {
-            Ok(answered) => match answer_of(answered.answer) {
-                Some(answer) => ServiceMessage::Answer {
-                    id,
-                    freshness: Freshness {
-                        changed_at: answered.changed_at,
-                        is_importing,
-                    },
-                    answer,
-                },
-                None => error(id, RequestError::AnalyticsFailed),
-            },
-            Err(reason) => error(id, reason.into()),
+            Ok((answer, freshness)) => ServiceMessage::Answer { id, freshness, answer },
+            Err(reason) => error(id, reason),
         };
         self.add(&mut state, message);
     }
@@ -341,15 +410,21 @@ fn superseded(id: u64) -> ServiceMessage {
     error(id, RequestError::Superseded)
 }
 
-fn answer_of(answer: worker::Answer) -> Option<Answer> {
-    match answer {
-        worker::Answer::Overview(overview) => Some(Answer::Overview(overview)),
-        worker::Answer::Report(report) => Some(Answer::Report(report)),
-        worker::Answer::Sessions(page) => Some(Answer::Sessions(page)),
-        worker::Answer::Tools(tools) => Some(Answer::Tools(tools)),
-        worker::Answer::Efficiency(efficiency) => Some(Answer::Efficiency(efficiency)),
-        _ => None,
-    }
+fn answer_of(outcome: Outcome, is_importing: bool) -> Result<(Answer, Freshness), RequestError> {
+    let supervisor::Answered { answer, changed_at } = outcome?;
+    let answer = match answer {
+        worker::Answer::Overview(overview) => Answer::Overview(overview),
+        worker::Answer::Report(report) => Answer::Report(report),
+        worker::Answer::Sessions(page) => Answer::Sessions(page),
+        worker::Answer::Tools(tools) => Answer::Tools(tools),
+        worker::Answer::Efficiency(efficiency) => Answer::Efficiency(efficiency),
+        _ => return Err(RequestError::AnalyticsFailed),
+    };
+    let freshness = Freshness {
+        changed_at,
+        is_importing,
+    };
+    Ok((answer, freshness))
 }
 
 impl From<supervisor::RequestError> for RequestError {

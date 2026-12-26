@@ -1,6 +1,6 @@
 use lustrum_model::{
     Efficiency, EfficiencyRequest, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest, ServiceStatus,
-    SessionPage, SessionsRequest, Timestamp, Tools, ToolsRequest,
+    SessionDetail, SessionPage, SessionRequest, SessionsRequest, Timestamp, Tools, ToolsRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,9 @@ pub enum Request {
     Report(ReportRequest),
     #[serde(rename = "sessions")]
     Sessions(SessionsRequest),
+    /// Answered without the analytics, so also while they are being prepared.
+    #[serde(rename = "session")]
+    Session(SessionRequest),
     #[serde(rename = "tools")]
     Tools(ToolsRequest),
     #[serde(rename = "efficiency")]
@@ -76,6 +79,7 @@ pub enum Answer {
     Overview(Box<Overview>),
     Report(Report),
     Sessions(SessionPage),
+    Session(Box<SessionDetail>),
     Tools(Box<Tools>),
     Efficiency(Efficiency),
     Subscribed,
@@ -130,13 +134,27 @@ pub enum RequestError {
     GroupNotFound,
     #[error("a total is too large")]
     TotalTooLarge,
+    #[error("there is no such session")]
+    UnknownSession,
+    #[error("there is no such session in what could be read so far")]
+    SessionNotReadYet,
+    #[error("the database could not be read")]
+    DatabaseFailed,
+    #[error("no thread could be started to answer with")]
+    OutOfThreads,
 }
 
 impl RequestError {
     /// Whether the same request may succeed if it is made again.
     pub fn is_retryable(self) -> bool {
         match self {
-            Self::Stopping | Self::Preparing | Self::TimedOut | Self::AnalyticsFailed => true,
+            Self::Stopping
+            | Self::Preparing
+            | Self::TimedOut
+            | Self::AnalyticsFailed
+            | Self::SessionNotReadYet
+            | Self::DatabaseFailed
+            | Self::OutOfThreads => true,
             Self::Superseded
             | Self::NotUnderstood
             | Self::RequestTooLarge
@@ -148,7 +166,8 @@ impl RequestError {
             | Self::PeriodTooLong
             | Self::DateOutOfRange
             | Self::GroupNotFound
-            | Self::TotalTooLarge => false,
+            | Self::TotalTooLarge
+            | Self::UnknownSession => false,
         }
     }
 }
@@ -187,6 +206,7 @@ mod tests {
             | Request::Overview(_)
             | Request::Report(_)
             | Request::Sessions(_)
+            | Request::Session(_)
             | Request::Tools(_)
             | Request::Efficiency(_)
             | Request::SubscribeToChanges
@@ -204,6 +224,7 @@ mod tests {
             | Answer::Overview(_)
             | Answer::Report(Report::Usage(_) | Report::Tools(_))
             | Answer::Sessions(_)
+            | Answer::Session(_)
             | Answer::Tools(_)
             | Answer::Efficiency(_)
             | Answer::Subscribed
@@ -234,7 +255,11 @@ mod tests {
             | RequestError::PeriodTooLong
             | RequestError::DateOutOfRange
             | RequestError::GroupNotFound
-            | RequestError::TotalTooLarge => {}
+            | RequestError::TotalTooLarge
+            | RequestError::UnknownSession
+            | RequestError::SessionNotReadYet
+            | RequestError::DatabaseFailed
+            | RequestError::OutOfThreads => {}
         };
         let _ = |by, stack_by, size| match (by, stack_by, size) {
             (

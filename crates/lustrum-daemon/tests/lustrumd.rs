@@ -19,6 +19,7 @@ use std::{
     process::{Child, Command, Output, Stdio},
     sync::{Arc, Mutex},
     thread,
+    time::{Duration, Instant},
 };
 
 use fixtures::*;
@@ -26,7 +27,8 @@ use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, Measure,
     OverviewRequest, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn,
-    SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError,
+    SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason,
+    ToolsRequest, UnreadableError,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Request, RequestError,
@@ -922,6 +924,14 @@ fn reindex(source: Option<&str>, day: Option<&str>, time_zone: &str) -> ReindexR
     }
 }
 
+fn session_of(id: &str, sync: bool) -> SessionRequest {
+    SessionRequest {
+        id: id.to_owned(),
+        agent_type: None,
+        sync,
+    }
+}
+
 /// At least one of each kind. The last one stops the service.
 fn every_request() -> Vec<Request> {
     // A new kind has to be added here and below.
@@ -930,6 +940,7 @@ fn every_request() -> Vec<Request> {
         | Request::Overview(_)
         | Request::Report(_)
         | Request::Sessions(_)
+        | Request::Session(_)
         | Request::Tools(_)
         | Request::Efficiency(_)
         | Request::SubscribeToChanges
@@ -974,6 +985,9 @@ fn every_request() -> Vec<Request> {
         requests.push(Request::Reindex(reindex(source, None, time_zone)));
     }
     requests.push(Request::Reindex(reindex(None, None, "Europe/London")));
+    for (id, sync) in [(SESSION, false), (SESSION, true), (CONTENT, false), (CONTENT, true)] {
+        requests.push(Request::Session(session_of(id, sync)));
+    }
     requests.extend([Request::SubscribeToChanges, Request::Stop]);
     requests
 }
@@ -1407,6 +1421,202 @@ fn clients_get_what_the_worker_answers_about_sessions_tools_and_efficiency() {
     );
 }
 
+fn synced(client: &Client, id: &str) -> Result<SessionDetail, ClientError> {
+    Ok(client.session(session_of(id, true), None)?.wait()?.value)
+}
+
+/// How many messages of each thread have a known context.
+fn messages_in(session: &SessionDetail) -> Vec<usize> {
+    let threads = session.threads.iter();
+    threads.map(|thread| thread.context_over_time.len()).collect()
+}
+
+#[test]
+fn a_line_written_just_before_a_synced_request_is_in_its_answer() {
+    for mode in ["watch", "poll"] {
+        let home = Home::new();
+        let claude = home.claude();
+        home.configure(&format!("{}mode = '{mode}'\n", claude.as_source("home")));
+        claude.write(MAIN, reply(1, "msg_1"));
+        let _running = home.collected();
+        let client = Client::connect(&state_of(&home)).unwrap();
+
+        for number in 2..12 {
+            claude.append(MAIN, reply(number, &format!("msg_{number}")));
+            let session = synced(&client, SESSION).unwrap();
+            assert_eq!(session.is_synced, Some(true));
+            assert_eq!(messages_in(&session), [number as usize], "{mode}");
+        }
+        claude.write(SUBAGENT, text_of(&[Subagent.reply(20, "msg_sub", &text())]));
+        assert_eq!(messages_in(&synced(&client, SESSION).unwrap()), [11, 1], "{mode}");
+
+        for number in 2..12 {
+            let id = format!("5e550000-0000-4000-8000-0000000000{number:02}");
+            let new = reply(1, &format!("msg_of_{number}")).replace(SESSION, &id);
+            claude.write(&MAIN.replace(SESSION, &id), new);
+            let session = synced(&client, &id).unwrap();
+            assert_eq!(
+                (messages_in(&session), session.is_synced),
+                (vec![1], Some(true)),
+                "{mode}"
+            );
+        }
+        let unknown = synced(&client, "5e550000");
+        assert!(matches!(
+            unknown,
+            Err(ClientError::Refused(RequestError::UnknownSession))
+        ));
+    }
+}
+
+#[test]
+fn a_source_out_of_reach_only_matters_to_a_session_that_is_not_found() {
+    let home = Home::new();
+    let away = Claude::new(home.path().join("away"));
+    home.configure(&(away.as_source("away") + &home.claude().as_source("home")));
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let _running = home.collected();
+    wait_until(&home, STATES, "away offline, home online".to_owned());
+    let client = Client::connect(&state_of(&home)).unwrap();
+
+    assert_eq!(synced(&client, SESSION).unwrap().is_synced, Some(true));
+    let unknown = synced(&client, "5e550000");
+
+    assert!(matches!(
+        unknown,
+        Err(ClientError::Refused(RequestError::SessionNotReadYet))
+    ));
+}
+
+#[test]
+fn a_sync_that_finds_nothing_new_is_no_news_to_anyone() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let _running = home.collected();
+    imported(&home);
+    eventually("the first search has ended", || status_of(&home).defects.is_some());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+
+    for _ in 0..5 {
+        assert_eq!(synced(&client, SESSION).unwrap().is_synced, Some(true));
+        assert!(synced(&client, "5e550000").is_err());
+    }
+    // Longer than a notice can be held back.
+    thread::sleep(Duration::from_millis(600));
+    home.claude().append(MAIN, reply(2, "msg_2"));
+    let session = client.session(session_of(SESSION, true), None).unwrap().wait().unwrap();
+
+    assert_eq!(messages_in(&session.value), [2]);
+    assert_eq!(changes.next().unwrap(), session.freshness);
+}
+
+#[test]
+fn a_sync_is_answered_in_time_although_a_reindex_cannot_go_on() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let _running = home.collected();
+    imported(&home);
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let other = Connection::open(home.data().database()).unwrap();
+
+    // Nothing can be stored until this ends.
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    home.claude().append(MAIN, reply(2, "msg_2"));
+    client.reindex(reindex(None, None, "UTC")).unwrap();
+    let start = Instant::now();
+    let session = synced(&client, SESSION).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    assert_eq!((messages_in(&session), session.is_synced), (vec![1], Some(false)));
+
+    other.execute_batch("ROLLBACK").unwrap();
+    eventually("it has been read again", || imported(&home).reindexing_since.is_none());
+    let session = synced(&client, SESSION).unwrap();
+    assert_eq!((messages_in(&session), session.is_synced), (vec![2], Some(true)));
+}
+
+#[test]
+fn the_transcript_is_the_copy_that_is_left() {
+    let home = Home::new();
+    let copies = ["one", "two"].map(|name| Claude::new(home.path().join(name)));
+    let sources = ["one", "two"].iter().zip(&copies);
+    let sources: String = sources.map(|(name, copy)| copy.as_source(name)).collect();
+    home.configure(&sources);
+    for copy in &copies {
+        copy.write(MAIN, reply(1, "msg_1"));
+    }
+    let _running = home.collected();
+    wait_until(&home, "SELECT count(*) FROM source_item", 2);
+    let client = Client::connect(&state_of(&home)).unwrap();
+
+    copies[0].remove(MAIN);
+    let session = synced(&client, SESSION).unwrap();
+
+    let transcript = session.transcript.unwrap();
+    assert_eq!((transcript.source.as_str(), transcript.expired), ("two", false));
+}
+
+#[test]
+fn a_source_with_another_name_takes_over_its_sessions() {
+    let home = Home::new();
+    let claude = home.claude();
+    let away = Claude::new(home.path().join("away")).as_source("away");
+    home.configure(&(claude.as_source("old") + &away));
+    claude.write(MAIN, reply(1, "msg_1"));
+    drop(home.collected());
+    home.configure(&(claude.as_source("new") + &away));
+    let _running = Running::start(&home.path());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    // From the first answer on, nobody is told of a source that isn't followed.
+    let sources = client.status().unwrap().wait().unwrap().value.sources;
+    let names: Vec<_> = sources.into_iter().map(|source| source.name).collect();
+    assert_eq!(names, ["new", "away"]);
+    let of_others = "SELECT count(*) FROM source_item JOIN source ON source.id = source_id
+                     WHERE NOT expired AND source.name NOT IN ('new', 'away')";
+    assert_eq!(find(&home, of_others), Some(0));
+    wait_until(&home, "SELECT group_concat(expired) FROM source_item", "1,0".to_owned());
+    let whose = |session: &SessionDetail| {
+        let transcript = session.transcript.clone().unwrap();
+        (transcript.source, transcript.expired, session.is_synced)
+    };
+
+    claude.append(MAIN, reply(2, "msg_2"));
+    let session = synced(&client, SESSION).unwrap();
+    assert_eq!(messages_in(&session), [2]);
+    assert_eq!(whose(&session), ("new".to_owned(), false, Some(true)));
+
+    claude.remove(MAIN);
+    let session = synced(&client, SESSION).unwrap();
+    assert!(session.transcript.unwrap().expired);
+}
+
+#[test]
+fn a_session_is_the_same_as_in_the_list_and_needs_no_worker() {
+    let home = Home::new();
+    let main = [
+        Main.prompt(1, "p1"),
+        Main.reply(2, "msg_1", &tool_use("toolu_1", "Bash", &shell_input())),
+        Main.shell_result(3, "p1", "toolu_1"),
+        title("Pears"),
+    ];
+    home.claude().write(MAIN, text_of(&main));
+    home.claude()
+        .write(SUBAGENT, text_of(&[Subagent.reply(4, "msg_sub", &text())]));
+    home.claude().write(SUBAGENT_METADATA, agent_metadata());
+    let _running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1 msg_sub");
+    let client = Client::connect(&state_of(&home)).unwrap();
+
+    let session = synced(&client, SESSION).unwrap();
+
+    assert!(!home.data().copy().exists());
+    let transcript = session.transcript.unwrap();
+    assert_eq!(Path::new(&transcript.path), home.claude().path(MAIN));
+    let list = sessions_of(everything_in("Europe/London"), SessionColumn::StartedAt);
+    let page = client.sessions(list, None).unwrap().wait().unwrap().value;
+    assert_eq!(page.rows, [session.summary]);
+}
+
 #[test]
 fn a_client_can_stop_it_whatever_the_others_do() {
     let home = Home::new();
@@ -1522,6 +1732,9 @@ fn no_content_reaches_a_file_or_the_log() {
             r#""status":{"program_version":"#,
             r#"{"of":"record","name":null,"#,
             r#"{"error":"invalid_json","lines":"#,
+            r#""is_synced":true"#,
+            r#""triggered_by":""#,
+            "unknown_session",
         ] {
             assert!(sent.contains(expected), "{expected}: {sent}");
         }

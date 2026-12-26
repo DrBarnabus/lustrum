@@ -1,11 +1,11 @@
 use std::{io, path::PathBuf, sync::Arc};
 
 use lustrum_protocol::connection::ListenError;
-use lustrum_store::{OpenError, Store, WriteError};
+use lustrum_store::{OpenError, ReadOnlyStore, Store, WriteError};
 
 use crate::{
     Claim, Config, Inbox, Limits, Supervisor,
-    server::{ChangeFeed, Connections, Listening, Services},
+    server::{ChangeFeed, Connections, Listening, Services, Sessions},
     status::StatusBoard,
 };
 
@@ -29,6 +29,7 @@ pub enum StartError {
 pub struct Daemon {
     listening: Option<Listening>,
     pub analytics: Supervisor,
+    sessions: Sessions,
     pub store: Store,
     pub(crate) claim: Claim,
     connections: Connections,
@@ -46,11 +47,13 @@ impl Daemon {
             );
         }
         let store = Store::open(folder.database())?;
+        let sessions = Sessions::new(ReadOnlyStore::open(folder.database())?);
         let analytics = Supervisor::start(worker_program, folder.clone(), limits).map_err(StartError::Supervisor)?;
         let status = Arc::new(StatusBoard::new(&claim.state, &claim.folders, store.schema_version()?));
         Ok(Self {
             listening: None,
             analytics,
+            sessions,
             store,
             claim,
             connections: Connections::default(),
@@ -71,6 +74,7 @@ impl Daemon {
             changes: Arc::clone(&self.changes),
             status: Arc::clone(&self.status),
             rereader: inbox.rereader(),
+            sessions: self.sessions.desk(inbox.syncer(), Arc::clone(&self.changes)),
             stopper: inbox.stopper(),
         };
         self.listening = Some(Listening::start(&self.claim.state, &self.connections, services)?);

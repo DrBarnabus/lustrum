@@ -1,13 +1,16 @@
 use std::{
+    collections::VecDeque,
     io::{Read, Write},
+    iter,
     sync::mpsc::{self, Receiver},
     time::Instant,
 };
 
 use lustrum_collect::Online;
 use lustrum_model::{
-    DateRange, Dimension, Filter, Following, OverviewRequest, Report, ReportRequest, Source, SourceMode, SourceState,
-    StackBy, Tool, ToolKind, ToolReport, ToolRow, ToolTotals,
+    Batch, DateRange, Dimension, Filter, Following, Message, OverviewRequest, Positions, Report, ReportRequest,
+    SessionDetail, SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, Tool, ToolKind,
+    ToolReport, ToolRow, ToolTotals,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
@@ -15,12 +18,13 @@ use lustrum_protocol::{
     frame::{self, Frame, MAX_FRAME_BYTES},
 };
 use lustrum_query::worker::{self, Failure, Refusal};
-use lustrum_store::LastChange;
+use lustrum_store::{LastChange, ReadOnlyStore, Store};
 use tempfile::TempDir;
 
 use super::{connection::*, *};
 use crate::{
     DataFolder, Folders, Inbox,
+    collecting::{SyncNews, Waiter},
     supervisor::{self, Answered, Event, Job, JobId, Outcome},
 };
 
@@ -32,6 +36,7 @@ const MORE_THAN_FITS: usize = 1024 * 1024;
 struct Service {
     folder: TempDir,
     listening: Option<Listening>,
+    sessions: Option<Sessions>,
     connections: Option<Connections>,
     changes: Arc<ChangeFeed>,
     status: Arc<StatusBoard>,
@@ -63,6 +68,8 @@ impl Service {
         }]);
         status.note_online("home", online(true), 1);
         changes.tell(None, &status);
+        drop(open_store(&folder));
+        let sessions = Sessions::new(ReadOnlyStore::open(database_in(&folder)).unwrap());
         let services = Services {
             analytics: Asker {
                 events,
@@ -71,12 +78,14 @@ impl Service {
             changes: Arc::clone(&changes),
             status: Arc::clone(&status),
             rereader: inbox.rereader(),
+            sessions: sessions.desk(inbox.syncer(), Arc::clone(&changes)),
             stopper: inbox.stopper(),
         };
         let connections = Connections::default();
         Self {
             listening: Some(Listening::start(folder.path(), &connections, services).unwrap()),
             connections: Some(connections),
+            sessions: Some(sessions),
             folder,
             changes,
             status,
@@ -116,6 +125,28 @@ impl Service {
         }
     }
 
+    /// Stores a message of the session, as if the source had just been read.
+    fn store_message(&self, source: &str, session: &str) {
+        let mut store = open_store(&self.folder);
+        store
+            .register_source(&Source {
+                name: source.to_owned(),
+                path: format!("/home/sam/{source}"),
+                agent_type: "agent-a".to_owned(),
+                mode: SourceMode::Auto,
+                state: SourceState::Online,
+            })
+            .unwrap();
+        store.apply(&batch(source, session)).unwrap();
+    }
+
+    #[track_caller]
+    fn next_sync(&self, session: &str) -> Waiter {
+        let (asked, waiter) = self.inbox.next_sync_within(PATIENCE).unwrap();
+        assert_eq!(asked, session);
+        waiter
+    }
+
     fn change(&self, number: i64) {
         let stored_at = 1_000 + number;
         self.changes.tell(Some(LastChange { number, stored_at }), &self.status);
@@ -124,6 +155,54 @@ impl Service {
     fn importing(&self, is_importing: bool) {
         self.status.note_online("home", online(!is_importing), 1);
         self.changes.tell(None, &self.status);
+    }
+}
+
+fn database_in(folder: &TempDir) -> std::path::PathBuf {
+    folder.path().join("lustrum.db")
+}
+
+fn open_store(folder: &TempDir) -> Store {
+    Store::open(database_in(folder)).unwrap()
+}
+
+fn batch(source: &str, session: &str) -> Batch {
+    Batch {
+        source: source.to_owned(),
+        item: session.to_owned(),
+        parser_version: 1,
+        sessions: vec![lustrum_model::Session {
+            id: session.to_owned(),
+            holds_main_thread: true,
+            last_position: 0,
+            first_event_at: Some(1),
+            last_event_at: Some(1),
+            project: None,
+            guessed_project: None,
+            start_directory: None,
+            entrypoint: None,
+            title: None,
+            client_version: None,
+        }],
+        messages: vec![Message {
+            id: format!("{source}-{session}"),
+            thread: ThreadKey {
+                session: session.to_owned(),
+                thread: ThreadId::Main,
+            },
+            positions: Positions { first: 0, last: 0 },
+            occurred_at: 1,
+            ended_at: 1,
+            turn: None,
+            location: None,
+            stop_reason: None,
+            skill: None,
+            effort: None,
+            context_tokens: Some(5),
+            model_calls: Vec::new(),
+            tool_calls: Vec::new(),
+        }],
+        ..Batch::default()
     }
 }
 
@@ -147,6 +226,18 @@ impl RawClient {
     /// `None` once the connection has closed.
     fn next(&self) -> Option<ServiceMessage> {
         frame::read(&mut &self.0).unwrap()
+    }
+
+    #[track_caller]
+    fn next_session(&self) -> (u64, SessionDetail) {
+        match self.next().unwrap() {
+            ServiceMessage::Answer {
+                id,
+                answer: Answer::Session(session),
+                ..
+            } => (id, *session),
+            other => panic!("{other:?}"),
+        }
     }
 }
 
@@ -175,6 +266,14 @@ fn report_request(time_zone: &str) -> ReportRequest {
     ReportRequest {
         filter: Filter::new(time_zone, DateRange::default()),
         by: Dimension::Tool,
+    }
+}
+
+fn session_request(id: &str, sync: bool) -> SessionRequest {
+    SessionRequest {
+        id: id.to_owned(),
+        agent_type: None,
+        sync,
     }
 }
 
@@ -842,4 +941,222 @@ fn stopping_never_waits_for_a_client_to_come() {
     });
 
     stopped.recv_timeout(PATIENCE).unwrap();
+}
+
+#[test]
+fn a_session_is_answered_while_the_analytics_are_busy() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let client = service.client();
+    let _waiting = client.report(report_request("UTC"), None).unwrap();
+    drop(service.next_job());
+
+    let answer = client
+        .session(session_request("session-1", false), None)
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    let last_change = open_store(&service.folder).last_change().unwrap().unwrap();
+    assert_eq!(answer.freshness.changed_at, Some(last_change.stored_at));
+    assert_eq!(answer.value.summary.session.id, "session-1");
+    assert_eq!(answer.value.context_tokens, Some(5));
+    assert_eq!(answer.value.is_synced, None);
+    let unknown = client.session(session_request("session-2", false), None).unwrap();
+    assert!(is_refused(unknown.wait(), RequestError::UnknownSession));
+    assert!(service.analytics.try_recv().is_err());
+    assert!(service.inbox.next_sync_within(Duration::ZERO).is_none());
+}
+
+#[test]
+fn a_session_says_whether_something_is_being_imported_and_none_is_unknown_until_then() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let client = service.client();
+    let ask = |id, sync| client.session(session_request(id, sync), None).unwrap();
+
+    for is_importing in [true, false] {
+        service.importing(is_importing);
+        let answer = ask("session-1", false).wait().unwrap();
+        assert_eq!(
+            (answer.freshness.is_importing, answer.value.is_synced),
+            (is_importing, None)
+        );
+        let expected = if is_importing {
+            RequestError::SessionNotReadYet
+        } else {
+            RequestError::UnknownSession
+        };
+        assert!(is_refused(ask("session-2", false).wait(), expected));
+    }
+
+    // Every source has been asked for this very session, whatever else it still has to read.
+    service.importing(true);
+    let pending = ask("session-2", true);
+    let waiter = service.next_sync("session-2");
+    waiter.tell(begun(&["home"]));
+    waiter.tell(done("home"));
+    drop(waiter);
+    assert!(is_refused(pending.wait(), RequestError::UnknownSession));
+}
+
+fn begun(sources: &[&str]) -> SyncNews {
+    SyncNews::Begun {
+        sources: sources.iter().map(|source| (*source).to_owned()).collect(),
+    }
+}
+
+fn done(source: &str) -> SyncNews {
+    SyncNews::Done {
+        source: source.to_owned(),
+    }
+}
+
+#[test]
+fn a_sync_waits_for_every_followed_source_that_has_the_session_and_no_other() {
+    let service = Service::start();
+    for source in ["away", "home", "forgotten"] {
+        service.store_message(source, "session-1");
+    }
+    let client = service.raw_client();
+    let followed = ["away", "elsewhere", "hanging", "home"];
+
+    client.ask(1, None, Request::Session(session_request("session-1", true)));
+    let waiter = service.next_sync("session-1");
+    waiter.tell(begun(&followed));
+    waiter.tell(done("elsewhere"));
+    waiter.tell(done("home"));
+    // It would come before this one if it didn't wait.
+    thread::sleep(Duration::from_millis(200));
+    client.ask(2, None, Request::Session(session_request("session-1", false)));
+    let (first, unsynced) = client.next_session();
+    waiter.tell(done("away"));
+    let (second, synced) = client.next_session();
+
+    assert_eq!((first, unsynced.is_synced), (2, None));
+    assert_eq!((second, synced.is_synced), (1, Some(true)));
+}
+
+#[test]
+fn an_answer_says_if_a_sync_took_too_long_or_failed() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let client = service.client();
+    let ask = |id| client.session(session_request(id, true), None).unwrap();
+
+    let pending = ask("session-1");
+    let hanging = service.next_sync("session-1");
+    assert_eq!(pending.wait().unwrap().value.is_synced, Some(false));
+    drop(hanging);
+
+    let pending = ask("session-1");
+    service.next_sync("session-1").tell(begun(&["home"]));
+    assert_eq!(pending.wait().unwrap().value.is_synced, Some(false));
+
+    let pending = ask("session-2");
+    service.next_sync("session-2").tell(begun(&["home"]));
+    assert!(is_refused(pending.wait(), RequestError::SessionNotReadYet));
+}
+
+#[test]
+fn a_session_that_no_source_has_after_a_sync_does_not_exist() {
+    let service = Service::start();
+    let client = service.client();
+    let pending = client.session(session_request("session-1", true), None).unwrap();
+    let waiter = service.next_sync("session-1");
+    waiter.tell(begun(&["home"]));
+    waiter.tell(done("home"));
+    drop(waiter);
+
+    let error = pending.wait().unwrap_err();
+
+    assert!(!error.is_retryable());
+    assert!(matches!(error, ClientError::Refused(RequestError::UnknownSession)));
+}
+
+#[track_caller]
+fn wait_until_nobody_waits(waiter: &Waiter) {
+    let start = Instant::now();
+    while waiter.is_waiting() {
+        // Far less than a sync may take.
+        assert!(start.elapsed() < Duration::from_secs(1));
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_superseded_session_waits_for_its_sync_no_longer() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let client = service.client();
+    let ask = |sync| {
+        client
+            .session(session_request("session-1", sync), Some("page"))
+            .unwrap()
+    };
+
+    let first = ask(true);
+    let hanging = service.next_sync("session-1");
+    assert!(hanging.is_waiting());
+    let second = ask(false);
+
+    assert!(is_refused(first.wait(), RequestError::Superseded));
+    assert_eq!(second.wait().unwrap().value.summary.session.id, "session-1");
+    wait_until_nobody_waits(&hanging);
+
+    let _third = ask(true);
+    let hanging = service.next_sync("session-1");
+    drop(client);
+    wait_until_nobody_waits(&hanging);
+}
+
+/// Each of them would otherwise keep a thread for as long as a sync may take.
+#[test]
+fn any_number_of_syncs_in_one_slot_keep_few_threads() {
+    const REQUESTS: usize = 2_000;
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let client = service.client();
+
+    let mut pending = Vec::new();
+    let mut waiters = VecDeque::new();
+    for _ in 0..REQUESTS {
+        pending.push(
+            client
+                .session(session_request("session-1", true), Some("page"))
+                .unwrap(),
+        );
+        while let Some((_, waiter)) = service.inbox.next_sync_within(Duration::ZERO) {
+            waiters.push_back(waiter);
+        }
+        waiters.retain(Waiter::is_waiting);
+        assert!(waiters.len() <= MOST_UNFINISHED + 1);
+    }
+    let last = pending.pop().unwrap();
+    for superseded in pending {
+        assert!(is_refused(superseded.wait(), RequestError::Superseded));
+    }
+    waiters.extend(iter::from_fn(|| {
+        Some(service.inbox.next_sync_within(Duration::ZERO)?.1)
+    }));
+    for waiter in waiters {
+        waiter.tell(begun(&["home"]));
+        waiter.tell(done("home"));
+    }
+
+    assert_eq!(last.wait().unwrap().value.is_synced, Some(true));
+}
+
+#[test]
+fn no_session_is_read_once_the_database_must_be_closed() {
+    let mut service = Service::start();
+    service.store_message("home", "session-1");
+    let client = service.client();
+
+    drop(service.sessions.take());
+
+    let pending = client.session(session_request("session-1", false), None).unwrap();
+    assert!(is_refused(pending.wait(), RequestError::Stopping));
+    drop(open_store(&service.folder));
+    assert!(!database_in(&service.folder).with_extension("db-wal").exists());
 }

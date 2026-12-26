@@ -14,7 +14,7 @@ use std::{
 
 use lustrum_model::{
     Efficiency, EfficiencyRequest, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest, ServiceStatus,
-    SessionPage, SessionsRequest, Tools, ToolsRequest,
+    SessionDetail, SessionPage, SessionRequest, SessionsRequest, Tools, ToolsRequest,
 };
 
 use crate::{
@@ -190,6 +190,11 @@ impl Client {
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
+    pub fn session(&self, request: SessionRequest, slot: Option<&str>) -> Result<Pending<SessionDetail>, ClientError> {
+        self.ask(Request::Session(request), slot)
+    }
+
+    /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn tools(&self, request: ToolsRequest, slot: Option<&str>) -> Result<Pending<Tools>, ClientError> {
         self.ask(Request::Tools(request), slot)
     }
@@ -353,6 +358,15 @@ impl FromAnswer for SessionPage {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
             Answer::Sessions(page) => Some(page),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for SessionDetail {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::Session(session) => Some(*session),
             _ => None,
         }
     }

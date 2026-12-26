@@ -140,13 +140,21 @@ impl Inbox {
         Rereader(self.sender.clone())
     }
 
-    pub fn syncer(&self) -> Syncer {
+    pub(crate) fn syncer(&self) -> Syncer {
         Syncer(self.sender.clone())
     }
 
     #[cfg(test)]
     pub(crate) fn is_told_to_stop_within(&self, limit: Duration) -> bool {
         matches!(self.events.recv_timeout(limit), Ok(Event::Stop))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn next_sync_within(&self, limit: Duration) -> Option<(String, Waiter)> {
+        match self.events.recv_timeout(limit) {
+            Ok(Event::Sync { session, waiter }) => Some((session, waiter)),
+            _ => None,
+        }
     }
 }
 
