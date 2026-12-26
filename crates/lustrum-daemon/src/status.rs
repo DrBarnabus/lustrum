@@ -4,6 +4,7 @@ mod tests;
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
+    io::ErrorKind,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -12,6 +13,7 @@ use lustrum_collect::{Online, claude_code::Progress};
 use lustrum_model::{
     Defect, FirstOf, MalformedLines, Remaining, ServiceFolders, ServiceStatus, SkipReason, SkippedCount, Source,
     SourceState, SourceStatus, StoringFailure, StoringFailureReason, Timestamp, UnknownType, Unreadable,
+    UnreadableError,
 };
 use lustrum_protocol::PROTOCOL_VERSION;
 
@@ -208,6 +210,15 @@ fn longest_failure(entries: &[Entry]) -> Option<StoringFailure> {
     failures.min_by_key(|failure| failure.since)
 }
 
+fn name_of(error: ErrorKind) -> UnreadableError {
+    match error {
+        ErrorKind::PermissionDenied => UnreadableError::PermissionDenied,
+        ErrorKind::ResourceBusy | ErrorKind::ExecutableFileBusy => UnreadableError::Busy,
+        ErrorKind::TimedOut => UnreadableError::TimedOut,
+        _ => UnreadableError::Other,
+    }
+}
+
 impl Entry {
     fn is_importing(&self) -> bool {
         self.state != Some(SourceState::Offline) && self.up_to_date_since.is_none()
@@ -240,7 +251,7 @@ impl Entry {
             remaining: self.remaining(),
             unreadable: FirstOf::new(failures.iter().map(|failure| Unreadable {
                 path: failure.path.clone(),
-                error: failure.error.to_string(),
+                error: name_of(failure.error),
             })),
             unrecognised_files: FirstOf::new(unread_files.iter().cloned()),
             malformed_lines,

@@ -32,7 +32,7 @@ pub use sessions::{Direction, SessionColumn, SessionKey, SessionPage, SessionRow
 pub use source::{Following, PollReason, Remaining, Source, SourceItem, SourceMode, SourceState};
 pub use status::{
     FirstOf, MalformedLines, ReindexRequest, ServiceFolders, ServiceStatus, SourceStatus, StoringFailure,
-    StoringFailureReason, UnknownType, Unreadable,
+    StoringFailureReason, UnknownType, Unreadable, UnreadableError,
 };
 pub use tools::{DescriptorRow, SelectedTool, SlowCall, ToolBucket, ToolDetail, ToolSeries, Tools, ToolsRequest};
 pub use totals::{Cost, Group, Totals, Usage};

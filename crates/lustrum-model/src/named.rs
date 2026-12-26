@@ -19,7 +19,7 @@ mod tests {
 
     use crate::{
         ModelCallKind, Outcome, PriceOrigin, RequestPurpose, SourceMode, SourceState, StartedBy, StoringFailureReason,
-        ToolKind,
+        ToolKind, UnreadableError,
     };
 
     fn assert_serialised_by_name<T: Copy + Serialize>(all: &[T], name: fn(T) -> &'static str) {
@@ -39,5 +39,6 @@ mod tests {
         assert_serialised_by_name(StartedBy::ALL, StartedBy::name);
         assert_serialised_by_name(StoringFailureReason::ALL, StoringFailureReason::name);
         assert_serialised_by_name(ToolKind::ALL, ToolKind::name);
+        assert_serialised_by_name(UnreadableError::ALL, UnreadableError::name);
     }
 }

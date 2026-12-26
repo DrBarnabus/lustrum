@@ -214,6 +214,31 @@ fn a_failure_to_store_lasts_until_everything_was_looked_at_again() {
 }
 
 #[test]
+fn what_cannot_be_read_says_why_in_a_fixed_word() {
+    let board = board(&[HOME]);
+    let causes = [
+        (ErrorKind::PermissionDenied, UnreadableError::PermissionDenied),
+        (ErrorKind::ResourceBusy, UnreadableError::Busy),
+        (ErrorKind::ExecutableFileBusy, UnreadableError::Busy),
+        (ErrorKind::TimedOut, UnreadableError::TimedOut),
+        (ErrorKind::InvalidData, UnreadableError::Other),
+    ];
+    let failures = causes.map(|(error, _)| Failure {
+        path: "projects/orchard".to_owned(),
+        error,
+    });
+    let told = Online {
+        failures: failures.into(),
+        ..online(true)
+    };
+    board.note_online(HOME, told, 1);
+
+    let errors = only(&board).unreadable.first.into_iter().map(|part| part.error);
+
+    assert_eq!(errors.collect::<Vec<_>>(), causes.map(|(_, error)| error));
+}
+
+#[test]
 fn long_lists_are_cut_short_and_counted() {
     let board = board(&[HOME]);
     let paths = |count: usize| (0..count).map(|number| format!("projects/orchard/{number:03}"));
@@ -235,7 +260,7 @@ fn long_lists_are_cut_short_and_counted() {
     assert_eq!((status.unreadable.total, status.unreadable.first.len()), (250, 100));
     let first = Unreadable {
         path: "projects/orchard/000".to_owned(),
-        error: "permission denied".to_owned(),
+        error: UnreadableError::PermissionDenied,
     };
     assert_eq!(status.unreadable.first[0], first);
     let files = status.unrecognised_files;

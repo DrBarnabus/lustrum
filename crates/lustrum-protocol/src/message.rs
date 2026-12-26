@@ -155,7 +155,7 @@ impl RequestError {
 mod tests {
     use lustrum_model::{
         BucketSize, Dimension, Direction, Following, Group, Measure, PollReason, SessionColumn, SourceMode,
-        SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind,
+        SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind, UnreadableError,
     };
 
     use super::*;
@@ -276,6 +276,12 @@ mod tests {
             );
         }
         for measure in Measure::ALL {
+        for error in UnreadableError::ALL {
+            assert!(
+                EXAMPLES.contains(&format!(r#""error":"{}""#, error.name())),
+                "{error:?}"
+            );
+        }
             let name = serde_json::to_string(&measure).unwrap();
             assert!(EXAMPLES.contains(&format!(r#""measure":{name}"#)), "{measure:?}");
         }

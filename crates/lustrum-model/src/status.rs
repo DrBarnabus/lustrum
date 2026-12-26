@@ -115,9 +115,21 @@ impl<T> FirstOf<T> {
 pub struct Unreadable {
     /// Relative to the source, with `/` between names.
     pub path: String,
-    /// In words, for a person to read.
-    pub error: String,
+    pub error: UnreadableError,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum UnreadableError {
+    PermissionDenied,
+    /// Another program is using it.
+    Busy,
+    TimedOut,
+    Other,
+}
+
+named!(UnreadableError);
 
 /// Lines that are malformed in the same way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
