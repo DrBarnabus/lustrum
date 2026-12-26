@@ -24,7 +24,7 @@ use fixtures::*;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_query::worker::Request;
 use rusqlite::{Connection, OpenFlags, types::FromSql};
-use support::{Claude, Home, WORKER_PROGRAM, claim, eventually, lustrumd};
+use support::{Claude, Home, WORKER_PROGRAM, claim, eventually, logged_by, logged_in, lustrumd};
 use unreadable::Unreadable;
 
 const MAIN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001.jsonl";
@@ -191,6 +191,147 @@ fn a_configuration_that_cannot_be_understood_stops_the_start() {
     assert_refused(&output, "config.toml can't be understood at line 1, column 10");
     let data = DataFolder::new(folder.path().join("data"));
     assert!(!data.database().exists());
+    assert!(logged_by("lustrumd", &data).contains("config.toml can't be understood"));
+}
+
+#[test]
+fn everything_is_logged_to_a_file_as_well_as_to_standard_error() {
+    let home = Home::new();
+    let running = Running::start(&home.path());
+    running.wait_for_log("online");
+
+    eventually("both logs are the same", || {
+        logged_by("lustrumd", &home.data()) == running.log()
+    });
+}
+
+#[test]
+fn it_logs_to_a_file_even_if_nothing_reads_its_standard_error() {
+    let home = Home::new();
+    let mut command = lustrumd();
+    command.env("LUSTRUM_HOME", home.path()).stdin(Stdio::null());
+
+    for errors in [Stdio::null(), Stdio::piped()] {
+        let logged_before = home.data().logs().exists().then(|| logged_by("lustrumd", &home.data()));
+        let mut process = command.stderr(errors).spawn().unwrap();
+        drop(process.stderr.take());
+
+        eventually("it says that it is ready", || {
+            let logged_before = logged_before.as_deref().unwrap_or_default();
+            home.data().logs().exists()
+                && logged_by("lustrumd", &home.data())
+                    .strip_prefix(logged_before)
+                    .is_some_and(|log| log.contains("online"))
+        });
+
+        let has_stopped = process.try_wait().unwrap().is_some();
+        process.kill().unwrap();
+        process.wait().unwrap();
+        assert!(!has_stopped);
+    }
+}
+
+#[test]
+fn only_its_own_log_files_of_the_last_week_are_kept() {
+    let home = Home::new();
+    let logs = home.data().logs();
+    fs::create_dir(&logs).unwrap();
+    let name = |process: &str, day: u32| format!("{process}.2026-01-{day}.log");
+    for day in 10..20 {
+        fs::write(logs.join(name("lustrumd", day)), "").unwrap();
+        fs::write(logs.join(name("worker", day)), "").unwrap();
+    }
+
+    for _ in 0..2 {
+        drop(Running::start(&home.path()));
+
+        let files = logs.read_dir().unwrap().map(|file| file.unwrap().file_name());
+        let mut left: Vec<_> = files.map(|name| name.into_string().unwrap()).collect();
+        left.sort_unstable();
+        let todays = left.remove(6);
+        assert!(
+            todays.starts_with("lustrumd.") && todays > name("lustrumd", 19),
+            "{todays}"
+        );
+        let mut expected: Vec<_> = (14..20).map(|day| name("lustrumd", day)).collect();
+        expected.extend((10..20).map(|day| name("worker", day)));
+        assert_eq!(left, expected);
+    }
+}
+
+#[test]
+fn an_old_log_file_that_cannot_be_deleted_is_no_more_than_a_warning() {
+    const WARNING: &str = "old log files can't be deleted";
+    let home = Home::new();
+    // A folder can't be deleted as a file.
+    for day in 10..20 {
+        fs::create_dir_all(home.data().logs().join(format!("lustrumd.2026-01-{day}.log"))).unwrap();
+    }
+
+    let running = Running::start(&home.path());
+
+    running.wait_for_log("online");
+    let log = running.log();
+    assert_eq!(log.matches(WARNING).count(), 1, "{log}");
+    assert!(!log.contains("2026-01-"), "{log}");
+    drop(running);
+
+    let mut command = lustrumd();
+    command.env("LUSTRUM_HOME", home.path()).stdin(Stdio::null());
+    let mut process = command.stderr(Stdio::piped()).spawn().unwrap();
+    drop(process.stderr.take());
+    let todays_log = || {
+        let files = home.data().logs().read_dir().unwrap().map(|file| file.unwrap().path());
+        files
+            .filter(|file| file.is_file())
+            .map(|file| fs::read_to_string(file).unwrap())
+            .collect::<String>()
+    };
+    eventually("it starts without a standard error", || {
+        todays_log().matches("online").count() == 2
+    });
+    assert_eq!(todays_log().matches(WARNING).count(), 2);
+    assert!(process.try_wait().unwrap().is_none());
+    process.kill().unwrap();
+    process.wait().unwrap();
+}
+
+#[test]
+fn a_start_that_never_learns_its_data_folder_is_logged_in_the_state_folder() {
+    let home = Home::new();
+    let state = home.path().join("state");
+    let running = Running::start(&home.path());
+    let start = || lustrumd().env("LUSTRUM_HOME", home.path()).output().unwrap();
+    assert_refused(&start(), "already running");
+    assert!(!state.join("logs").exists());
+    drop(running);
+    fs::write(state.join("folders.toml"), "config = 'orchard'").unwrap();
+
+    let output = start();
+
+    assert_refused(&output, "folders.toml in the state folder can't be understood");
+    assert_eq!(
+        logged_in(&state.join("logs"), "lustrumd"),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_data_folder_that_another_state_folder_uses_is_a_conflict_that_is_logged() {
+    let (home, other_home) = (Home::new(), Home::new());
+    let state = other_home.path().join("state");
+    fs::create_dir(&state).unwrap();
+    let data = home.data().path().display().to_string();
+    let folders = format!("config = ''\ndata = '{data}'\ndefault_source = 'nowhere'\n");
+    fs::write(state.join("folders.toml"), folders).unwrap();
+    let _running = Running::start(&home.path());
+
+    let output = lustrumd().env("LUSTRUM_HOME", other_home.path()).output().unwrap();
+
+    assert_refused(&output, "the data folder is in use by another lustrumd");
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(!log.contains(&data), "{log}");
+    assert_eq!(logged_in(&state.join("logs"), "lustrumd"), log);
 }
 
 #[test]
@@ -686,10 +827,21 @@ fn no_content_reaches_a_file_or_the_log() {
 
         let log = running.log();
         drop(running);
-        assert!(!log.contains(MARKER), "{log}");
-        assert_eq!(log.contains("5e550000"), level == "debug", "{log}");
+        for log in [log, logged_by("lustrumd", &home.data())] {
+            assert!(!log.contains(MARKER), "{log}");
+            assert_eq!(log.contains("5e550000"), level == "debug", "{log}");
+        }
+        let worker_log = logged_by("worker", &home.data());
+        assert!(
+            worker_log.contains("rebuilt") && !worker_log.contains("5e550000"),
+            "{worker_log}"
+        );
         assert!(home.data().copy().exists());
-        let folders = [home.data().path().to_owned(), home.path().join("state")];
+        let folders = [
+            home.data().path().to_owned(),
+            home.data().logs(),
+            home.path().join("state"),
+        ];
         let files = folders.iter().flat_map(|folder| folder.read_dir().unwrap());
         for file in files.map(|file| file.unwrap().path()).filter(|file| file.is_file()) {
             let bytes = fs::read(&file).unwrap();
@@ -747,7 +899,7 @@ fn only_its_user_can_open_the_folders_it_creates() {
     let mode = |folder: &Path| fs::metadata(folder).unwrap().permissions().mode() & 0o777;
 
     drop(Running::start(&home));
-    for created in [&home, &data, &home.join("state")] {
+    for created in [&home, &data, &data.join("logs"), &home.join("state")] {
         assert_eq!(mode(created), 0o700);
     }
 

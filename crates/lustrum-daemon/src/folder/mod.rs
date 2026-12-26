@@ -77,4 +77,8 @@ impl DataFolder {
     pub fn copy(&self) -> PathBuf {
         self.0.join("analytics.duckdb")
     }
+
+    pub fn logs(&self) -> PathBuf {
+        self.0.join("logs")
+    }
 }

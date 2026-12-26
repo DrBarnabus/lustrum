@@ -61,12 +61,12 @@ They are the same on Windows, macOS and Linux:
 | | With `LUSTRUM_HOME` | Without it |
 |---|---|---|
 | Configuration | `$LUSTRUM_HOME` | `$XDG_CONFIG_HOME/lustrum`, or `~/.config/lustrum` |
-| Database | `$LUSTRUM_HOME/data` | `$XDG_DATA_HOME/lustrum`, or `~/.local/share/lustrum` |
+| Database and logs | `$LUSTRUM_HOME/data` | `$XDG_DATA_HOME/lustrum`, or `~/.local/share/lustrum` |
 | State | `$LUSTRUM_HOME/state` | `~/.local/state/lustrum` |
 
 The first start saves which configuration, data and Claude Code folders it uses in `folders.toml` in the state folder. Every later start uses the same ones, even if `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `CLAUDE_CONFIG_DIR` has changed. If there is no database in the saved data folder, it warns and creates a new one. Another `LUSTRUM_HOME` is a separate copy with folders of its own.
 
-The log never names a file unless `LUSTRUM_LOG` is set to `debug`.
+`lustrumd` logs to standard error and to the `logs` folder beside the database. It starts a new file each day in UTC, and keeps the last 7. A start that fails before it knows the data folder is logged in the `logs` folder in the state folder instead. The log never names a file unless `LUSTRUM_LOG` is set to `debug`.
 
 ## Licence
 

@@ -3,7 +3,7 @@ use std::{ffi::OsString, io, path::PathBuf, time::Duration};
 use clap::Subcommand;
 use lustrum_query::worker::{self, Files, WorkerError};
 
-use crate::{DataFolder, platform};
+use crate::{DataFolder, log_to_files, platform};
 
 const NAME: &str = "worker";
 
@@ -22,6 +22,7 @@ impl WorkerMode {
             copy_wait_ms,
         } = self;
         let folder = DataFolder::new(data_folder);
+        log_to_files(folder.logs(), NAME);
         let files = Files {
             database: folder.database(),
             copy: folder.copy(),

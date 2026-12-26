@@ -9,8 +9,8 @@ mod support;
 use std::{env, process::Stdio, thread};
 
 use libtest_mimic::{Arguments, Trial};
-use lustrum_daemon::{Claim, Config, Daemon, Environment, Inbox, Limits, set_up_process};
-use support::{Home, WORKER_PROGRAM, isolated};
+use lustrum_daemon::{Claim, Config, Daemon, Environment, Inbox, Limits, log_to_files, set_up_process};
+use support::{Home, WORKER_PROGRAM, isolated, logged_by};
 
 const PANICKING: &str = "--collect-and-panic";
 const SECRET: &str = "Zebra";
@@ -30,6 +30,7 @@ fn main() {
 fn collect_and_panic() {
     set_up_process();
     let claim = Claim::take(&Environment::read().unwrap()).unwrap();
+    log_to_files(claim.folders.data.logs(), "lustrumd");
     let config = Config::read(&claim.folders.config_file(), &claim.folders.default_source).unwrap();
     let mut daemon = Daemon::start(claim, WORKER_PROGRAM.into(), Limits::default()).unwrap();
     thread::Builder::new()
@@ -49,11 +50,14 @@ fn a_panic_in_any_thread_ends_the_process_without_being_quoted() {
         .output()
         .unwrap();
 
-    let log = String::from_utf8_lossy(&output.stderr);
+    let log = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(output.status.code(), Some(101), "{log}");
-    assert!(
-        log.contains("panics.rs:") && log.contains(r#"thread="reader""#),
-        "{log}"
-    );
-    assert!(!log.contains(SECRET) && output.stdout.is_empty(), "{log}");
+    assert!(output.stdout.is_empty());
+    for log in [log, logged_by("lustrumd", &home.data())] {
+        assert!(
+            log.contains("panics.rs:") && log.contains(r#"thread="reader""#),
+            "{log}"
+        );
+        assert!(!log.contains(SECRET), "{log}");
+    }
 }

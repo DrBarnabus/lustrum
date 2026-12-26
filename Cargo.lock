@@ -4514,6 +4514,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "duckdb",
+ "jiff 1.1.1",
  "libc",
  "libtest-mimic",
  "lustrum-collect",

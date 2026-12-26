@@ -26,6 +26,7 @@ harness = false
 [dependencies]
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 ctrlc = { workspace = true, features = ["termination"] }
+jiff = { workspace = true, features = ["std"] }
 lustrum-collect.workspace = true
 lustrum-model.workspace = true
 lustrum-prices.workspace = true

@@ -3,8 +3,10 @@ use std::{env, io, process::ExitCode};
 use clap::Parser;
 use lustrum_daemon::{
     Claim, CollectError, Config, ConfigError, Daemon, Environment, FolderError, Inbox, Limits, StartError, WorkerMode,
-    set_up_process,
+    log_to_files, set_up_process,
 };
+
+const LOG_NAME: &str = "lustrumd";
 
 /// Collects and stores Lustrum's data, and answers its clients.
 #[derive(Parser)]
@@ -52,8 +54,17 @@ fn run() -> Result<(), RunError> {
     let inbox = Inbox::default();
     let stopper = inbox.stopper();
     ctrlc::set_handler(move || stopper.stop())?;
-    let claim = Claim::take(&Environment::read()?)?;
+    let environment = Environment::read()?;
+    let claim = Claim::take(&environment).inspect_err(|error| {
+        // Losing a race to start is normal.
+        if !matches!(error, FolderError::AlreadyRunning)
+            && let Ok(state) = environment.state_folder()
+        {
+            log_to_files(state.join("logs"), LOG_NAME);
+        }
+    })?;
     let folders = &claim.folders;
+    log_to_files(folders.data.logs(), LOG_NAME);
     let config = Config::read(&folders.config_file(), &folders.default_source)?;
     for warning in &config.warnings {
         tracing::warn!("{warning}");

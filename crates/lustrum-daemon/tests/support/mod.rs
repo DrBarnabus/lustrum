@@ -56,6 +56,18 @@ pub fn claim(home: &Path) -> Claim {
     Claim::take(&environment).unwrap()
 }
 
+pub fn logged_by(process: &str, data: &DataFolder) -> String {
+    logged_in(&data.logs(), process)
+}
+
+pub fn logged_in(folder: &Path, process: &str) -> String {
+    let files = folder.read_dir().unwrap().map(|file| file.unwrap());
+    let of_process = files.filter(|file| file.file_name().to_string_lossy().starts_with(process));
+    of_process
+        .map(|file| fs::read_to_string(file.path()).unwrap())
+        .collect()
+}
+
 /// A made-up `LUSTRUM_HOME`, whose configuration names nothing but the made-up [`Claude`] folder in it.
 pub struct Home {
     folder: TempDir,

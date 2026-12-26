@@ -16,7 +16,7 @@ use lustrum_query::worker::{
     Answer, CopyPosition, Failure, Reply, Request,
     frame::{self, Frame},
 };
-use support::{Home, commit, eventually};
+use support::{Home, commit, eventually, logged_by};
 
 /// Enough for copying them to take far longer than noticing that the input has closed.
 const MANY_ROWS: u32 = 1_000_000;
@@ -163,6 +163,7 @@ fn a_rebuild_is_logged_without_paths_or_what_duckdb_said() {
     let folder = home.path().file_name().unwrap().to_string_lossy().into_owned();
     assert!(log.contains("damaged"), "{log}");
     assert!(!log.contains(&folder) && !log.contains("IO Error"), "{log}");
+    assert_eq!(logged_by("worker", &home.data()), log);
 }
 
 #[test]
@@ -216,6 +217,7 @@ fn it_exits_even_if_nothing_reads_its_log() {
     worker.input.as_mut().unwrap().write_all(b"\xFF\xFF\xFF\xFF").unwrap();
 
     assert_eq!(worker.process.wait().unwrap().code(), Some(1));
+    assert!(logged_by("worker", &home.data()).contains("the worker can't go on"));
 }
 
 #[test]

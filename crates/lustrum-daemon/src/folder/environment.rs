@@ -74,7 +74,7 @@ impl Environment {
     }
 
     /// No other variable may move it, because the service and its clients must always find each other there.
-    pub(super) fn state_folder(&self) -> Result<PathBuf, FolderError> {
+    pub fn state_folder(&self) -> Result<PathBuf, FolderError> {
         match &self.lustrum_home {
             Some(home) => Ok(home.join("state")),
             None => self.xdg_folder(None, &[".local", "state"]),
