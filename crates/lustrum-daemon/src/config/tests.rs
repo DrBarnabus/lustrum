@@ -322,12 +322,18 @@ fn two_sources_with_the_same_name_or_folder_are_refused() {
     assert!(parse(&sources(folder, real.path().to_str().unwrap())).is_ok());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_link_to_another_source_is_the_same_folder() {
     let real = tempfile::tempdir().unwrap();
     let link = real.path().join("link");
+    #[cfg(unix)]
     std::os::unix::fs::symlink(real.path(), &link).unwrap();
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "mklink", "/J"]).arg(&link).arg(real.path());
+        assert!(command.output().unwrap().status.success());
+    }
     let text = source("one", real.path().to_str().unwrap()) + &source("other", link.to_str().unwrap());
     assert!(matches!(parse(&text), Err(ConfigError::SameFolder(..))));
 }
@@ -443,6 +449,13 @@ fn what_an_override_hides_in_its_time_is_named() {
         [warning(" from 2026-12-11", &[US])]
     );
     assert_eq!(effects("pear", &["from = 2026-12-21"]), [""; 0]);
+    assert_eq!(
+        effects("pear", &["from = 2026-12-01", "from = 2026-12-11"]),
+        [
+            warning(" from 2026-12-01", &[LONG, FAST]),
+            warning(" from 2026-12-11", &[US])
+        ]
+    );
     assert_eq!(
         effects("pear", &["", "from = 2026-11-01", "from = 2026-12-15"]),
         [
