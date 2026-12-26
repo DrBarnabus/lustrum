@@ -38,8 +38,6 @@ use windows_sys::Win32::{
 
 use super::{ConnectError, ListenError};
 
-/// How long the service may have no room for one more client.
-const PATIENCE: Duration = Duration::from_secs(2);
 const TIME_BETWEEN_TRIES: Duration = Duration::from_millis(5);
 
 /// How clients find the pipe, whose name is new at each start, so that nobody else can take it first.
@@ -108,12 +106,12 @@ pub fn accept(listener: &Listener) -> io::Result<Stream> {
     listener.accept()
 }
 
-pub fn connect(state_folder: &Path) -> Result<Stream, ConnectError> {
-    connect_within(PATIENCE, state_folder)
-}
-
-fn connect_within(patience: Duration, state_folder: &Path) -> Result<Stream, ConnectError> {
-    let file = PipeFile::read(state_folder)?.ok_or(ConnectError::NotRunning)?;
+pub fn connect(patience: Duration, state_folder: &Path) -> Result<Stream, ConnectError> {
+    let file = PipeFile::read(state_folder).map_err(|error| match error.kind() {
+        ErrorKind::PermissionDenied => ConnectError::Denied,
+        _ => error.into(),
+    })?;
+    let file = file.ok_or(ConnectError::NotRunning)?;
     let mut options = OpenOptions::new();
     options.read(true).write(true).custom_flags(FILE_FLAG_OVERLAPPED);
     // Another user's pipe could otherwise act in this user's name before it is found out.
@@ -128,13 +126,16 @@ fn connect_within(patience: Duration, state_folder: &Path) -> Result<Stream, Con
                 }
                 thread::sleep(TIME_BETWEEN_TRIES);
             }
-            // Another user can only have the name if the service that chose it has gone.
-            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
-                return Err(ConnectError::NotRunning);
+            Err(error) => {
+                return Err(match error.kind() {
+                    ErrorKind::NotFound => ConnectError::NotRunning,
+                    ErrorKind::PermissionDenied => ConnectError::Denied,
+                    _ => error.into(),
+                });
             }
-            Err(error) => return Err(error.into()),
         }
     };
+    // Another user can only have the name if the service that chose it has gone.
     if !matches!(is_of_current_user(pipe.as_handle()), Ok(true)) {
         return Err(ConnectError::NotRunning);
     }
@@ -314,6 +315,7 @@ mod tests {
     #[test]
     fn a_file_that_leads_nowhere_means_that_no_service_runs() {
         let folder = state_folder();
+        let connect = |folder| connect(Duration::ZERO, folder);
         let state_folder = canonical(folder.path()).unwrap();
         // The last one belongs to Windows, and everyone may open it.
         for pipe in [r"\\.\pipe\lustrum-gone", r"\\.\pipe\srvsvc"] {
@@ -341,7 +343,10 @@ mod tests {
 
         fs::copy(PipeFile::path(folder.path()), PipeFile::path(copy.path())).unwrap();
 
-        assert!(matches!(connect(copy.path()), Err(ConnectError::NotRunning)));
+        assert!(matches!(
+            connect(Duration::ZERO, copy.path()),
+            Err(ConnectError::NotRunning)
+        ));
     }
 
     #[test]
@@ -355,11 +360,29 @@ mod tests {
     }
 
     #[test]
+    fn a_client_that_is_kept_from_the_pipe_is_told_so() {
+        let folder = state_folder();
+        let file = PipeFile::new(folder.path()).unwrap();
+        let nobody = U16CString::from_str_truncate("D:P");
+        let _listener = ListenerOptions::new()
+            .name(file.pipe.as_str().to_fs_name::<GenericFilePath>().unwrap())
+            .security_descriptor(SecurityDescriptor::deserialize(&nobody).unwrap())
+            .create_sync()
+            .unwrap();
+        file.write(folder.path()).unwrap();
+
+        assert!(matches!(
+            connect(Duration::ZERO, folder.path()),
+            Err(ConnectError::Denied)
+        ));
+    }
+
+    #[test]
     fn a_service_that_accepts_nobody_any_more_is_busy() {
         let folder = state_folder();
         let (_client, _service) = connected(folder.path());
 
-        let second = connect_within(Duration::ZERO, folder.path());
+        let second = connect(Duration::ZERO, folder.path());
 
         assert!(matches!(second, Err(ConnectError::Busy)));
     }

@@ -11,9 +11,13 @@ use std::{
     path::Path,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     thread,
+    time::Duration,
 };
 
 use interprocess::local_socket;
+
+/// How long the service may have no room for one more client.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -29,8 +33,14 @@ pub enum ListenError {
 pub enum ConnectError {
     #[error("the service isn't running")]
     NotRunning,
-    #[error("the service is stopping, or has too many clients")]
+    #[error("the service is stopping, or has too many clients. Try again in a moment")]
     Busy,
+    #[error(
+        "this program isn't allowed to connect to its own user's service, which is usual in a sandbox. Run it outside \
+         the sandbox, or let it use the state folder of Lustrum and the {} in it",
+        if cfg!(windows) { "pipe that is named" } else { "socket" }
+    )]
+    Denied,
     #[error("what answers in place of the service belongs to another user")]
     OtherUser,
     #[error("the service can't be reached: {0}")]
@@ -63,7 +73,7 @@ pub struct Stream {
 impl Stream {
     /// Every spelling of the state folder's path leads to the same service.
     pub fn connect(state_folder: &Path) -> Result<Self, ConnectError> {
-        platform::connect(state_folder).map(Self::new)
+        platform::connect(PATIENCE, state_folder).map(Self::new)
     }
 
     fn new(inner: local_socket::Stream) -> Self {

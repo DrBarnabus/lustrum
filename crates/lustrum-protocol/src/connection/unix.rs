@@ -4,6 +4,7 @@ use std::{
     net::Shutdown,
     os::unix::{fs::PermissionsExt, net::SocketAddr},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use interprocess::local_socket::{ConnectOptions, GenericFilePath, Listener, ListenerOptions, Stream, prelude::*};
@@ -37,7 +38,8 @@ pub fn accept(listener: &Listener) -> io::Result<Stream> {
     }
 }
 
-pub fn connect(state_folder: &Path) -> Result<Stream, ConnectError> {
+/// Waits for room by itself, for as long as it takes.
+pub fn connect(_patience: Duration, state_folder: &Path) -> Result<Stream, ConnectError> {
     let socket = socket(state_folder);
     if SocketAddr::from_pathname(&socket).is_err() {
         return Err(ConnectError::NotRunning);
@@ -48,7 +50,7 @@ pub fn connect(state_folder: &Path) -> Result<Stream, ConnectError> {
         .connect_sync()
         .map_err(|error| match error.kind() {
             ErrorKind::NotFound | ErrorKind::ConnectionRefused => ConnectError::NotRunning,
-            ErrorKind::PermissionDenied => ConnectError::OtherUser,
+            ErrorKind::PermissionDenied => ConnectError::Denied,
             _ => error.into(),
         })?;
     if is_of_current_user(&stream)? {
@@ -103,6 +105,15 @@ mod tests {
         assert_leads_to(&listener, folder.path());
         drop(listener);
         assert!(!socket.exists());
+    }
+
+    #[test]
+    fn a_client_that_is_kept_from_the_socket_is_told_so() {
+        let folder = state_folder();
+        let _listener = Listener::open(folder.path()).unwrap();
+        fs::set_permissions(folder.path().join("lustrumd.sock"), Permissions::from_mode(0o000)).unwrap();
+
+        assert!(matches!(Stream::connect(folder.path()), Err(ConnectError::Denied)));
     }
 
     #[test]
