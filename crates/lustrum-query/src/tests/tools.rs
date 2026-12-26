@@ -108,7 +108,7 @@ fn detail(replica: &Replica, filter: Filter, tool: &str) -> ToolDetail {
     tools(replica, filter, Some(tool)).selected.unwrap()
 }
 
-fn detail_of_descriptor(replica: &Replica, filter: Filter, tool: &str, descriptor: &str) -> ToolDetail {
+pub fn detail_of_descriptor(replica: &Replica, filter: Filter, tool: &str, descriptor: &str) -> ToolDetail {
     let selected = Some(SelectedTool {
         name: tool.to_owned(),
         descriptor: Some(descriptor.to_owned()),
