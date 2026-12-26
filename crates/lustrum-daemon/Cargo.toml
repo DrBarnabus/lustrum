@@ -31,7 +31,7 @@ harness = false
 [dependencies]
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 ctrlc = { workspace = true, features = ["termination"] }
-jiff = { workspace = true, features = ["std"] }
+jiff = { workspace = true, features = ["std", "tzdb-bundle-always"] }
 lustrum-collect.workspace = true
 lustrum-model.workspace = true
 lustrum-prices.workspace = true

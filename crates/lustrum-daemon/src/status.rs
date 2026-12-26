@@ -33,9 +33,17 @@ struct Entry {
     /// What was told when it was last online.
     online: Option<Online>,
     up_to_date_since: Option<Timestamp>,
+    reindex: Option<Reindex>,
     progress: Progress,
     /// By item. Items without any are left out.
     skipped: BTreeMap<String, Vec<SkippedCount>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Reindex {
+    since: Timestamp,
+    /// How many of them are still to be carried out.
+    calls: u64,
 }
 
 impl StatusBoard {
@@ -63,6 +71,7 @@ impl StatusBoard {
                     state: None,
                     online: None,
                     up_to_date_since: None,
+                    reindex: None,
                     progress: Progress::default(),
                     skipped: BTreeMap::new(),
                 });
@@ -108,6 +117,28 @@ impl StatusBoard {
         })?
     }
 
+    /// Returns `false` if there is no source of that name. Without a name, every source is meant.
+    pub fn note_reindex(&self, source: Option<&str>, now: Timestamp) -> bool {
+        let mut entries = self.lock();
+        let is_meant = |entry: &&mut Entry| source.is_none_or(|source| entry.source.name == source);
+        let mut has_any = source.is_none();
+        for entry in entries.iter_mut().filter(is_meant) {
+            has_any = true;
+            let reindex = entry.reindex.get_or_insert(Reindex { since: now, calls: 0 });
+            reindex.calls += 1;
+        }
+        has_any
+    }
+
+    pub fn note_reindexed(&self, source: &str, calls: u64) {
+        self.change(source, |entry| {
+            entry.reindex = entry.reindex.and_then(|reindex| {
+                let calls = reindex.calls.saturating_sub(calls);
+                (calls > 0).then_some(Reindex { calls, ..reindex })
+            });
+        });
+    }
+
     pub fn is_importing(&self) -> bool {
         self.lock().iter().any(Entry::is_importing)
     }
@@ -140,7 +171,7 @@ impl Entry {
 
     fn remaining(&self) -> Option<Remaining> {
         match self.state {
-            Some(SourceState::Online) if self.is_importing() => self.progress.remaining(),
+            Some(SourceState::Online) if self.is_importing() || self.reindex.is_some() => self.progress.remaining(),
             Some(SourceState::Online) => Some(self.progress.remaining().unwrap_or_default()),
             _ => None,
         }
@@ -161,6 +192,7 @@ impl Entry {
             following: online.filter(|_| is_online).map(|online| online.following),
             has_sessions_folder: online.filter(|_| is_online).map(|online| online.has_sessions_folder),
             up_to_date_since: self.up_to_date_since,
+            reindexing_since: self.reindex.map(|reindex| reindex.since),
             remaining: self.remaining(),
             unreadable: FirstOf::new(failures.iter().map(|failure| Unreadable {
                 path: failure.path.clone(),

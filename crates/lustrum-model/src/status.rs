@@ -1,6 +1,19 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Following, Remaining, SourceMode, SourceState, Timestamp};
+use crate::{DateRange, Following, Remaining, SourceMode, SourceState, Timestamp};
+
+/// Reads files that are still there again from the start. What is stored from others is kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReindexRequest {
+    /// The name of the only source to read, or `None` for every source.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Only files with anything in them that may have happened then. A missing date is no limit.
+    #[serde(default)]
+    pub dates: DateRange,
+    /// An IANA name, such as `Europe/London`. The dates are local to it.
+    pub time_zone: String,
+}
 
 /// What the service is doing, and what is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +51,8 @@ pub struct SourceStatus {
     /// Since when everything that it had when it came online is stored. Later changes are stored as they are noticed.
     /// `None` until then, and while it is offline.
     pub up_to_date_since: Option<Timestamp>,
+    /// When it was asked for a reindex that hasn't ended. One that is asked for meanwhile follows it.
+    pub reindexing_since: Option<Timestamp>,
     /// `None` as long as it isn't known, because it hasn't been listed or is offline.
     pub remaining: Option<Remaining>,
     /// Files and folders that can't be read. They are tried again.

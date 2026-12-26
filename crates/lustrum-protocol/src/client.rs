@@ -13,8 +13,8 @@ use std::{
 };
 
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, ServiceStatus, SessionPage,
-    SessionsRequest, Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest, ServiceStatus,
+    SessionPage, SessionsRequest, Tools, ToolsRequest,
 };
 
 use crate::{
@@ -210,6 +210,12 @@ impl Client {
         Ok(Changes { freshness, messages })
     }
 
+    /// Returns once it is certain to be carried out, which happens in the background.
+    pub fn reindex(&self, request: ReindexRequest) -> Result<(), ClientError> {
+        let reindexing: Pending<Reindexing> = self.ask(Request::Reindex(request), None)?;
+        reindexing.wait().map(drop)
+    }
+
     fn ask<T>(&self, request: Request, slot: Option<&str>) -> Result<Pending<T>, ClientError> {
         let messages = self.connection.send(request, slot)?;
         Ok(Pending {
@@ -374,6 +380,14 @@ struct Subscribed;
 impl FromAnswer for Subscribed {
     fn from_answer(answer: Answer) -> Option<Self> {
         (answer == Answer::Subscribed).then_some(Self)
+    }
+}
+
+struct Reindexing;
+
+impl FromAnswer for Reindexing {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        (answer == Answer::Reindexing).then_some(Self)
     }
 }
 

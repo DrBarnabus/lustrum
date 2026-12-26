@@ -59,6 +59,7 @@ impl Service {
             },
             changes: Arc::clone(&changes),
             status: Arc::clone(&status),
+            rereader: inbox.rereader(),
             stopper: inbox.stopper(),
         };
         let connections = Connections::default();

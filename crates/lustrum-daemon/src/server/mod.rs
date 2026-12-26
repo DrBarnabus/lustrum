@@ -17,7 +17,7 @@ use std::{
 
 use lustrum_protocol::connection::{ListenError, Listener, Stream};
 
-use crate::{Stopper, status::StatusBoard, supervisor::Asker};
+use crate::{Stopper, collecting::Rereader, status::StatusBoard, supervisor::Asker};
 pub use changes::ChangeFeed;
 use connection::Connection;
 
@@ -30,6 +30,7 @@ pub struct Services {
     pub analytics: Asker,
     pub changes: Arc<ChangeFeed>,
     pub status: Arc<StatusBoard>,
+    pub rereader: Rereader,
     pub stopper: Stopper,
 }
 

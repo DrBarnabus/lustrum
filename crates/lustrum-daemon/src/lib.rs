@@ -9,6 +9,7 @@ mod folder;
 mod log_file;
 mod platform;
 mod process;
+mod reindex;
 mod server;
 mod setup;
 mod status;

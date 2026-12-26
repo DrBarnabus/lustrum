@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use super::Services;
 use crate::{
-    Stopper,
+    Stopper, reindex,
     supervisor::{self, JobId, Outcome},
 };
 
@@ -149,6 +149,17 @@ impl Connection {
             Request::Tools(request) => worker::Request::Tools(request),
             Request::Efficiency(request) => worker::Request::Efficiency(request),
             Request::SubscribeToChanges => return services.changes.subscribe(self, id, slot),
+            Request::Reindex(request) => {
+                let freshness = services.changes.freshness();
+                return self.send(match reindex::begin(request, &services.status, &services.rereader) {
+                    Ok(()) => ServiceMessage::Answer {
+                        id,
+                        freshness,
+                        answer: Answer::Reindexing,
+                    },
+                    Err(reason) => error(id, reason),
+                });
+            }
             Request::Stop => {
                 self.lock().must_stop = true;
                 return self.send(ServiceMessage::Stopping { id });

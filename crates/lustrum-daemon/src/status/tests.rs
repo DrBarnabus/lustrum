@@ -136,6 +136,35 @@ fn every_source_must_be_complete_or_offline_for_an_import_to_end() {
 }
 
 #[test]
+fn a_reindex_lasts_until_every_one_that_was_asked_for_is_carried_out() {
+    let board = board(&["work", HOME]);
+    for source in ["work", HOME] {
+        board.note_online(source, online(true), 1);
+    }
+    let since = || {
+        let sources = board.describe().sources.into_iter();
+        let since: Vec<_> = sources
+            .map(|source| (source.reindexing_since, source.remaining.is_some()))
+            .collect();
+        since
+    };
+
+    assert!(!board.note_reindex(Some("orchard"), 2));
+    assert_eq!(since(), [(None, true), (None, true)]);
+    assert!(board.note_reindex(Some(HOME), 3));
+    assert!(board.note_reindex(None, 4));
+    // How much there is to read isn't known before it has been listed.
+    assert_eq!(since(), [(Some(4), false), (Some(3), false)]);
+    assert!(!board.is_importing());
+
+    board.note_reindexed(HOME, 1);
+    assert_eq!(since(), [(Some(4), false), (Some(3), false)]);
+    board.note_reindexed("work", 1);
+    board.note_reindexed(HOME, 1);
+    assert_eq!(since(), [(None, true), (None, true)]);
+}
+
+#[test]
 fn long_lists_are_cut_short_and_counted() {
     let board = board(&[HOME]);
     let paths = |count: usize| (0..count).map(|number| format!("projects/orchard/{number:03}"));

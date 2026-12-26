@@ -19,7 +19,7 @@ use lustrum_model::{Following, PollReason, PriceOrigin, SkipReason, Source, Sour
 use lustrum_prices::{PriceFile, PriceFileError};
 use lustrum_store::{Store, WriteError};
 
-use crate::{Config, Daemon, config::is_same_folder, server::ChangeFeed, status::StatusBoard};
+use crate::{Config, Daemon, config::is_same_folder, reindex::During, server::ChangeFeed, status::StatusBoard};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -55,9 +55,18 @@ pub struct Inbox {
 #[derive(Debug, Clone)]
 pub struct Stopper(Sender<Event>);
 
+/// Has sources read again by [`Daemon::collect`], even before it has begun.
+#[derive(Debug, Clone)]
+pub struct Rereader(Sender<Event>);
+
 #[derive(Debug)]
 enum Event {
     Told(Delivery),
+    ReadAgain {
+        /// `None` for every source.
+        source: Option<String>,
+        during: During,
+    },
     Stop,
 }
 
@@ -81,6 +90,10 @@ impl Inbox {
         Stopper(self.sender.clone())
     }
 
+    pub(crate) fn rereader(&self) -> Rereader {
+        Rereader(self.sender.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn is_told_to_stop_within(&self, limit: Duration) -> bool {
         matches!(self.events.recv_timeout(limit), Ok(Event::Stop))
@@ -90,6 +103,13 @@ impl Inbox {
 impl Stopper {
     pub fn stop(&self) {
         let _ = self.0.send(Event::Stop);
+    }
+}
+
+impl Rereader {
+    /// Returns `false` if nothing is collected any more.
+    pub fn read_again(&self, source: Option<String>, during: During) -> bool {
+        self.0.send(Event::ReadAgain { source, during }).is_ok()
     }
 }
 
@@ -129,7 +149,7 @@ struct Collecting<'a> {
 
 struct Followed {
     source: Source,
-    _follower: Follower,
+    follower: Follower,
     /// Every one that has been logged since they began to be stored.
     unknown_types: BTreeSet<SkipReason>,
 }
@@ -166,14 +186,22 @@ impl Collecting<'_> {
         self.status.note_progress(name, follower.progress().clone());
         self.sources.push(Followed {
             source: source.clone(),
-            _follower: follower,
+            follower,
             unknown_types,
         });
         Ok(())
     }
 
     fn run(mut self) -> Result<(), CollectError> {
-        while let Ok(Event::Told(Delivery { source, news, stored })) = self.events.recv() {
+        loop {
+            let Delivery { source, news, stored } = match self.events.recv() {
+                Ok(Event::Told(delivery)) => delivery,
+                Ok(Event::ReadAgain { source, during }) => {
+                    self.read_again(source.as_deref(), during);
+                    continue;
+                }
+                Ok(Event::Stop) | Err(_) => return Ok(()),
+            };
             let Some(followed) = self.sources.get_mut(source) else {
                 continue;
             };
@@ -193,7 +221,17 @@ impl Collecting<'_> {
                 ),
             }
         }
-        Ok(())
+    }
+
+    fn read_again(&self, source: Option<&str>, during: During) {
+        let is_meant = |followed: &&Followed| source.is_none_or(|source| followed.source.name == source);
+        for followed in self.sources.iter().filter(is_meant) {
+            tracing::info!(
+                source = followed.source.name,
+                "a client asked to have what the source has read again"
+            );
+            followed.follower.read_again(during);
+        }
     }
 }
 
@@ -235,7 +273,10 @@ impl Followed {
                 let previously = status.note_online(source, online.clone(), now);
                 self.log_online(&online, previously.as_ref(), store);
             }
-            News::HasReadAgain { .. } => tracing::info!(source, "what the source still has was read again"),
+            News::HasReadAgain { calls } => {
+                status.note_reindexed(source, calls);
+                tracing::info!(source, "what the source still has was read again");
+            }
             News::Collected(Collected::Read(items)) => {
                 for item in &items {
                     self.log_skipped(item, store);

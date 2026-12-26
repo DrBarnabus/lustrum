@@ -68,6 +68,7 @@ impl Daemon {
             analytics: self.analytics.asker(),
             changes: Arc::clone(&self.changes),
             status: Arc::clone(&self.status),
+            rereader: inbox.rereader(),
             stopper: inbox.stopper(),
         };
         self.listening = Some(Listening::start(&self.claim.state, &self.connections, services)?);

@@ -1,6 +1,6 @@
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, ServiceStatus, SessionPage,
-    SessionsRequest, Timestamp, Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest, ServiceStatus,
+    SessionPage, SessionsRequest, Timestamp, Tools, ToolsRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,10 @@ pub enum Request {
     /// ends. A connection has one subscription, and a new one ends the last.
     #[serde(rename = "changes.subscribe")]
     SubscribeToChanges,
+    /// Answered as soon as it is certain to be carried out. The status shows how it is getting on. If one is still running,
+    /// this one follows it, together with any others that wait.
+    #[serde(rename = "admin.reindex")]
+    Reindex(ReindexRequest),
     /// Answered with [`ServiceMessage::Stopping`]. The connection ends once the service has released its locks.
     #[serde(rename = "admin.stop")]
     Stop,
@@ -73,6 +77,7 @@ pub enum Answer {
     Tools(Box<Tools>),
     Efficiency(Efficiency),
     Subscribed,
+    Reindexing,
 }
 
 /// How recent the data is that a message is about.
@@ -108,6 +113,8 @@ pub enum RequestError {
     AnalyticsBlocked,
     #[error("the answer is too large to send")]
     AnswerTooLarge,
+    #[error("there is no such source")]
+    UnknownSource,
     #[error("there is no such time zone")]
     UnknownTimeZone,
     #[error("the first date is after the last")]
@@ -132,6 +139,7 @@ impl RequestError {
             | Self::RequestTooLarge
             | Self::AnalyticsBlocked
             | Self::AnswerTooLarge
+            | Self::UnknownSource
             | Self::UnknownTimeZone
             | Self::DatesOutOfOrder
             | Self::PeriodTooLong
@@ -179,6 +187,7 @@ mod tests {
             | Request::Tools(_)
             | Request::Efficiency(_)
             | Request::SubscribeToChanges
+            | Request::Reindex(_)
             | Request::Stop => {}
         };
         let _ = |message| match message {
@@ -194,7 +203,8 @@ mod tests {
             | Answer::Sessions(_)
             | Answer::Tools(_)
             | Answer::Efficiency(_)
-            | Answer::Subscribed => {}
+            | Answer::Subscribed
+            | Answer::Reindexing => {}
         };
         let _ = |group| match group {
             Group::Day(_)
@@ -215,6 +225,7 @@ mod tests {
             | RequestError::AnalyticsFailed
             | RequestError::AnalyticsBlocked
             | RequestError::AnswerTooLarge
+            | RequestError::UnknownSource
             | RequestError::UnknownTimeZone
             | RequestError::DatesOutOfOrder
             | RequestError::PeriodTooLong

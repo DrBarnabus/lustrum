@@ -25,11 +25,11 @@ use fixtures::*;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     DateRange, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, OverviewRequest,
-    Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn, SessionsRequest, SourceState,
-    SourceStatus, StackBy, ToolsRequest,
+    ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn, SessionsRequest,
+    SourceState, SourceStatus, StackBy, ToolsRequest,
 };
 use lustrum_protocol::{
-    ALREADY_RUNNING, Client, ClientError, ClientMessage, Hello, Request,
+    ALREADY_RUNNING, Client, ClientError, ClientMessage, Hello, Request, RequestError,
     connection::Stream,
     frame::{self, Frame},
     stop_service,
@@ -856,6 +856,15 @@ fn tools_of(filter: Filter, name: &str, descriptor: Option<&str>) -> ToolsReques
     }
 }
 
+fn reindex(source: Option<&str>, day: Option<&str>, time_zone: &str) -> ReindexRequest {
+    let day = day.map(|day| day.parse().unwrap());
+    ReindexRequest {
+        source: source.map(str::to_owned),
+        dates: DateRange { first: day, last: day },
+        time_zone: time_zone.to_owned(),
+    }
+}
+
 /// At least one of each kind. The last one stops the service.
 fn every_request() -> Vec<Request> {
     // A new kind has to be added here and below.
@@ -867,6 +876,7 @@ fn every_request() -> Vec<Request> {
         | Request::Tools(_)
         | Request::Efficiency(_)
         | Request::SubscribeToChanges
+        | Request::Reindex(_)
         | Request::Stop => {}
     };
     let mut requests = vec![Request::Status];
@@ -902,6 +912,11 @@ fn every_request() -> Vec<Request> {
         Request::Tools(tools_of(filter(), CONTENT, Some(CONTENT))),
         Request::Efficiency(EfficiencyRequest { filter: filter() }),
     ]);
+    for source in [None, Some("home"), Some(CONTENT)] {
+        let time_zone = if source.is_some() { "Europe/London" } else { CONTENT };
+        requests.push(Request::Reindex(reindex(source, None, time_zone)));
+    }
+    requests.push(Request::Reindex(reindex(None, None, "Europe/London")));
     requests.extend([Request::SubscribeToChanges, Request::Stop]);
     requests
 }
@@ -1039,6 +1054,44 @@ fn a_restart_does_not_forget_what_was_skipped_or_count_it_twice() {
     home.claude().append(MAIN, unknown);
     eventually("it is seen again", || imported(&home).unknown_types.first[0].times == 2);
     assert!(!running.log().contains(NEVER_SEEN), "{}", running.log());
+}
+
+#[test]
+fn a_reindex_reads_everything_that_is_meant_again_and_changes_nothing_else() {
+    let home = Home::new();
+    let lines: Vec<_> = (0..60)
+        .map(|second| Main.reply(second, &format!("msg_{second:02}"), &text()))
+        .collect();
+    home.claude().write(MAIN, text_of(&lines));
+    let _running = Running::start(&home.path());
+    imported(&home);
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let reindex_and_wait = |request| {
+        client.reindex(request).unwrap();
+        eventually("it has been read again", || imported(&home).reindexing_since.is_none());
+        let messages: i64 = find(&home, "SELECT count(*) FROM message").unwrap();
+        let last_change: i64 = find(&home, "SELECT value FROM meta WHERE key = 'change_number'").unwrap();
+        (messages, last_change)
+    };
+
+    let (messages, last_change) = reindex_and_wait(reindex(None, None, "UTC"));
+    assert_eq!(messages, 60);
+    assert_eq!(reindex_and_wait(reindex(Some("home"), None, "UTC")), (60, last_change));
+
+    // An edit that keeps the size and both ends goes unnoticed until then.
+    let edited = text_of(&lines).replace("msg_30", "msg_xx");
+    home.claude().write(MAIN, edited);
+    assert_eq!(
+        reindex_and_wait(reindex(None, Some("2026-03-04"), "UTC")),
+        (60, last_change)
+    );
+    assert_eq!(reindex_and_wait(reindex(None, Some("2026-03-02"), "UTC")).0, 61);
+
+    let refused = client.reindex(reindex(Some("orchard"), None, "UTC")).unwrap_err();
+    assert!(
+        matches!(refused, ClientError::Refused(RequestError::UnknownSource)),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -1248,6 +1301,8 @@ fn no_content_reaches_a_file_or_the_log() {
             "alder",
             "Bash",
             "unknown_time_zone",
+            "unknown_source",
+            r#""answer":"reindexing""#,
             "subscribed",
             r#""title":"Pears""#,
             r#""branches":["feature/pears"]"#,
