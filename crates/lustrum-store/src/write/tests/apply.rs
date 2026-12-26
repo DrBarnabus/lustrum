@@ -256,6 +256,40 @@ fn a_message_split_over_two_batches_is_completed() {
 }
 
 #[test]
+fn a_message_described_again_at_the_same_position_is_only_completed() {
+    let mut store = empty_store();
+    for (effort, stop_reason) in [("low", None), ("high", Some("tool_use"))] {
+        let mut batch = batch("item-1");
+        batch.messages.push(Message {
+            effort: Some(effort.to_owned()),
+            stop_reason: stop_reason.map(str::to_owned),
+            ..message("message-1", 10, 200)
+        });
+        store.apply(&batch).unwrap();
+    }
+
+    let is_completed = "SELECT (effort, stop_reason) = ('low', 'tool_use') FROM message";
+    assert!(value::<bool>(&store, is_completed));
+}
+
+#[test]
+fn a_session_described_again_at_the_same_position_is_only_completed() {
+    let mut store = empty_store();
+    for (title, client_version) in [("Fix the till", None), ("Fix the scales", Some("2.1.0"))] {
+        let mut batch = batch("item-1");
+        batch.sessions.push(Session {
+            title: Some(title.to_owned()),
+            client_version: client_version.map(str::to_owned),
+            ..session("session-1", 10)
+        });
+        store.apply(&batch).unwrap();
+    }
+
+    let is_completed = "SELECT (title, client_version) = ('Fix the till', '2.1.0') FROM session";
+    assert!(value::<bool>(&store, is_completed));
+}
+
+#[test]
 fn a_tool_call_is_completed_whatever_order_its_parts_arrive_in() {
     let mut call = batch("item-1");
     call.messages.push(Message {
