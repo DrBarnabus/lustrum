@@ -78,6 +78,21 @@ fn a_call_is_priced_once_its_model_has_a_price() {
 }
 
 #[test]
+fn prices_from_before_a_restart_count_for_calls_after_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store.db");
+    let mut store = Store::open(&path).unwrap();
+    store.replace_prices(Downloaded, &[priced(0, 3)]).unwrap();
+    drop(store);
+
+    let mut store = Store::open(&path).unwrap();
+    store.register_source(&source("home")).unwrap();
+    store.apply(&calls_at(&[100])).unwrap();
+
+    assert_eq!(costs(&store), [Some(3)]);
+}
+
+#[test]
 fn a_call_is_priced_once_the_rate_it_needs_is_known() {
     let mut store = empty_store();
     let mut batch = calls_at(&[100]);

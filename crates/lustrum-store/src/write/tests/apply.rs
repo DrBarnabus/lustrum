@@ -836,6 +836,28 @@ fn a_project_kept_from_an_earlier_reading_gives_way_to_one_found_later() {
     assert_eq!(roots, ["/home/sam/shop", "/home/sam/shop", "/home/sam/till"]);
 }
 
+#[test]
+fn a_project_kept_from_an_earlier_reading_counts_before_that_of_a_later_item() {
+    let mut store = empty_store();
+    for (item, reading, first_event_at, project) in [
+        ("item-1", 1, 100, project("/home/sam/shop")),
+        ("item-1", 2, 100, None),
+        ("item-2", 1, 200, project("/home/sam/till")),
+    ] {
+        let mut batch = batch(item);
+        batch.reading = reading;
+        batch.sessions.push(Session {
+            project,
+            first_event_at: Some(first_event_at),
+            ..session("session-1", 0)
+        });
+        store.apply(&batch).unwrap();
+    }
+
+    let root = "SELECT root_path FROM session JOIN project ON project.id = project_id";
+    assert_eq!(value::<String>(&store, root), "/home/sam/shop");
+}
+
 #[derive(Clone, Copy)]
 enum Resolved {
     Known(&'static str),
