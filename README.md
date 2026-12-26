@@ -64,7 +64,7 @@ They are the same on Windows, macOS and Linux:
 | Database and logs | `$LUSTRUM_HOME/data` | `$XDG_DATA_HOME/lustrum`, or `~/.local/share/lustrum` |
 | State | `$LUSTRUM_HOME/state` | `~/.local/state/lustrum` |
 
-The first start saves which configuration, data and Claude Code folders it uses in `folders.toml` in the state folder. Every later start uses the same ones, even if `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `CLAUDE_CONFIG_DIR` has changed. If there is no database in the saved data folder, it warns and creates a new one. Another `LUSTRUM_HOME` is a separate copy with folders of its own. On macOS and Linux its path can have at most 80 bytes, because a socket is created in the state folder.
+The first start saves which configuration, data and Claude Code folders it uses in `folders.toml` in the state folder. Every later start uses the same ones, even if `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `CLAUDE_CONFIG_DIR` has changed. If there is no database in the saved data folder, it warns and creates a new one. Another `LUSTRUM_HOME` is a separate copy with folders of its own. On macOS and Linux its path can have at most 80 bytes, because a socket is created in the state folder. There, `lustrumd` also refuses to start as root if the home it would use belongs to another user, so don't run it with `sudo`.
 
 `lustrumd` logs to standard error and to the `logs` folder beside the database. It starts a new file each day in UTC, and keeps the last 7. A start that fails before it knows the data folder is logged in the `logs` folder in the state folder instead. The log never names a file unless `LUSTRUM_LOG` is set to `debug`.
 

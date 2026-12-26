@@ -18,6 +18,11 @@ pub enum HomeError {
     Unusable(#[source] io::Error),
     #[error("the user's home folder can't be found")]
     UserHomeUnknown,
+    #[error(
+        "this runs as root, but the home folder that Lustrum should use belongs to another user. Run it without sudo, \
+         or set LUSTRUM_HOME to a folder of root's own"
+    )]
+    RootElsewhere,
 }
 
 /// What decides where the service and its clients find each other.
@@ -30,8 +35,15 @@ pub struct Home {
 
 impl Home {
     /// A debug build must be told which folder to use, so that it can't touch an installed copy.
+    ///
+    /// Root must not use the folder of another user, as it can with `sudo`. That user could then no longer open what is
+    /// created there.
     pub fn read() -> Result<Self, HomeError> {
-        Self::from_variable(env::var_os("LUSTRUM_HOME"), env::home_dir())?.allowed_for(cfg!(debug_assertions))
+        let home = Self::from_variable(env::var_os("LUSTRUM_HOME"), env::home_dir())?;
+        let home = home.allowed_for(cfg!(debug_assertions))?;
+        #[cfg(unix)]
+        let home = home.allowed_for_user(rustix::process::geteuid().as_raw())?;
+        Ok(home)
     }
 
     fn from_variable(lustrum: Option<OsString>, user: Option<PathBuf>) -> Result<Self, HomeError> {
@@ -45,6 +57,20 @@ impl Home {
     fn allowed_for(self, is_debug_build: bool) -> Result<Self, HomeError> {
         if is_debug_build && self.lustrum.is_none() {
             return Err(HomeError::NotSet);
+        }
+        Ok(self)
+    }
+
+    /// One that doesn't exist yet will belong to whoever creates it.
+    #[cfg(unix)]
+    fn allowed_for_user(self, user: u32) -> Result<Self, HomeError> {
+        use std::os::unix::fs::MetadataExt;
+
+        const ROOT: u32 = 0;
+
+        let folder = self.base().ok().and_then(|folder| folder.metadata().ok());
+        if folder.is_some_and(|folder| folder.uid() != ROOT) && user == ROOT {
+            return Err(HomeError::RootElsewhere);
         }
         Ok(self)
     }
@@ -93,6 +119,28 @@ mod tests {
         assert!(without.allowed_for(false).is_ok());
         assert!(with.clone().allowed_for(true).is_ok());
         assert!(with.allowed_for(false).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_root_is_kept_from_the_home_of_another_user() {
+        use std::os::unix::fs::MetadataExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let missing = folder.path().join("missing");
+        let owner = folder.path().metadata().unwrap().uid();
+
+        for home in [home(Some(folder.path()), None), home(None, Some(folder.path()))] {
+            assert!(home.clone().allowed_for_user(owner).is_ok());
+            assert!(home.clone().allowed_for_user(owner + 1).is_ok());
+            // The tests themselves may run as root.
+            if owner != 0 {
+                let refusal = home.allowed_for_user(0).unwrap_err();
+                assert!(refusal.to_string().contains("without sudo"), "{refusal}");
+            }
+        }
+        assert!(home(Some(&missing), None).allowed_for_user(0).is_ok());
+        assert!(home(None, None).allowed_for_user(0).is_ok());
     }
 
     #[test]
