@@ -3,7 +3,7 @@ use serde_json::value::RawValue;
 
 use super::{
     json::{MAX_COUNT, Object},
-    record::{ModelUsage, Usage, UsageByModel},
+    record::{ModelUsage, Record, Usage, UsageByModel},
     report::RecordError,
 };
 
@@ -134,9 +134,20 @@ fn context_of(tokens: &Tokens) -> Result<u64, RecordError> {
         .ok_or(RecordError::UnexpectedValue)
 }
 
-pub fn recorded(by_model: Option<&RawValue>, total_cost: Option<&RawValue>) -> Result<Vec<RecordedUsage>, RecordError> {
-    let by_model: Option<UsageByModel> = parse(by_model)?;
-    let total_cost: Option<f64> = parse(total_cost)?;
+/// Leaves out every cost if the record says that it lacks that of a model.
+pub fn recorded(record: &Record<'_>) -> Result<Vec<RecordedUsage>, RecordError> {
+    let mut usage = usage_and_cost(record)?;
+    if parse(record.has_unknown_model_cost)? == Some(true) {
+        for usage in &mut usage {
+            usage.cost_nanodollars = None;
+        }
+    }
+    Ok(usage)
+}
+
+fn usage_and_cost(record: &Record<'_>) -> Result<Vec<RecordedUsage>, RecordError> {
+    let by_model: Option<UsageByModel> = parse(record.model_usage)?;
+    let total_cost: Option<f64> = parse(record.total_cost_usd)?;
     if by_model.is_none() && total_cost.is_none() {
         return Err(RecordError::MissingValue);
     }

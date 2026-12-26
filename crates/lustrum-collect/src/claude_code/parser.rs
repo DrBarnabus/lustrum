@@ -477,7 +477,7 @@ impl Parser {
             session: self.thread.session.clone(),
             position,
             latest_message_at: self.state.latest_message_at,
-            usage: usage::recorded(record.model_usage, record.total_cost_usd)?,
+            usage: usage::recorded(record)?,
         });
         Ok(())
     }

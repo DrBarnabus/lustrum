@@ -129,6 +129,21 @@ fn a_recorded_total_can_name_no_model() {
 }
 
 #[test]
+fn a_recorded_cost_that_lacks_a_model_counts_as_not_recorded() {
+    let usage_in = |line: String| parse(Main, &[line]).batch.recorded_totals.remove(0).usage;
+    let incomplete = |line: String| line.but(r#""hasUnknownModelCost":false"#, r#""hasUnknownModelCost":true"#);
+
+    for line in [cost_state(), empty_cost_state()] {
+        let mut expected = usage_in(line.clone());
+        assert!(expected.iter().all(|usage| usage.cost_nanodollars.is_some()));
+        for usage in &mut expected {
+            usage.cost_nanodollars = None;
+        }
+        assert_eq!(usage_in(incomplete(line)), expected);
+    }
+}
+
+#[test]
 fn a_recorded_cost_must_be_one_that_can_be_stored() {
     for (cost, error) in [
         ("-0.5", RecordError::UnexpectedValue),
