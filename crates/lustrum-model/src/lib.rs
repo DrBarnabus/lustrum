@@ -1,4 +1,5 @@
 mod batch;
+mod efficiency;
 mod filter;
 mod named;
 mod overview;
@@ -14,6 +15,7 @@ pub use batch::{
     RecordedTotal, RecordedUsage, RequestPurpose, Session, StartedBy, Thread, ThreadId, ThreadKey, Tokens, Tool,
     ToolCall, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
+pub use efficiency::{Efficiency, EfficiencyBucket, EfficiencyRequest};
 pub use filter::{DateRange, Filter, Period, ProjectKey};
 pub use overview::{
     ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, CostBucket, CostSeries, CostStack, Overview,

@@ -88,8 +88,12 @@ impl ToolTotals {
 
     /// `None` if no call ran and finished.
     pub fn failure_rate(&self) -> Option<f64> {
-        share(self.failed, self.succeeded + self.failed)
+        failure_rate(self.succeeded, self.failed)
     }
+}
+
+pub fn failure_rate(succeeded: u64, failed: u64) -> Option<f64> {
+    share(failed, succeeded + failed)
 }
 
 /// Each percentile is the time of a real call: the shortest that at least that share of the calls didn't exceed.

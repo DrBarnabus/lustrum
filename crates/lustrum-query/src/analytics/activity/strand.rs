@@ -38,23 +38,32 @@ pub struct Stretch {
     pub owner: Option<Message>,
 }
 
+/// Whose work each event is, given the message that each is a record of: the one at or before it, or the next one if
+/// there is none.
+pub fn owners(records: impl Iterator<Item = Option<Message>> + Clone) -> impl Iterator<Item = Option<Message>> {
+    let first = records.clone().flatten().next();
+    records.scan(first, |owner, record| {
+        *owner = record.or(*owner);
+        Some(*owner)
+    })
+}
+
 /// When a strand was working, given all of its events in order. A stretch ends where the work stops or has a new owner.
 pub fn stretches(events: &[Event]) -> Vec<Stretch> {
     debug_assert!(events.is_sorted_by_key(|event| event.at));
     let ends = events.iter().filter(|event| event.duration == Some(Edge::End));
     let recorded_until = ends.map(|event| event.at).max();
-    let mut owner = events.iter().find_map(|event| event.message);
     let mut open_durations = 0_i64;
     let mut runs_until = None;
     let mut stretches: Vec<Stretch> = Vec::new();
-    for (event, next) in events.iter().zip(events.iter().skip(1)) {
+    let owned = events.iter().zip(owners(events.iter().map(|event| event.message)));
+    for ((event, owner), next) in owned.zip(events.iter().skip(1)) {
         match event.duration {
             Some(Edge::Start) => open_durations += 1,
             Some(Edge::End) => open_durations -= 1,
             None => {}
         }
         runs_until = runs_until.max(event.runs_until);
-        owner = event.message.or(owner);
 
         let is_after_durations = recorded_until.is_none_or(|until| event.at > until);
         let is_short = next.at - event.at <= LONGEST_GAP_MS;

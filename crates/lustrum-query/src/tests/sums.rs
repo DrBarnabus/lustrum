@@ -8,8 +8,8 @@ use jiff::{
     tz::TimeZone,
 };
 use lustrum_model::{
-    Batch, Compaction, Cost, DateRange, Dimension, Filter, Message, Outcome, Overview, ProjectKey, SessionPage,
-    ThreadKey, ToolKind, ToolResult, ToolStart, Totals, Turn, TurnSpan,
+    Batch, Compaction, Cost, DateRange, Dimension, EfficiencyBucket, Filter, Message, Outcome, Overview, ProjectKey,
+    SessionPage, ThreadKey, ToolKind, ToolResult, ToolStart, Totals, Turn, TurnSpan,
 };
 use proptest::{collection::vec, option, prelude::*, sample::select};
 
@@ -92,7 +92,17 @@ struct Scene {
     /// When each recorded duration starts and ends.
     durations: Vec<(i64, i64)>,
     said: Vec<Said>,
-    compactions: Vec<i64>,
+    /// When each one happened, and how large the context was.
+    compactions: Vec<(i64, Option<u64>)>,
+}
+
+impl Scene {
+    fn subagent(&self) -> Option<usize> {
+        match self.strand {
+            Strand::Subagent(number) => Some(number),
+            Strand::Turn(_) | Strand::NoTurn => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -180,7 +190,7 @@ fn scene() -> impl Strategy<Value = Scene> {
             option::of(-45..0_i64),
             vec((-40..40_i64, 0..25_i64), 0..=most_durations),
             vec(said_around(moment), 0..6),
-            vec(-40..40_i64, 0..2),
+            vec((-40..40_i64, option::weighted(0.8, 0..9_u64)), 0..4),
         )
             .prop_map(move |(turn_starts_at, durations, said, compactions)| Scene {
                 session,
@@ -191,7 +201,7 @@ fn scene() -> impl Strategy<Value = Scene> {
                     .map(|(from, length)| (moment + from, moment + from + length))
                     .collect(),
                 said,
-                compactions: compactions.into_iter().map(|at| moment + at).collect(),
+                compactions: compactions.into_iter().map(|(at, size)| (moment + at, size)).collect(),
             })
     })
 }
@@ -268,13 +278,13 @@ impl Work {
             }
             turn_id = Some(id);
         }
-        for (index, &minute) in scene.compactions.iter().enumerate() {
+        for (index, &(minute, tokens_before)) in scene.compactions.iter().enumerate() {
             batch.compactions.push(Compaction {
                 thread: thread.clone(),
                 id: format!("compaction-{number}-{index}"),
                 occurred_at: self.time(minute),
                 triggered_by: None,
-                tokens_before: None,
+                tokens_before,
                 tokens_after: None,
                 duration_ms: None,
             });
@@ -494,7 +504,9 @@ fn active_minutes(work: &Work, choice: &Choice) -> BTreeSet<(i64, usize)> {
                 let starts = deeds.turn_starts_at.into_iter().chain(scene.turn_starts_at);
                 deeds.turn_starts_at = starts.min();
             }
-            Strand::Subagent(_) => deeds.compactions.extend(&scene.compactions),
+            Strand::Subagent(_) => deeds
+                .compactions
+                .extend(scene.compactions.iter().map(|(minute, _)| minute)),
             Strand::NoTurn => {}
         }
     }
@@ -666,6 +678,55 @@ fn assert_sessions_are_true(
     Ok(())
 }
 
+/// The smallest value that at least half of them don't exceed.
+fn median(values: &[u64]) -> Option<u64> {
+    let is_enough = |value: &&u64| 2 * values.iter().filter(|other| other <= value).count() >= values.len();
+    values.iter().filter(is_enough).min().copied()
+}
+
+fn assert_efficiency_is_true(work: &Work, choice: &Choice, buckets: &[EfficiencyBucket]) -> Result<(), TestCaseError> {
+    let (first, last) = choice.dates(work);
+    let bucket_of = |minute: i64| {
+        let is_in = (first..=last).contains(&work.local(minute).date());
+        let has_begun = |bucket: &EfficiencyBucket| bucket.starts_at <= work.time(minute);
+        is_in.then(|| buckets.iter().rposition(has_begun).unwrap())
+    };
+    let mut threads: BTreeMap<_, Deeds<'_>> = BTreeMap::new();
+    let mut outcomes = vec![(0, 0); buckets.len()];
+    for scene in &work.scenes {
+        let deeds = threads.entry((scene.session, scene.subagent())).or_default();
+        deeds.said.extend(&scene.said);
+        let said = scene.said.iter();
+        let said = said.filter(|said| choice.has_message(work, scene.session, said));
+        for tool in said.flat_map(|said| &said.tools) {
+            if let Some(bucket) = bucket_of(tool.starts_at()) {
+                outcomes[bucket].0 += u64::from(tool.has_ended_as(Outcome::Succeeded));
+                outcomes[bucket].1 += u64::from(tool.has_ended_as(Outcome::Failed));
+            }
+        }
+    }
+    let mut compactions = vec![Vec::new(); buckets.len()];
+    for scene in &work.scenes {
+        let deeds = &threads[&(scene.session, scene.subagent())];
+        for &(minute, size) in &scene.compactions {
+            let is_chosen = match deeds.owner_at(minute) {
+                Some(said) => choice.has_message(work, scene.session, said),
+                None => choice.has_work_without_message(work, scene.session),
+            };
+            if let Some(bucket) = bucket_of(minute).filter(|_| is_chosen) {
+                compactions[bucket].push(size);
+            }
+        }
+    }
+    for ((bucket, compactions), outcomes) in buckets.iter().zip(compactions).zip(outcomes) {
+        prop_assert_eq!(bucket.compactions, compactions.len() as u64);
+        let sizes: Vec<_> = compactions.into_iter().flatten().collect();
+        prop_assert_eq!(bucket.median_tokens_before_compaction, median(&sizes));
+        prop_assert_eq!((bucket.succeeded_tool_calls, bucket.failed_tool_calls), outcomes);
+    }
+    Ok(())
+}
+
 fn total_of(costs: impl IntoIterator<Item = Cost>) -> (u64, u64) {
     costs.into_iter().fold((0, 0), |(nanodollars, unpriced_tokens), cost| {
         (
@@ -732,6 +793,7 @@ proptest! {
             assert_is_true(&work, choice, &overview)?;
             assert_parts_add_up(&replica, filter.clone(), &overview)?;
             assert_sessions_are_true(&work, choice, &sessions(&replica, filter.clone()), &overview.totals)?;
+            assert_efficiency_is_true(&work, choice, &efficiency(&replica, filter.clone()).buckets)?;
             assert_report_adds_up(&replica, filter, choice.by, &overview.totals)?;
         }
     }

@@ -1,5 +1,6 @@
 mod activity;
 mod calendar;
+mod efficiency;
 mod grouping;
 mod selection;
 mod sessions;
@@ -12,8 +13,9 @@ use duckdb::Connection;
 use jiff::ToSpan;
 use lustrum_model::{
     ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, Cost, CostBucket, CostSeries, CostStack, DateRange,
-    Dimension, Filter, Group, Overview, OverviewRequest, Period, PreviousPeriod, Report, ReportRequest, SessionPage,
-    SessionPeak, SessionsRequest, StackBy, Timestamp, Tools, ToolsRequest, Totals, UsageReport, UsageRow,
+    Dimension, Efficiency, EfficiencyRequest, Filter, Group, Overview, OverviewRequest, Period, PreviousPeriod, Report,
+    ReportRequest, SessionPage, SessionPeak, SessionsRequest, StackBy, Timestamp, Tools, ToolsRequest, Totals,
+    UsageReport, UsageRow,
 };
 
 use crate::{QueryError, Replica};
@@ -59,6 +61,13 @@ impl Replica {
         self.using_copy(|copy| {
             let transaction = copy.unchecked_transaction()?;
             tools::tools(&transaction, request)
+        })
+    }
+
+    pub fn efficiency(&self, request: &EfficiencyRequest) -> Result<Efficiency, QueryError> {
+        self.using_copy(|copy| {
+            let transaction = copy.unchecked_transaction()?;
+            efficiency::efficiency(&transaction, request)
         })
     }
 }

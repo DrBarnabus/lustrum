@@ -409,4 +409,10 @@ fn requests_and_results_survive_being_sent_as_json() {
     let shell = super::work::tools(&replica, filter.clone(), Some("Shell"));
     let json = serde_json::to_string(&shell).unwrap();
     assert_eq!(serde_json::from_str::<lustrum_model::Tools>(&json).unwrap(), shell);
+    let efficiency = efficiency(&replica, filter);
+    let json = serde_json::to_string(&efficiency).unwrap();
+    assert_eq!(
+        serde_json::from_str::<lustrum_model::Efficiency>(&json).unwrap(),
+        efficiency
+    );
 }

@@ -2,6 +2,7 @@ mod activity;
 mod changes;
 mod client_requests;
 mod comparison;
+mod efficiency;
 mod facts;
 mod overview;
 mod rebuild;

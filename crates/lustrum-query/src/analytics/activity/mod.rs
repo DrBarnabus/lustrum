@@ -1,3 +1,4 @@
+mod compactions;
 mod events;
 mod levels;
 mod ranges;
@@ -19,6 +20,7 @@ use crate::{
     QueryError,
     rows::{self, rows},
 };
+pub use compactions::{Compaction, compactions};
 pub use levels::{Level, active_ms, active_ms_by_bucket, heatmap, peaks};
 use ranges::{clipped, lengths, united_by_key};
 use strand::Message;

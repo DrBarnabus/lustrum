@@ -69,6 +69,11 @@ impl Selection {
         self.has_models
     }
 
+    /// Whether any condition is about messages, and not only about their sessions.
+    pub fn is_of_messages(&self) -> bool {
+        self.has_sources || self.has_locations || self.has_models
+    }
+
     /// Whether work that belongs to no message passes. Its source, location and model aren't known.
     pub fn has_work_without_message(&self, connection: &Connection) -> Result<bool, QueryError> {
         if self.has_sources || self.has_models {

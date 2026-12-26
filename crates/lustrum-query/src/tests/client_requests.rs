@@ -1,8 +1,8 @@
 //! Client requests are stored beside messages, but may change nothing except usage in any answer.
 
 use lustrum_model::{
-    Batch, BreakdownRow, ClientRequest, Cost, CostBucket, DateRange, Dimension, Filter, Group, ModelCall, Overview,
-    Report, ReportRequest, RequestPurpose, SessionPage, Totals, Usage,
+    Batch, BreakdownRow, ClientRequest, Cost, CostBucket, DateRange, Dimension, Efficiency, Filter, Group, ModelCall,
+    Overview, Report, ReportRequest, RequestPurpose, SessionPage, Tokens, Totals, Usage,
 };
 use proptest::{collection::vec, prelude::*};
 
@@ -101,6 +101,14 @@ fn sessions_without_usage(replica: &Replica, filter: &Filter) -> SessionPage {
     page
 }
 
+fn efficiency_without_usage(replica: &Replica, filter: &Filter) -> Efficiency {
+    let mut efficiency = efficiency(replica, filter.clone());
+    for bucket in &mut efficiency.buckets {
+        bucket.tokens = Tokens::default();
+    }
+    efficiency
+}
+
 fn reports(replica: &Replica, filter: &Filter, by: &[Dimension]) -> Vec<Report> {
     let report = |&by: &Dimension| {
         let filter = filter.clone();
@@ -136,6 +144,8 @@ proptest! {
             let [expected, found] = overviews.map(overview_without_usage);
             prop_assert_eq!(found, expected);
             let [expected, found] = [&without, &with].map(|replica| sessions_without_usage(replica, &filter));
+            prop_assert_eq!(found, expected);
+            let [expected, found] = [&without, &with].map(|replica| efficiency_without_usage(replica, &filter));
             prop_assert_eq!(found, expected);
             let [expected, found] = [&without, &with].map(|replica| reports(replica, &filter, &[choice.by, Dimension::Tool]));
             for (found, expected) in found.into_iter().zip(expected) {

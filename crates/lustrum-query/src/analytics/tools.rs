@@ -31,11 +31,23 @@ rows! {
         calls: u64,
         failed: u64,
     }
+
+    struct BucketOutcomes {
+        bucket_starts_at: i64,
+        succeeded: u64,
+        failed: u64,
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CallCounts {
     pub calls: u64,
+    pub failed: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Outcomes {
+    pub succeeded: u64,
     pub failed: u64,
 }
 
@@ -367,4 +379,35 @@ pub fn by_session(
         },
     )?;
     Ok(by_session)
+}
+
+/// What became of the calls that started in each bucket that has any.
+pub fn outcomes(
+    connection: &Connection,
+    selection: &Selection,
+    range: &Range<Timestamp>,
+    starts: &[Timestamp],
+) -> Result<HashMap<Timestamp, Outcomes>, QueryError> {
+    let query = format!(
+        "SELECT bucket_starts_at, (count(*) FILTER (WHERE outcome = 'succeeded'))::UBIGINT AS succeeded,
+                (count(*) FILTER (WHERE outcome = 'failed'))::UBIGINT AS failed
+         FROM {} ASOF JOIN (SELECT unnest($3::BIGINT[]) AS bucket_starts_at) ON started_at >= bucket_starts_at
+         GROUP BY bucket_starts_at",
+        calls(selection)
+    );
+    let mut outcomes = HashMap::new();
+    let buckets = id_list(starts.iter().copied().map(Some));
+    rows::read(
+        &mut connection.prepare(&query)?,
+        params![range.start, range.end, buckets],
+        |row: BucketOutcomes| {
+            let BucketOutcomes {
+                bucket_starts_at,
+                succeeded,
+                failed,
+            } = row;
+            outcomes.insert(bucket_starts_at, Outcomes { succeeded, failed });
+        },
+    )?;
+    Ok(outcomes)
 }

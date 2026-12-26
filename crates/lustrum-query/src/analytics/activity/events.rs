@@ -100,19 +100,46 @@ pub fn read_strands(
     Ok(())
 }
 
+fn of_strand(table: &str) -> String {
+    format!(
+        "{table} JOIN strand ON strand.thread_id = {table}.thread_id
+         AND strand.turn_id = CASE WHEN is_main THEN coalesce({table}.turn_id, 0) ELSE 0 END"
+    )
+}
+
+/// The first and last record of each message of the strands in `strand`, from the messages in `filtered`.
+pub fn message_records() -> String {
+    format!(
+        "SELECT strand.*, unnest([occurred_at, ended_at]) AS moment,
+                unnest([true, occurred_at = ended_at]) AS is_first_record,
+                ended_at AS runs_until, message_id, location_id, skill_id, passes_filter
+         FROM {}",
+        of_strand("filtered")
+    )
+}
+
+/// Expressions that find out which messages pass the filter. Only the calls of the threads in `strand` are looked at.
+pub fn filtered_messages(selection: &Selection) -> String {
+    // Unless `strand_call` is materialised, DuckDB filters every call there is by its model before its thread.
+    format!(
+        "strand_call AS MATERIALIZED (
+             SELECT message_id, model_id FROM model_call WHERE thread_id IN (SELECT thread_id FROM strand)
+         ),
+         filtered AS (
+             SELECT *, (true {} {}) AS passes_filter
+             FROM (SELECT *, id AS message_id FROM message)
+         )",
+        selection.of_facts(),
+        selection.of_messages("strand_call"),
+    )
+}
+
 fn query(selection: &Selection) -> String {
-    let of_strand = |table: &str| {
-        format!(
-            "{table} JOIN strand ON strand.thread_id = {table}.thread_id
-             AND strand.turn_id = CASE WHEN is_main THEN coalesce({table}.turn_id, 0) ELSE 0 END"
-        )
-    };
     let waiting_kinds: Vec<_> = ToolKind::ALL
         .iter()
         .filter(|&&kind| waits_for_others(kind))
         .map(|kind| format!("'{}'", kind.name()))
         .collect();
-    // Unless `strand_call` is materialised, DuckDB filters every call there is by its model before its thread.
     // Of the records at one moment, a message's first comes last, so that what follows belongs to it.
     format!(
         "WITH near AS (
@@ -129,13 +156,7 @@ fn query(selection: &Selection) -> String {
                              is_main
              FROM near JOIN thread ON thread.id = thread_id WHERE true {of_sessions}
          ),
-         strand_call AS MATERIALIZED (
-             SELECT message_id, model_id FROM model_call WHERE thread_id IN (SELECT thread_id FROM strand)
-         ),
-         filtered AS (
-             SELECT *, (true {of_facts} {of_messages}) AS passes_filter
-             FROM (SELECT *, id AS message_id FROM message)
-         ),
+         {filtered_messages},
          strand_turn AS (
              SELECT strand.*, turn.id, started_at
              FROM turn JOIN strand ON strand.thread_id = turn.thread_id
@@ -150,10 +171,7 @@ fn query(selection: &Selection) -> String {
              UNION ALL BY NAME
              SELECT * EXCLUDE (id, started_at), started_at AS moment FROM strand_turn
              UNION ALL BY NAME
-             SELECT strand.*, unnest([occurred_at, ended_at]) AS moment,
-                    unnest([true, occurred_at = ended_at]) AS is_first_record,
-                    ended_at AS runs_until, message_id, location_id, skill_id, passes_filter
-             FROM {filtered}
+             {message_records}
              UNION ALL BY NAME
              SELECT strand.*, unnest([started_at, ended_at]) AS moment,
                     CASE WHEN has_exact_start AND outcome IN ('succeeded', 'failed') AND kind NOT IN ({waiting_kinds})
@@ -166,9 +184,8 @@ fn query(selection: &Selection) -> String {
          SELECT * EXCLUDE (is_main, is_first_record) FROM event WHERE moment IS NOT NULL
          ORDER BY thread_id, turn_id, moment, coalesce(is_first_record, false), message_id NULLS FIRST",
         of_sessions = selection.of_sessions(),
-        of_facts = selection.of_facts(),
-        of_messages = selection.of_messages("strand_call"),
-        filtered = of_strand("filtered"),
+        filtered_messages = filtered_messages(selection),
+        message_records = message_records(),
         tool_call = of_strand("tool_call"),
         waiting_kinds = waiting_kinds.join(", "),
     )

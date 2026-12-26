@@ -4,7 +4,8 @@ use std::{
 };
 
 use lustrum_model::{
-    DateRange, Dimension, Direction, Filter, ReportRequest, SelectedTool, SessionColumn, SessionsRequest, ToolsRequest,
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, ReportRequest, SelectedTool, SessionColumn,
+    SessionsRequest, ToolsRequest,
 };
 use lustrum_store::Store;
 
@@ -125,6 +126,7 @@ fn each_request_has_its_own_answer() {
                 descriptor: None,
             }),
         }),
+        Request::Efficiency(EfficiencyRequest { filter }),
     ] {
         Frame::new(&request).unwrap().write(&mut input).unwrap();
     }
@@ -141,6 +143,7 @@ fn each_request_has_its_own_answer() {
                 Reply::Answered(Answer::Report(_)),
                 Reply::Answered(Answer::Sessions(_)),
                 Reply::Answered(Answer::Tools(_)),
+                Reply::Answered(Answer::Efficiency(_)),
             ]
         ),
         "{replies:?}"

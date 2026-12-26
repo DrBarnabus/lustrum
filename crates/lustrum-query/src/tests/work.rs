@@ -1,10 +1,11 @@
 //! Short ways to describe made-up work, at times that are easy to add up by hand.
 
 use lustrum_model::{
-    Batch, BreakdownRow, Cost, DateRange, Dimension, Direction, Filter, Group, Location, Message, ModelCall, Outcome,
-    Overview, OverviewRequest, Price, PriceOrigin, Project, Report, ReportRequest, SelectedTool, Session,
-    SessionColumn, SessionPage, SessionsRequest, StackBy, Thread, ThreadId, ThreadKey, Timestamp, TokenRates, Tokens,
-    Tool, ToolCall, ToolKind, ToolReport, ToolResult, ToolStart, Tools, ToolsRequest, Turn, TurnSpan, UsageReport,
+    Batch, BreakdownRow, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyRequest, Filter, Group, Location,
+    Message, ModelCall, Outcome, Overview, OverviewRequest, Price, PriceOrigin, Project, Report, ReportRequest,
+    SelectedTool, Session, SessionColumn, SessionPage, SessionsRequest, StackBy, Thread, ThreadId, ThreadKey,
+    Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolReport, ToolResult, ToolStart, Tools, ToolsRequest,
+    Turn, TurnSpan, UsageReport,
 };
 
 use super::{
@@ -284,6 +285,10 @@ pub fn tools(replica: &Replica, filter: Filter, selected: Option<&str>) -> Tools
         descriptor: None,
     });
     replica.tools(&ToolsRequest { filter, selected }).unwrap()
+}
+
+pub fn efficiency(replica: &Replica, filter: Filter) -> Efficiency {
+    replica.efficiency(&EfficiencyRequest { filter }).unwrap()
 }
 
 pub fn costs_and_sessions(rows: &[BreakdownRow]) -> Vec<(Group, Cost, u64)> {

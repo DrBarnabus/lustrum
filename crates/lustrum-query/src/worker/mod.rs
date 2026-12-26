@@ -128,6 +128,7 @@ fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -
         Request::Report(request) => replica.report(request).map(Answer::Report),
         Request::Sessions(request) => replica.sessions(request).map(Answer::Sessions),
         Request::Tools(request) => replica.tools(request).map(|tools| Answer::Tools(Box::new(tools))),
+        Request::Efficiency(request) => replica.efficiency(request).map(Answer::Efficiency),
     };
     Ok(match answer {
         Ok(answer) => Reply::Answered(answer),
