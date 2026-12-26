@@ -26,7 +26,7 @@ use std::{
 
 use lustrum_model::{Batch, Remaining, Source, SourceItem, ThreadKey, Timestamp};
 
-use super::{PARSER_VERSION, WORKTREE_FOLDER, report::Report};
+use super::{PARSER_VERSION, WORKTREE_FOLDER, parser::Launch, report::Report};
 use crate::{UnreachableSource, project::Resolver};
 use checkpoint::Checkpoint;
 use disk::Disk;
@@ -71,6 +71,7 @@ pub struct Item {
     /// When the transcript or its metadata last changed, whichever is later.
     pub modified_at: Timestamp,
     pub finished: Option<Finished>,
+    pub launches: Vec<Launch>,
 }
 
 /// A thread that had done its work then. It has gone on if anything happened in it later.
@@ -488,6 +489,7 @@ impl Collector {
             checkpoint,
             report,
             finished_at,
+            launches,
             ..
         } = reading;
         batch.source.clone_from(&self.source);
@@ -510,6 +512,7 @@ impl Collector {
                 thread: transcript.thread.clone(),
                 at,
             }),
+            launches,
         };
         (item, known)
     }

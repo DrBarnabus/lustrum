@@ -96,6 +96,7 @@ fn followed_by(mut earlier: Parsed, later: Parsed) -> Parsed {
     earlier.state = later.state;
     earlier.workflow_runs.extend(later.workflow_runs);
     earlier.finished_at = later.finished_at.or(earlier.finished_at);
+    earlier.launches.extend(later.launches);
     earlier.report.unmatched_answers += later.report.unmatched_answers;
     earlier.report.malformed_lines.extend(later.report.malformed_lines);
     for (unknown_type, count) in later.report.unknown_types {

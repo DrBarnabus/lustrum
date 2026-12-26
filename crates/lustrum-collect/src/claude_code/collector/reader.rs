@@ -13,7 +13,7 @@ use super::{
 };
 use crate::claude_code::{
     PARSER_VERSION,
-    parser::{Parser, WorkflowRun},
+    parser::{Launch, Parser, WorkflowRun},
     report::Report,
 };
 
@@ -67,6 +67,7 @@ pub struct Reading {
     pub report: Report,
     /// As in [`Parsed`](crate::claude_code::parser::Parsed).
     pub finished_at: Option<Timestamp>,
+    pub launches: Vec<Launch>,
     /// Those whose calls are in this batch.
     pub started_runs: Vec<WorkflowRun>,
     /// Whether the metadata was read as well.
@@ -168,6 +169,7 @@ pub fn read(disk: &Disk, task: &Task, now: Timestamp) -> io::Result<Outcome> {
         checkpoint,
         report: parsed.report,
         finished_at: parsed.finished_at,
+        launches: parsed.launches,
         started_runs: parsed.workflow_runs,
         has_metadata,
     };

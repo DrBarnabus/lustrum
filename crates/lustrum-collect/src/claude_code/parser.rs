@@ -90,6 +90,15 @@ pub struct Parsed {
     pub workflow_runs: Vec<WorkflowRun>,
     /// When the thread last finished its work. It has gone on if anything happened in it later.
     pub finished_at: Option<Timestamp>,
+    pub launches: Vec<Launch>,
+}
+
+/// A call that was answered as soon as the agents it starts were launched, so that they go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    /// The agent's own ID for the call.
+    pub tool_call: String,
+    pub at: Timestamp,
 }
 
 /// What the lines of a file are about.
@@ -114,6 +123,7 @@ pub struct Parser {
     pub(super) report: Report,
     workflow_runs: Vec<WorkflowRun>,
     finished_at: Option<Timestamp>,
+    launches: Vec<Launch>,
 }
 
 impl Parser {
@@ -134,6 +144,7 @@ impl Parser {
             report: Report::default(),
             workflow_runs: Vec::new(),
             finished_at: None,
+            launches: Vec::new(),
         }
     }
 
@@ -176,6 +187,7 @@ impl Parser {
             report: self.report,
             workflow_runs: self.workflow_runs,
             finished_at: self.finished_at,
+            launches: self.launches,
         }
     }
 
@@ -401,7 +413,7 @@ impl Parser {
         )?;
         for result in &results {
             if self.state.spawning_calls.remove(&result.tool_call) {
-                self.read_started_agents(record.tool_use_result, &result.tool_call);
+                self.read_started_agents(record.tool_use_result, result);
             }
         }
         if record.tool_ends_turn == Some(true) {
@@ -411,10 +423,18 @@ impl Parser {
         Ok(())
     }
 
-    fn read_started_agents(&mut self, result: Option<&RawValue>, tool_call: &str) {
-        let Object(started): Object<Started<'_>> = result
-            .and_then(|result| serde_json::from_str(result.get()).ok())
+    fn read_started_agents(&mut self, details: Option<&RawValue>, answer: &ToolResult) {
+        let tool_call = answer.tool_call.as_str();
+        let Object(started): Object<Started<'_>> = details
+            .and_then(|details| serde_json::from_str(details.get()).ok())
             .unwrap_or_default();
+        let names_any = started.agent_id.is_some() || started.run_id.is_some();
+        if names_any && started.status.as_deref() != Some("completed") {
+            self.launches.push(Launch {
+                tool_call: tool_call.to_owned(),
+                at: answer.ended_at,
+            });
+        }
         if let Some(agent) = started.agent_id {
             self.batch.threads.push(Thread {
                 key: ThreadKey {

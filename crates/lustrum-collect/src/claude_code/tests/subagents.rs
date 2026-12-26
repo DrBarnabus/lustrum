@@ -222,6 +222,34 @@ fn a_failed_call_starts_nothing() {
 }
 
 #[test]
+fn an_answer_only_launches_agents_unless_it_says_that_they_have_completed() {
+    let answered = |details: &str| {
+        let lines = [
+            Main.prompt(1, "p1"),
+            Main.reply(2, "msg_1", &tool_use("toolu_1", "Agent", "{}")),
+            Main.spawn_result(3, "p1", "toolu_1", details),
+        ];
+        parse(Main, &lines).launches
+    };
+    let launch = Launch {
+        tool_call: "toolu_1".to_owned(),
+        at: milliseconds(3),
+    };
+
+    for details in [
+        async_agent(AGENT),
+        spawned_member(""),
+        forked_skill(AGENT),
+        workflow("wf_1"),
+    ] {
+        assert_eq!(answered(&details), std::slice::from_ref(&launch), "{details}");
+    }
+    let completed = async_agent(AGENT).but("async_launched", "completed");
+    assert_eq!(answered(&completed), []);
+    assert_eq!(answered(&format!(r#""{CONTENT}""#)), []);
+}
+
+#[test]
 fn a_thread_finishes_with_a_final_reply_or_a_call_that_ends_its_turn() {
     let answer = |second, stop_reason: &str| {
         let reply = Subagent.reply(second, &format!("msg_{second}"), &text());

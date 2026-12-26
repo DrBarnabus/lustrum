@@ -224,6 +224,8 @@ pub struct Started<'a> {
     pub agent_id: Option<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "text")]
     pub run_id: Option<Cow<'a, str>>,
+    #[serde(borrow, deserialize_with = "text")]
+    pub status: Option<Cow<'a, str>>,
 }
 
 /// One block in the content of a tool result.
