@@ -30,12 +30,13 @@ use crate::{UnreachableSource, project::Resolver};
 use checkpoint::Checkpoint;
 use disk::Disk;
 use links::Links;
+pub use reader::BUFFER_LENGTH;
 use reader::{Known, Outcome, Reading, Task};
 use scan::{Found, Scan};
 use transcript::{Transcript, described_by};
 pub(crate) use watched::{Change, Watched};
 
-const MOST_READERS: usize = 4;
+pub const MOST_READERS: usize = 4;
 /// How many messages and tool results are handed over at once, unless a single batch has more.
 const MOST_FACTS: usize = 4000;
 

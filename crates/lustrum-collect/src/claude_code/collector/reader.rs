@@ -16,7 +16,7 @@ use crate::claude_code::{
     report::Report,
 };
 
-const BUFFER_LENGTH: usize = 256 * 1024;
+pub const BUFFER_LENGTH: usize = 256 * 1024;
 
 /// What is known about a transcript that has been read before.
 #[derive(Debug, Clone)]

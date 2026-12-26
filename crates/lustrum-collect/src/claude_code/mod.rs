@@ -12,8 +12,8 @@ mod usage;
 
 #[cfg(test)]
 pub(crate) use collector::tests as collector_tests;
+pub use collector::{BUFFER_LENGTH, CollectError, Collected, Collector, Failure, Item, MOST_READERS, Scope};
 pub(crate) use collector::{Change, Watched};
-pub use collector::{CollectError, Collected, Collector, Failure, Item, Scope};
 pub use report::{MalformedLine, RecordError, Report, TypeOf, UnknownType};
 
 /// Must be raised whenever the same records would be described differently, so that they are read again.
