@@ -4602,6 +4602,7 @@ dependencies = [
  "lustrum-model",
  "lustrum-store",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.24",
  "toml 1.2.3+spec-1.1.0",

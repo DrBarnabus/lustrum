@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lustrum_model::{Price, TokenRates};
-use lustrum_prices::Ratio;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, value::RawValue};
+
+use crate::Ratio;
 
 const PROVIDER: &str = "anthropic";
 const MULTIPLIERS: &str = "provider_specific_entry";
@@ -27,15 +28,23 @@ const OTHER_REQUESTS: [&str; 3] = ["_batches", "_flex", "_priority"];
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Entry(pub BTreeMap<String, f64>);
 
+/// By model name.
+pub type List = BTreeMap<String, Entry>;
+
 /// `None` if the text isn't a price list. A few versions are broken.
-pub fn read(text: &[u8]) -> Option<BTreeMap<String, Entry>> {
-    let list: Map<String, Value> = serde_json::from_slice(text).ok()?;
-    let entries = list.iter().filter_map(|(name, value)| {
-        let fields = value.as_object()?;
-        let is_anthropic = fields.get("litellm_provider").and_then(Value::as_str) == Some(PROVIDER);
-        (is_anthropic && name.contains("claude")).then(|| (name.clone(), Entry::new(fields)))
-    });
-    Some(entries.collect())
+pub fn read(text: &[u8]) -> Option<List> {
+    let list: BTreeMap<String, &RawValue> = serde_json::from_slice(text).ok()?;
+    let mut entries = List::new();
+    for (name, value) in list.into_iter().filter(|(name, _)| name.contains("claude")) {
+        let value: Value = serde_json::from_str(value.get()).ok()?;
+        let Some(fields) = value.as_object() else {
+            continue;
+        };
+        if fields.get("litellm_provider").and_then(Value::as_str) == Some(PROVIDER) {
+            entries.insert(name, Entry::new(fields));
+        }
+    }
+    Some(entries)
 }
 
 impl Entry {
@@ -70,7 +79,36 @@ impl Entry {
         Self(prices)
     }
 
-    pub fn bundled(price: &Price) -> Self {
+    /// The rates that don't follow from the input rate as usual.
+    pub fn unusual(&self) -> Vec<String> {
+        let contexts: BTreeSet<_> = self.0.keys().filter_map(|name| name.strip_prefix(INPUT)).collect();
+        contexts
+            .into_iter()
+            .filter_map(|context| Some((context, self.token_rates(context)?)))
+            .flat_map(|(context, rates)| {
+                let broken = Ratio::broken_by(&rates).into_iter();
+                broken.map(move |ratio| format!("{}{context}", ratio.name()))
+            })
+            .collect()
+    }
+
+    fn token_rates(&self, context: &str) -> Option<TokenRates> {
+        let nanodollars = |name: &str| {
+            let dollars = self.0.get(&format!("{name}{context}"))?;
+            Some((dollars * 1e9).round() as u64)
+        };
+        Some(TokenRates {
+            input: nanodollars(INPUT)?,
+            output: nanodollars(OUTPUT)?,
+            cache_read: nanodollars(CACHE_READ),
+            cache_write_5m: nanodollars(CACHE_WRITE_5M),
+            cache_write_1h: nanodollars(CACHE_WRITE_1H),
+        })
+    }
+}
+
+impl From<&Price> for Entry {
+    fn from(price: &Price) -> Self {
         let mut prices = BTreeMap::new();
         let mut add = |rates: &TokenRates, context: &str| {
             let rates = [
@@ -98,33 +136,6 @@ impl Entry {
             prices.insert(format!("{value} multiplier"), millionths as f64 / 1e6);
         }
         Self(prices)
-    }
-
-    /// The rates that don't follow from the input rate as usual.
-    pub fn unusual(&self) -> Vec<String> {
-        let contexts: BTreeSet<_> = self.0.keys().filter_map(|name| name.strip_prefix(INPUT)).collect();
-        contexts
-            .into_iter()
-            .filter_map(|context| Some((context, self.token_rates(context)?)))
-            .flat_map(|(context, rates)| {
-                let broken = Ratio::broken_by(&rates).into_iter();
-                broken.map(move |ratio| format!("{}{context}", ratio.name()))
-            })
-            .collect()
-    }
-
-    fn token_rates(&self, context: &str) -> Option<TokenRates> {
-        let nanodollars = |name: &str| {
-            let dollars = self.0.get(&format!("{name}{context}"))?;
-            Some((dollars * 1e9).round() as u64)
-        };
-        Some(TokenRates {
-            input: nanodollars(INPUT)?,
-            output: nanodollars(OUTPUT)?,
-            cache_read: nanodollars(CACHE_READ),
-            cache_write_5m: nanodollars(CACHE_WRITE_5M),
-            cache_write_1h: nanodollars(CACHE_WRITE_1H),
-        })
     }
 }
 

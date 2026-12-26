@@ -1,6 +1,7 @@
 //! The prices that Lustrum ships with, each from the day it applied.
 
 mod file;
+pub mod litellm;
 #[cfg(test)]
 mod tests;
 

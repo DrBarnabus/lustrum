@@ -3,19 +3,19 @@ use std::{
     fmt::Write,
 };
 
-use lustrum_prices::PriceFile;
-
-use crate::{
-    history::Version,
-    list::{self, Entry},
+use lustrum_prices::{
+    PriceFile,
+    litellm::{self, Entry, List},
 };
+
+use crate::history::Version;
 
 /// What changed for each model from one version of the price list to the next.
 pub struct Report {
     /// Each model's latest price.
-    bundled: BTreeMap<String, Entry>,
+    bundled: List,
     unlike_litellm: BTreeMap<String, String>,
-    known: Option<BTreeMap<String, Entry>>,
+    known: Option<List>,
     changes: BTreeMap<String, Vec<String>>,
     compared: usize,
     skipped: usize,
@@ -33,7 +33,7 @@ impl Report {
         Self {
             bundled: latest
                 .into_iter()
-                .map(|(name, price)| (name.clone(), Entry::bundled(price)))
+                .map(|(name, price)| (name.clone(), Entry::from(price)))
                 .collect(),
             unlike_litellm: file.unlike_litellm.clone(),
             known: None,
@@ -45,7 +45,7 @@ impl Report {
 
     /// The first version that can be read is what the others are compared with.
     pub fn add(&mut self, version: &Version, text: &[u8]) {
-        let Some(entries) = list::read(text) else {
+        let Some(entries) = litellm::read(text) else {
             self.skipped += 1;
             return;
         };

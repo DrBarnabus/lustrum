@@ -1,7 +1,6 @@
 //! Shows what is new in LiteLLM's price list, and where the bundled prices differ from it. A person decides what each change means and edits the bundled prices.
 
 mod history;
-mod list;
 mod report;
 #[cfg(test)]
 mod tests;
