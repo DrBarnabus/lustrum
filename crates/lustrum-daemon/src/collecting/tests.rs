@@ -449,9 +449,9 @@ fn a_stop_waits_for_the_change_that_has_begun_and_no_other() {
 }
 
 #[test]
-fn only_the_latest_change_is_carried_out() {
+fn only_the_latest_change_is_carried_out_or_tried_again() {
     let next = NextConfig::default();
-    let configs = ["one", "two"].map(|name| Config {
+    let [first, second, third] = ["one", "two", "three"].map(|name| Config {
         sources: Vec::new(),
         uses_default_source: false,
         price_overrides: Vec::new(),
@@ -460,13 +460,25 @@ fn only_the_latest_change_is_carried_out() {
             place: None,
         })],
     });
-    let [_, latest] = configs.clone();
+    let numbered = |config: &Config, number| NumberedConfig {
+        config: config.clone(),
+        number,
+    };
+    let failed = || Unstored {
+        config: numbered(&second, 2),
+        try_at: Instant::now(),
+        pause: SHORTEST_PAUSE,
+    };
 
-    configs.into_iter().for_each(|config| next.replace(config));
+    next.replace(first);
+    next.replace(second.clone());
+    assert_eq!(next.take(), Some(numbered(&second, 2)));
+    assert_eq!(next.take(), None);
 
-    assert!(!next.is_none());
-    assert_eq!(next.take(), Some(latest));
-    assert_eq!((next.take(), next.is_none()), (None, true));
+    assert_eq!(failed().retry(&next), (numbered(&second, 2), SHORTEST_PAUSE * 2));
+    next.replace(third.clone());
+    assert_eq!(failed().retry(&next), (numbered(&third, 3), SHORTEST_PAUSE));
+    assert_eq!(next.take(), None);
 }
 
 #[test]

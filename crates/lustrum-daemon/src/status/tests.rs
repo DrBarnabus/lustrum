@@ -365,7 +365,7 @@ fn the_configuration_can_fail_to_be_understood_or_stored() {
         board.describe().storing_failure,
         failure(3, StoringFailureReason::DiskError)
     );
-    board.note_configuration_stored(true);
+    board.note_configuration_stored(1);
     assert_eq!(
         board.describe().storing_failure,
         failure(5, StoringFailureReason::Other)
@@ -389,12 +389,12 @@ fn a_change_waits_until_it_is_in_use() {
     board.note_configuration_not_stored(StoringFailureReason::DiskFull, 3);
     assert_eq!(waiting(), Some((NotStored, 1, None)));
     board.note_configuration_understood(Understood::Changed, 4);
-    board.note_configuration_stored(false);
+    board.note_configuration_stored(1);
     assert_eq!(waiting(), Some((TakingUp, 4, None)));
 
     board.note_configuration_understood(without_source(65), 5);
     board.note_configuration_understood(without_source(66), 6);
-    board.note_configuration_stored(true);
+    board.note_configuration_stored(2);
     assert_eq!(waiting(), Some((NamesNoSource, 5, Some(65))));
     board.note_configuration_understood(Understood::AsBefore, 7);
     assert_eq!(waiting(), None);

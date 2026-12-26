@@ -47,6 +47,8 @@ struct Configuration {
     without_source: Option<(Timestamp, Timestamp)>,
     /// Since when there is a change that is to be taken up at once.
     taking_up_since: Option<Timestamp>,
+    /// How many of those there have been.
+    changes: u64,
     /// Of the one that is in use.
     warnings: Vec<ConfigurationWarning>,
     storing_failure: Option<StoringFailure>,
@@ -175,6 +177,7 @@ impl StatusBoard {
         };
         if understood == Understood::Changed {
             configuration.taking_up_since = Some(now);
+            configuration.changes += 1;
         }
         configuration.problem.take().is_some()
     }
@@ -189,11 +192,11 @@ impl StatusBoard {
         *failure = Some(StoringFailure { since, reason });
     }
 
-    /// It is then in use, unless there is a newer one.
-    pub fn note_configuration_stored(&self, is_latest: bool) {
+    /// `change` says which of the changes was stored, counted from 1. It is then in use, unless there is a newer one.
+    pub fn note_configuration_stored(&self, change: u64) {
         let mut configuration = self.lock_configuration();
         configuration.storing_failure = None;
-        if is_latest {
+        if change == configuration.changes {
             configuration.taking_up_since = None;
         }
     }

@@ -154,22 +154,36 @@ enum Event {
 
 /// The latest configuration that is still to be taken up. An older one never is, because each can take long.
 #[derive(Debug, Clone, Default)]
-struct NextConfig(Arc<Mutex<Option<Config>>>);
+struct NextConfig(Arc<Mutex<Changed>>);
+
+#[derive(Debug, Default)]
+struct Changed {
+    config: Option<Config>,
+    /// How many there have been, including this one.
+    count: u64,
+}
+
+/// A configuration, and which of the changes since the start it came with.
+#[derive(Debug, PartialEq, Eq)]
+struct NumberedConfig {
+    config: Config,
+    number: u64,
+}
 
 impl NextConfig {
     fn replace(&self, config: Config) {
-        *self.lock() = Some(config);
+        let mut changed = self.lock();
+        changed.config = Some(config);
+        changed.count += 1;
     }
 
-    fn take(&self) -> Option<Config> {
-        self.lock().take()
+    fn take(&self) -> Option<NumberedConfig> {
+        let mut changed = self.lock();
+        let number = changed.count;
+        changed.config.take().map(|config| NumberedConfig { config, number })
     }
 
-    fn is_none(&self) -> bool {
-        self.lock().is_none()
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Option<Config>> {
+    fn lock(&self) -> MutexGuard<'_, Changed> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -365,9 +379,19 @@ struct Collecting<'a> {
 
 /// A configuration that is in use as far as possible, but couldn't be stored.
 struct Unstored {
-    config: Config,
+    config: NumberedConfig,
     try_at: Instant,
     pause: Duration,
+}
+
+impl Unstored {
+    /// What to store instead, and how long to wait if that fails as well.
+    fn retry(self, next: &NextConfig) -> (NumberedConfig, Duration) {
+        match next.take() {
+            Some(newer) => (newer, SHORTEST_PAUSE),
+            None => (self.config, (self.pause * 2).min(LONGEST_PAUSE)),
+        }
+    }
 }
 
 /// What a source is followed from.
@@ -495,8 +519,9 @@ impl Collecting<'_> {
                 }
                 Some(Event::Stop) => break,
                 None => {
-                    if let Some(Unstored { config, pause, .. }) = self.unstored.take() {
-                        self.reconfigure(config, (pause * 2).min(LONGEST_PAUSE))?;
+                    if let Some(unstored) = self.unstored.take() {
+                        let (config, pause) = unstored.retry(&self.next_config);
+                        self.reconfigure(config, pause)?;
                     }
                 }
             }
@@ -517,7 +542,8 @@ impl Collecting<'_> {
     }
 
     /// As [`Self::take_up`], but if it can't be stored, that is tried again after the pause.
-    fn reconfigure(&mut self, config: Config, pause: Duration) -> Result<(), CollectError> {
+    fn reconfigure(&mut self, numbered: NumberedConfig, pause: Duration) -> Result<(), CollectError> {
+        let NumberedConfig { config, number } = &numbered;
         let now = Timestamp::now().as_millisecond();
         self.status.note_configuration_begun(now);
         let is_kept = |followed: &Followed| config.sources.contains(&followed.source);
@@ -525,10 +551,10 @@ impl Collecting<'_> {
             // Before anything of theirs is stored.
             self.inbox.source_changes.fetch_add(1, SeqCst);
         }
-        match self.take_up(&config) {
+        match self.take_up(config) {
             Ok(()) => {
                 self.unstored = None;
-                self.status.note_configuration_stored(self.next_config.is_none());
+                self.status.note_configuration_stored(*number);
                 tracing::info!("the changed configuration is in use");
                 self.changes.tell_of_status(&self.status);
                 Ok(())
@@ -538,7 +564,7 @@ impl Collecting<'_> {
                 self.status.note_configuration_not_stored(error.reason(), now);
                 self.changes.tell_of_failure(&self.status);
                 self.unstored = Some(Unstored {
-                    config,
+                    config: numbered,
                     try_at: Instant::now() + pause,
                     pause,
                 });

@@ -140,6 +140,7 @@ impl<F: Fn(Config)> Reader<F> {
         if self.settled.as_ref() == Some(&seen) {
             self.unsettled = None;
             if let Some(due) = self.without_source.take_if(|without| without.takes_effect_at <= now) {
+                self.forget_text_if_empty(&seen);
                 self.status.note_configuration_understood(Understood::Changed, date());
                 self.take_up(due.config);
                 self.changes.tell_of_status(&self.status);
@@ -149,12 +150,22 @@ impl<F: Fn(Config)> Reader<F> {
         match &self.unsettled {
             Some((before, since)) if *before == seen => {
                 if now.saturating_duration_since(*since) >= TIME_TO_SETTLE {
-                    (self.settled, self.unsettled) = (Some(seen), None);
                     self.understand(read, now);
+                    if self.without_source.is_none() {
+                        self.forget_text_if_empty(&seen);
+                    }
+                    (self.settled, self.unsettled) = (Some(seen), None);
                     self.changes.tell_of_status(&self.status);
                 }
             }
             _ => self.unsettled = Some((seen, now)),
+        }
+    }
+
+    /// To be called once nothing waits for the file to be written again.
+    fn forget_text_if_empty(&mut self, seen: &Seen) {
+        if seen.as_ref().is_ok_and(String::is_empty) {
+            self.has_text = false;
         }
     }
 
@@ -168,9 +179,6 @@ impl<F: Fn(Config)> Reader<F> {
     }
 
     fn understand(&mut self, read: io::Result<String>, now: Instant) {
-        if let Ok(text) = &read {
-            self.has_text = !text.is_empty();
-        }
         let understood = read
             .map_err(ConfigError::Unreadable)
             .and_then(|text| Config::understand(&text, &self.default_source));

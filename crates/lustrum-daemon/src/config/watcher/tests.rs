@@ -281,6 +281,32 @@ fn a_folder_that_goes_away_with_the_file_changes_nothing() {
     home.assert_nothing_changes();
 }
 
+#[test]
+fn a_folder_that_goes_away_after_its_file_was_emptied_does_not_lead_to_the_default_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut clocked = Clocked::new(&source("one"));
+    clocked.reader.file = file_in(&folder);
+    fs::create_dir(clocked.reader.file.parent().unwrap()).unwrap();
+    let mut read_twice = |at| {
+        for at in [at, at + TIME_TO_SETTLE] {
+            let read = clocked.reader.read();
+            clocked.reader.look_at(read, clocked.start + at);
+        }
+        (clocked.next(), clocked.waiting())
+    };
+
+    fs::write(file_in(&folder), source("one")).unwrap();
+    assert_eq!(read_twice(INTERVAL), (None, None));
+    fs::write(file_in(&folder), "").unwrap();
+    assert_eq!(read_twice(INTERVAL * 100), (None, Some(WaitingReason::NamesNoSource)));
+    fs::remove_dir_all(file_in(&folder).parent().unwrap()).unwrap();
+    assert_eq!(read_twice(INTERVAL * 100 + TIME_WITHOUT_SOURCE / 2), (None, None));
+    assert_eq!(read_twice(INTERVAL * 100 + TIME_WITHOUT_SOURCE * 2), (None, None));
+
+    let problem = clocked.reader.status.describe().configuration.problem;
+    assert_eq!(problem.unwrap().kind, ConfigurationProblemKind::Unreadable);
+}
+
 #[cfg(unix)]
 #[test]
 fn the_file_can_be_a_link_to_another_folder() {

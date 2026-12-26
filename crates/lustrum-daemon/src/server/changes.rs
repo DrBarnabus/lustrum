@@ -207,7 +207,7 @@ mod tests {
             ("a change", &|| {
                 assert!(!status.note_configuration_understood(Understood::Changed, 6));
             }),
-            ("its end", &|| status.note_configuration_stored(true)),
+            ("its end", &|| status.note_configuration_stored(1)),
             ("another source", &|| status.list(&[])),
         ];
         for (what, happen) in happenings {
