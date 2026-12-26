@@ -143,6 +143,28 @@ fn a_recorded_cost_must_be_one_that_can_be_stored() {
 }
 
 #[test]
+fn a_count_must_be_one_that_can_be_stored() {
+    let largest = i64::MAX as u64;
+    for (line, field) in [
+        (Main.compaction(8), r#""preTokens":160000"#),
+        (Main.compaction(8), r#""durationMs":42000"#),
+        (turn_duration(8, 2_000), r#""durationMs":2000"#),
+        (cost_state(), r#""inputTokens":42"#),
+        (cost_state(), r#""thinkingTokens":300"#),
+    ] {
+        let (name, _) = field.split_once(':').unwrap();
+        let with = |count: u64| line.but(field, &format!("{name}:{count}"));
+
+        parse(Main, &[Main.prompt(1, "p1"), with(largest)]);
+        assert_eq!(
+            only_error(Main, &with(largest + 1)),
+            RecordError::UnexpectedValue,
+            "{field}"
+        );
+    }
+}
+
+#[test]
 fn a_record_without_a_usable_time_takes_that_of_the_nearest_earlier_one() {
     for time in ["", "yesterday", "1970-01-01T00:00:00.000Z", "2031-03-02T10:00:00.000Z"] {
         let lines = [
