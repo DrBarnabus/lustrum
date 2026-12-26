@@ -22,6 +22,7 @@ use lustrum_model::{Source, SourceItem, SourceMode, Timestamp};
 use crate::{
     UnreachableSource,
     claude_code::{Change, CollectError, Collected, Collector, Failure, Scope, Watched},
+    volume::Volume,
 };
 use schedule::{Intervals, Look, Now, Schedule};
 use watcher::{Report, Reporter, WatcherId};
@@ -64,6 +65,21 @@ pub enum PollReason {
     CannotWatch,
     /// The watcher didn't report a change. Lasts for as long as the source is followed.
     MissedChange,
+}
+
+impl Following {
+    fn choose(
+        mode: SourceMode,
+        has_missed_change: bool,
+        volume: impl FnOnce() -> Result<Volume, UnreachableSource>,
+    ) -> Result<Self, UnreachableSource> {
+        Ok(match mode {
+            SourceMode::Poll => Self::Polling(PollReason::Chosen),
+            _ if has_missed_change => Self::Polling(PollReason::MissedChange),
+            SourceMode::Auto if volume()?.is_remote => Self::Polling(PollReason::Remote),
+            SourceMode::Auto | SourceMode::Watch => Self::Watching,
+        })
+    }
 }
 
 /// Collects from one source in the background until it is dropped.
@@ -300,7 +316,7 @@ impl Worker {
     }
 
     fn start_following(&mut self) -> Result<(Following, Option<Box<dyn Any>>), UnreachableSource> {
-        let chosen = self.choose()?;
+        let chosen = Following::choose(self.mode, self.has_missed_change, || self.watched.volume())?;
         if chosen != Following::Watching {
             return Ok((chosen, None));
         }
@@ -310,15 +326,6 @@ impl Worker {
             None => Following::Polling(PollReason::CannotWatch),
         };
         Ok((following, watcher))
-    }
-
-    fn choose(&self) -> Result<Following, UnreachableSource> {
-        Ok(match self.mode {
-            SourceMode::Poll => Following::Polling(PollReason::Chosen),
-            _ if self.has_missed_change => Following::Polling(PollReason::MissedChange),
-            SourceMode::Auto if self.watched.volume()?.is_remote => Following::Polling(PollReason::Remote),
-            SourceMode::Auto | SourceMode::Watch => Following::Watching,
-        })
     }
 
     fn start_watcher(&mut self) -> Option<Box<dyn Any>> {
