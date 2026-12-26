@@ -402,4 +402,8 @@ fn requests_and_results_survive_being_sent_as_json() {
         let json = serde_json::to_string(&report).unwrap();
         assert_eq!(serde_json::from_str::<lustrum_model::Report>(&json).unwrap(), report);
     }
+
+    let page = sessions(&replica, filter.clone());
+    let json = serde_json::to_string(&page).unwrap();
+    assert_eq!(serde_json::from_str::<lustrum_model::SessionPage>(&json).unwrap(), page);
 }

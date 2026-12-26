@@ -8,8 +8,8 @@ use jiff::{
     tz::TimeZone,
 };
 use lustrum_model::{
-    Batch, Compaction, Cost, DateRange, Dimension, Filter, Message, Outcome, Overview, ProjectKey, ThreadKey, ToolKind,
-    ToolResult, ToolStart, Totals, Turn, TurnSpan,
+    Batch, Compaction, Cost, DateRange, Dimension, Filter, Message, Outcome, Overview, ProjectKey, SessionPage,
+    ThreadKey, ToolKind, ToolResult, ToolStart, Totals, Turn, TurnSpan,
 };
 use proptest::{collection::vec, option, prelude::*, sample::select};
 
@@ -54,6 +54,14 @@ struct Called {
 }
 
 impl Called {
+    fn starts_at(&self) -> i64 {
+        self.exact_start.unwrap_or(self.at)
+    }
+
+    fn has_ended_as(&self, outcome: Outcome) -> bool {
+        self.end.is_some_and(|(_, end)| end == outcome)
+    }
+
     fn is_known_to_run_at(&self, minute: i64) -> bool {
         let waits_for_others = matches!(self.kind, ToolKind::Question | ToolKind::Subagent);
         match (self.exact_start, self.end) {
@@ -432,7 +440,7 @@ impl Deeds<'_> {
         for said in &self.said {
             events.extend([said.from, said.to]);
             for tool in &said.tools {
-                events.insert(tool.exact_start.unwrap_or(tool.at));
+                events.insert(tool.starts_at());
                 events.extend(tool.end.map(|(end, _)| end));
             }
         }
@@ -609,6 +617,55 @@ fn assert_is_true(work: &Work, choice: &Choice, overview: &Overview) -> Result<(
     assert_totals(&previous.totals, work, choice, &active, is_in_previous)
 }
 
+/// Each session by itself, as if there were no other.
+fn assert_sessions_are_true(
+    work: &Work,
+    choice: &Choice,
+    page: &SessionPage,
+    totals: &Totals,
+) -> Result<(), TestCaseError> {
+    let active = active_minutes(work, choice);
+    let (first, last) = choice.dates(work);
+    let is_in = |minute: i64| (first..=last).contains(&work.local(minute).date());
+    prop_assert_eq!((page.total, page.rows.len() as u64), (totals.sessions, totals.sessions));
+    for row in &page.rows {
+        let number: usize = row.session.id.trim_start_matches("session-").parse().unwrap();
+        let mut alone = work.clone();
+        alone.scenes.retain(|scene| scene.session == number);
+        let active = active
+            .iter()
+            .copied()
+            .filter(|&(_, session)| session == number)
+            .collect();
+        let totals = Totals {
+            usage: row.usage,
+            sessions: 1,
+            active_ms: row.active_ms,
+        };
+        assert_totals(&totals, &alone, choice, &active, is_in)?;
+
+        let (mut branches, mut subagents) = (BTreeSet::new(), BTreeSet::new());
+        let (mut calls, mut failed) = (0, 0);
+        for scene in &alone.scenes {
+            for said in scene.said.iter().filter(|said| choice.has_message(work, number, said)) {
+                if is_in(said.from) {
+                    branches.extend(said.branch);
+                    subagents.extend(matches!(scene.strand, Strand::Subagent(_)).then_some(scene.strand));
+                }
+                let started = said.tools.iter().filter(|tool| is_in(tool.starts_at()));
+                for tool in started {
+                    calls += 1;
+                    failed += u64::from(tool.has_ended_as(Outcome::Failed));
+                }
+            }
+        }
+        prop_assert_eq!(&row.branches, &branches.into_iter().collect::<Vec<_>>());
+        prop_assert_eq!(row.subagents, subagents.len() as u64);
+        prop_assert_eq!((row.tool_calls, row.failed_tool_calls), (calls, failed));
+    }
+    Ok(())
+}
+
 fn total_of(costs: impl IntoIterator<Item = Cost>) -> (u64, u64) {
     costs.into_iter().fold((0, 0), |(nanodollars, unpriced_tokens), cost| {
         (
@@ -674,6 +731,7 @@ proptest! {
             let overview = overview_at(&replica, filter.clone(), work.time(choice.now));
             assert_is_true(&work, choice, &overview)?;
             assert_parts_add_up(&replica, filter.clone(), &overview)?;
+            assert_sessions_are_true(&work, choice, &sessions(&replica, filter.clone()), &overview.totals)?;
             assert_report_adds_up(&replica, filter, choice.by, &overview.totals)?;
         }
     }

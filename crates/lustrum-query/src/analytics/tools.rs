@@ -1,10 +1,38 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use duckdb::{Connection, Row, types::FromSqlError};
 use lustrum_model::{ResultSizes, Timestamp, Tool, ToolKind, ToolRow, ToolTime, ToolTotals};
 
 use super::selection::Selection;
-use crate::QueryError;
+use crate::{
+    QueryError,
+    rows::{self, rows},
+};
+
+rows! {
+    struct SessionCalls {
+        session_id: i64,
+        calls: u64,
+        failed: u64,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CallCounts {
+    pub calls: u64,
+    pub failed: u64,
+}
+
+/// The calls that started from $1 until $2 and pass the filter.
+fn calls(selection: &Selection) -> String {
+    format!(
+        "(SELECT *, outcome IN ('succeeded', 'failed') AS has_run,
+                 CASE WHEN has_run THEN greatest(ended_at - started_at, 0) END AS elapsed_ms
+          FROM tool_call WHERE started_at >= $1 AND started_at < $2 {} {}) AS call",
+        selection.of_facts(),
+        selection.of_messages("model_call"),
+    )
+}
 
 pub fn tool_totals(
     connection: &Connection,
@@ -20,15 +48,10 @@ pub fn tool_totals(
                 sum(elapsed_ms), quantile_disc(elapsed_ms, 0.5), quantile_disc(elapsed_ms, 0.95),
                 count(elapsed_ms) FILTER (WHERE has_exact_start),
                 sum(result_bytes) FILTER (WHERE has_run), max(result_bytes) FILTER (WHERE has_run)
-         FROM (
-             SELECT tool_id, outcome, has_exact_start, result_bytes, outcome IN ('succeeded', 'failed') AS has_run,
-                    CASE WHEN has_run THEN greatest(ended_at - started_at, 0) END AS elapsed_ms
-             FROM tool_call WHERE started_at >= $1 AND started_at < $2 {} {}
-         ) JOIN tool ON tool.id = tool_id
+         FROM {} JOIN tool ON tool.id = tool_id
          GROUP BY GROUPING SETS ((), (tool.id))
          ORDER BY calls DESC, any_value(name)",
-        selection.of_facts(),
-        selection.of_messages("model_call"),
+        calls(selection)
     );
     let mut statement = connection.prepare(&query)?;
     let mut total = ToolTotals::ZERO;
@@ -77,4 +100,32 @@ fn totals(row: &Row<'_>) -> duckdb::Result<ToolTotals> {
         time,
         results,
     })
+}
+
+/// The calls of each session that has any.
+pub fn by_session(
+    connection: &Connection,
+    selection: &Selection,
+    range: &Range<Timestamp>,
+) -> Result<HashMap<i64, CallCounts>, QueryError> {
+    let query = format!(
+        "SELECT session_id, count(*)::UBIGINT AS calls,
+                (count(*) FILTER (WHERE outcome = 'failed'))::UBIGINT AS failed
+         FROM {} GROUP BY session_id",
+        calls(selection)
+    );
+    let mut by_session = HashMap::new();
+    rows::read(
+        &mut connection.prepare(&query)?,
+        [range.start, range.end],
+        |row: SessionCalls| {
+            let SessionCalls {
+                session_id,
+                calls,
+                failed,
+            } = row;
+            by_session.insert(session_id, CallCounts { calls, failed });
+        },
+    )?;
+    Ok(by_session)
 }

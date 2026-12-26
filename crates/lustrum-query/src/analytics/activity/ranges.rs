@@ -6,6 +6,13 @@ pub fn length(range: &Range<Timestamp>) -> u64 {
     u64::try_from(range.end - range.start).unwrap_or(0)
 }
 
+pub fn lengths<K: Eq + Hash>(ranges: HashMap<K, Vec<Range<Timestamp>>>) -> HashMap<K, u64> {
+    let ranges = ranges.into_iter();
+    ranges
+        .map(|(key, ranges)| (key, ranges.iter().map(length).sum()))
+        .collect()
+}
+
 /// `None` if nothing of the range is within the other.
 pub fn clipped(range: &Range<Timestamp>, within: &Range<Timestamp>) -> Option<Range<Timestamp>> {
     let clipped = range.start.max(within.start)..range.end.min(within.end);
@@ -72,10 +79,7 @@ mod tests {
     #[test]
     fn an_overlap_counts_once_within_a_key_and_again_for_another() {
         let ranges = [("shop", 0..10), ("site", 5..15), ("shop", 5..20), ("site", 15..16)];
-        let lengths: HashMap<_, u64> = united_by_key(ranges.into_iter())
-            .into_iter()
-            .map(|(key, ranges)| (key, ranges.iter().map(length).sum()))
-            .collect();
+        let lengths = lengths(united_by_key(ranges.into_iter()));
         assert_eq!(lengths, HashMap::from([("shop", 20), ("site", 11)]));
     }
 }

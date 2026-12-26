@@ -4,6 +4,7 @@ mod named;
 mod overview;
 mod price;
 mod report;
+mod sessions;
 mod source;
 mod totals;
 
@@ -21,6 +22,7 @@ pub use price::{LongContext, Price, PriceOrigin, TokenRates};
 pub use report::{
     Dimension, Report, ReportRequest, ResultSizes, ToolReport, ToolRow, ToolTime, ToolTotals, UsageReport, UsageRow,
 };
+pub use sessions::{Direction, SessionColumn, SessionKey, SessionPage, SessionRow, SessionsRequest};
 pub use source::{Source, SourceItem, SourceMode, SourceState};
 pub use totals::{Cost, Group, Totals, Usage};
 

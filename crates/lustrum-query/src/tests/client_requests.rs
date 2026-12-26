@@ -2,7 +2,7 @@
 
 use lustrum_model::{
     Batch, BreakdownRow, ClientRequest, Cost, CostBucket, DateRange, Dimension, Filter, Group, ModelCall, Overview,
-    Report, ReportRequest, RequestPurpose, Totals, Usage,
+    Report, ReportRequest, RequestPurpose, SessionPage, Totals, Usage,
 };
 use proptest::{collection::vec, prelude::*};
 
@@ -93,6 +93,14 @@ fn report_without_usage(report: Report) -> Report {
     }
 }
 
+fn sessions_without_usage(replica: &Replica, filter: &Filter) -> SessionPage {
+    let mut page = sessions(replica, filter.clone());
+    for row in &mut page.rows {
+        row.usage = Usage::ZERO;
+    }
+    page
+}
+
 fn reports(replica: &Replica, filter: &Filter, by: &[Dimension]) -> Vec<Report> {
     let report = |&by: &Dimension| {
         let filter = filter.clone();
@@ -126,6 +134,8 @@ proptest! {
             let (filter, now) = (choice.filter(&work), work.time(choice.now));
             let overviews = [&without, &with].map(|replica| overview_at(replica, filter.clone(), now));
             let [expected, found] = overviews.map(overview_without_usage);
+            prop_assert_eq!(found, expected);
+            let [expected, found] = [&without, &with].map(|replica| sessions_without_usage(replica, &filter));
             prop_assert_eq!(found, expected);
             let [expected, found] = [&without, &with].map(|replica| reports(replica, &filter, &[choice.by, Dimension::Tool]));
             for (found, expected) in found.into_iter().zip(expected) {

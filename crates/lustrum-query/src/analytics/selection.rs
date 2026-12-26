@@ -1,6 +1,7 @@
 use duckdb::{Connection, params_from_iter, types::Value};
 use lustrum_model::Filter;
 
+use super::grouping::id_list;
 use crate::QueryError;
 
 /// The part of a filter that isn't about time, as temporary tables of the IDs that pass it. ID 0 stands for a value
@@ -52,6 +53,16 @@ impl Selection {
             create(connection, "chosen_model", from, &[models])?;
         }
         Ok(selection)
+    }
+
+    /// Leaves only these sessions. They must be ones that pass.
+    pub fn narrow(&mut self, connection: &Connection, sessions: &[i64]) -> Result<(), QueryError> {
+        connection.execute(
+            "CREATE OR REPLACE TEMP TABLE chosen_session AS SELECT unnest(?::BIGINT[]) AS id",
+            [id_list(sessions.iter().copied().map(Some))],
+        )?;
+        self.has_sessions = true;
+        Ok(())
     }
 
     pub fn has_models(&self) -> bool {

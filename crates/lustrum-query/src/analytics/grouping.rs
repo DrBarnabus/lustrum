@@ -159,7 +159,7 @@ pub fn id_list(ids: impl Iterator<Item = Option<i64>>) -> Value {
     Value::List(ids.map(|id| id.map_or(Value::Null, Value::BigInt)).collect())
 }
 
-fn project(row: &Row<'_>) -> duckdb::Result<Option<Project>> {
+pub fn project(row: &Row<'_>) -> duckdb::Result<Option<Project>> {
     let Some(root_path) = row.get(0)? else {
         return Ok(None);
     };

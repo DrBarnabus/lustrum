@@ -20,7 +20,7 @@ use crate::{
     rows::{self, rows},
 };
 pub use levels::{Level, active_ms, active_ms_by_bucket, heatmap, peaks};
-use ranges::{clipped, length, united_by_key};
+use ranges::{clipped, lengths, united_by_key};
 use strand::Message;
 
 /// When each thread was working within a range, as far as the work passes a filter.
@@ -77,8 +77,16 @@ impl Activity {
     }
 
     pub fn levels(&self) -> Vec<Level> {
-        let by_session = united_by_key(self.work.iter().map(|work| (work.session_id, work.time.clone())));
-        levels::levels(by_session.into_values().flatten())
+        levels::levels(self.united_by_session().into_values().flatten())
+    }
+
+    /// Each session's active time, with overlaps within the session counted once.
+    pub fn by_session(&self) -> HashMap<i64, u64> {
+        lengths(self.united_by_session())
+    }
+
+    fn united_by_session(&self) -> HashMap<i64, Vec<Range<Timestamp>>> {
+        united_by_key(self.work.iter().map(|work| (work.session_id, work.time.clone())))
     }
 
     /// Each group's active time, with overlaps within the group counted once.
@@ -98,9 +106,9 @@ impl Activity {
             .into_iter()
             .map(|(subject, time)| Ok((groups.of(subject)?, time.clone())))
             .collect::<Result<Vec<_>, QueryError>>()?;
-        Ok(united_by_key(grouped.into_iter())
+        Ok(lengths(united_by_key(grouped.into_iter()))
             .into_iter()
-            .map(|(group, times)| (group.clone(), times.iter().map(length).sum()))
+            .map(|(group, active_ms)| (group.clone(), active_ms))
             .collect())
     }
 

@@ -126,6 +126,7 @@ fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -
             .overview(request)
             .map(|overview| Answer::Overview(Box::new(overview))),
         Request::Report(request) => replica.report(request).map(Answer::Report),
+        Request::Sessions(request) => replica.sessions(request).map(Answer::Sessions),
     };
     Ok(match answer {
         Ok(answer) => Reply::Answered(answer),

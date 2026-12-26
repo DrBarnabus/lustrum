@@ -3,6 +3,7 @@ use std::{
     sync::mpsc,
 };
 
+use lustrum_model::{DateRange, Dimension, Direction, Filter, ReportRequest, SessionColumn, SessionsRequest};
 use lustrum_store::Store;
 
 use super::{
@@ -90,6 +91,50 @@ fn a_worker_that_cannot_open_the_database_says_so() {
 
     assert!(matches!(result, Err(WorkerError::Database(_))));
     assert_eq!(frames(&output), [Reply::Failed(Failure::Database)]);
+}
+
+#[test]
+fn each_request_has_its_own_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let files = Files {
+        database: folder.path().join("store.db"),
+        copy: folder.path().join("analytics.duckdb"),
+        copy_wait: Duration::ZERO,
+    };
+    drop(Store::open(&files.database).unwrap());
+    let filter = Filter::new("UTC", DateRange::default());
+    let mut input = Vec::new();
+    for request in [
+        Request::Report(ReportRequest {
+            filter: filter.clone(),
+            by: Dimension::Tool,
+        }),
+        Request::Sessions(SessionsRequest {
+            filter: filter.clone(),
+            sort_by: SessionColumn::Cost,
+            direction: Direction::Descending,
+            offset: 0,
+            limit: 50,
+        }),
+    ] {
+        Frame::new(&request).unwrap().write(&mut input).unwrap();
+    }
+    let mut output = Vec::new();
+
+    serve(&files, Cursor::new(input), &mut output, |_| {}).unwrap();
+
+    let replies = frames(&output);
+    assert!(
+        matches!(
+            replies.as_slice(),
+            [
+                Reply::Ready,
+                Reply::Answered(Answer::Report(_)),
+                Reply::Answered(Answer::Sessions(_)),
+            ]
+        ),
+        "{replies:?}"
+    );
 }
 
 #[test]

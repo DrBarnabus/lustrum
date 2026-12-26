@@ -1,6 +1,10 @@
 mod sum;
 
-use std::{collections::HashMap, hash::Hash, ops::Range};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    hash::Hash,
+    ops::Range,
+};
 
 use duckdb::{Connection, params};
 use lustrum_model::{Cost, Group, Timestamp, Totals};
@@ -108,6 +112,55 @@ impl Usage {
             .into_iter()
             .filter_map(|(starts_at, sum)| Some((starts_at?, sum.totals())))
             .collect())
+    }
+
+    pub fn by_session(&self) -> Result<HashMap<i64, Totals>, QueryError> {
+        let sums = sums_by_key(self.used.iter(), |used| Ok(used.session_id))?;
+        Ok(sums.into_iter().map(|(session, sum)| (session, sum.totals())).collect())
+    }
+
+    /// The known branches of each of these sessions that has any.
+    pub fn branches(
+        &self,
+        connection: &Connection,
+        sessions: &HashSet<i64>,
+    ) -> Result<HashMap<i64, BTreeSet<String>>, QueryError> {
+        let mut branches: HashMap<_, BTreeSet<_>> = HashMap::new();
+        self.visit_groups(connection, sessions, Grouping::Branch, |used, group| {
+            if let Group::Branch { branch: Some(name), .. } = group {
+                branches.entry(used.session_id).or_default().insert(name.clone());
+            }
+        })?;
+        Ok(branches)
+    }
+
+    /// How many subagents each of these sessions had, if any.
+    pub fn subagents(&self, connection: &Connection, sessions: &HashSet<i64>) -> Result<HashMap<i64, u64>, QueryError> {
+        let mut threads: HashMap<_, HashSet<_>> = HashMap::new();
+        self.visit_groups(connection, sessions, Grouping::Subagent, |used, group| {
+            if matches!(group, Group::Subagent(_)) {
+                threads.entry(used.session_id).or_default().insert(used.thread_id);
+            }
+        })?;
+        let counts = threads.into_iter();
+        Ok(counts
+            .map(|(session, threads)| (session, threads.len() as u64))
+            .collect())
+    }
+
+    fn visit_groups(
+        &self,
+        connection: &Connection,
+        sessions: &HashSet<i64>,
+        grouping: Grouping,
+        mut visit: impl FnMut(&Used, &Group),
+    ) -> Result<(), QueryError> {
+        let used = self.used.iter().filter(|used| sessions.contains(&used.session_id));
+        let groups = Groups::find(connection, grouping, used.clone().map(Used::subject))?;
+        for used in used {
+            visit(used, groups.of(used.subject())?);
+        }
+        Ok(())
     }
 
     pub fn by_group(&self, connection: &Connection, grouping: Grouping) -> Result<HashMap<Group, Totals>, QueryError> {

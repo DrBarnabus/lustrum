@@ -1,10 +1,10 @@
 //! Short ways to describe made-up work, at times that are easy to add up by hand.
 
 use lustrum_model::{
-    Batch, BreakdownRow, Cost, DateRange, Dimension, Filter, Group, Location, Message, ModelCall, Outcome, Overview,
-    OverviewRequest, Price, PriceOrigin, Project, Report, ReportRequest, Session, StackBy, Thread, ThreadId, ThreadKey,
-    Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolReport, ToolResult, ToolStart, Turn, TurnSpan,
-    UsageReport,
+    Batch, BreakdownRow, Cost, DateRange, Dimension, Direction, Filter, Group, Location, Message, ModelCall, Outcome,
+    Overview, OverviewRequest, Price, PriceOrigin, Project, Report, ReportRequest, Session, SessionColumn, SessionPage,
+    SessionsRequest, StackBy, Thread, ThreadId, ThreadKey, Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind,
+    ToolReport, ToolResult, ToolStart, Turn, TurnSpan, UsageReport,
 };
 
 use super::{
@@ -253,6 +253,29 @@ pub fn tool_report(replica: &Replica, filter: Filter) -> ToolReport {
         Report::Tools(report) => report,
         Report::Usage(_) => panic!("no tools"),
     }
+}
+
+pub fn session_page(
+    replica: &Replica,
+    filter: Filter,
+    (sort_by, direction): (SessionColumn, Direction),
+    offset: u32,
+    limit: u32,
+) -> SessionPage {
+    let request = SessionsRequest {
+        filter,
+        sort_by,
+        direction,
+        offset,
+        limit,
+    };
+    replica.sessions(&request).unwrap()
+}
+
+/// All of them on one page, the latest to begin first.
+pub fn sessions(replica: &Replica, filter: Filter) -> SessionPage {
+    let latest_first = (SessionColumn::Start, Direction::Descending);
+    session_page(replica, filter, latest_first, 0, u32::MAX)
 }
 
 pub fn costs_and_sessions(rows: &[BreakdownRow]) -> Vec<(Group, Cost, u64)> {

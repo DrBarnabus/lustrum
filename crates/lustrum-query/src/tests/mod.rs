@@ -7,6 +7,7 @@ mod overview;
 mod rebuild;
 mod report;
 mod same_facts;
+mod sessions;
 mod sums;
 mod work;
 

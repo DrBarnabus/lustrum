@@ -1,4 +1,4 @@
-use lustrum_model::{Overview, OverviewRequest, Report, ReportRequest};
+use lustrum_model::{Overview, OverviewRequest, Report, ReportRequest, SessionPage, SessionsRequest};
 use lustrum_store::Position;
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +9,7 @@ pub enum Request {
     CatchUp,
     Overview(OverviewRequest),
     Report(ReportRequest),
+    Sessions(SessionsRequest),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +18,7 @@ pub enum Answer {
     CaughtUp(CopyPosition),
     Overview(Box<Overview>),
     Report(Report),
+    Sessions(SessionPage),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
