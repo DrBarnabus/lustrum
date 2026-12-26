@@ -17,7 +17,7 @@ fmt-check:
 
 [doc("Run Clippy with warnings denied")]
 lint:
-    cargo clippy --workspace --all-targets --all-features --quiet -- -D warnings
+    cargo clippy --workspace --all-targets --all-features --keep-going --quiet -- -D warnings
 
 [doc("Run the tests, then the doctests")]
 test: nextest doctest
