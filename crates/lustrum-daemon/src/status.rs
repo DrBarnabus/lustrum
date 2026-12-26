@@ -168,6 +168,13 @@ impl StatusBoard {
         self.lock().iter().any(Entry::is_importing)
     }
 
+    /// Whether something is being imported right now. A source that has never answered may never do so.
+    pub fn is_reading_import(&self) -> bool {
+        let entries = self.lock();
+        let mut answering = entries.iter().filter(|entry| entry.state.is_some());
+        answering.any(Entry::is_importing)
+    }
+
     pub fn describe(&self) -> ServiceStatus {
         let entries = self.lock();
         ServiceStatus {

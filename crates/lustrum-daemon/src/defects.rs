@@ -103,7 +103,7 @@ impl Search {
         let mut has_failed = false;
         while wait(woken, has_failed) && rest(woken) {
             // Its end wakes this again.
-            if self.status.is_importing() {
+            if self.status.is_reading_import() {
                 continue;
             }
             let result = self.look();
@@ -383,6 +383,17 @@ mod tests {
 
         home.is_complete(true);
         finder.wake();
+        home.wait_until_found(&["pear"]);
+    }
+
+    #[test]
+    fn a_source_that_never_answers_does_not_keep_defects_from_being_found() {
+        let mut home = Home::new();
+        home.store("pear", 1, 200, Some(100));
+        let finder = home.finder();
+
+        finder.wake();
+
         home.wait_until_found(&["pear"]);
     }
 

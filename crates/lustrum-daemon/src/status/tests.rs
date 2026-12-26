@@ -288,3 +288,14 @@ fn what_was_skipped_is_added_up_over_the_files_of_a_source() {
     assert!(!board.has_skipped(HOME, "item-1"));
     assert_eq!(board.describe().sources[1].unknown_types.total, 1);
 }
+
+#[test]
+fn a_source_that_never_answers_counts_as_importing_but_not_as_being_read() {
+    let board = board(&[HOME, "stuck"]);
+    assert_eq!((board.is_importing(), board.is_reading_import()), (true, false));
+
+    board.note_online(HOME, online(false), 1);
+    assert!(board.is_reading_import());
+    board.note_online(HOME, online(true), 2);
+    assert_eq!((board.is_importing(), board.is_reading_import()), (true, false));
+}
