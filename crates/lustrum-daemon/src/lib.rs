@@ -12,6 +12,7 @@ mod login_start;
 mod platform;
 mod process;
 mod reindex;
+mod same_folder;
 mod server;
 mod setup;
 mod status;

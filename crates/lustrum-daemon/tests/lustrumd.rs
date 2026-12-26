@@ -620,8 +620,8 @@ fn another_folder_without_sessions_marks_nothing_as_gone_and_does_not_say_so() {
     let running = Running::start(&home.path());
 
     running.wait_for_log("the source has no projects folder");
+    running.wait_for_log("the source is another folder than before");
     let log = running.log();
-    assert!(log.contains("the source is another folder than before"), "{log}");
     assert!(!log.contains("gone"), "{log}");
     assert_eq!(find(&home, "SELECT max(expired) FROM source_item"), Some(0));
 }

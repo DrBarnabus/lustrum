@@ -3,11 +3,11 @@ use std::time::Duration;
 use std::{
     collections::BTreeSet,
     io,
-    path::Path,
     sync::{
         Arc, Weak,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
+    thread,
     time::Instant,
 };
 
@@ -21,7 +21,11 @@ use lustrum_prices::{PriceFile, PriceFileError};
 use lustrum_store::{Store, WriteError};
 
 use crate::{
-    Config, Daemon, config::is_same_folder, defects::DefectFinder, reindex::During, server::ChangeFeed,
+    Config, Daemon,
+    defects::DefectFinder,
+    reindex::During,
+    same_folder::{find_same, is_spelled_alike},
+    server::ChangeFeed,
     status::StatusBoard,
 };
 
@@ -262,14 +266,9 @@ struct Followed {
 
 impl Collecting<'_> {
     fn follow(&mut self, source: &Source, events: Sender<Event>) -> Result<(), CollectError> {
-        let (name, path) = (&source.name, &source.path);
-        let old_path = self.store.source_path(name)?;
-        if let Some(old_path) = old_path.filter(|old_path| !is_same_folder(Path::new(old_path), Path::new(path))) {
-            tracing::warn!(
-                source = name,
-                "the source is another folder than before. What was stored from the old one is kept"
-            );
-            tracing::debug!(source = name, old_path, path, "the source was moved");
+        let name = &source.name;
+        if let Some(old_path) = self.store.source_path(name)? {
+            say_if_moved(source, old_path);
         }
         let stored = self.store.source_items(name)?;
         let skipped = self.store.skipped(name, PARSER_VERSION)?;
@@ -499,6 +498,26 @@ impl Followed {
                 tracing::debug!(source, item, of, name, times, "an unknown type was seen again");
             }
         }
+    }
+}
+
+/// Nothing waits for it, because the old folder may be out of reach, which is a good reason to choose another one.
+fn say_if_moved(source: &Source, old_path: String) {
+    let (source, path) = (source.name.clone(), source.path.clone());
+    if is_spelled_alike(&old_path, &path) {
+        return;
+    }
+    let compare = move || {
+        if find_same(&[&old_path, &path]).is_none() {
+            tracing::warn!(
+                source,
+                "the source is another folder than before. What was stored from the old one is kept"
+            );
+            tracing::debug!(source, old_path, path, "the source was moved");
+        }
+    };
+    if let Err(error) = thread::Builder::new().name("folder".to_owned()).spawn(compare) {
+        tracing::warn!(%error, "a source couldn't be compared with its old folder");
     }
 }
 

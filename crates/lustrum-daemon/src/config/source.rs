@@ -3,6 +3,7 @@ use std::path::{self, Path, PathBuf};
 use lustrum_model::{Source, SourceMode, SourceState};
 
 use super::{ConfigError, Surroundings, file::SourceEntry};
+use crate::same_folder::{find_same, is_spelled_alike};
 
 const CLAUDE_CODE: &str = "claude-code";
 const DEFAULT_NAME: &str = "default";
@@ -20,13 +21,17 @@ pub fn sources(entries: Option<&[SourceEntry]>, surroundings: &Surroundings) -> 
             if other.name == source.name {
                 return Err(ConfigError::SameName(source.name));
             }
-            if is_same_folder(Path::new(&other.path), Path::new(&source.path)) {
+            if is_spelled_alike(&other.path, &source.path) {
                 return Err(ConfigError::SameFolder(other.name.clone(), source.name));
             }
         }
         sources.push(source);
     }
-    Ok(sources)
+    let paths: Vec<_> = sources.iter().map(|source| source.path.as_str()).collect();
+    match find_same(&paths).and_then(|(one, other)| sources.get(one).zip(sources.get(other))) {
+        Some((one, other)) => Err(ConfigError::SameFolder(one.name.clone(), other.name.clone())),
+        None => Ok(sources),
+    }
 }
 
 impl SourceEntry {
@@ -67,36 +72,4 @@ fn source(name: &str, folder: &Path, mode: SourceMode) -> Result<Source, ConfigE
         mode,
         state: SourceState::Offline,
     })
-}
-
-pub fn is_same_folder(one: &Path, other: &Path) -> bool {
-    if spelling(one) == spelling(other) {
-        return true;
-    }
-    // Asking about a share that is out of reach can take very long.
-    if is_share(one) || is_share(other) {
-        return false;
-    }
-    matches!((one.canonicalize(), other.canonicalize()), (Ok(one), Ok(other)) if one == other)
-}
-
-#[cfg(windows)]
-fn spelling(path: &Path) -> String {
-    let path = path.to_string_lossy().to_lowercase();
-    match path.strip_prefix(r"\\wsl$\") {
-        Some(rest) => format!(r"\\wsl.localhost\{rest}"),
-        None => path,
-    }
-}
-
-#[cfg(not(windows))]
-fn spelling(path: &Path) -> &Path {
-    path
-}
-
-fn is_share(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
-
-    matches!(path.components().next(), Some(Component::Prefix(prefix))
-        if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
 }
