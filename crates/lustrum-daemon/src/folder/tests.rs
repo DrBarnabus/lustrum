@@ -5,7 +5,10 @@ use lustrum_protocol::Home;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use super::{claim::SavedFolders, *};
+use super::{
+    claim::{NewFolders, SavedFolders},
+    *,
+};
 use crate::{Daemon, Limits};
 
 fn in_folder(folder: &TempDir, path: &str) -> PathBuf {
@@ -241,6 +244,31 @@ fn saved_folders_can_be_replaced() {
         .unwrap();
 
     assert_eq!(Claim::take(&sam(&folder)).unwrap().folders, elsewhere);
+}
+
+#[test]
+fn new_folders_are_only_saved_while_no_service_uses_others() {
+    let folder = tempfile::tempdir().unwrap();
+    let elsewhere = sam_elsewhere(&folder, "else");
+    let claim = Claim::take(&sam(&folder)).unwrap();
+
+    let same = NewFolders::of(&sam(&folder)).unwrap();
+    assert_eq!(
+        (Some(&same.folders), &same.last),
+        (same.last.as_ref(), &Some(claim.folders.clone()))
+    );
+    same.save().unwrap();
+    assert!(matches!(NewFolders::of(&elsewhere), Err(FolderError::AlreadyRunning)));
+    drop(claim);
+
+    let new = NewFolders::of(&elsewhere).unwrap();
+    assert_eq!(new.last, Some(folders(&folder, USUAL)));
+    assert!(matches!(Claim::take(&sam(&folder)), Err(FolderError::AlreadyRunning)));
+    new.save().unwrap();
+    drop(new);
+
+    let expected = ["else/config/lustrum", "else/data/lustrum", "else/claude"];
+    assert_eq!(Claim::take(&sam(&folder)).unwrap().folders, folders(&folder, expected));
 }
 
 #[test]

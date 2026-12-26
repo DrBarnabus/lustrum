@@ -29,7 +29,7 @@ use lustrum_model::{
     SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError,
 };
 use lustrum_protocol::{
-    ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, Request, RequestError,
+    ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Request, RequestError,
     connection::Stream,
     frame::{self, Frame},
     stop_service,
@@ -160,6 +160,23 @@ fn a_development_build_does_not_start_without_a_home() {
     }
 
     assert_eq!(elsewhere.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn a_copy_with_a_home_of_its_own_has_no_login_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path().join("new");
+
+    for change in ["enable", "disable"] {
+        let mut command = lustrumd();
+        command.args([LOGIN_START, change]).env("LUSTRUM_HOME", &home);
+        assert_refused(
+            &command.output().unwrap(),
+            "a copy of Lustrum that uses LUSTRUM_HOME can't be started when you log in",
+        );
+    }
+
+    assert!(!home.exists());
 }
 
 /// Windows opens a window for a program with a console before that can do anything about it.

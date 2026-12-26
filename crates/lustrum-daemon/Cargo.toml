@@ -31,6 +31,7 @@ harness = false
 [dependencies]
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 ctrlc = { workspace = true, features = ["termination"] }
+dunce.workspace = true
 jiff = { workspace = true, features = ["std", "tzdb-bundle-always"] }
 lustrum-collect.workspace = true
 lustrum-model.workspace = true
@@ -55,11 +56,16 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Console",
     "Win32_System_Threading",
 ] }
+winreg.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 duckdb = { workspace = true, features = ["bundled"] }
 libtest-mimic.workspace = true
 lustrum-dataset.workspace = true
+plist = { workspace = true, features = ["serde"] }
 portable-pty.workspace = true
 rand_xoshiro.workspace = true
 rusqlite.workspace = true

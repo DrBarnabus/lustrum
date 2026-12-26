@@ -24,4 +24,4 @@ pub use message::{Answer, ClientMessage, Freshness, MAX_REQUEST_BYTES, Request, 
 #[cfg(all(windows, feature = "connection"))]
 pub use service::DETACHED;
 #[cfg(feature = "connection")]
-pub use service::{ALREADY_RUNNING, Service, ServiceError};
+pub use service::{ALREADY_RUNNING, EnabledLoginStart, LOGIN_START, Service, ServiceError};

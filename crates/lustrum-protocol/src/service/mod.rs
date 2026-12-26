@@ -1,5 +1,6 @@
 //! Starts `lustrumd` for clients that find it not running, and replaces one that is older than they are.
 
+mod login_start;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(unix, path = "unix.rs")]
 mod platform;
@@ -14,6 +15,7 @@ use std::{
 };
 
 use crate::{Client, ClientError, Hello, Home, HomeError, client::Greeted, connection::ConnectError};
+pub use login_start::{EnabledLoginStart, LOGIN_START};
 use platform::Detached;
 
 /// The exit code of a `lustrumd` that found another one running for the same home.
@@ -72,6 +74,9 @@ pub enum ServiceError {
         marker.display()
     )]
     Upgrading { marker: PathBuf },
+    /// What `lustrumd` says about it.
+    #[error("{0}")]
+    LoginStart(String),
 }
 
 /// The service that belongs to a client: the one of its home, run by the `lustrumd` beside its own program.
@@ -134,19 +139,30 @@ impl Service {
         }
     }
 
+    /// Whether there was one to stop.
+    pub fn stop(&self) -> Result<bool, ServiceError> {
+        self.stop_unless(|_| false)
+    }
+
     /// Stops the service, if it runs, and starts it again. One that is newer than this program is left alone.
     pub fn restart(&self) -> Result<Client, ServiceError> {
+        self.stop_unless(is_newer_than_this_program)?;
+        self.connect()
+    }
+
+    fn stop_unless(&self, is_left_alone: impl Fn(&Hello) -> bool) -> Result<bool, ServiceError> {
         let mut start = Start::default();
         start.set_time_limit();
         loop {
             let stopped = Greeted::connect(&self.state_folder).and_then(|greeted| {
-                if Hello::own().is_older_than(&greeted.service.program_version) {
+                if is_left_alone(&greeted.service) {
                     return Err(ClientError::OtherVersion(greeted.service));
                 }
                 greeted.stop()
             });
             match stopped {
-                Ok(()) | Err(ClientError::Connect(ConnectError::NotRunning)) => return self.connect(),
+                Ok(()) => return Ok(true),
+                Err(ClientError::Connect(ConnectError::NotRunning)) => return Ok(false),
                 Err(ClientError::Connect(ConnectError::Busy) | ClientError::Disconnected) if start.has_time() => {
                     thread::sleep(TIME_BETWEEN_TRIES);
                 }
@@ -263,6 +279,10 @@ impl Start {
                 .started_at
                 .is_some_and(|time| time.elapsed() >= MOST_TIME_BETWEEN_STARTS)
     }
+}
+
+fn is_newer_than_this_program(service: &Hello) -> bool {
+    Hello::own().is_older_than(&service.program_version)
 }
 
 fn is_cured_by_a_start(error: &ClientError) -> bool {

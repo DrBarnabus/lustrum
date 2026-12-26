@@ -4,8 +4,8 @@ use std::{env, io, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use lustrum_daemon::{
-    Claim, CollectError, Config, ConfigError, Daemon, Environment, FolderError, Inbox, Limits, StartError, WorkerMode,
-    log_to_files, set_up_process, use_terminal_of_parent,
+    Claim, CollectError, Config, ConfigError, Daemon, Environment, FolderError, Inbox, Limits, LoginStartMode,
+    Registration, StartError, WorkerMode, log_to_files, set_up_process, use_terminal_of_parent,
 };
 use lustrum_protocol::ALREADY_RUNNING;
 
@@ -23,6 +23,8 @@ struct Arguments {
 enum Mode {
     #[command(flatten)]
     Worker(WorkerMode),
+    #[command(flatten)]
+    LoginStart(LoginStartMode),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +70,7 @@ fn main() -> ExitCode {
             // The worker has already logged it.
             Err(_) => ExitCode::FAILURE,
         },
+        Some(Mode::LoginStart(change)) => change.run(Registration::of_user),
         None => match run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

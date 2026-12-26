@@ -10,7 +10,7 @@ use std::{
 
 use lustrum_protocol::HomeError;
 
-pub use claim::Claim;
+pub use claim::{Claim, NewFolders};
 pub use environment::Environment;
 
 /// None of these quote a path, because they are logged.

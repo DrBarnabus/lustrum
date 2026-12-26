@@ -1,6 +1,11 @@
 #![allow(unsafe_code)]
 
-use std::{fs, io, path::Path, process::Command};
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::Path,
+    process::Command,
+};
 
 #[cfg(windows)]
 use lustrum_protocol::DETACHED;
@@ -12,6 +17,20 @@ pub fn create_private_folder(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(path)
+}
+
+/// The file is always whole, even if this is cut short. On macOS and Linux, nobody else may open it.
+pub fn replace_file(path: &Path, text: &str) -> io::Result<()> {
+    let new = path.with_added_extension("new");
+    let mut options = File::options();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&new)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&new, path)
 }
 
 /// Ends the process at once. An ordinary exit first runs clean-up code that isn't safe while other threads are busy

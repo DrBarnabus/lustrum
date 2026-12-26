@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, TryLockError},
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{DataFolder, Environment, FolderError, Folders};
 use crate::platform;
+
+const STATE_LOCK: &str = "lustrumd.lock";
 
 /// The right to use Lustrum's folders, which one process has at a time, for as long as this exists.
 #[derive(Debug)]
@@ -24,7 +26,7 @@ impl Claim {
     pub fn take(environment: &Environment) -> Result<Self, FolderError> {
         let state = environment.home.state_folder()?;
         // Two starts at the same moment could otherwise save different folders.
-        let state_lock = lock(&state, "lustrumd.lock").map_err(FolderError::State)?;
+        let state_lock = lock(&state, STATE_LOCK).map_err(FolderError::State)?;
         let state_lock = state_lock.ok_or(FolderError::AlreadyRunning)?;
         let saved_folders = SavedFolders::new(environment.home.base()?, &state);
         let saved = saved_folders.read()?;
@@ -50,6 +52,46 @@ impl Claim {
     }
 }
 
+/// The folders of an environment, which are about to replace the ones that were saved before.
+#[derive(Debug)]
+pub struct NewFolders {
+    pub folders: Folders,
+    pub last: Option<Folders>,
+    file: SavedFolders,
+    /// Not needed if nothing changes, so that a service which already uses these folders can go on.
+    _lock: Option<File>,
+}
+
+impl NewFolders {
+    pub fn of(environment: &Environment) -> Result<Self, FolderError> {
+        let state = environment.home.state_folder()?;
+        let file = SavedFolders::new(environment.home.base()?, &state);
+        let folders = environment.folders()?;
+        let mut last = file.read()?;
+        let mut state_lock = None;
+        if last.as_ref() != Some(&folders) {
+            state_lock = lock(&state, STATE_LOCK).map_err(FolderError::State)?;
+            if state_lock.is_none() {
+                return Err(FolderError::AlreadyRunning);
+            }
+            last = file.read()?;
+        }
+        Ok(Self {
+            folders,
+            last,
+            file,
+            _lock: state_lock,
+        })
+    }
+
+    pub fn save(&self) -> Result<(), FolderError> {
+        if self.last.as_ref() == Some(&self.folders) {
+            return Ok(());
+        }
+        self.file.replace(&self.folders)
+    }
+}
+
 /// `None` means that another process holds the lock.
 fn lock(folder: &Path, name: &str) -> io::Result<Option<File>> {
     platform::create_private_folder(folder)?;
@@ -61,7 +103,8 @@ fn lock(folder: &Path, name: &str) -> io::Result<Option<File>> {
     }
 }
 
-/// Only used while the lock is held.
+/// Only replaced while the lock is held.
+#[derive(Debug)]
 pub(super) struct SavedFolders {
     file: PathBuf,
     /// Folders in here are saved relative to it, so that a moved or copied one never leads back to the old one.
@@ -100,7 +143,6 @@ impl SavedFolders {
         }))
     }
 
-    /// The file is always whole, even if this is cut short.
     pub(super) fn replace(&self, folders: &Folders) -> Result<(), FolderError> {
         let relative = |folder: &Path| folder.strip_prefix(&self.base).unwrap_or(folder).to_owned();
         let content = Content {
@@ -109,13 +151,6 @@ impl SavedFolders {
             default_source: relative(&folders.default_source),
         };
         let text = toml::to_string(&content).map_err(|_| FolderError::NotUnicode)?;
-        let new = self.file.with_added_extension("new");
-        File::create(&new)
-            .and_then(|mut file| {
-                file.write_all(text.as_bytes())?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&new, &self.file))
-            .map_err(FolderError::State)
+        platform::replace_file(&self.file, &text).map_err(FolderError::State)
     }
 }
