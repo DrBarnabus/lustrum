@@ -1,3 +1,6 @@
+#[cfg(windows)]
+use std::{any::Any, fs::File, path::Path};
+
 use super::*;
 
 const FOLDER: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents";
@@ -36,6 +39,41 @@ fn a_failure_is_known_until_it_has_passed() {
                 home.append(unreadable, "\n");
             }
         }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn what_another_program_has_locked_is_busy() {
+    type Lock = fn(&Path) -> Box<dyn Any>;
+    let refuse_to_open: Lock = |path| Box::new(Unreadable::make(path));
+    let refuse_to_read: Lock = |path| {
+        let file = File::open(path).unwrap();
+        file.lock().unwrap();
+        Box::new(file)
+    };
+    let cases = [
+        (MAIN, refuse_to_open),
+        (SUBAGENT_METADATA, refuse_to_open),
+        (FOLDER, refuse_to_open),
+        (MAIN, refuse_to_read),
+        (SUBAGENT_METADATA, refuse_to_read),
+    ];
+    for (path, lock) in cases {
+        let home = Home::with(MAIN, &conversation());
+        home.write(SUBAGENT, text_of(&[Subagent.reply(3, "msg_sub", &text())]));
+        home.write(SUBAGENT_METADATA, agent_metadata());
+        let mut database = home.database();
+        let mut collector = database.collector();
+        let _held = lock(&home.path(path));
+
+        database.look(&mut collector, Scope::Everything);
+
+        let busy = Failure {
+            path: path.to_owned(),
+            error: ErrorKind::ResourceBusy,
+        };
+        assert_eq!(collector.failures(), [busy]);
     }
 }
 

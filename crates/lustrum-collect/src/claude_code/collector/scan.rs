@@ -10,6 +10,7 @@ use lustrum_model::Timestamp;
 use super::{
     Failure,
     disk::{Disk, Entry, Listing, Stamp},
+    kind_of,
     transcript::{
         PROJECTS, SUBAGENTS, Transcript, described_by, is_unknown, main_thread_beside, metadata_of, subagents_beside,
     },
@@ -256,7 +257,7 @@ impl<'a> Scan<'a> {
         if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
             self.failures.push(Failure {
                 path: path.to_owned(),
-                error: error.kind(),
+                error: kind_of(error),
             });
         }
     }

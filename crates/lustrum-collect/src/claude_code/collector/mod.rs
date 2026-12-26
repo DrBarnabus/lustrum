@@ -70,6 +70,17 @@ pub struct Item {
     pub modified_at: Timestamp,
 }
 
+/// As [`io::Error::kind`], which on Windows doesn't know the errors for something that another program has locked.
+fn kind_of(error: &io::Error) -> ErrorKind {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+
+    match error.raw_os_error() {
+        Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION) if cfg!(windows) => ErrorKind::ResourceBusy,
+        _ => error.kind(),
+    }
+}
+
 /// A file or folder that couldn't be read. It is tried again the next time it is looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
@@ -416,7 +427,7 @@ impl Collector {
                         if error.kind() != ErrorKind::NotFound {
                             failures.push(Failure {
                                 path: path.clone(),
-                                error: error.kind(),
+                                error: kind_of(&error),
                             });
                         }
                         reachable = self.disk.check();

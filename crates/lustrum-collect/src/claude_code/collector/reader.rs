@@ -8,6 +8,7 @@ use lustrum_model::{Batch, ThreadId, Timestamp};
 use super::{
     checkpoint::{Checkpoint, END_LENGTH, Ends},
     disk::{Disk, Stamp},
+    kind_of,
     transcript::{Transcript, metadata_of},
 };
 use crate::claude_code::{
@@ -130,7 +131,7 @@ pub fn read(disk: &Disk, task: &Task, now: Timestamp) -> io::Result<Outcome> {
 
     let has_metadata = matches!(metadata, Ok(Some(_)));
     let is_back = known.is_some_and(|known| known.is_expired);
-    let metadata_failure = metadata.err().map(|error| error.kind());
+    let metadata_failure = metadata.err().map(|error| kind_of(&error));
     if resumed.is_some() && !has_metadata && !is_back && checkpoint.position == start {
         return Ok(Outcome {
             file: stamp,

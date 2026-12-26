@@ -26,7 +26,7 @@ use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, Measure,
     OverviewRequest, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn,
-    SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest,
+    SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, Request, RequestError,
@@ -1016,8 +1016,18 @@ fn the_status_says_how_a_source_is_doing() {
     assert_eq!(source.following, Some(Following::Watching));
     assert_eq!(source.has_sessions_folder, Some(true));
     assert_eq!(source.remaining, Some(Remaining::default()));
-    let unreadable: Vec<_> = source.unreadable.first.iter().map(|part| part.path.as_str()).collect();
-    assert_eq!(unreadable, [SUBAGENT]);
+    let unreadable: Vec<_> = source
+        .unreadable
+        .first
+        .iter()
+        .map(|part| (part.path.as_str(), part.error))
+        .collect();
+    let error = if cfg!(windows) {
+        UnreadableError::Busy
+    } else {
+        UnreadableError::PermissionDenied
+    };
+    assert_eq!(unreadable, [(SUBAGENT, error)]);
     let files = vec![MAIN.replace(".jsonl", "/pears.bin")];
     assert_eq!(source.unrecognised_files, FirstOf { total: 1, first: files });
     let lines = MalformedLines {
