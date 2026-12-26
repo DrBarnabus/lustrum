@@ -1,6 +1,6 @@
 use std::{
     fs::{self, Permissions},
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Read, Write},
     net::Shutdown,
     os::unix::{fs::PermissionsExt, net::SocketAddr},
     path::{Path, PathBuf},
@@ -8,9 +8,16 @@ use std::{
 };
 
 use interprocess::local_socket::{ConnectOptions, GenericFilePath, Listener, ListenerOptions, Stream, prelude::*};
-use rustix::process::geteuid;
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
+    process::geteuid,
+};
 
 use super::{ConnectError, ListenError};
+
+/// Closing a connection ends every wait at once. This is only there in case the system misses it.
+const LONGEST_WAIT: Timespec = Timespec { tv_sec: 10, tv_nsec: 0 };
 
 /// Clients of every version look for it here.
 fn socket(state_folder: &Path) -> PathBuf {
@@ -32,7 +39,7 @@ pub fn listen(state_folder: &Path) -> Result<Listener, ListenError> {
 pub fn accept(listener: &Listener) -> io::Result<Stream> {
     loop {
         let stream = listener.accept()?;
-        if matches!(is_of_current_user(&stream), Ok(true)) {
+        if matches!(is_of_current_user(&stream), Ok(true)) && stream.set_nonblocking(true).is_ok() {
             return Ok(stream);
         }
     }
@@ -54,6 +61,7 @@ pub fn connect(_patience: Duration, state_folder: &Path) -> Result<Stream, Conne
             _ => error.into(),
         })?;
     if is_of_current_user(&stream)? {
+        stream.set_nonblocking(true)?;
         Ok(stream)
     } else {
         Err(ConnectError::OtherUser)
@@ -64,20 +72,52 @@ fn is_of_current_user(stream: &Stream) -> io::Result<bool> {
     Ok(stream.peer_creds()?.euid() == Some(geteuid().as_raw()))
 }
 
+pub fn read(mut stream: &Stream, buffer: &mut [u8], is_closed: impl Fn() -> bool) -> io::Result<usize> {
+    when_ready(stream, PollFlags::IN, LONGEST_WAIT, is_closed, || stream.read(buffer))
+}
+
+pub fn write(mut stream: &Stream, bytes: &[u8], is_closed: impl Fn() -> bool) -> io::Result<usize> {
+    when_ready(stream, PollFlags::OUT, LONGEST_WAIT, is_closed, || stream.write(bytes))
+}
+
+/// The operation must not wait by itself, because macOS can then miss that the connection is closed.
+fn when_ready(
+    stream: &Stream,
+    readiness: PollFlags,
+    longest_wait: Timespec,
+    is_closed: impl Fn() -> bool,
+    mut operation: impl FnMut() -> io::Result<usize>,
+) -> io::Result<usize> {
+    let Stream::UdSocket(socket) = stream;
+    while !is_closed() {
+        match operation() {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            result => return result,
+        }
+        match poll(&mut [PollFd::new(socket.inner(), readiness)], Some(&longest_wait)) {
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(ErrorKind::BrokenPipe.into())
+}
+
 pub fn interrupt(stream: &Stream) {
     let Stream::UdSocket(stream) = stream;
-    let _ = stream.inner().shutdown(Shutdown::Both);
+    // If the other side sends no more, macOS refuses to end both at once and leaves writing open.
+    let _ = stream.inner().shutdown(Shutdown::Read);
+    let _ = stream.inner().shutdown(Shutdown::Write);
 }
 
 pub fn prepare_to_drop(_stream: &Stream) {}
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixListener;
+    use std::{cell::Cell, os::unix::net::UnixListener, thread};
 
     use crate::connection::{
         ConnectError, ListenError, Listener, Stream,
-        tests::{assert_leads_to, state_folder},
+        tests::{MUCH, assert_leads_to, connected, state_folder},
     };
 
     use super::*;
@@ -114,6 +154,54 @@ mod tests {
         fs::set_permissions(folder.path().join("lustrumd.sock"), Permissions::from_mode(0o000)).unwrap();
 
         assert!(matches!(Stream::connect(folder.path()), Err(ConnectError::Denied)));
+    }
+
+    #[test]
+    fn closing_ends_a_write_to_a_client_that_stopped_sending() {
+        let folder = state_folder();
+        let (client, service) = connected(folder.path());
+        let super::Stream::UdSocket(socket) = &client.inner;
+        socket.inner().shutdown(Shutdown::Write).unwrap();
+
+        thread::scope(|scope| {
+            let writing = scope.spawn(|| (&service).write_all(&vec![0; MUCH]));
+            // Until nothing more fits.
+            thread::sleep(Duration::from_millis(100));
+
+            service.close();
+
+            writing.join().unwrap().unwrap_err();
+        });
+    }
+
+    #[test]
+    fn neither_side_waits_inside_the_socket() {
+        let folder = state_folder();
+        let (client, service) = connected(folder.path());
+
+        for side in [&client, &service] {
+            let mut socket = &side.inner;
+            assert_eq!(socket.read(&mut [0]).unwrap_err().kind(), ErrorKind::WouldBlock);
+        }
+    }
+
+    #[test]
+    fn a_wait_that_nothing_wakes_still_ends_after_closing() {
+        let folder = state_folder();
+        let (client, _service) = connected(folder.path());
+        let soon = Timespec {
+            tv_sec: 0,
+            tv_nsec: 10_000_000,
+        };
+        let looks = Cell::new(0);
+        let is_closed = || looks.replace(looks.get() + 1) == 3;
+
+        let read = when_ready(&client.inner, PollFlags::IN, soon, is_closed, || {
+            Err(ErrorKind::WouldBlock.into())
+        });
+
+        assert_eq!(read.unwrap_err().kind(), ErrorKind::BrokenPipe);
+        assert_eq!(looks.get(), 4);
     }
 
     #[test]

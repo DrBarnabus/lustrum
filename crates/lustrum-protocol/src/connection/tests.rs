@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use super::*;
 
 /// More than any pipe or socket holds by itself.
-const MUCH: usize = 8 * 1024 * 1024;
+pub const MUCH: usize = 8 * 1024 * 1024;
 
 pub fn state_folder() -> TempDir {
     tempfile::tempdir().unwrap()

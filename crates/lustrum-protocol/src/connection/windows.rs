@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, OpenOptions},
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Read, Write},
     mem,
     os::windows::{
         fs::OpenOptionsExt,
@@ -141,6 +141,14 @@ pub fn connect(patience: Duration, state_folder: &Path) -> Result<Stream, Connec
     }
     let stream = PipeStream::try_from(pipe).map_err(io::Error::from)?;
     Ok(stream.into())
+}
+
+pub fn read(mut stream: &Stream, buffer: &mut [u8], _is_closed: impl Fn() -> bool) -> io::Result<usize> {
+    stream.read(buffer)
+}
+
+pub fn write(mut stream: &Stream, bytes: &[u8], _is_closed: impl Fn() -> bool) -> io::Result<usize> {
+    stream.write(bytes)
 }
 
 pub fn interrupt(stream: &Stream) {

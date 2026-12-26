@@ -26,7 +26,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["process", "std"], optional = true }
+rustix = { workspace = true, features = ["event", "process", "std"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 getrandom = { workspace = true, features = ["std"], optional = true }

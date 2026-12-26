@@ -118,13 +118,13 @@ impl Stream {
 
 impl Read for &Stream {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.unless_closed(|mut inner| inner.read(buffer))
+        self.unless_closed(|inner| platform::read(inner, buffer, || self.is_closed()))
     }
 }
 
 impl Write for &Stream {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.unless_closed(|mut inner| inner.write(bytes))
+        self.unless_closed(|inner| platform::write(inner, bytes, || self.is_closed()))
     }
 
     fn flush(&mut self) -> io::Result<()> {
