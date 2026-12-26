@@ -227,8 +227,17 @@ fn a_repository_is_the_project_of_every_folder_in_it() {
     let disk = Disk::new();
     disk.repository("shop");
     disk.make("shop/src/till");
+    disk.make("shop/.claude/skills/till");
+    disk.make("shop/.claude/worktrees");
 
-    for folder in ["shop", "shop/src/till", "shop/.git", "shop/.git/refs/heads"] {
+    for folder in [
+        "shop",
+        "shop/src/till",
+        "shop/.git",
+        "shop/.git/refs/heads",
+        "shop/.claude/skills/till",
+        "shop/.claude/worktrees",
+    ] {
         let (project, resolved) = project(&mut local(), &disk.text(folder));
         assert_eq!(resolved, known(disk.text("shop"), None), "{folder}");
         assert_eq!((project.display_name.as_str(), project.host), ("shop", None));
@@ -414,6 +423,11 @@ fn a_submodule_is_its_own_project_with_its_own_worktrees() {
     disk.worktree("shop/vendor/scales", "elsewhere/scales");
     let submodule = disk.text("shop/vendor/scales");
     let worktree = disk.text("elsewhere/scales");
+    let config = disk.path("shop/.git/modules/vendor/scales/config");
+    let branches: String = (0..200)
+        .map(|number| format!("[branch \"pears-{number}\"]\n"))
+        .collect();
+    fs::write(&config, fs::read_to_string(&config).unwrap() + &branches).unwrap();
 
     assert_eq!(resolve(&mut local(), &submodule), known(&submodule, None));
     assert_eq!(resolve(&mut local(), &worktree), known(&submodule, Some(worktree)));
@@ -506,7 +520,7 @@ fn git_files_that_make_no_sense_are_given_up_on() {
     let layout = "shop/.claude/worktrees/till";
     let folders = [layout, "shop/odd"];
     let long = format!("gitdir: {}", "a/".repeat(100_000));
-    let contents: [&[u8]; 14] = [
+    let contents: [&[u8]; 15] = [
         b"",
         b"gitdir:",
         b"gitdir: ",
@@ -519,10 +533,16 @@ fn git_files_that_make_no_sense_are_given_up_on() {
         b"gitdir: a\0b",
         b"gitdir: \\\\nas.invalid\\code\\shop\\.git\\worktrees\\till",
         b"gitdir: //./pipe/shop",
+        b"gitdir: C:shop/.git/worktrees/till",
         b"\xff\xfe\x00",
         long.as_bytes(),
     ];
-    for content in contents {
+    let devices: &[&[u8]] = if cfg!(windows) {
+        &[b"gitdir: //./pipe/worktrees/till"]
+    } else {
+        &[]
+    };
+    for &content in contents.iter().chain(devices) {
         for folder in folders {
             disk.make(folder);
             disk.write(&format!("{folder}/.git"), content);
@@ -536,6 +556,43 @@ fn git_files_that_make_no_sense_are_given_up_on() {
         let odd = disk.text("shop/odd");
         assert_eq!(resolve(&mut local(), &odd), guessed(&odd, None), "{shown}");
     }
+}
+
+#[test]
+fn a_git_file_that_is_too_large_is_not_read_in_part() {
+    let largest = usize::try_from(git::LARGEST_FILE).unwrap();
+    let disk = Disk::new();
+    disk.repository("shop");
+    disk.worktree("shop", "stock");
+    let worktree = disk.text("stock");
+    let content = fs::read_to_string(disk.path("stock/.git")).unwrap();
+    let write = |length: usize| disk.write("stock/.git", content.clone() + &"\n".repeat(length - content.len()));
+
+    write(largest);
+    assert_eq!(
+        resolve(&mut local(), &worktree),
+        known(disk.text("shop"), Some(worktree.clone()))
+    );
+    write(largest + 1);
+    assert_eq!(resolve(&mut local(), &worktree), guessed(&worktree, None));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_worktree_can_name_a_repository_on_another_drive() {
+    let disk = Disk::new();
+    disk.make("stock");
+    let other = if disk.text("").starts_with('Q') { 'R' } else { 'Q' };
+    disk.write(
+        "stock/.git",
+        format!("gitdir: {other}:/5e55/shop/.git/worktrees/stock\n"),
+    );
+
+    let worktree = disk.text("stock");
+    assert_eq!(
+        resolve(&mut local(), &worktree),
+        guessed(format!(r"{other}:\5e55\shop"), Some(worktree))
+    );
 }
 
 #[test]
@@ -573,13 +630,14 @@ fn a_pipe_in_place_of_a_git_file_is_not_waited_for() {
     assert_eq!(resolve(&mut local(), &folder), guessed(&folder, None));
 }
 
-#[cfg(unix)]
 #[test]
 fn links_that_lead_to_each_other_are_given_up_on() {
     let disk = Disk::new();
+    // It would be found by looking on, but may not be the repository of the folder.
+    disk.repository("");
     disk.make("shop");
-    std::os::unix::fs::symlink(disk.path("shop/other"), disk.path("shop/.git")).unwrap();
-    std::os::unix::fs::symlink(disk.path("shop/.git"), disk.path("shop/other")).unwrap();
+    link(&disk.path("shop/other"), &disk.path("shop/.git"));
+    link(&disk.path("shop/.git"), &disk.path("shop/other"));
 
     let folder = disk.text("shop");
     assert_eq!(resolve(&mut local(), &folder), guessed(&folder, None));
@@ -805,6 +863,18 @@ fn a_path_recorded_in_wsl_is_translated_only_to_open_it() {
 }
 
 #[test]
+fn only_a_single_letter_under_mnt_is_a_windows_drive_in_wsl() {
+    let disk = Disk::new();
+    let mut resolver = disk.wsl();
+
+    for folder in ["mnt/data/shop", "srv/d/shop"] {
+        disk.repository(folder);
+        let folder = format!("/{folder}");
+        assert_eq!(resolve(&mut resolver, &folder), known(&folder, None));
+    }
+}
+
+#[test]
 fn a_name_that_windows_would_take_for_a_path_is_not_opened_in_wsl() {
     let disk = Disk::new();
     disk.repository("home/shop");
@@ -869,6 +939,18 @@ fn a_path_from_another_machine_is_never_looked_up_on_this_one() {
 }
 
 #[test]
+fn a_share_ignores_case_unless_it_is_the_disk_of_a_wsl_distribution() {
+    let mut resolver = other();
+    let mut root_of = |folder: &str| resolve(&mut resolver, folder).root;
+
+    assert_eq!(root_of(r"\\nas\code\Shop"), r"\\nas\code\Shop");
+    assert_eq!(root_of(r"\\nas\code\SHOP"), r"\\nas\code\Shop");
+    for folder in [r"\\wsl.localhost\Ubuntu\srv\Shop", r"\\wsl.localhost\Ubuntu\srv\shop"] {
+        assert_eq!(root_of(folder), folder);
+    }
+}
+
+#[test]
 fn the_source_decides_whose_paths_it_records() {
     let host = |path: &str| Machine::at(Path::new(path)).host().map(str::to_owned);
     let ubuntu = Some("ubuntu (WSL)".to_owned());
@@ -920,6 +1002,15 @@ fn a_path_has_one_text_whatever_its_slashes_dots_and_drive_letter() {
         let folder = Folder::parse(recorded);
         assert_eq!(folder.map(|folder| folder.to_string()).as_deref(), text, "{recorded}");
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn slashes_and_backslashes_are_the_same_on_windows() {
+    let read = |path| Machine::Local.read(path).map(|folder| folder.to_string());
+
+    assert_eq!(read("//nas/code/shop").as_deref(), Some(r"\\nas\code\shop"));
+    assert_eq!(read("/code/shop"), None);
 }
 
 #[test]

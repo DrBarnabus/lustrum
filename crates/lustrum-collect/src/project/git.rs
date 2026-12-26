@@ -9,7 +9,7 @@ use super::{
 };
 
 const DOT_GIT: &str = ".git";
-const LARGEST_FILE: u64 = 64 * 1024;
+pub const LARGEST_FILE: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
