@@ -58,7 +58,7 @@ fn run() -> Result<(), RunError> {
     let claim = Claim::take(&environment).inspect_err(|error| {
         // Losing a race to start is normal.
         if !matches!(error, FolderError::AlreadyRunning)
-            && let Ok(state) = environment.state_folder()
+            && let Ok(state) = environment.home.state_folder()
         {
             log_to_files(state.join("logs"), LOG_NAME);
         }

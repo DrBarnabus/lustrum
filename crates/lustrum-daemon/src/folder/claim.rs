@@ -22,11 +22,11 @@ pub struct Claim {
 impl Claim {
     /// The folders are those of the first start, whatever `environment` says now. Only `LUSTRUM_HOME` leads to others.
     pub fn take(environment: &Environment) -> Result<Self, FolderError> {
-        let state = environment.state_folder()?;
+        let state = environment.home.state_folder()?;
         // Two starts at the same moment could otherwise save different folders.
         let state_lock = lock(&state, "lustrumd.lock").map_err(FolderError::State)?;
         let state_lock = state_lock.ok_or(FolderError::AlreadyRunning)?;
-        let saved_folders = SavedFolders::new(environment.base()?, &state);
+        let saved_folders = SavedFolders::new(environment.home.base()?, &state);
         let saved = saved_folders.read()?;
         let had_saved_folders = saved.is_some();
         let folders = match saved {

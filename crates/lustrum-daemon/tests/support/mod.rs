@@ -13,6 +13,7 @@ use std::{
 
 use lustrum_daemon::{Claim, DataFolder, Environment};
 use lustrum_model::{Source, SourceMode, SourceState};
+use lustrum_protocol as protocol;
 use lustrum_store::Store;
 use sysinfo::{Pid, ProcessStatus, ProcessesToUpdate, System};
 use tempfile::TempDir;
@@ -49,7 +50,10 @@ pub fn isolated(program: impl AsRef<OsStr>) -> Command {
 /// As the first start in this `LUSTRUM_HOME` would, without looking at the real environment.
 pub fn claim(home: &Path) -> Claim {
     let environment = Environment {
-        lustrum_home: Some(home.to_owned()),
+        home: protocol::Home {
+            lustrum: Some(home.to_owned()),
+            user: None,
+        },
         claude_config_dir: Some(home.join("nowhere")),
         ..Environment::default()
     };

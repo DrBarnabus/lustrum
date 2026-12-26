@@ -1,6 +1,7 @@
 use std::{ffi::OsString, fs, thread};
 
 use lustrum_model::{Source, SourceMode, SourceState};
+use lustrum_protocol::Home;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -13,10 +14,17 @@ fn in_folder(folder: &TempDir, path: &str) -> PathBuf {
     full
 }
 
+fn home_of(user: PathBuf) -> Home {
+    Home {
+        lustrum: None,
+        user: Some(user),
+    }
+}
+
 /// Someone whose own folder is `sam`, and who has set no variable.
 fn sam(folder: &TempDir) -> Environment {
     Environment {
-        user_home: Some(in_folder(folder, "sam")),
+        home: home_of(in_folder(folder, "sam")),
         ..Environment::default()
     }
 }
@@ -44,52 +52,26 @@ const USUAL: [&str; 3] = ["sam/.config/lustrum", "sam/.local/share/lustrum", "sa
 const STATE: &str = "sam/.local/state/lustrum";
 
 #[test]
-fn a_debug_build_needs_a_home_and_a_release_build_does_not() {
-    let folder = tempfile::tempdir().unwrap();
-    let with_home = Environment {
-        lustrum_home: Some(in_folder(&folder, "home")),
-        ..sam(&folder)
-    };
-
-    let refusal = sam(&folder).allowed_for(true).unwrap_err();
-
-    assert!(refusal.to_string().contains("LUSTRUM_HOME must be set"), "{refusal}");
-    assert!(sam(&folder).allowed_for(false).is_ok());
-    assert!(with_home.clone().allowed_for(true).is_ok());
-    assert!(with_home.allowed_for(false).is_ok());
-}
-
-#[test]
 fn every_variable_is_read_by_its_documented_name() {
     let folder = tempfile::tempdir().unwrap();
     let value = |name: &str| Some(in_folder(&folder, name).into_os_string());
 
-    let environment = Environment::from_variables(value, Some(in_folder(&folder, "sam"))).unwrap();
+    let environment = Environment::from_variables(Home::default(), value);
 
     let read = [
-        environment.lustrum_home,
-        environment.user_home,
         environment.xdg_config_home,
         environment.xdg_data_home,
         environment.claude_config_dir,
     ];
-    let expected = [
-        "LUSTRUM_HOME",
-        "sam",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "CLAUDE_CONFIG_DIR",
-    ];
+    let expected = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR"];
     assert_eq!(read, expected.map(|name| Some(in_folder(&folder, name))));
 }
 
 #[test]
-fn an_empty_variable_is_not_set_and_a_relative_home_is_made_absolute() {
-    let empty = Environment::from_variables(|_| Some(OsString::new()), None).unwrap();
-    assert_eq!(empty, Environment::default());
+fn an_empty_variable_is_not_set() {
+    let empty = Environment::from_variables(Home::default(), |_| Some(OsString::new()));
 
-    let relative = Environment::from_variables(|_| Some("home".into()), None).unwrap();
-    assert!(relative.lustrum_home.is_some_and(|home| home.is_absolute()));
+    assert_eq!(empty, Environment::default());
 }
 
 #[test]
@@ -99,19 +81,22 @@ fn the_first_documented_folder_that_is_set_is_used() {
     let state = in_folder(&folder, STATE);
 
     assert_eq!(sam(&folder).folders().unwrap(), folders(&folder, USUAL));
-    assert_eq!(sam(&folder).state_folder().unwrap(), state);
+    assert_eq!(sam(&folder).home.state_folder().unwrap(), state);
 
     let expected = ["else/config/lustrum", "else/data/lustrum", "else/claude"];
     assert_eq!(elsewhere.folders().unwrap(), folders(&folder, expected));
-    assert_eq!(elsewhere.state_folder().unwrap(), state);
+    assert_eq!(elsewhere.home.state_folder().unwrap(), state);
 
     let with_home = Environment {
-        lustrum_home: Some(in_folder(&folder, "home")),
+        home: Home {
+            lustrum: Some(in_folder(&folder, "home")),
+            user: None,
+        },
         ..elsewhere
     };
     let expected = ["home", "home/data", "else/claude"];
     assert_eq!(with_home.folders().unwrap(), folders(&folder, expected));
-    assert_eq!(with_home.state_folder().unwrap(), in_folder(&folder, "home/state"));
+    assert_eq!(with_home.home.state_folder().unwrap(), in_folder(&folder, "home/state"));
 }
 
 #[test]
@@ -130,13 +115,16 @@ fn relative_folders_are_ignored_or_refused() {
     };
     assert!(matches!(Claim::take(&relative), Err(FolderError::RelativeClaudeFolder)));
     let relative = Environment {
-        user_home: Some("sam".into()),
+        home: home_of("sam".into()),
         ..Environment::default()
     };
-    assert!(matches!(Claim::take(&relative), Err(FolderError::UserHomeUnknown)));
+    assert!(matches!(
+        Claim::take(&relative),
+        Err(FolderError::Home(HomeError::UserHomeUnknown))
+    ));
     assert!(matches!(
         Claim::take(&Environment::default()),
-        Err(FolderError::UserHomeUnknown)
+        Err(FolderError::Home(HomeError::UserHomeUnknown))
     ));
 }
 
@@ -215,7 +203,7 @@ fn only_one_has_the_folders_at_a_time() {
 fn another_state_folder_does_not_lead_to_a_second_writer_of_one_database() {
     let folder = tempfile::tempdir().unwrap();
     let sharing_data = |user: &str| Environment {
-        user_home: Some(in_folder(&folder, user)),
+        home: home_of(in_folder(&folder, user)),
         xdg_data_home: Some(in_folder(&folder, "shared")),
         ..Environment::default()
     };
@@ -259,7 +247,10 @@ fn saved_folders_can_be_replaced() {
 fn a_home_that_was_moved_does_not_lead_back_to_the_old_one() {
     let folder = tempfile::tempdir().unwrap();
     let with_home = |home: &str| Environment {
-        lustrum_home: Some(in_folder(&folder, home)),
+        home: Home {
+            lustrum: Some(in_folder(&folder, home)),
+            user: sam(&folder).home.user,
+        },
         ..sam(&folder)
     };
     drop(Claim::take(&with_home("old")).unwrap());
@@ -275,7 +266,7 @@ fn a_user_home_that_was_moved_does_not_lead_back_to_the_old_one() {
     let folder = tempfile::tempdir().unwrap();
     let elsewhere = in_folder(&folder, "else");
     let with_user_home = |home: &str| Environment {
-        user_home: Some(in_folder(&folder, home)),
+        home: home_of(in_folder(&folder, home)),
         xdg_config_home: Some(elsewhere.clone()),
         ..Environment::default()
     };

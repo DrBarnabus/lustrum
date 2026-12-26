@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use lustrum_protocol::HomeError;
+
 pub use claim::Claim;
 pub use environment::Environment;
 
@@ -15,15 +17,8 @@ pub use environment::Environment;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum FolderError {
-    #[error(
-        "this is a development build, so LUSTRUM_HOME must be set to a folder for it to use. \
-         It would otherwise use the folders of an installed Lustrum"
-    )]
-    HomeNotSet,
-    #[error("the folder that LUSTRUM_HOME names can't be found: {0}")]
-    HomeUnusable(#[source] io::Error),
-    #[error("the user's home folder can't be found")]
-    UserHomeUnknown,
+    #[error(transparent)]
+    Home(#[from] HomeError),
     #[error("CLAUDE_CONFIG_DIR must be an absolute path")]
     RelativeClaudeFolder,
     #[error("lustrumd is already running")]
