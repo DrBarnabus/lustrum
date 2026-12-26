@@ -136,7 +136,8 @@ CREATE TABLE session (
     entrypoint TEXT,
     first_event_at INTEGER,
     last_event_at INTEGER,
-    UNIQUE (agent_type, external_id)
+    -- The ID comes first, so that a session can be found by it alone.
+    UNIQUE (external_id, agent_type)
 ) STRICT;
 
 -- What one source item says about a session, kept so that the session is the same whichever item is read first.
