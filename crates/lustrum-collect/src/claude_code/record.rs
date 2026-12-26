@@ -53,6 +53,8 @@ pub struct Record<'a> {
     #[serde(deserialize_with = "lenient")]
     pub is_compact_summary: Option<bool>,
     pub tool_denial_kind: Option<IgnoredAny>,
+    #[serde(deserialize_with = "lenient")]
+    pub tool_ends_turn: Option<bool>,
     #[serde(borrow)]
     pub tool_use_result: Option<&'a RawValue>,
 

@@ -220,3 +220,32 @@ fn a_failed_call_starts_nothing() {
     assert!(parsed.batch.threads.is_empty());
     assert!(parsed.state.spawning_calls.is_empty());
 }
+
+#[test]
+fn a_thread_finishes_with_a_final_reply_or_a_call_that_ends_its_turn() {
+    let answer = |second, stop_reason: &str| {
+        let reply = Subagent.reply(second, &format!("msg_{second}"), &text());
+        reply.but(
+            r#""stop_reason":"tool_use""#,
+            &format!(r#""stop_reason":{stop_reason}"#),
+        )
+    };
+    let call = |second, id: &str| Subagent.reply(second, &format!("msg_{second}"), &tool_use(id, "Bash", "{}"));
+    let prompt = Subagent.prompt(1, "p1");
+    let finished_at = |lines: &[String]| parse(Subagent, lines).finished_at;
+
+    assert_eq!(
+        finished_at(&[prompt.clone(), answer(2, r#""end_turn""#)]),
+        Some(milliseconds(2))
+    );
+    assert_eq!(finished_at(&[prompt.clone(), answer(2, "null")]), None);
+    assert_eq!(finished_at(&[prompt.clone(), answer(2, r#""pause_turn""#)]), None);
+    assert_eq!(finished_at(&[prompt.clone(), call(2, "toolu_1")]), None);
+    let mut lines = vec![prompt, call(2, "toolu_1"), Subagent.shell_result(3, "p1", "toolu_1")];
+    assert_eq!(finished_at(&lines), None);
+    lines.extend([call(4, "toolu_2"), Subagent.last_result(5, "p1", "toolu_2")]);
+    assert_eq!(finished_at(&lines), Some(milliseconds(5)));
+    lines.push(Subagent.prompt(6, "p2"));
+    assert_eq!(finished_at(&lines), Some(milliseconds(5)));
+    assert_eq!(finished_at(&[]), None);
+}

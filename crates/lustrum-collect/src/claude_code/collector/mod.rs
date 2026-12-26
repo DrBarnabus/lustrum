@@ -24,7 +24,7 @@ use std::{
     time::SystemTime,
 };
 
-use lustrum_model::{Batch, Remaining, Source, SourceItem, Timestamp};
+use lustrum_model::{Batch, Remaining, Source, SourceItem, ThreadKey, Timestamp};
 
 use super::{PARSER_VERSION, WORKTREE_FOLDER, report::Report};
 use crate::{UnreachableSource, project::Resolver};
@@ -70,6 +70,14 @@ pub struct Item {
     pub report: Report,
     /// When the transcript or its metadata last changed, whichever is later.
     pub modified_at: Timestamp,
+    pub finished: Option<Finished>,
+}
+
+/// A thread that had done its work then. It has gone on if anything happened in it later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finished {
+    pub thread: ThreadKey,
+    pub at: Timestamp,
 }
 
 /// As [`io::Error::kind`], which on Windows doesn't know the errors for something that another program has locked.
@@ -479,6 +487,7 @@ impl Collector {
             mut batch,
             checkpoint,
             report,
+            finished_at,
             ..
         } = reading;
         batch.source.clone_from(&self.source);
@@ -497,6 +506,10 @@ impl Collector {
             batch,
             report,
             modified_at,
+            finished: finished_at.map(|at| Finished {
+                thread: transcript.thread.clone(),
+                at,
+            }),
         };
         (item, known)
     }

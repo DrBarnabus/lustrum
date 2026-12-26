@@ -88,6 +88,8 @@ pub struct Parsed {
     pub report: Report,
     /// Always started by the thread that the transcript belongs to.
     pub workflow_runs: Vec<WorkflowRun>,
+    /// When the thread last finished its work. It has gone on if anything happened in it later.
+    pub finished_at: Option<Timestamp>,
 }
 
 /// What the lines of a file are about.
@@ -111,6 +113,7 @@ pub struct Parser {
     pub(super) batch: Batch,
     pub(super) report: Report,
     workflow_runs: Vec<WorkflowRun>,
+    finished_at: Option<Timestamp>,
 }
 
 impl Parser {
@@ -130,6 +133,7 @@ impl Parser {
             },
             report: Report::default(),
             workflow_runs: Vec::new(),
+            finished_at: None,
         }
     }
 
@@ -171,6 +175,7 @@ impl Parser {
             state: self.state,
             report: self.report,
             workflow_runs: self.workflow_runs,
+            finished_at: self.finished_at,
         }
     }
 
@@ -297,6 +302,10 @@ impl Parser {
         let spawning = tool_calls.iter().filter(|call| tool::starts_agents(&call.tool.name));
         self.state.spawning_calls.extend(spawning.map(|call| call.id.clone()));
         self.state.latest_message_at = self.state.latest_message_at.max(Some(time));
+        let is_final = |reason| !matches!(reason, "pause_turn" | "tool_use");
+        if reply.stop_reason.as_deref().is_some_and(is_final) {
+            self.finished_at = Some(time);
+        }
 
         let message = self.messages.entry(id.to_owned()).or_insert_with(|| Message {
             id: id.to_owned(),
@@ -394,6 +403,9 @@ impl Parser {
             if self.state.spawning_calls.remove(&result.tool_call) {
                 self.read_started_agents(record.tool_use_result, &result.tool_call);
             }
+        }
+        if record.tool_ends_turn == Some(true) {
+            self.finished_at = results.last().map(|result| result.ended_at).or(self.finished_at);
         }
         self.batch.tool_results.extend(results);
         Ok(())

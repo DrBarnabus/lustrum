@@ -210,6 +210,16 @@ impl Writer {
         self.result(second, prompt, call, &content, &format!(r#""toolUseResult":{result},"#))
     }
 
+    /// The result of the call with which a subagent ends its work.
+    pub fn last_result(self, second: u32, prompt: &str, call: &str) -> String {
+        let content = format!(r#"[{{"type":"text","text":"{CONTENT}"}}]"#);
+        let details = format!(
+            r#""toolUseResult":{{"success":true,"message":"{CONTENT}"}},"toolEndsTurn":true,"sourceToolAssistantUUID":"{}","toolResultScreened":false,"permissionDecision":{{"decision":"accept","source":"config","reasonType":"other"}},"#,
+            uuid(second.saturating_sub(1))
+        );
+        self.result(second, prompt, call, &content, &details)
+    }
+
     pub fn compaction(self, second: u32) -> String {
         format!(
             r#"{{"parentUuid":null,"logicalParentUuid":"{parent}",{sidechain},{agent_id}"type":"system","subtype":"compact_boundary","content":"{CONTENT}","level":"info","compactMetadata":{{"trigger":"auto","preTokens":160000,"postTokens":9000,"cumulativeDroppedTokens":151000,"durationMs":42000,"precomputed":true,"preCompactDiscoveredTools":["{CONTENT}"],"preservedSegment":{{"headUuid":"{parent}","anchorUuid":"{parent}","tailUuid":"{parent}"}},"preCompactOrganizations":["{CONTENT}"],"preCompactOrganizationsCoverStart":true}},"uuid":"{uuid}","timestamp":"{time}",{ending},"slug":"{CONTENT}"}}"#,

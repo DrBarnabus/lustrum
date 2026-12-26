@@ -20,6 +20,7 @@ pub fn any_record(writer: Writer) -> impl Strategy<Value = String> {
         |writer, second, _, message, call| writer.reply(second, message, &tool_use(call, "Agent", "{}")),
         |writer, second, _, message, call| writer.reply(second, message, &tool_use(call, "Workflow", "{}")),
         |writer, second, prompt, _, call| writer.shell_result(second, prompt, call),
+        |writer, second, prompt, _, call| writer.last_result(second, prompt, call),
         |writer, second, prompt, _, call| writer.spawn_result(second, prompt, call, &async_agent(OTHER_AGENT)),
         |writer, second, prompt, _, call| writer.spawn_result(second, prompt, call, &workflow("wf_1")),
         |writer, second, _, _, _| writer.compaction(second),
@@ -94,6 +95,7 @@ fn parse_in_parts(start: impl Fn(State) -> Parser, lines: &[String], cuts: &[usi
 fn followed_by(mut earlier: Parsed, later: Parsed) -> Parsed {
     earlier.state = later.state;
     earlier.workflow_runs.extend(later.workflow_runs);
+    earlier.finished_at = later.finished_at.or(earlier.finished_at);
     earlier.report.unmatched_answers += later.report.unmatched_answers;
     earlier.report.malformed_lines.extend(later.report.malformed_lines);
     for (unknown_type, count) in later.report.unknown_types {
