@@ -93,33 +93,45 @@ fn the_size_limit_counts_what_was_decompressed() {
 
         assert_eq!(get_from(&address, 12).unwrap(), LIST, "{what}");
         let error = get_from(&address, 11).unwrap_err();
-        assert!(
-            matches!(error, DownloadError(ureq::Error::BodyExceedsLimit(_))),
-            "{what}: {error:?}"
-        );
+        assert_eq!(error, DownloadError::TooLarge, "{what}");
     }
 }
 
 #[test]
 fn an_answer_that_is_not_the_whole_list_is_an_error() {
     let cut_off = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"pears\": 3";
-    for answer in [
-        answer("404 Not Found", "", b"pears"),
-        answer("503 Service Unavailable", "", b"pears"),
-        cut_off.into(),
-        b"pears".to_vec(),
-        Vec::new(),
+    let to_elsewhere = "Location: ftp://pears.example.com/pears\r\n";
+    for (answer, expected) in [
+        (answer("404 Not Found", "", b"pears"), DownloadError::Refused(404)),
+        (
+            answer("503 Service Unavailable", "", b"pears"),
+            DownloadError::Refused(503),
+        ),
+        (answer("302 Found", to_elsewhere, b""), DownloadError::InvalidAnswer),
+        (
+            answer("200 OK", "Content-Encoding: gzip\r\n", b"pears"),
+            DownloadError::InvalidAnswer,
+        ),
+        (cut_off.into(), DownloadError::Unreachable),
+        (b"pears".to_vec(), DownloadError::InvalidAnswer),
+        (Vec::new(), DownloadError::Unreachable),
     ] {
         let (address, _requests) = serve(answer);
 
-        let error = get_from(&address, 1_000).unwrap_err().to_string();
+        let error = get_from(&address, 1_000).unwrap_err();
 
-        assert!(
-            error.starts_with("LiteLLM's price list can't be downloaded: "),
-            "{error}"
-        );
-        assert!(!error.contains("pears"), "{error}");
+        assert_eq!(error, expected);
+        assert!(!format!("{error} {error:?}").contains("pears"), "{error}");
     }
+}
+
+#[test]
+fn a_host_that_nobody_answers_at_cannot_be_reached() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    drop(listener);
+
+    assert_eq!(get_from(&address, 1_000), Err(DownloadError::Unreachable));
 }
 
 #[test]
@@ -141,7 +153,7 @@ fn a_server_that_stops_answering_is_given_up_on() {
 
     let error = get(&url, impatient, 1_000_000).unwrap_err();
 
-    assert!(matches!(error, DownloadError(ureq::Error::Timeout(_))), "{error:?}");
+    assert_eq!(error, DownloadError::TimedOut);
     assert!(start.elapsed() < Duration::from_secs(10));
     assert_eq!(config().build().timeouts().global, Some(TIME_LIMIT));
 }
@@ -152,13 +164,11 @@ fn only_https_is_used_with_the_certificates_of_the_operating_system() {
     let config = || config().proxy(None).build();
 
     let error = get(&format!("http://{address}/"), config(), 1_000).unwrap_err();
-    assert!(
-        matches!(error, DownloadError(ureq::Error::RequireHttpsOnly(_))),
-        "{error:?}"
-    );
+    assert_eq!(error, DownloadError::NotSecure);
     assert!(requests.try_recv().is_err());
 
-    get(&format!("https://{address}/"), config(), 1_000).unwrap_err();
+    let error = get(&format!("https://{address}/"), config(), 1_000).unwrap_err();
+    assert_eq!(error, DownloadError::NotSecure);
     let handshake = requests.recv().unwrap();
     assert!(handshake.starts_with('\u{16}'), "{handshake:?}");
     let tls = config();
