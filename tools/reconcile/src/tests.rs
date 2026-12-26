@@ -241,13 +241,23 @@ fn too_many_sessions_whose_total_is_not_current_prove_nothing() {
 }
 
 #[test]
-fn what_cannot_be_read_fails() {
+fn what_cannot_be_read_fails_and_what_is_unknown_is_only_shown() {
     let comparison = session_of(vec![call("claude-a", tokens(10, 1))], vec![usage("claude-a", 10, 1)]);
     let nothing = Skipped::default;
     for (skipped, is_met) in [
         (nothing(), true),
         (Skipped { files: 1, ..nothing() }, false),
         (Skipped { lines: 1, ..nothing() }, false),
+        (
+            Skipped {
+                metadata: 1,
+                unknown: 1,
+                unmatched_answers: 1,
+                unread_files: 1,
+                ..nothing()
+            },
+            true,
+        ),
     ] {
         assert_eq!(are_met(&comparison, &skipped), is_met, "{skipped:?}");
         assert_eq!(!describe(&comparison, &skipped).contains("BROKEN"), is_met);
@@ -562,9 +572,22 @@ fn failing_cases_are_numbered_and_only_plain_model_names_are_shown() {
         vec![usage(account, 200, 0), usage("claude-a", 200, 0)],
     );
 
-    let text = describe(&comparison, &Skipped { files: 2, lines: 3 });
+    let text = describe(
+        &comparison,
+        &Skipped {
+            files: 2,
+            lines: 3,
+            metadata: 4,
+            unknown: 5,
+            unmatched_answers: 7,
+            unread_files: 6,
+        },
+    );
 
-    assert!(text.contains("Not read: 2 files and 3 malformed lines. Calls without a price: 1."));
+    let skipped = "Not read: 2 files that can't be, 3 malformed lines, 4 malformed files that describe a subagent, \
+                   5 records or parts of an unknown type, 7 answers to unknown requests, and 6 files of sessions that nobody reads. \
+                   Calls without a price: 1.";
+    assert!(text.contains(skipped), "{text}");
     assert!(!text.contains("arn") && !text.contains("123456789012"), "{text}");
     let cases: Vec<Vec<_>> = text
         .lines()
@@ -627,11 +650,18 @@ fn a_claude_code_folder_is_compared_without_being_changed_or_quoted() {
             fs::create_dir_all(&log).unwrap();
             let request = request.join("\n").replace("claude-alder-9", "claude-opus-5-5") + "\n";
             fs::write(log.join("calls.jsonl.record"), request).unwrap();
+            fs::write(log.join("pears.txt"), "").unwrap();
         }
 
         let (comparison, skipped) = reconcile(folder.path()).unwrap();
 
-        assert_eq!(skipped, Skipped::default());
+        assert_eq!(
+            skipped,
+            Skipped {
+                unread_files: usize::from(has_request),
+                ..Skipped::default()
+            }
+        );
         let computed_output = if has_request { 400 } else { 340 };
         assert_eq!(
             only(&comparison).numbers(Measure::Output),
@@ -647,6 +677,21 @@ fn a_claude_code_folder_is_compared_without_being_changed_or_quoted() {
         assert_eq!(entries, 1 + usize::from(has_request));
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
+}
+
+#[test]
+fn an_answer_without_a_known_request_is_shown() {
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("projects/C--dev-orchard").join(SESSION);
+    let log = log.join("subagents").join("model-calls");
+    fs::create_dir_all(&log).unwrap();
+    let answer = request_answer(4, 3, "compact", "req_1", &fixtures::usage(0, 60, 0, 0, 0, 0));
+    fs::write(log.join("calls.jsonl.record"), answer + "\n").unwrap();
+
+    let (comparison, skipped) = reconcile(folder.path()).unwrap();
+
+    assert_eq!(skipped.unmatched_answers, 1);
+    assert!(describe(&comparison, &skipped).contains(" 1 answers to unknown requests, "));
 }
 
 #[test]

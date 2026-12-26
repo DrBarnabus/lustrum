@@ -39,9 +39,14 @@ fn write_all(text: &mut String, comparison: &Comparison, skipped: &Skipped) -> f
     )?;
     writeln!(
         text,
-        "Not read: {} files and {} malformed lines. Calls without a price: {}.\n",
+        "Not read: {} files that can't be, {} malformed lines, {} malformed files that describe a subagent, {} records \
+         or parts of an unknown type, {} answers to unknown requests, and {} files of sessions that nobody reads. Calls without a price: {}.\n",
         skipped.files,
         skipped.lines,
+        skipped.metadata,
+        skipped.unknown,
+        skipped.unmatched_answers,
+        skipped.unread_files,
         compared.iter().map(|one| one.computed.unpriced_calls).sum::<usize>()
     )?;
     if compared.is_empty() {
