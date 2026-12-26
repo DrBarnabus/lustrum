@@ -1,11 +1,10 @@
 use std::{process::Command, thread};
 
-use lustrum_dataset::Spec;
 use sysinfo::System;
 
 use crate::{error::Error, output::print_table};
 
-pub fn describe(spec: Spec) -> Result<(), Error> {
+pub fn describe(dataset: &str) -> Result<(), Error> {
     let mut system = System::new()?;
     system.refresh_cpu_all();
     system.refresh_memory();
@@ -23,7 +22,7 @@ pub fn describe(spec: Spec) -> Result<(), Error> {
         ),
         ("System", System::long_os_version()?),
         ("Commit", String::from_utf8_lossy(&commit.stdout).trim().to_owned()),
-        ("Dataset", format!("{} events, seed {}", spec.events, spec.seed)),
+        ("Dataset", dataset.to_owned()),
     ];
     print_table(
         2,

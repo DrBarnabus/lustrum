@@ -6,6 +6,7 @@ mod events;
 mod home;
 mod import;
 mod live;
+mod lustrumd;
 mod machine;
 mod memory;
 mod output;
@@ -92,7 +93,7 @@ fn run(spec: Spec, samples: usize) -> Result<(), Error> {
     let dataset = dataset::find_or_generate(&files.join("datasets"), spec)?;
 
     println!("# Storage benchmarks\n");
-    machine::describe(spec)?;
+    machine::describe(&format!("{} events, seed {}", spec.events, spec.seed))?;
     let scratch = Scratch::new(files.join("scratch"))?;
     let home = Home {
         path: scratch.path().join("home"),

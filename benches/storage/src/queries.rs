@@ -111,7 +111,7 @@ impl Workers {
             for _ in 0..samples {
                 home.remove_copy()?;
                 let supervisor = self.supervise(Limits::default())?;
-                let (ready, memory) = memory::watch(&supervisor, || ask(&supervisor, &Request::CatchUp))?;
+                let (ready, memory) = memory::watch(|| supervisor.worker_id(), || ask(&supervisor, &Request::CatchUp))?;
                 rebuilds.peak_memory = rebuilds.peak_memory.highest(memory.highest);
                 rebuilds.until_ready.add(ready.waited);
                 drop(supervisor);
@@ -181,15 +181,18 @@ impl Workers {
             ask(&supervisor, &question.request)?;
         }
         let (((), memory), commits) = writer.during(|commits| {
-            memory::watch(&supervisor, || {
-                for _ in 0..rounds {
-                    for (question, times) in &mut asked {
-                        commits.wait()?;
-                        times.add(ask(&supervisor, &question.request)?.waited);
+            memory::watch(
+                || supervisor.worker_id(),
+                || {
+                    for _ in 0..rounds {
+                        for (question, times) in &mut asked {
+                            commits.wait()?;
+                            times.add(ask(&supervisor, &question.request)?.waited);
+                        }
                     }
-                }
-                Ok(())
-            })
+                    Ok(())
+                },
+            )
         })?;
         Ok((memory, commits))
     }
