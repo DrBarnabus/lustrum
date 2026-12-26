@@ -1,6 +1,7 @@
 use jiff::{Timestamp as Moment, ToSpan};
 use lustrum_model::{
-    DateRange, Dimension, Filter, Group, Overview, OverviewRequest, ProjectKey, ReportRequest, StackBy, Timestamp,
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, Group, Overview, OverviewRequest, ProjectKey,
+    ReportRequest, SelectedTool, SessionColumn, SessionsRequest, StackBy, Timestamp, ToolsRequest,
 };
 use lustrum_query::worker::Request;
 
@@ -18,6 +19,19 @@ const DIMENSIONS: [(&str, Dimension); 7] = [
     ("report by tool", Dimension::Tool),
     ("report by skill", Dimension::Skill),
     ("report by subagent", Dimension::Subagent),
+];
+
+const SESSION_ORDERS: [(&str, SessionColumn); 3] = [
+    ("sessions by start", SessionColumn::Start),
+    ("sessions by active time", SessionColumn::ActiveTime),
+    ("sessions by tool calls", SessionColumn::ToolCalls),
+];
+const SESSIONS_ON_A_PAGE: u32 = 50;
+
+/// The one with the most calls in the dataset, and the one with the most descriptors.
+const SELECTED_TOOLS: [(&str, &str); 2] = [
+    ("tools with Bash selected", "Bash"),
+    ("tools with Read selected", "Read"),
 ];
 
 #[derive(Debug, Clone)]
@@ -116,12 +130,40 @@ pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) ->
         questions.extend([
             question("overview", overview_of(filter.clone(), now)),
             question("overview of one project", overview_of(of_project, now)),
-            question("overview of one model", overview_of(of_model, now)),
+            question("overview of one model", overview_of(of_model.clone(), now)),
         ]);
         questions.extend(DIMENSIONS.map(|(name, by)| {
             let filter = filter.clone();
             question(name, Request::Report(ReportRequest { filter, by }))
         }));
+        questions.extend(SESSION_ORDERS.map(|(name, sort_by)| {
+            let request = SessionsRequest {
+                filter: filter.clone(),
+                sort_by,
+                direction: Direction::Descending,
+                offset: 0,
+                limit: SESSIONS_ON_A_PAGE,
+            };
+            question(name, Request::Sessions(request))
+        }));
+        let of_tool = |selected: Option<&str>| {
+            Request::Tools(ToolsRequest {
+                filter: filter.clone(),
+                selected: selected.map(|name| SelectedTool {
+                    name: name.to_owned(),
+                    descriptor: None,
+                }),
+            })
+        };
+        questions.extend(SELECTED_TOOLS.map(|(name, tool)| question(name, of_tool(Some(tool)))));
+        questions.extend([
+            question("tools", of_tool(None)),
+            question("efficiency", Request::Efficiency(EfficiencyRequest { filter })),
+            question(
+                "efficiency of one model",
+                Request::Efficiency(EfficiencyRequest { filter: of_model }),
+            ),
+        ]);
     }
     Ok(questions)
 }

@@ -87,7 +87,10 @@ fn answer(replica: &Replica, request: &Request) -> Result<(), Error> {
     match request {
         Request::Overview(request) => drop(replica.overview(request)?),
         Request::Report(request) => drop(replica.report(request)?),
-        _ => return Err(Error::Unexpected("only overviews and reports can be profiled")),
+        Request::Sessions(request) => drop(replica.sessions(request)?),
+        Request::Tools(request) => drop(replica.tools(request)?),
+        Request::Efficiency(request) => drop(replica.efficiency(request)?),
+        _ => return Err(Error::Unexpected("a request that only catches up can't be profiled")),
     }
     Ok(())
 }
