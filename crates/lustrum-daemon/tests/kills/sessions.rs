@@ -1,6 +1,6 @@
 //! Made-up sessions that keep changing on disk, as if Claude Code were running.
 
-use std::{collections::BTreeSet, iter, mem};
+use std::{collections::BTreeSet, iter, mem, ops::Range};
 
 use crate::{
     fixtures::{
@@ -14,6 +14,12 @@ use crate::{
 /// The fixtures play within one hour.
 const MOST_TURNS: u32 = 700;
 const SECONDS_IN_A_TURN: u32 = 5;
+/// What every mark starts with, and nothing else in the fixtures.
+pub const MARK_START: &str = "ab0";
+pub const MARK_LENGTH: usize = 8;
+const FIRST_MARK: u32 = 0xab00_0000;
+/// How many marks each folder has for itself.
+const MARKS_IN_A_FOLDER: u32 = 0x1_0000;
 /// What follows the first group in the ID of every record.
 const UUID_END: &str = "-0000-4000-8000-";
 
@@ -45,18 +51,24 @@ pub struct Sessions {
     sessions: Vec<Session>,
     /// What only files that no longer exist could tell mentions one of these.
     pub vanished: BTreeSet<String>,
-    marks: u32,
+    /// The marks of each session that was deleted, starting with its own.
+    pub deleted: Vec<Vec<String>>,
+    /// Those that have been given out.
+    marks: Range<u32>,
     pub changes: u32,
 }
 
 impl Sessions {
-    pub fn new(claude: Claude, random: Random, count: u32, turns: u32) -> Self {
+    /// Every folder that is collected into one database needs another number.
+    pub fn new(claude: Claude, folder: u32, random: Random, count: u32, turns: u32) -> Self {
+        let first_mark = FIRST_MARK + folder * MARKS_IN_A_FOLDER;
         let mut sessions = Self {
             claude,
             random,
             sessions: Vec::new(),
             vanished: BTreeSet::new(),
-            marks: 0,
+            deleted: Vec::new(),
+            marks: first_mark..first_mark,
             changes: 0,
         };
         for number in 0..count {
@@ -69,6 +81,11 @@ impl Sessions {
             }
         }
         sessions
+    }
+
+    /// Whether it is, or was, in this folder.
+    pub fn has_given(&self, mark: &str) -> bool {
+        u32::from_str_radix(mark, 16).is_ok_and(|mark| self.marks.contains(&mark))
     }
 
     pub fn files(&self) -> usize {
@@ -103,19 +120,19 @@ impl Sessions {
     }
 
     fn mark(&mut self) -> String {
-        self.marks += 1;
-        format!("{:08x}", 0xab00_0000 + self.marks)
+        let mark = format!("{:08x}", self.marks.end);
+        self.marks.end += 1;
+        mark
     }
 
     fn add_session(&mut self, turns: u32) {
-        let mark = self.mark();
-        let session = SESSION.replace("5e550000", &mark);
+        let session = SESSION.replace(&SESSION[..MARK_LENGTH], &self.mark());
         let mut main = Transcript {
             path: format!("projects/C--dev-orchard/{session}.jsonl"),
             writer: Some(Main),
             session,
             agent: String::new(),
-            mark,
+            mark: self.mark(),
             turns: 0,
             rest: String::new(),
         };
@@ -222,9 +239,11 @@ impl Sessions {
         if session.client_requests.is_some() || !session.subagents.is_empty() {
             self.claude.remove(&folder);
         }
-        self.vanished.insert(session.main.session.clone());
+        let id = session.main.session[..MARK_LENGTH].to_owned();
         let marks = session.transcripts().map(|transcript| transcript.mark.clone());
-        self.vanished.extend(marks);
+        let marks: Vec<_> = iter::once(id).chain(marks).collect();
+        self.vanished.extend(marks.iter().cloned());
+        self.deleted.push(marks);
     }
 }
 

@@ -18,6 +18,10 @@ impl Random {
         self.0.next_u64() % bound
     }
 
+    pub fn one_of<T: Copy>(&mut self, choices: &[T]) -> T {
+        choices[self.below(choices.len() as u64) as usize]
+    }
+
     pub fn shuffled<T, const COUNT: usize>(&mut self, mut items: [T; COUNT]) -> Vec<T> {
         for last in (1..items.len()).rev() {
             items.swap(last, self.below(last as u64 + 1) as usize);

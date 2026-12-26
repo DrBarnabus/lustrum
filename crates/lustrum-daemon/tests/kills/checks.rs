@@ -1,10 +1,12 @@
-use std::{fs, path::Path, thread};
+use std::{fs, io, path::Path, thread};
 
 use lustrum_query::{Replica, ReplicaError};
 use lustrum_store::ReadOnlyStore;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::{comparison::assert_same_facts, copy, reference::Reference, support::Home};
+
+const SHARING_VIOLATION: i32 = 32;
 
 #[derive(Debug)]
 pub struct Found {
@@ -82,7 +84,10 @@ pub fn duplicate(home: &Home) -> Home {
         let name = file.file_name().into_string().unwrap();
         // Shared memory means nothing once every process has gone.
         if file.path().is_file() && !name.ends_with(".lock") && !name.ends_with("-shm") {
-            fs::copy(file.path(), duplicate.data().path().join(name)).unwrap();
+            let copy = duplicate.data().path().join(name);
+            // On Windows, a worker that is ending can let go of its lock before the files.
+            let is_open = |error: &io::Error| cfg!(windows) && error.raw_os_error() == Some(SHARING_VIOLATION);
+            copy::retry_while(is_open, || fs::copy(file.path(), &copy)).unwrap();
         }
     }
     duplicate

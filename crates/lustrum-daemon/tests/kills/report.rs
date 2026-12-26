@@ -28,6 +28,12 @@ pub fn count<K: Ord>(tally: &mut Tally<K>, key: K) {
     *tally.entry(key).or_default() += 1;
 }
 
+pub fn add_all<K: Ord>(tally: &mut Tally<K>, more: Tally<K>) {
+    for (key, times) in more {
+        *tally.entry(key).or_default() += times;
+    }
+}
+
 impl Display for Report {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         writeln!(

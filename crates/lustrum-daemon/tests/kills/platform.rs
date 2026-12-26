@@ -16,8 +16,7 @@ pub struct Process {
     process: std::os::windows::io::OwnedHandle,
 }
 
-#[cfg(unix)]
-fn is_dead(process: &sysinfo::Process) -> bool {
+pub fn is_dead(process: &sysinfo::Process) -> bool {
     use sysinfo::ProcessStatus::{Dead, Zombie};
 
     matches!(process.status(), Dead | Zombie)

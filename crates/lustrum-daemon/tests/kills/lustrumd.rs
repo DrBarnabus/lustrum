@@ -275,7 +275,7 @@ impl Lustrumd {
     }
 }
 
-fn rebuild_reason(line: &str) -> Option<&str> {
+pub fn rebuild_reason(line: &str) -> Option<&str> {
     let (_, reason) = line.split_once("was rebuilt reason=\"")?;
     Some(reason.trim_end_matches('"'))
 }
