@@ -48,6 +48,10 @@ bench-import samples="5" folder="":
 prices:
     cargo run --release --locked --quiet --bin price-history
 
+[doc("Compare computed with recorded totals over your own Claude Code sessions, which are only read")]
+reconcile folder="":
+    @cargo run --release --locked --quiet --bin reconcile -- {{ if folder == "" { "" } else { quote(folder) } }}
+
 [doc("Build for release with the lockfile as it is")]
 build-release:
     cargo build --workspace --release --locked

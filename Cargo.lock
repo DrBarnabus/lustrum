@@ -4604,6 +4604,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lustrum-reconcile"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "comfy-table",
+ "lustrum-collect",
+ "lustrum-model",
+ "lustrum-prices",
+ "lustrum-store",
+ "tempfile",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "lustrum-storage-bench"
 version = "0.1.0"
 dependencies = [
