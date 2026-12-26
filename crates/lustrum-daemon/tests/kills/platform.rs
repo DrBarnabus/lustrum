@@ -3,32 +3,40 @@
 use std::time::Duration;
 
 use crate::support::with_process;
-#[cfg(unix)]
-use crate::support::{is_running, kill};
 
-/// A worker, which is a child of another process. On Windows, its ID isn't given to another process while this exists.
+/// A `lustrumd` or a worker of one. On Windows, its ID isn't given to another process while this exists.
 #[derive(Debug)]
-pub struct Worker {
+pub struct Process {
     #[cfg(unix)]
     id: u32,
+    /// In seconds. A later process with the same ID has another one.
+    #[cfg(unix)]
+    started_at: u64,
     #[cfg(windows)]
     process: std::os::windows::io::OwnedHandle,
 }
 
-impl Worker {
+#[cfg(unix)]
+fn is_dead(process: &sysinfo::Process) -> bool {
+    use sysinfo::ProcessStatus::{Dead, Zombie};
+
+    matches!(process.status(), Dead | Zombie)
+}
+
+impl Process {
     /// `None` if it has already gone.
-    pub fn find(id: u32, parent: u32) -> Option<Self> {
-        let worker = Self::open(id)?;
+    pub fn find_child(id: u32, parent: u32) -> Option<Self> {
+        let child = Self::open(id)?;
         let is_child = with_process(id, |process| {
             process.parent().is_some_and(|found| found.as_u32() == parent)
         });
-        (is_child == Some(true)).then_some(worker)
+        (is_child == Some(true)).then_some(child)
     }
 }
 
 #[cfg(windows)]
-impl Worker {
-    fn open(id: u32) -> Option<Self> {
+impl Process {
+    pub fn open(id: u32) -> Option<Self> {
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
@@ -43,14 +51,14 @@ impl Worker {
         Some(Self { process })
     }
 
-    pub fn kill(&self) {
+    /// Returns whether it was still running.
+    pub fn kill(&self) -> bool {
         use std::os::windows::io::AsRawHandle;
 
         use windows_sys::Win32::System::Threading::TerminateProcess;
 
         // SAFETY: the handle is open for as long as `self` exists.
-        let result = unsafe { TerminateProcess(self.process.as_raw_handle(), 1) };
-        assert_ne!(result, 0, "the worker had already gone");
+        unsafe { TerminateProcess(self.process.as_raw_handle(), 1) != 0 }
     }
 
     pub fn has_gone_within(&self, limit: Duration) -> bool {
@@ -65,18 +73,32 @@ impl Worker {
 }
 
 #[cfg(unix)]
-impl Worker {
-    fn open(id: u32) -> Option<Self> {
-        is_running(id).then_some(Self { id })
+impl Process {
+    pub fn open(id: u32) -> Option<Self> {
+        let open = |process: &sysinfo::Process| {
+            let started_at = process.start_time();
+            (!is_dead(process)).then_some(Self { id, started_at })
+        };
+        with_process(id, open).flatten()
     }
 
-    pub fn kill(&self) {
-        kill(self.id);
+    /// `None` if it has gone.
+    fn with<T>(&self, action: impl FnOnce(&sysinfo::Process) -> T) -> Option<T> {
+        let act = |process: &sysinfo::Process| {
+            let is_same = process.start_time() == self.started_at && !is_dead(process);
+            is_same.then(|| action(process))
+        };
+        with_process(self.id, act).flatten()
+    }
+
+    /// Returns whether it was still running.
+    pub fn kill(&self) -> bool {
+        self.with(sysinfo::Process::kill) == Some(true)
     }
 
     pub fn has_gone_within(&self, limit: Duration) -> bool {
         let started = std::time::Instant::now();
-        while is_running(self.id) {
+        while self.with(|_| ()).is_some() {
             if started.elapsed() > limit {
                 return false;
             }

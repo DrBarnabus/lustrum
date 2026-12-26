@@ -11,7 +11,7 @@ use lustrum_dataset::Spec;
 use lustrum_protocol::frame;
 
 use crate::{
-    platform::Worker,
+    platform::Process,
     service::Event,
     support::{Home, isolated},
 };
@@ -46,7 +46,7 @@ pub struct Lustrumd {
     pub writing: Writing,
     pub committed: u64,
     pub answers: u32,
-    worker: Option<(u32, Option<Worker>)>,
+    worker: Option<(u32, Option<Process>)>,
     is_asking: bool,
     answered_by: Option<u32>,
     killed_worker: Option<u32>,
@@ -126,7 +126,7 @@ impl Lustrumd {
             Event::WorkerStarted(id) => {
                 let previous = self.worker.as_ref().map(|(previous, _)| *previous);
                 assert_eq!(previous, self.killed_worker, "a worker went without being killed");
-                self.worker = Some((*id, Worker::find(*id, self.process.id())));
+                self.worker = Some((*id, Process::find_child(*id, self.process.id())));
             }
             Event::Asking => self.is_asking = true,
             Event::Answered { by } => {
@@ -224,7 +224,7 @@ impl Lustrumd {
             return Analysing::NoWorker;
         };
         let doing = self.analysing();
-        worker.kill();
+        assert!(worker.kill(), "worker {id} had already gone");
         assert!(worker.has_gone_within(PATIENCE), "worker {id} survived");
         self.killed_worker = Some(*id);
         self.may_fail = doing == Analysing::Opening;
