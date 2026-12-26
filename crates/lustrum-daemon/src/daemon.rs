@@ -62,6 +62,8 @@ impl Daemon {
     /// Whatever clients ask for that isn't answered at once goes to the inbox, which [`Self::collect`] must then be given
     /// together with the same configuration.
     pub fn listen(&mut self, config: &Config, inbox: &Inbox) -> Result<(), StartError> {
+        let followed: Vec<_> = config.sources.iter().map(|source| source.name.as_str()).collect();
+        self.store.expire_other_sources(&followed)?;
         self.status.list(&config.sources);
         self.changes.tell(self.store.last_change()?, &self.status);
         let services = Services {

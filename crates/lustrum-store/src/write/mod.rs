@@ -70,6 +70,11 @@ impl Store {
         })
     }
 
+    /// Marks every item of every source that isn't among these in a single commit, because nobody looks for them any more.
+    pub fn expire_other_sources(&mut self, followed: &[&str]) -> Result<(), WriteError> {
+        self.write(|writer| writer.expire_other_sources(followed))
+    }
+
     pub fn source_item(&self, source: &str, item: &str) -> Result<Option<SourceItem>, WriteError> {
         source::find(&self.connection, source, item)
     }

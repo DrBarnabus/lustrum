@@ -141,6 +141,23 @@ impl Writer<'_> {
         if stored.expired {
             return Ok(());
         }
+        self.expire(id)
+    }
+
+    pub fn expire_other_sources(&mut self, followed: &[&str]) -> Result<(), WriteError> {
+        let present = self.list(
+            "SELECT source_item.id, source.name FROM source_item JOIN source ON source.id = source_id
+             WHERE NOT expired ORDER BY source_item.id",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let others = present
+            .into_iter()
+            .filter(|(_, source): &(i64, String)| !followed.contains(&source.as_str()));
+        others.map(|(id, _)| id).try_for_each(|id| self.expire(id))
+    }
+
+    fn expire(&self, id: i64) -> Result<(), WriteError> {
         self.execute(
             "UPDATE source_item SET expired = 1, change_number = ?2 WHERE id = ?1",
             [id, self.changes.next()],

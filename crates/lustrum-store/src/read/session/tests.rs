@@ -302,6 +302,21 @@ fn a_copy_that_owns_no_message_is_the_transcript_once_the_other_is_gone() {
 }
 
 #[test]
+fn what_a_source_held_expires_once_nobody_follows_it() {
+    let mut database = Database::with([transcript("home", Vec::new()), transcript("away", Vec::new())]);
+    database.store.expire_other_sources(&["home", "away"]).unwrap();
+    assert_eq!(database.sources(), ["away", "home"]);
+
+    database.store.expire_other_sources(&["away", "new"]).unwrap();
+
+    assert_eq!(database.sources(), ["away"]);
+    assert_eq!(database.session().transcript.unwrap().source, "away");
+    let last_change = database.store.last_change().unwrap();
+    database.store.expire_other_sources(&["away", "new"]).unwrap();
+    assert_eq!(database.store.last_change().unwrap(), last_change);
+}
+
+#[test]
 fn a_session_without_a_message_has_nothing_but_a_description() {
     let mut database = Database::with([batch("home", "main")]);
     let session = database.session();
