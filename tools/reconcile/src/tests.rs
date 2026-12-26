@@ -6,6 +6,12 @@ use lustrum_model::{
 };
 use lustrum_store::{ReadOnlyStore, Store};
 
+#[allow(dead_code)]
+#[path = "../../../crates/lustrum-collect/src/claude_code/tests/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{MARKER, SESSION, request_answer, request_prompt, request_sent};
+
 use crate::{
     compare::{Compared, Comparison, Measure, Recorded, Subject, compare},
     import::Skipped,
@@ -207,6 +213,34 @@ fn only_a_total_that_nothing_ended_after_is_compared() {
     );
     assert_eq!(only(&comparison).numbers(Measure::Input), Some((20, 20)));
     assert!(are_met(&comparison));
+}
+
+#[test]
+fn what_one_model_exceeds_hides_nothing_that_another_lacks() {
+    let calls = vec![call("claude-a", tokens(0, 1_009)), call("claude-long", tokens(0, 975))];
+    let recorded = vec![usage("claude-a", 0, 1_000), usage("claude-long", 0, 1_000)];
+
+    let comparison = session_of(calls, recorded);
+
+    assert_eq!(all_faults(&comparison), []);
+    // 25 of 2,000 are missing, and the 9 that are too many make up for none of them.
+    let text = describe(&comparison, &Skipped::default());
+    assert!(text.contains("1.6% overall, and it is 1.250%."), "{text}");
+    let rows = text.lines().filter(|line| line.contains("| Output "));
+    let rows: Vec<_> = rows
+        .map(|line| line.split('|').skip(1).take(4).map(str::trim).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            // Model, measure, sessions, exceeded.
+            ["claude-a", "Output", "1", "1"],
+            ["claude-long", "Output", "1", "0"],
+            ["All", "Output", "2", "1"],
+            // Measure, sessions, exceeded, none.
+            ["Output", "1", "1", "0"],
+        ]
+    );
 }
 
 #[test]
@@ -511,49 +545,67 @@ fn failing_cases_are_numbered_and_only_plain_model_names_are_shown() {
     );
 }
 
-const SESSION: &str = "5e550000-0000-4000-8000-000000000001";
-const CONTENT: &str = "Zebra";
-
-/// A folder with one session, whose records have the fields and order of real ones.
-fn transcript(recorded_output: u64) -> String {
-    let title = format!(r#"{{"type":"ai-title","aiTitle":"{CONTENT}","sessionId":"{SESSION}"}}"#);
+/// The records of one session, with the fields and order of real ones.
+fn transcript(recorded_output: u64, recorded_dollars: &str) -> String {
+    let title = format!(r#"{{"type":"ai-title","aiTitle":"{MARKER}","sessionId":"{SESSION}"}}"#);
     let step = r#"{"input_tokens":12,"output_tokens":340,"cache_read_input_tokens":5600,"cache_creation_input_tokens":978,"cache_creation":{"ephemeral_5m_input_tokens":78,"ephemeral_1h_input_tokens":900},"type":"message"}"#;
     let reply = format!(
-        r#"{{"parentUuid":null,"isSidechain":false,"message":{{"model":"claude-opus-5-5","id":"msg_01","type":"message","role":"assistant","content":[{{"type":"text","text":"{CONTENT}"}}],"container":null,"stop_reason":"end_turn","stop_sequence":null,"stop_details":null,"usage":{{"input_tokens":12,"cache_creation_input_tokens":978,"cache_read_input_tokens":5600,"output_tokens":340,"output_tokens_details":{{"thinking_tokens":150}},"server_tool_use":{{"web_search_requests":0,"web_fetch_requests":0}},"service_tier":"standard","cache_creation":{{"ephemeral_1h_input_tokens":900,"ephemeral_5m_input_tokens":78}},"inference_geo":"global","iterations":[{step}],"speed":"standard","fallback_credit":null}},"context_management":null}},"type":"assistant","uuid":"00000000-0000-4000-8000-000000000001","timestamp":"2026-11-02T10:00:01.250Z","userType":"external","entrypoint":"cli","cwd":"C:\\dev\\{CONTENT}","sessionId":"{SESSION}","version":"9.1.4","gitBranch":"{CONTENT}"}}"#
+        r#"{{"parentUuid":null,"isSidechain":false,"message":{{"model":"claude-opus-5-5","id":"msg_01","type":"message","role":"assistant","content":[{{"type":"text","text":"{MARKER}"}}],"container":null,"stop_reason":"end_turn","stop_sequence":null,"stop_details":null,"usage":{{"input_tokens":12,"cache_creation_input_tokens":978,"cache_read_input_tokens":5600,"output_tokens":340,"output_tokens_details":{{"thinking_tokens":150}},"server_tool_use":{{"web_search_requests":0,"web_fetch_requests":0}},"service_tier":"standard","cache_creation":{{"ephemeral_1h_input_tokens":900,"ephemeral_5m_input_tokens":78}},"inference_geo":"global","iterations":[{step}],"speed":"standard","fallback_credit":null}},"context_management":null}},"type":"assistant","uuid":"00000000-0000-4000-8000-000000000001","timestamp":"2026-11-02T10:00:01.250Z","userType":"external","entrypoint":"cli","cwd":"C:\\dev\\{MARKER}","sessionId":"{SESSION}","version":"9.1.4","gitBranch":"{MARKER}"}}"#
     );
-    // 12 x 4,000 + 340 x 20,000 + 5,600 x 200 + 78 x 5,000 + 900 x 8,000 nano-dollars
     let total = format!(
-        r#"{{"type":"cost-state","sessionId":"{SESSION}","totalCostUSD":0.015558,"totalAPIDuration":90000,"totalAPIDurationWithoutRetries":89000,"totalToolDuration":0,"totalLinesAdded":0,"totalLinesRemoved":0,"totalDuration":400000,"startTime":1793613600000,"modelUsage":{{"claude-opus-5-5":{{"inputTokens":12,"outputTokens":{recorded_output},"thinkingTokens":150,"cacheReadInputTokens":5600,"cacheCreationInputTokens":978,"cacheCreationEphemeral5mInputTokens":78,"cacheCreationEphemeral1hInputTokens":900,"webSearchRequests":0,"costUSD":0.015558}}}},"hasUnknownModelCost":false}}"#
+        r#"{{"type":"cost-state","sessionId":"{SESSION}","totalCostUSD":{recorded_dollars},"totalAPIDuration":90000,"totalAPIDurationWithoutRetries":89000,"totalToolDuration":0,"totalLinesAdded":0,"totalLinesRemoved":0,"totalDuration":400000,"startTime":1793613600000,"modelUsage":{{"claude-opus-5-5":{{"inputTokens":12,"outputTokens":{recorded_output},"thinkingTokens":150,"cacheReadInputTokens":5600,"cacheCreationInputTokens":978,"cacheCreationEphemeral5mInputTokens":78,"cacheCreationEphemeral1hInputTokens":900,"webSearchRequests":0,"costUSD":{recorded_dollars}}}}},"hasUnknownModelCost":false}}"#
     );
     format!("{title}\n{reply}\n{total}\n")
 }
 
 #[test]
 fn a_claude_code_folder_is_compared_without_being_changed_or_quoted() {
-    for (recorded_output, is_right) in [(340, true), (300, false)] {
+    // 12 x 4,000 + 340 x 20,000 + 5,600 x 200 + 78 x 5,000 + 900 x 8,000 nano-dollars
+    let of_reply = "0.015558";
+    // Another 60 x 20,000 nano-dollars.
+    let of_both = "0.016758";
+    for (recorded_output, dollars, has_request, is_right) in [
+        (340, of_reply, false, true),
+        (300, of_reply, false, false),
+        (400, of_both, true, true),
+        (400, of_both, false, false),
+    ] {
         let folder = tempfile::tempdir().unwrap();
         let path: PathBuf = ["projects", "C--dev-orchard", &format!("{SESSION}.jsonl")]
             .iter()
             .collect();
         let path = folder.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let content = transcript(recorded_output);
+        let content = transcript(recorded_output, dollars);
         fs::write(&path, &content).unwrap();
+        if has_request {
+            let request = [
+                request_sent(2, "compact"),
+                request_prompt(3, 2, "p1"),
+                request_answer(4, 3, "compact", "req_1", &fixtures::usage(0, 60, 0, 0, 0, 0)),
+            ];
+            let log = path.with_extension("").join("subagents").join("model-calls");
+            fs::create_dir_all(&log).unwrap();
+            let request = request.join("\n").replace("claude-alder-9", "claude-opus-5-5") + "\n";
+            fs::write(log.join("calls.jsonl.record"), request).unwrap();
+        }
 
         let (comparison, skipped) = reconcile(folder.path()).unwrap();
 
         assert_eq!(skipped, Skipped::default());
+        let computed_output = if has_request { 400 } else { 340 };
         assert_eq!(
             only(&comparison).numbers(Measure::Output),
-            Some((340, recorded_output.into()))
+            Some((computed_output, recorded_output.into()))
         );
         assert_eq!(are_met(&comparison), is_right);
         let text = describe(&comparison, &skipped);
-        for private in [CONTENT, SESSION, "orchard", folder.path().to_str().unwrap()] {
+        for private in [MARKER, SESSION, "orchard", folder.path().to_str().unwrap()] {
             assert!(!text.contains(private), "{text}");
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), content);
-        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        let entries = fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(entries, 1 + usize::from(has_request));
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 }

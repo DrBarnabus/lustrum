@@ -33,9 +33,18 @@ pub const SHORTFALL_LIMITS: [ShortfallLimit; 2] = [
 
 impl ShortfallLimit {
     pub fn is_met(&self, comparison: &Comparison) -> bool {
-        let (computed, recorded) = sum(&comparison.compared, self.measure);
-        (recorded - computed) * 1000 <= recorded * self.thousandths
+        let (missing, recorded) = shortfall(&comparison.compared, self.measure);
+        missing * 1000 <= recorded * self.thousandths
     }
+}
+
+/// What is missing from the computed usage of each model of each session, and everything recorded. Where more was
+/// computed than recorded, that makes up for nothing elsewhere.
+pub fn shortfall<'a>(compared: impl IntoIterator<Item = &'a Compared>, measure: Measure) -> (i128, i128) {
+    let numbers = compared.into_iter().filter_map(|compared| compared.numbers(measure));
+    numbers.fold((0, 0), |(missing, all), (computed, recorded)| {
+        (missing + (recorded - computed).max(0), all + recorded)
+    })
 }
 
 pub fn sum<'a>(compared: impl IntoIterator<Item = &'a Compared>, measure: Measure) -> (i128, i128) {

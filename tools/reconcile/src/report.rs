@@ -64,7 +64,15 @@ fn write_all(text: &mut String, comparison: &Comparison, skipped: &Skipped) -> f
     write_table(
         text,
         2,
-        &["Model", "Measure", "Sessions", "Recorded", "Computed", "Shortfall"],
+        &[
+            "Model",
+            "Measure",
+            "Sessions",
+            "Exceeded",
+            "Recorded",
+            "Computed",
+            "Shortfall",
+        ],
         rows,
     )?;
 
@@ -122,12 +130,12 @@ fn write_all(text: &mut String, comparison: &Comparison, skipped: &Skipped) -> f
         !misprices,
     )?;
     for limit in SHORTFALL_LIMITS {
-        let (computed, recorded) = limits::sum(compared, limit.measure);
+        let (missing, recorded) = limits::shortfall(compared, limit.measure);
         let allowed = limit.thousandths as f64 / 10.0;
         let rule = format!(
             "{} short by at most {allowed:.1}% overall, and it is {}",
             limit.measure,
-            percentage(recorded - computed, recorded)
+            percentage(missing, recorded)
         );
         write_limit(text, &rule, limit.is_met(comparison))?;
     }
@@ -151,21 +159,30 @@ fn usage_rows(model: &str, compared: &[&Compared]) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     for measure in Measure::ALL {
         let sessions = compared.iter().filter(|one| one.numbers(measure).is_some()).count();
+        let exceeded = compared.iter().filter(|one| is_exceeded(one, measure)).count();
         let (computed, recorded) = limits::sum(compared.iter().copied(), measure);
+        let (missing, _) = limits::shortfall(compared.iter().copied(), measure);
         if (computed, recorded) != (0, 0) {
             rows.push(vec![
                 model.to_owned(),
                 measure.to_string(),
                 sessions.to_string(),
+                exceeded.to_string(),
                 amount(measure, recorded),
                 amount(measure, computed),
-                percentage(recorded - computed, recorded),
+                percentage(missing, recorded),
             ]);
         }
     }
     rows
 }
 
+fn is_exceeded(compared: &Compared, measure: Measure) -> bool {
+    let numbers = compared.numbers(measure);
+    numbers.is_some_and(|(computed, recorded)| computed > recorded)
+}
+
+/// A session is exceeded if one of its models is, whatever the others lack.
 fn distribution_row<'a>(measure: Measure, sessions: impl Iterator<Item = &'a Vec<&'a Compared>>) -> Vec<String> {
     let (mut exceeded, mut equal) = (0, 0);
     let mut groups = SHORTFALL_GROUPS.map(|largest| (largest, 0));
@@ -175,7 +192,7 @@ fn distribution_row<'a>(measure: Measure, sessions: impl Iterator<Item = &'a Vec
         if (computed, recorded) == (0, 0) {
             continue;
         }
-        if shortfall < 0 {
+        if session.iter().any(|one| is_exceeded(one, measure)) {
             exceeded += 1;
         } else if shortfall == 0 {
             equal += 1;
