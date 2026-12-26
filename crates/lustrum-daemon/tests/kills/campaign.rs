@@ -403,6 +403,11 @@ impl Rounds {
         self.run_without_a_kill();
         eventually("every process has gone", || processes_using(&self.home) == 0);
         self.report.batches = self.committed;
+        self.report.skipped_records = self.reference.skipped_records();
+        assert!(
+            self.report.skipped_records > 0,
+            "nothing was stored about skipped records"
+        );
         println!("{}", self.report);
     }
 }

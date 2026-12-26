@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, iter, mem};
 
 use crate::{
     fixtures::{
-        AGENT, Main, SESSION, Subagent, Writer, agent_metadata, compaction_sent, cost_state, request_aborted,
+        AGENT, CONTENT, Main, SESSION, Subagent, Writer, agent_metadata, compaction_sent, cost_state, request_aborted,
         request_answer, request_prompt, request_sent, shell_input, text, title, tool_use, turn_duration, usage,
     },
     random::Random,
@@ -256,6 +256,11 @@ impl Transcript {
             writer.reply(second + 2, &message, &tool_use(&call, "Bash", &shell_input())),
             writer.shell_result(second + 3, &prompt, &call),
         ];
+        match turn % 10 {
+            1 => lines.push(unknown_record()),
+            5 => lines.push(cut_off(&writer.prompt(second + 4, &prompt))),
+            _ => {}
+        }
         if writer == Main {
             lines.push(turn_duration(second + 4, 3_000));
             match turn % 10 {
@@ -291,6 +296,16 @@ impl Transcript {
             })
             .collect()
     }
+}
+
+/// Of a type that the parser doesn't know, so it is skipped and counted.
+fn unknown_record() -> String {
+    format!(r#"{{"type":"fruit-basket","content":"{CONTENT}"}}"#)
+}
+
+/// As if the client had been killed while it wrote the line, and had carried on in a new one.
+fn cut_off(line: &str) -> String {
+    line[..line.floor_char_boundary(line.len() / 2)].to_owned()
 }
 
 /// Each is answered or aborted only after the next one has started.

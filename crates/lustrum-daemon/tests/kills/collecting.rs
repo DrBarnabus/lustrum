@@ -194,6 +194,7 @@ impl Collection {
         });
         importing.kill();
         let expected: BTreeSet<_> = facts_in(&once).into_iter().collect();
+        assert!(expected.iter().any(|fact| fact.starts_with("skipped ")));
 
         let started = Instant::now();
         loop {

@@ -14,6 +14,7 @@ pub struct Report {
     /// By what the worker had been doing, and why the next one had to rebuild the copy, unless it could keep it.
     pub copies: Tally<(&'static str, Option<String>)>,
     pub batches: u64,
+    pub skipped_records: u32,
     pub unreported_batches: u32,
     pub unfinished_sqlite_checkpoints: u32,
     pub restarts_beside_old_worker: u32,
@@ -29,7 +30,11 @@ pub fn count<K: Ord>(tally: &mut Tally<K>, key: K) {
 
 impl Display for Report {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        writeln!(formatter, "{} rounds, {} batches", self.rounds, self.batches)?;
+        writeln!(
+            formatter,
+            "{} rounds, {} batches, {} skipped records",
+            self.rounds, self.batches, self.skipped_records
+        )?;
         for (process, tally) in [("lustrumd", &self.lustrumd), ("worker", &self.worker)] {
             writeln!(formatter, "{process} killed while")?;
             for (doing, times) in tally {

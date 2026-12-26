@@ -18,7 +18,11 @@ use lustrum_protocol::frame::Frame;
 use lustrum_query::worker::Request;
 use serde::{Deserialize, Serialize};
 
-use crate::{platform::keep_standard_output_from_children, reference::is_stored, support::WORKER_PROGRAM};
+use crate::{
+    platform::keep_standard_output_from_children,
+    reference::{batches, is_stored},
+    support::WORKER_PROGRAM,
+};
 
 const LONG: Duration = Duration::from_hours(1);
 const TIME_BETWEEN_LOOKS_FOR_A_NEW_WORKER: Duration = Duration::from_millis(2);
@@ -75,11 +79,11 @@ pub fn run(arguments: &Arguments) {
     let Daemon { analytics, store, .. } = &mut daemon;
     let analytics = &*analytics;
     let first = arguments.resume_after + 1;
-    let mut batches = (first..)
-        .zip(lustrum_dataset::live(Spec::new(arguments.seed, arguments.events)).skip(arguments.resume_after as usize))
+    let mut numbered = (first..)
+        .zip(batches(Spec::new(arguments.seed, arguments.events)).skip(arguments.resume_after as usize))
         .peekable();
     say(&Event::Ready);
-    if let Some((number, _)) = batches.next_if(|(_, batch)| is_stored(store, batch)) {
+    if let Some((number, _)) = numbered.next_if(|(_, batch)| is_stored(store, batch)) {
         say(&Event::Committed(number));
     }
 
@@ -97,7 +101,7 @@ pub fn run(arguments: &Arguments) {
                 thread::sleep(TIME_BETWEEN_LOOKS_FOR_A_NEW_WORKER);
             }
         });
-        for (number, batch) in batches {
+        for (number, batch) in numbered {
             if must_stop.load(Ordering::Relaxed) {
                 break;
             }

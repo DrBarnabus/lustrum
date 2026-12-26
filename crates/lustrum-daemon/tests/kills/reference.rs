@@ -2,14 +2,39 @@
 
 use std::{fs, iter::Peekable, path::Path};
 
-use lustrum_dataset::{Live, Spec};
-use lustrum_model::Batch;
+use lustrum_dataset::Spec;
+use lustrum_model::{Batch, SkipReason, Skipped};
 use lustrum_store::Store;
 
 use crate::support::Home;
 
 /// The two databases must be the same but for this, which is random.
 const RANDOM_TABLE: &str = "write_run";
+
+const BATCHES_BETWEEN_SKIPPED_RECORDS: u64 = 5;
+
+/// What is committed one after another. The dataset has nothing that a parser would skip, so that is added.
+pub fn batches(spec: Spec) -> impl Iterator<Item = Batch> {
+    (0..).zip(lustrum_dataset::live(spec)).map(|(number, mut batch)| {
+        let position = batch.messages.last().map(|message| message.positions.last);
+        if let Some(position) = position.filter(|_| number % BATCHES_BETWEEN_SKIPPED_RECORDS == 0) {
+            let unknown = SkipReason::UnknownType {
+                of: "record".to_owned(),
+                name: Some("fruit-basket".to_owned()),
+            };
+            let malformed = SkipReason::Malformed {
+                error: "cut_off".to_owned(),
+            };
+            batch.skipped = [unknown, malformed]
+                .map(|reason| Skipped {
+                    reason,
+                    positions: vec![position],
+                })
+                .into();
+        }
+        batch
+    })
+}
 
 pub fn is_stored(store: &Store, batch: &Batch) -> bool {
     let item = store.source_item(&batch.source, &batch.item).unwrap();
@@ -20,7 +45,7 @@ pub struct Reference {
     // Closed before its folder is removed, because Windows can't remove a file that is open.
     store: Store,
     home: Home,
-    upcoming: Peekable<Live>,
+    upcoming: Peekable<Box<dyn Iterator<Item = Batch>>>,
     applied: u64,
 }
 
@@ -29,10 +54,11 @@ impl Reference {
     pub fn new(start: &Home, spec: Spec) -> Self {
         let home = Home::new();
         fs::copy(start.data().database(), home.data().database()).unwrap();
+        let upcoming: Box<dyn Iterator<Item = Batch>> = Box::new(batches(spec));
         Self {
             store: home.store(),
             home,
-            upcoming: lustrum_dataset::live(spec).peekable(),
+            upcoming: upcoming.peekable(),
             applied: 0,
         }
     }
@@ -54,6 +80,14 @@ impl Reference {
             self.apply_next();
         }
         is_stored
+    }
+
+    /// How many records were skipped in what has been applied.
+    pub fn skipped_records(&self) -> u32 {
+        let connection = rusqlite::Connection::open(self.home.data().database()).unwrap();
+        connection
+            .query_row("SELECT coalesce(sum(times), 0) FROM skipped", [], |row| row.get(0))
+            .unwrap()
     }
 
     #[track_caller]
