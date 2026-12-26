@@ -179,6 +179,7 @@ impl<F: Fn(Config)> Reader<F> {
             Err(error) => {
                 self.without_source = None;
                 tracing::warn!("the configuration from before stays in use: {error}");
+                tracing::debug!("{}", error.in_full());
                 self.status.note_configuration_problem(&error, date());
                 return;
             }

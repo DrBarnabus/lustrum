@@ -832,6 +832,34 @@ fn a_file_without_a_source_changes_nothing_at_first_and_the_status_says_when_it_
 }
 
 #[test]
+fn a_path_that_was_typed_as_a_key_is_only_in_the_status() {
+    let key = "'/home/sam/orchard' = 1\n";
+    for level in ["info", "debug"] {
+        let home = Home::new();
+        home.configure(&(home.claude().as_source("home") + key));
+        let running = Running::spawn(lustrumd().env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
+        let client = Client::connect(&state_of(&home)).unwrap();
+        let changes = client.subscribe_to_changes().unwrap();
+
+        running.wait_for_log("a key that isn't known and has no effect at line 4, column 1");
+        let warnings = status_of(&home).configuration.warnings.first;
+        assert!(
+            warnings[0].message.ends_with(": source.0./home/sam/orchard"),
+            "{warnings:?}"
+        );
+        assert_eq!(warnings[0].place, Some(Place { line: 4, column: 1 }));
+        home.configure(key);
+        let status = next_status(&client, &changes, |status| status.configuration.problem.is_some());
+        let problem = status.configuration.problem.unwrap();
+        assert_eq!(problem.place, Some(Place { line: 1, column: 1 }));
+        assert!(problem.message.ends_with(": /home/sam/orchard"), "{}", problem.message);
+
+        running.wait_for_log("a key that isn't known at line 1, column 1");
+        assert_eq!(running.log().contains("orchard"), level == "debug", "{}", running.log());
+    }
+}
+
+#[test]
 fn a_configuration_that_cannot_be_understood_changes_nothing_while_it_runs() {
     const AGAIN: &str = "config.toml can be understood again";
     let home = Home::new();

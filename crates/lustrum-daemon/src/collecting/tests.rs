@@ -15,7 +15,7 @@ use rusqlite::{Connection, types::FromSql};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{Claim, Environment, Limits, Warning, reindex, same_folder::tests::HANGING};
+use crate::{Claim, Environment, Limits, UnknownKey, Warning, reindex, same_folder::tests::HANGING};
 
 #[allow(dead_code)]
 #[path = "../../../lustrum-collect/src/claude_code/tests/fixtures.rs"]
@@ -455,7 +455,10 @@ fn only_the_latest_change_is_carried_out() {
         sources: Vec::new(),
         uses_default_source: false,
         price_overrides: Vec::new(),
-        warnings: vec![Warning::UnknownKey(name.to_owned())],
+        warnings: vec![Warning::UnknownKey(UnknownKey {
+            name: name.to_owned(),
+            place: None,
+        })],
     });
     let [_, latest] = configs.clone();
 

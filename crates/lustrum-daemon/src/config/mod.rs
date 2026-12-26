@@ -31,11 +31,19 @@ pub struct Config {
     pub warnings: Vec<Warning>,
 }
 
-/// Something that the user may not have meant, but that doesn't stop the start.
+/// Its name can be anything that the user typed, so it may only be logged at debug level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownKey {
+    /// With those of the tables that it is in.
+    pub name: String,
+    pub place: Option<Place>,
+}
+
+/// Something that the user may not have meant, but that doesn't stop the start. As text, it can be logged.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Warning {
-    #[error("config.toml has a key that isn't known and has no effect: {0}")]
-    UnknownKey(String),
+    #[error("config.toml has a key that isn't known and has no effect{}", at(.0.place))]
+    UnknownKey(UnknownKey),
     #[error(
         "the price of {model} in config.toml{} doesn't say what these cost, so calls that need them are left unpriced: {}",
         since(from.as_deref()),
@@ -58,26 +66,30 @@ pub enum Warning {
     },
 }
 
+fn at(place: Option<Place>) -> String {
+    let place = place.map(|Place { line, column }| format!(" at line {line}, column {column}"));
+    place.unwrap_or_default()
+}
+
 fn since(from: Option<&str>) -> String {
     from.map(|from| format!(" from {from}")).unwrap_or_default()
 }
 
-/// None of these quote a value that could be a path, because they are logged.
+/// None of these quote anything that could be a path, because they are logged.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConfigError {
     #[error("config.toml can't be read: {0}")]
     Unreadable(#[source] io::Error),
     #[error("config.toml can't be understood at line {line}, column {column}: {message}")]
-    Syntax {
-        line: usize,
-        column: usize,
-        message: String,
-    },
+    Syntax { line: u64, column: u64, message: String },
     #[error("config.toml has a value of the wrong type at line {line}, column {column}")]
-    WrongType { line: usize, column: usize },
-    #[error("config.toml has no source, but a key that isn't known: {0}. A source starts with [[source]]")]
-    UnknownKeyWithoutSource(String),
+    WrongType { line: u64, column: u64 },
+    #[error(
+        "config.toml has no source, but a key that isn't known{}. A source starts with [[source]]",
+        at(first_place(.0))
+    )]
+    UnknownKeyWithoutSource(Vec<UnknownKey>),
     #[error("source {0} in config.toml has no name")]
     NoName(usize),
     #[error("the source {0:?} in config.toml has no path")]
@@ -108,6 +120,10 @@ pub enum ConfigError {
     BundledPrices(#[from] PriceFileError),
 }
 
+fn first_place(keys: &[UnknownKey]) -> Option<Place> {
+    keys.first().and_then(|key| key.place)
+}
+
 impl Warning {
     pub(crate) fn describe(&self) -> ConfigurationWarning {
         let kind = match self {
@@ -115,15 +131,38 @@ impl Warning {
             Self::UnknownRates { .. } => ConfigurationWarningKind::UnknownRates,
             Self::HiddenPrices { .. } => ConfigurationWarningKind::HiddenPrices,
         };
+        let place = match self {
+            Self::UnknownKey(key) => key.place,
+            Self::UnknownRates { .. } | Self::HiddenPrices { .. } => None,
+        };
         ConfigurationWarning {
             kind,
-            place: None,
-            message: self.to_string(),
+            place,
+            message: self.in_full(),
+        }
+    }
+
+    /// As its text, but it can hold a path, so it must not be logged above debug level.
+    fn in_full(&self) -> String {
+        match self {
+            Self::UnknownKey(key) => format!("{self}: {}", key.name),
+            _ => self.to_string(),
         }
     }
 }
 
 impl ConfigError {
+    /// As its text, but it can hold a path, so it must not be logged above debug level.
+    pub(crate) fn in_full(&self) -> String {
+        match self {
+            Self::UnknownKeyWithoutSource(keys) => {
+                let names: Vec<_> = keys.iter().map(|key| key.name.as_str()).collect();
+                format!("{self}. This isn't known: {}", names.join(", "))
+            }
+            _ => self.to_string(),
+        }
+    }
+
     pub(crate) fn kind(&self) -> ConfigurationProblemKind {
         match self {
             Self::Unreadable(_) => ConfigurationProblemKind::Unreadable,
@@ -148,9 +187,10 @@ impl ConfigError {
     pub(crate) fn place(&self) -> Option<Place> {
         match self {
             Self::Syntax { line, column, .. } | Self::WrongType { line, column } => Some(Place {
-                line: *line as u64,
-                column: *column as u64,
+                line: *line,
+                column: *column,
             }),
+            Self::UnknownKeyWithoutSource(keys) => first_place(keys),
             _ => None,
         }
     }
@@ -184,6 +224,9 @@ impl Config {
     pub fn log_warnings(&self) {
         for warning in &self.warnings {
             tracing::warn!("{warning}");
+            if let Warning::UnknownKey(key) = warning {
+                tracing::debug!(key = key.name, "this key isn't known");
+            }
         }
     }
 

@@ -4,7 +4,7 @@ use lustrum_collect::claude_code::Failure;
 use lustrum_model::{ConfigurationProblemKind, ConfigurationWarningKind, Following, Place, PollReason, SourceMode};
 
 use super::*;
-use crate::{DataFolder, Warning};
+use crate::{DataFolder, UnknownKey};
 
 const HOME: &str = "home";
 
@@ -332,11 +332,18 @@ fn the_configuration_can_fail_to_be_understood_or_stored() {
         sources: vec![source(HOME)],
         uses_default_source: false,
         price_overrides: Vec::new(),
-        warnings: vec![Warning::UnknownKey("colour".to_owned())],
+        warnings: vec![Warning::UnknownKey(UnknownKey {
+            name: "colour".to_owned(),
+            place: Some(Place { line: 1, column: 2 }),
+        })],
     });
     let [warning] = configuration().warnings.first.try_into().unwrap();
     assert_eq!(warning.kind, ConfigurationWarningKind::UnknownKey);
-    assert!(warning.message.ends_with(": colour"), "{}", warning.message);
+    assert!(
+        warning.message.ends_with(" at line 1, column 2: colour"),
+        "{}",
+        warning.message
+    );
 
     board.note_configuration_problem(&ConfigError::NoName(1), 1);
     board.note_configuration_problem(&ConfigError::WrongType { line: 2, column: 3 }, 2);

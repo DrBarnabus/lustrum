@@ -159,7 +159,7 @@ impl StatusBoard {
             since,
             kind: error.kind(),
             place: error.place(),
-            message: error.to_string(),
+            message: error.in_full(),
         });
         configuration.without_source = None;
     }

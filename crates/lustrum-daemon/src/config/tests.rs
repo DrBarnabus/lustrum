@@ -210,19 +210,19 @@ fn unknown_keys_are_named_and_have_no_effect() {
     )
     .unwrap();
 
-    let mut unknown: Vec<_> = config.warnings.iter().map(ToString::to_string).collect();
-    unknown.sort();
     let expected = [
-        "colour",
-        "prices.auto_update",
-        "prices.models.pear.inptu",
-        "prices.models.plum.0.until",
-        "source.0.pth",
+        ("colour", 2),
+        ("prices.auto_update", 8),
+        ("prices.models.pear.inptu", 16),
+        ("prices.models.plum.0.until", 24),
+        ("source.0.pth", 6),
     ];
-    assert_eq!(
-        unknown,
-        expected.map(|key| format!("config.toml has a key that isn't known and has no effect: {key}"))
-    );
+    for (name, line) in expected {
+        let text = format!("config.toml has a key that isn't known and has no effect at line {line}, column 9");
+        let found = config.warnings.iter().find(|warning| warning.to_string() == text);
+        assert_eq!(found.unwrap().in_full(), format!("{text}: {name}"));
+    }
+    assert_eq!(config.warnings.len(), expected.len());
     assert_eq!(config.sources.len(), 1);
     let pear = &config.price_overrides[0];
     assert_eq!(pear.starts_at, 0);
@@ -485,13 +485,25 @@ fn what_an_override_hides_in_its_time_is_named() {
 
 #[test]
 fn an_unknown_key_beside_no_source_is_refused() {
-    for (text, keys) in [
-        ("[[sources]]\nname = 'home'\npath = '~/a'", "sources"),
-        ("colour = 1\n[Source]\n[prices.models]", "Source, colour"),
+    for (text, place, keys) in [
+        (
+            "[[sources]]\nname = 'home'\npath = '~/a'",
+            "line 1, column 3",
+            "sources",
+        ),
+        (
+            "colour = 1\n[Source]\n[prices.models]",
+            "line 2, column 2",
+            "Source, colour",
+        ),
     ] {
+        let logged = format!(
+            "config.toml has no source, but a key that isn't known at {place}. A source starts with [[source]]"
+        );
+        assert_eq!(refusal(text), logged);
         assert_eq!(
-            refusal(text),
-            format!("config.toml has no source, but a key that isn't known: {keys}. A source starts with [[source]]")
+            parse(text).unwrap_err().in_full(),
+            format!("{logged}. This isn't known: {keys}")
         );
     }
 
@@ -504,14 +516,14 @@ fn an_unknown_key_beside_no_source_is_refused() {
 }
 
 #[test]
-fn every_refusal_has_a_kind_and_those_of_the_toml_reader_a_place() {
+fn every_refusal_has_a_kind_and_a_place_if_it_is_known() {
     use ConfigurationProblemKind::*;
 
     let place = |line, column| Some(Place { line, column });
     for (text, kind, expected) in [
         ("[[source]\n", Syntax, place(1, 10)),
         ("\nsource = 1", WrongType, place(2, 10)),
-        ("sources = 1", UnknownKey, None),
+        ("sources = 1", UnknownKey, place(1, 1)),
         ("[[source]]", InvalidSource, None),
         ("[prices.models.pear]\ninput = 1", InvalidPrice, None),
     ] {

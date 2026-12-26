@@ -20,7 +20,7 @@ mod supervisor;
 mod worker;
 
 pub use collecting::{CollectError, Inbox, Stopper};
-pub use config::{Config, ConfigError, Warning};
+pub use config::{Config, ConfigError, UnknownKey, Warning};
 pub use daemon::{Daemon, StartError};
 pub use folder::{Claim, DataFolder, Environment, FolderError, Folders};
 pub use login_start::{Change, LoginStartError, LoginStartMode, Registered, Registration};

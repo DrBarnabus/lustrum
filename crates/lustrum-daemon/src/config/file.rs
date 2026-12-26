@@ -1,5 +1,6 @@
-use std::{collections::BTreeMap, fmt};
+use std::{collections::BTreeMap, fmt, ops::Range};
 
+use lustrum_model::Place;
 use serde::{
     Deserialize, Deserializer,
     de::{
@@ -8,9 +9,12 @@ use serde::{
     },
 };
 use serde_ignored::Path;
-use toml::value::Datetime;
+use toml::{
+    de::{DeTable, DeValue},
+    value::Datetime,
+};
 
-use super::ConfigError;
+use super::{ConfigError, UnknownKey};
 
 /// Everything is optional, so that what is missing can be named.
 #[derive(Default, Deserialize)]
@@ -74,45 +78,77 @@ impl<'de> Deserialize<'de> for PriceEntries {
 }
 
 /// Also returns the keys that aren't known.
-pub fn read(text: &str) -> Result<(File, Vec<String>), ConfigError> {
-    let file = toml::Deserializer::parse(text).map_err(|error| {
-        let (line, column) = place_of(&error, text);
+pub fn read(text: &str) -> Result<(File, Vec<UnknownKey>), ConfigError> {
+    let table = DeTable::parse(text).map_err(|error| {
+        let Place { line, column } = place_of(&error, text);
         ConfigError::Syntax {
             line,
             column,
             message: error.message().to_owned(),
         }
     })?;
-    let mut unknown_keys = Vec::new();
-    let mut unknown_at_top = Vec::new();
-    let file: Result<File, _> = serde_ignored::deserialize(file, |key| {
-        if let Path::Map {
-            parent: Path::Root,
-            key,
-        } = &key
-        {
-            unknown_at_top.push(key.clone());
-        }
-        // It marks everything optional.
-        unknown_keys.push(key.to_string().replace(".?", ""));
+    let mut unknown_paths = Vec::new();
+    let file: Result<File, _> = serde_ignored::deserialize(toml::Deserializer::from(table.clone()), |path| {
+        unknown_paths.push(names_in(&path));
     });
     let file = file.map_err(|error| {
         // Its message quotes the value.
-        let (line, column) = place_of(&error, text);
+        let Place { line, column } = place_of(&error, text);
         ConfigError::WrongType { line, column }
     })?;
+    let table = DeValue::Table(table.into_inner());
+    let unknown = |names: &[String]| UnknownKey {
+        name: names.join("."),
+        place: span_of(&table, names).map(|span| place_at(span.start, text)),
+    };
     // It may be a misspelt source, and the default one would then be collected instead.
-    if file.source.is_none() && !unknown_at_top.is_empty() {
-        return Err(ConfigError::UnknownKeyWithoutSource(unknown_at_top.join(", ")));
+    let at_top: Vec<_> = unknown_paths.iter().filter(|names| names.len() == 1).collect();
+    if file.source.is_none() && !at_top.is_empty() {
+        let keys = at_top.into_iter().map(|names| unknown(names)).collect();
+        return Err(ConfigError::UnknownKeyWithoutSource(keys));
     }
-    Ok((file, unknown_keys))
+    Ok((file, unknown_paths.iter().map(|names| unknown(names)).collect()))
 }
 
-/// The line and column, both counted from 1.
-fn place_of(error: &toml::de::Error, text: &str) -> (usize, usize) {
-    let start = error.span().map_or(0, |span| span.start);
-    let before = text.get(..start).unwrap_or(text);
-    let line = before.matches('\n').count() + 1;
+/// Those of the tables that lead to a key, and its own. A place in an array counts as a name.
+fn names_in(path: &Path<'_>) -> Vec<String> {
+    let (parent, name) = match path {
+        Path::Root => return Vec::new(),
+        Path::Map { parent, key } => (parent, Some(key.clone())),
+        Path::Seq { parent, index } => (parent, Some(index.to_string())),
+        Path::Some { parent } | Path::NewtypeStruct { parent } | Path::NewtypeVariant { parent } => (parent, None),
+    };
+    let mut names = names_in(parent);
+    names.extend(name);
+    names
+}
+
+/// Where the last of these names is written.
+fn span_of(value: &DeValue<'_>, names: &[String]) -> Option<Range<usize>> {
+    let (name, rest) = names.split_first()?;
+    match value {
+        DeValue::Table(table) => {
+            let (key, value) = table.get_key_value(name.as_str())?;
+            if rest.is_empty() {
+                Some(key.span())
+            } else {
+                span_of(value.get_ref(), rest)
+            }
+        }
+        DeValue::Array(values) => span_of(values.get(name.parse::<usize>().ok()?)?.get_ref(), rest),
+        _ => None,
+    }
+}
+
+fn place_of(error: &toml::de::Error, text: &str) -> Place {
+    place_at(error.span().map_or(0, |span| span.start), text)
+}
+
+fn place_at(position: usize, text: &str) -> Place {
+    let before = text.get(..position).unwrap_or(text);
     let column = before.chars().rev().take_while(|character| *character != '\n').count() + 1;
-    (line, column)
+    Place {
+        line: before.matches('\n').count() as u64 + 1,
+        column: column as u64,
+    }
 }
