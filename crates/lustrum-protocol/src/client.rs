@@ -25,6 +25,7 @@ use crate::{
 
 /// How long a service that works needs at most to say hello, however busy it is.
 const HELLO_LIMIT: Duration = Duration::from_secs(5);
+const ROOM_LIMIT: Duration = Duration::from_millis(100);
 /// It may have to finish a large transaction first.
 const STOP_LIMIT: Duration = Duration::from_secs(30);
 
@@ -33,13 +34,16 @@ const STOP_LIMIT: Duration = Duration::from_secs(30);
 pub enum ClientError {
     #[error(transparent)]
     Connect(#[from] ConnectError),
-    #[error("the service has protocol version {}, but this program has {}", .0.protocol_version, crate::PROTOCOL_VERSION)]
+    #[error("the service that runs is {0}, but this program is {own}. Upgrade or restart the older one", own = Hello::own())]
     OtherVersion(Hello),
     #[error(transparent)]
     Refused(#[from] RequestError),
-    #[error("the connection to the service was lost")]
+    #[error("the connection to the service was lost. Try again")]
     Disconnected,
-    #[error("the service took too long")]
+    #[error(
+        "the service doesn't respond. It may be updating its database, so try again in a moment. If this goes on for \
+         several minutes, end the process lustrumd"
+    )]
     TimedOut,
     #[error("the service sent something that isn't an answer")]
     InvalidAnswer,
@@ -106,15 +110,26 @@ pub struct Fresh<T> {
     pub value: T,
 }
 
-impl Client {
-    /// The state folder is the one that the service has its lock in.
+/// A service of any version, which has said hello.
+#[derive(Debug)]
+pub struct Greeted {
+    pub service: Hello,
+    stream: Stream,
+}
+
+impl Greeted {
+    /// Gives up sooner than [`Client::connect`] if the service has no room.
     pub fn connect(state_folder: &Path) -> Result<Self, ClientError> {
-        Self::connect_within(HELLO_LIMIT, state_folder)
+        Self::greet(HELLO_LIMIT, Stream::connect_within(ROOM_LIMIT, state_folder)?)
     }
 
-    fn connect_within(limit: Duration, state_folder: &Path) -> Result<Self, ClientError> {
-        let stream = Stream::connect(state_folder)?;
+    fn greet(limit: Duration, stream: Stream) -> Result<Self, ClientError> {
         let service = within(limit, &stream, || Ok(Hello::exchange(&stream)?))?;
+        Ok(Self { service, stream })
+    }
+
+    pub fn into_client(self) -> Result<Client, ClientError> {
+        let Self { service, stream } = self;
         if !service.is_compatible() {
             return Err(ClientError::OtherVersion(service));
         }
@@ -128,7 +143,27 @@ impl Client {
             .name("service".to_owned())
             .spawn(move || receiving.receive())
             .map_err(ConnectError::from)?;
-        Ok(Self { service, connection })
+        Ok(Client { service, connection })
+    }
+
+    /// Waits until the service has released its locks.
+    pub fn stop(self) -> Result<(), ClientError> {
+        self.stop_within(STOP_LIMIT)
+    }
+
+    fn stop_within(self, limit: Duration) -> Result<(), ClientError> {
+        within(limit, &self.stream, || stop(&self.stream))
+    }
+}
+
+impl Client {
+    /// The state folder is the one that the service has its lock in.
+    pub fn connect(state_folder: &Path) -> Result<Self, ClientError> {
+        Self::connect_within(HELLO_LIMIT, state_folder)
+    }
+
+    fn connect_within(limit: Duration, state_folder: &Path) -> Result<Self, ClientError> {
+        Greeted::greet(limit, Stream::connect(state_folder)?)?.into_client()
     }
 
     pub fn service(&self) -> &Hello {
@@ -353,9 +388,7 @@ pub fn stop_service(state_folder: &Path) -> Result<(), ClientError> {
 }
 
 fn stop_service_within(limit: Duration, state_folder: &Path) -> Result<(), ClientError> {
-    let stream = Stream::connect(state_folder)?;
-    within(HELLO_LIMIT, &stream, || Ok(Hello::exchange(&stream)?))?;
-    within(limit, &stream, || stop(&stream))
+    Greeted::greet(HELLO_LIMIT, Stream::connect(state_folder)?)?.stop_within(limit)
 }
 
 fn stop(mut stream: &Stream) -> Result<(), ClientError> {

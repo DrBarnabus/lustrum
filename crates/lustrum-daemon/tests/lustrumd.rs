@@ -28,7 +28,7 @@ use lustrum_model::{
     SessionColumn, SessionsRequest, StackBy, ToolsRequest,
 };
 use lustrum_protocol::{
-    Client, ClientError, ClientMessage, Hello, Request,
+    ALREADY_RUNNING, Client, ClientError, ClientMessage, Hello, Request,
     connection::Stream,
     frame::{self, Frame},
     stop_service,
@@ -125,8 +125,18 @@ fn reply(second: u32, message: &str) -> String {
 
 #[track_caller]
 fn assert_refused(output: &Output, message: &str) {
+    assert_ended(output, 1, message);
+}
+
+#[track_caller]
+fn assert_already_running(output: &Output) {
+    assert_ended(output, ALREADY_RUNNING.into(), "already running");
+}
+
+#[track_caller]
+fn assert_ended(output: &Output, code: i32, message: &str) {
     let log = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{log}");
+    assert_eq!(output.status.code(), Some(code), "{log}");
     assert!(log.contains(message), "{log}");
     assert!(output.stdout.is_empty());
 }
@@ -158,7 +168,7 @@ fn only_one_runs_for_a_home() {
 
     let second = lustrumd().env("LUSTRUM_HOME", home.path()).output().unwrap();
 
-    assert_refused(&second, "already running");
+    assert_already_running(&second);
     drop(Running::start(&other_home.path()));
     drop(first);
     drop(Running::start(&home.path()));
@@ -313,7 +323,7 @@ fn a_start_that_never_learns_its_data_folder_is_logged_in_the_state_folder() {
     let state = home.path().join("state");
     let running = Running::start(&home.path());
     let start = || lustrumd().env("LUSTRUM_HOME", home.path()).output().unwrap();
-    assert_refused(&start(), "already running");
+    assert_already_running(&start());
     assert!(!state.join("logs").exists());
     drop(running);
     fs::write(state.join("folders.toml"), "config = 'orchard'").unwrap();

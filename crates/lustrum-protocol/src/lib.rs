@@ -12,6 +12,8 @@ mod hello;
 #[cfg(feature = "connection")]
 mod home;
 mod message;
+#[cfg(feature = "connection")]
+mod service;
 
 #[cfg(feature = "connection")]
 pub use client::{Changes, Client, ClientError, Fresh, Pending, stop_service};
@@ -19,3 +21,5 @@ pub use hello::{Hello, PROTOCOL_VERSION};
 #[cfg(feature = "connection")]
 pub use home::{Home, HomeError};
 pub use message::{Answer, ClientMessage, Freshness, MAX_REQUEST_BYTES, Request, RequestError, ServiceMessage};
+#[cfg(feature = "connection")]
+pub use service::{ALREADY_RUNNING, Service, ServiceError};

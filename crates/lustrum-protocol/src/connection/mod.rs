@@ -73,7 +73,12 @@ pub struct Stream {
 impl Stream {
     /// Every spelling of the state folder's path leads to the same service.
     pub fn connect(state_folder: &Path) -> Result<Self, ConnectError> {
-        platform::connect(PATIENCE, state_folder).map(Self::new)
+        Self::connect_within(PATIENCE, state_folder)
+    }
+
+    /// `patience` is how long the service may have no room for one more client.
+    pub(crate) fn connect_within(patience: Duration, state_folder: &Path) -> Result<Self, ConnectError> {
+        platform::connect(patience, state_folder).map(Self::new)
     }
 
     fn new(inner: local_socket::Stream) -> Self {

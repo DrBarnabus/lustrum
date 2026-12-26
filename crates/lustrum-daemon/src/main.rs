@@ -5,6 +5,7 @@ use lustrum_daemon::{
     Claim, CollectError, Config, ConfigError, Daemon, Environment, FolderError, Inbox, Limits, StartError, WorkerMode,
     log_to_files, set_up_process,
 };
+use lustrum_protocol::ALREADY_RUNNING;
 
 const LOG_NAME: &str = "lustrumd";
 
@@ -32,6 +33,15 @@ enum RunError {
     Signal(#[from] ctrlc::Error),
 }
 
+impl RunError {
+    fn exit_code(&self) -> ExitCode {
+        match self {
+            Self::Folder(FolderError::AlreadyRunning) => ALREADY_RUNNING.into(),
+            _ => ExitCode::FAILURE,
+        }
+    }
+}
+
 fn main() -> ExitCode {
     set_up_process();
     match Arguments::parse().mode {
@@ -44,7 +54,7 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 tracing::error!("{error}");
-                ExitCode::FAILURE
+                error.exit_code()
             }
         },
     }

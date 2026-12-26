@@ -1,4 +1,7 @@
-use std::io::{Read, Write};
+use std::{
+    fmt,
+    io::{Read, Write},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -37,8 +40,27 @@ impl Hello {
         frame::parse(&body)
     }
 
+    /// Whether the program is older than one of this version. `false` if that can't be told.
+    #[cfg(feature = "connection")]
+    pub(crate) fn is_older_than(&self, version: &str) -> bool {
+        let parse = |version| semver::Version::parse(version).ok();
+        parse(&self.program_version)
+            .zip(parse(version))
+            .is_some_and(|(own, other)| own.cmp_precedence(&other).is_lt())
+    }
+
     pub fn is_compatible(&self) -> bool {
         self.protocol_version == PROTOCOL_VERSION
+    }
+}
+
+impl fmt::Display for Hello {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "version {} with protocol {}",
+            self.program_version, self.protocol_version
+        )
     }
 }
 
@@ -85,5 +107,25 @@ mod tests {
         assert!(!hello.is_compatible());
         assert_eq!((stop.id, stop.request), (4, Request::Stop));
         assert_eq!(stopping, ServiceMessage::Stopping { id: 4 });
+    }
+
+    #[cfg(feature = "connection")]
+    #[test]
+    fn versions_are_compared_by_number() {
+        let is_older = |own: &str, other: &str| {
+            let hello = Hello {
+                protocol_version: 1,
+                program_version: own.to_owned(),
+            };
+            hello.is_older_than(other)
+        };
+
+        assert!(is_older("0.9.0", "0.10.0"));
+        assert!(is_older("1.0.0-beta.1", "1.0.0"));
+        assert!(!is_older("0.10.0", "0.9.0"));
+        assert!(!is_older("0.9.0", "0.9.0"));
+        assert!(!is_older("0.9.0+1", "0.9.0+2"));
+        assert!(!is_older("nightly", "0.9.0"));
+        assert!(!is_older("0.9.0", "nightly"));
     }
 }

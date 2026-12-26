@@ -20,6 +20,11 @@ name = "panics"
 harness = false
 
 [[test]]
+name = "starting"
+path = "tests/starting/main.rs"
+harness = false
+
+[[test]]
 name = "supervision"
 harness = false
 
@@ -50,13 +55,16 @@ windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 duckdb = { workspace = true, features = ["bundled"] }
 libtest-mimic.workspace = true
 lustrum-dataset.workspace = true
+portable-pty.workspace = true
 rand_xoshiro.workspace = true
 rusqlite.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation"] }
+interprocess.workspace = true
+widestring.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
 
 [lints]
 workspace = true

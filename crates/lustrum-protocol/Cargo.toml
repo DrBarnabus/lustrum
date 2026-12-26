@@ -8,11 +8,19 @@ publish.workspace = true
 
 [features]
 # Everything that opens a pipe or socket. Without it, there are only messages and their framing.
-connection = ["dep:getrandom", "dep:interprocess", "dep:rustix", "dep:widestring", "dep:windows-sys"]
+connection = [
+    "dep:getrandom",
+    "dep:interprocess",
+    "dep:rustix",
+    "dep:semver",
+    "dep:widestring",
+    "dep:windows-sys",
+]
 
 [dependencies]
 interprocess = { workspace = true, optional = true }
 lustrum-model.workspace = true
+semver = { workspace = true, features = ["std"], optional = true }
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json.workspace = true
 thiserror.workspace = true
