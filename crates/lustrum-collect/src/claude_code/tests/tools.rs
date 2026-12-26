@@ -176,7 +176,8 @@ fn an_exact_start_is_never_guessed() {
 fn every_tool_has_a_kind() {
     let kinds = [
         (ToolKind::Shell, vec!["Bash", "PowerShell"]),
-        (ToolKind::File, vec!["Read", "Edit", "Write", "NotebookEdit"]),
+        (ToolKind::FileRead, vec!["Read"]),
+        (ToolKind::FileEdit, vec!["Edit", "Write", "NotebookEdit"]),
         (ToolKind::Search, vec!["Grep", "Glob"]),
         (ToolKind::Web, vec!["WebFetch", "WebSearch"]),
         (ToolKind::Question, vec!["AskUserQuestion", "ExitPlanMode"]),

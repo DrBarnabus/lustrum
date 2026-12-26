@@ -15,7 +15,8 @@ fn waits_for_others(kind: ToolKind) -> bool {
         ToolKind::Subagent => true,
         ToolKind::Question
         | ToolKind::Shell
-        | ToolKind::File
+        | ToolKind::FileRead
+        | ToolKind::FileEdit
         | ToolKind::Search
         | ToolKind::Web
         | ToolKind::Mcp

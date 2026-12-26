@@ -139,7 +139,7 @@ fn any_tool_call() -> impl Strategy<Value = ToolCall> {
     (
         text("call"),
         text("tool"),
-        select(vec![ToolKind::Shell, ToolKind::File, ToolKind::Search]),
+        select(vec![ToolKind::Shell, ToolKind::FileRead, ToolKind::Search]),
         known("server"),
         known("descriptor"),
         option::of(0..3_u64),

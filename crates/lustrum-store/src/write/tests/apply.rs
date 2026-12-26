@@ -1181,7 +1181,11 @@ fn shared_facts(item: &str, parser_version: u32, value: u32) -> Batch {
         ..session("session-1", 0)
     });
     let mut call = tool_call(&format!("{item}-call"), 0, 100);
-    call.tool.kind = if value == 1 { ToolKind::File } else { ToolKind::Shell };
+    call.tool.kind = if value == 1 {
+        ToolKind::FileEdit
+    } else {
+        ToolKind::Shell
+    };
     call.tool.mcp_server = Some(marker.clone());
     batch.messages.push(Message {
         location: Some(Location {

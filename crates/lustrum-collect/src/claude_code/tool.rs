@@ -54,7 +54,8 @@ fn mcp_server(name: &str) -> Option<&str> {
 fn built_in_kind(name: &str) -> ToolKind {
     match name {
         "Bash" | "PowerShell" => ToolKind::Shell,
-        "Edit" | "NotebookEdit" | "Read" | "Write" => ToolKind::File,
+        "Read" => ToolKind::FileRead,
+        "Edit" | "NotebookEdit" | "Write" => ToolKind::FileEdit,
         "Glob" | "Grep" => ToolKind::Search,
         "WebFetch" | "WebSearch" => ToolKind::Web,
         "AskUserQuestion" | "ExitPlanMode" => ToolKind::Question,

@@ -322,7 +322,7 @@ pub const TOOLS: &[ToolProfile] = &[
     SHELL,
     ToolProfile {
         name: "Read",
-        kind: ToolKind::File,
+        kind: ToolKind::FileRead,
         calls: 8.5,
         failure_percent: 0.5,
         exact_percent: 0.0,
@@ -342,7 +342,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "Edit",
-        kind: ToolKind::File,
+        kind: ToolKind::FileEdit,
         calls: 2.5,
         failure_percent: 0.5,
         exact_percent: 2.5,
@@ -352,7 +352,7 @@ pub const TOOLS: &[ToolProfile] = &[
     },
     ToolProfile {
         name: "Write",
-        kind: ToolKind::File,
+        kind: ToolKind::FileEdit,
         calls: 2.5,
         failure_percent: 2.5,
         exact_percent: 13.0,

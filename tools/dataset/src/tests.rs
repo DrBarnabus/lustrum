@@ -946,6 +946,6 @@ fn every_platform_generates_the_same_data() {
     let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(
         digest,
-        "e7f1f205595ac7bc4b3e22077639b2a76bda34d9bc097e8de7febb0e405197da"
+        "e13efd3ed2952108d114588b55088b2c950305ff484afca779642fc8f777dd01"
     );
 }

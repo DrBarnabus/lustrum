@@ -271,7 +271,9 @@ pub struct Tool {
 #[strum(serialize_all = "snake_case")]
 pub enum ToolKind {
     Shell,
-    File,
+    FileRead,
+    /// Also creates files.
+    FileEdit,
     Search,
     Web,
     Mcp,
@@ -286,7 +288,14 @@ impl ToolKind {
     pub fn waits_for_a_person(self) -> bool {
         match self {
             Self::Question => true,
-            Self::Shell | Self::File | Self::Search | Self::Web | Self::Mcp | Self::Subagent | Self::Other => false,
+            Self::Shell
+            | Self::FileRead
+            | Self::FileEdit
+            | Self::Search
+            | Self::Web
+            | Self::Mcp
+            | Self::Subagent
+            | Self::Other => false,
         }
     }
 
