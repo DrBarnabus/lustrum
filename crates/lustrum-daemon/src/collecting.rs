@@ -28,6 +28,7 @@ use crate::{
     Config, Daemon,
     config::ConfigWatcher,
     defects::DefectFinder,
+    live::{LiveSource, LiveTracker},
     reindex::During,
     same_folder::{find_same, is_spelled_alike},
     server::ChangeFeed,
@@ -55,6 +56,8 @@ pub enum CollectError {
     DefectFinder(#[source] io::Error),
     #[error("changes to the configuration can't be looked for: {0}")]
     ConfigWatcher(#[source] io::Error),
+    #[error("running sessions can't be followed: {0}")]
+    Live(#[source] io::Error),
     #[error("the database is damaged. The file is kept, because its history can't be collected again: {0}")]
     Damaged(#[source] WriteError),
 }
@@ -305,6 +308,7 @@ impl Daemon {
         self.store
             .replace_prices(PriceOrigin::Bundled, &PriceFile::bundled()?.prices)?;
         let folders = &self.claim.folders;
+        let live = LiveTracker::start(folders.data.database(), Arc::clone(&self.live)).map_err(CollectError::Live)?;
         let defects = DefectFinder::start(
             folders.data.database(),
             Arc::clone(&self.status),
@@ -321,6 +325,7 @@ impl Daemon {
             changes: Arc::clone(&self.changes),
             status: Arc::clone(&self.status),
             defects,
+            live,
             price_overrides: Vec::new(),
             next_config: next_config.clone(),
             unstored: None,
@@ -351,6 +356,7 @@ struct Collecting<'a> {
     changes: Arc<ChangeFeed>,
     status: Arc<StatusBoard>,
     defects: DefectFinder,
+    live: LiveTracker,
     /// As they were last stored.
     price_overrides: Vec<Price>,
     next_config: NextConfig,
@@ -379,6 +385,7 @@ struct Followed {
     is_stored: Sender<bool>,
     source: Source,
     follower: Follower,
+    _live: LiveSource,
     /// Every one that has been logged since they began to be stored.
     unknown_types: BTreeSet<SkipReason>,
 }
@@ -463,6 +470,7 @@ impl Collecting<'_> {
             is_stored,
             source: source.clone(),
             follower,
+            _live: self.live.follow(source).map_err(CollectError::Live)?,
             unknown_types,
         });
         Ok(())
@@ -544,6 +552,11 @@ impl Collecting<'_> {
         match result {
             Ok(last_change) => {
                 let _ = followed.is_stored.send(true);
+                if let News::Collected(Collected::Read(items)) = &news {
+                    let source = &followed.source;
+                    let can_be_old = self.status.is_reading_import() || self.status.is_reindexing(&source.name);
+                    self.live.note_stored(&source.agent_type, items, can_be_old);
+                }
                 followed.note(news, self.store, &self.status);
                 self.changes.tell(last_change, &self.status);
                 self.defects.wake();

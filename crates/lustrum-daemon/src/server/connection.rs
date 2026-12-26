@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lustrum_model::SessionRequest;
+use lustrum_model::{LiveUpdate, SessionRequest};
 use lustrum_protocol::{
     Answer, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, Request, RequestError, ServiceMessage,
     connection::Stream,
@@ -15,9 +15,8 @@ use lustrum_protocol::{
 use lustrum_query::worker::{self, Failure, Refusal};
 use serde::Deserialize;
 
-use super::{Services, SessionDesk};
+use super::{LiveFeed, Services, SessionDesk, live::Known};
 use crate::{
-    Stopper,
     collecting::Canceller,
     reindex,
     supervisor::{self, JobId, Outcome},
@@ -44,6 +43,7 @@ struct State {
     waiting: Vec<Waiting>,
     messages: VecDeque<ServiceMessage>,
     subscription: Option<Subscription>,
+    live: Option<LiveSubscription>,
     /// The client has asked the service to stop, whether or not it can still be told of it.
     must_stop: bool,
     /// Nothing is added to the messages any more.
@@ -89,6 +89,30 @@ struct Subscription {
     next_notice: Instant,
 }
 
+/// To the picture of the running sessions.
+#[derive(Debug)]
+struct LiveSubscription {
+    id: u64,
+    slot: Option<String>,
+    /// Whether the picture is up to date.
+    can_begin: bool,
+    /// Whether anything has changed since the client was last told of the picture, which is so before it ever was.
+    has_news: bool,
+    next_notice: Instant,
+    /// What the client has been told.
+    known: Known,
+}
+
+/// What the client is told next.
+enum Next {
+    Message(ServiceMessage),
+    /// Whatever is new to the subscription with that ID once this is sent.
+    Live {
+        id: u64,
+        known: Known,
+    },
+}
+
 #[derive(Deserialize)]
 struct OnlyId {
     id: u64,
@@ -120,10 +144,10 @@ impl Connection {
             return Ok(());
         };
         self.lock().is_greeted = true;
-        let (writing, stopper) = (Arc::clone(self), services.stopper.clone());
+        let (writing, needed) = (Arc::clone(self), Arc::clone(services));
         let writer = thread::Builder::new()
             .name("answers".to_owned())
-            .spawn(move || writing.write_messages(&stopper))?;
+            .spawn(move || writing.write_messages(&needed))?;
         self.read_requests(&client, services);
         let waiting = mem::take(&mut self.lock().waiting);
         for waiting in waiting {
@@ -176,6 +200,7 @@ impl Connection {
             Request::Efficiency(request) => worker::Request::Efficiency(request),
             Request::Session(request) => return self.begin_session(id, slot, request, &services.sessions),
             Request::SubscribeToChanges => return services.changes.subscribe(self, id, slot),
+            Request::SubscribeToLive => return services.live.subscribe(self, id, slot),
             Request::Reindex(request) => {
                 let freshness = services.changes.freshness();
                 return self.send(
@@ -257,6 +282,9 @@ impl Connection {
         if let Some(old) = state.subscription.take_if(|old| old.slot.as_deref() == Some(slot)) {
             self.add(&mut state, superseded(old.id));
         }
+        if let Some(old) = state.live.take_if(|old| old.slot.as_deref() == Some(slot)) {
+            self.add(&mut state, superseded(old.id));
+        }
         let index = state.waiting.iter().position(|old| old.slot.as_deref() == Some(slot))?;
         let old = state.waiting.remove(index);
         self.add(&mut state, superseded(old.id));
@@ -309,6 +337,48 @@ impl Connection {
         }
     }
 
+    /// It is answered with everything there is by the time that it can begin.
+    pub fn begin_live_subscription(&self, id: u64, slot: Option<String>, can_begin: bool) {
+        let mut state = self.lock();
+        let subscription = LiveSubscription {
+            id,
+            slot,
+            can_begin,
+            has_news: true,
+            next_notice: Instant::now(),
+            known: Known::default(),
+        };
+        if let Some(old) = state.live.replace(subscription) {
+            self.add(&mut state, superseded(old.id));
+        }
+        self.has_message.notify_one();
+    }
+
+    /// Returns whether there is a subscription.
+    pub fn let_live_begin(&self) -> bool {
+        self.change_live(|live| live.can_begin = true)
+    }
+
+    /// Returns whether there is a subscription.
+    pub fn note_live_change(&self) -> bool {
+        self.change_live(|live| live.has_news = true)
+    }
+
+    pub fn is_subscribed_to_live(&self) -> bool {
+        let state = self.lock();
+        !state.has_ended && state.live.is_some()
+    }
+
+    fn change_live(&self, change: impl FnOnce(&mut LiveSubscription)) -> bool {
+        let mut state = self.lock();
+        let live = state.live.as_mut();
+        let is_subscribed = live.map(change).is_some();
+        if is_subscribed {
+            self.has_message.notify_one();
+        }
+        is_subscribed
+    }
+
     fn refuse(&self, id: Option<u64>, error: RequestError) {
         self.send(ServiceMessage::Error { id, error });
     }
@@ -338,11 +408,18 @@ impl Connection {
         !state.unwrap_or_else(PoisonError::into_inner).has_ended
     }
 
-    fn write_messages(&self, stopper: &Stopper) {
-        while let Some(message) = self.next_message() {
+    fn write_messages(&self, services: &Services) {
+        while let Some(next) = self.next() {
+            let message = match next {
+                Next::Message(message) => message,
+                Next::Live { id, known } => match self.live_message(id, known, &services.live) {
+                    Some(message) => message,
+                    None => continue,
+                },
+            };
             let is_stopping = matches!(message, ServiceMessage::Stopping { .. });
             let frame = match (Frame::new(&message), message) {
-                (Err(FrameError::TooLarge), ServiceMessage::Answer { id, .. }) => {
+                (Err(FrameError::TooLarge), ServiceMessage::Answer { id, .. } | ServiceMessage::Live { id, .. }) => {
                     Frame::new(&error(id, RequestError::AnswerTooLarge))
                 }
                 (frame, _) => frame,
@@ -352,27 +429,48 @@ impl Connection {
             }
             // Only now, because the connection may be cut short as soon as the service stops.
             if is_stopping {
-                stopper.stop();
+                services.stopper.stop();
             }
         }
     }
 
+    /// `None` if there is nothing new to the client after all.
+    fn live_message(&self, id: u64, mut known: Known, feed: &LiveFeed) -> Option<ServiceMessage> {
+        let is_first = !known.has_begun();
+        let update = feed.update(&mut known);
+        if let Some(live) = self.lock().live.as_mut().filter(|live| live.id == id) {
+            live.known = known;
+        }
+        let has_news = is_first || update != LiveUpdate::default();
+        has_news.then_some(ServiceMessage::Live { id, update })
+    }
+
     /// Waits for something to tell the client, or returns `None` once the connection has ended.
-    fn next_message(&self) -> Option<ServiceMessage> {
+    fn next(&self) -> Option<Next> {
         let mut state = self.lock();
         loop {
             if let Some(message) = state.messages.pop_front() {
                 self.has_room.notify_one();
-                return Some(message);
+                return Some(Next::Message(message));
             }
             if state.has_ended {
                 return None;
             }
             let now = Instant::now();
-            let subscription = state.subscription.as_mut();
-            state = match subscription.and_then(|subscription| subscription.notice(now)) {
-                Some(Notice::Due(message)) => return Some(message),
-                Some(Notice::In(time)) => {
+            let State { subscription, live, .. } = &mut *state;
+            let of_changes = subscription.as_mut().and_then(|subscription| subscription.notice(now));
+            let of_changes = match of_changes {
+                Some(Notice::Due(message)) => return Some(Next::Message(message)),
+                Some(Notice::In(time)) => Some(time),
+                None => None,
+            };
+            let of_live = match live.as_mut().and_then(|live| live.notice(now)) {
+                Some(Notice::Due(next)) => return Some(next),
+                Some(Notice::In(time)) => Some(time),
+                None => None,
+            };
+            state = match of_changes.into_iter().chain(of_live).min() {
+                Some(time) => {
                     let waited = self.has_message.wait_timeout(state, time);
                     waited.unwrap_or_else(PoisonError::into_inner).0
                 }
@@ -386,19 +484,36 @@ impl Connection {
     }
 }
 
-enum Notice {
-    Due(ServiceMessage),
+enum Notice<T> {
+    Due(T),
     In(Duration),
 }
 
 impl Subscription {
-    fn notice(&mut self, now: Instant) -> Option<Notice> {
+    fn notice(&mut self, now: Instant) -> Option<Notice<ServiceMessage>> {
         if self.next_notice > now {
             return self.news.map(|_| Notice::In(self.next_notice - now));
         }
         let freshness = self.news.take()?;
         self.next_notice = now + TIME_BETWEEN_NOTICES;
         Some(Notice::Due(ServiceMessage::Changed { id: self.id, freshness }))
+    }
+}
+
+impl LiveSubscription {
+    fn notice(&mut self, now: Instant) -> Option<Notice<Next>> {
+        if !self.can_begin || !self.has_news {
+            return None;
+        }
+        if self.next_notice > now {
+            return Some(Notice::In(self.next_notice - now));
+        }
+        self.has_news = false;
+        self.next_notice = now + TIME_BETWEEN_NOTICES;
+        Some(Notice::Due(Next::Live {
+            id: self.id,
+            known: mem::take(&mut self.known),
+        }))
     }
 }
 

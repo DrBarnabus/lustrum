@@ -1,6 +1,6 @@
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest, ServiceStatus,
-    SessionDetail, SessionPage, SessionRequest, SessionsRequest, Timestamp, Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, LiveUpdate, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest,
+    ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest, Timestamp, Tools, ToolsRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +40,11 @@ pub enum Request {
     /// has to ask from time to time. A connection has one subscription, and a new one ends the last.
     #[serde(rename = "changes.subscribe")]
     SubscribeToChanges,
+    /// Answered with [`ServiceMessage::Live`], first with every session that is running, and then whenever anything in them
+    /// changes, but at most twice a second. Those that a source has open are only known shortly after the service has
+    /// started. A connection has one of these subscriptions as well, and a new one ends the last.
+    #[serde(rename = "live.subscribe")]
+    SubscribeToLive,
     /// Answered as soon as it is accepted. The status shows how it is getting on. If one is still running, this one follows
     /// it, together with any others that wait. It is forgotten if the service stops before it has ended.
     #[serde(rename = "admin.reindex")]
@@ -61,6 +66,13 @@ pub enum ServiceMessage {
     Changed {
         id: u64,
         freshness: Freshness,
+    },
+    /// The first one has every running session, and each later one everything that has changed since the one before.
+    ///
+    /// Sessions are read one by one, so nothing is said of how fresh the data is, nor whether an import is under way.
+    Live {
+        id: u64,
+        update: LiveUpdate,
     },
     Error {
         /// `None` if it can't be told what was asked. The connection then closes.
@@ -176,8 +188,8 @@ impl RequestError {
 mod tests {
     use lustrum_model::{
         BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, Dimension, Direction, Following, Group,
-        Measure, PollReason, SessionColumn, SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind,
-        UnreadableError, WaitingReason,
+        LiveEventKind, LiveState, Measure, PollReason, SessionColumn, SourceMode, SourceState, StackBy,
+        StoringFailureReason, ThreadId, ToolKind, UnreadableError, WaitingReason,
     };
 
     use super::*;
@@ -211,12 +223,14 @@ mod tests {
             | Request::Tools(_)
             | Request::Efficiency(_)
             | Request::SubscribeToChanges
+            | Request::SubscribeToLive
             | Request::Reindex(_)
             | Request::Stop => {}
         };
         let _ = |message| match message {
             ServiceMessage::Answer { .. }
             | ServiceMessage::Changed { .. }
+            | ServiceMessage::Live { .. }
             | ServiceMessage::Error { .. }
             | ServiceMessage::Stopping { .. } => {}
         };
@@ -239,6 +253,13 @@ mod tests {
             | Group::Skill(_)
             | Group::MainThread
             | Group::SubagentType(_) => {}
+        };
+        let _ = |event| match event {
+            LiveEventKind::Turn(_)
+            | LiveEventKind::ToolCall(_)
+            | LiveEventKind::Compaction(_)
+            | LiveEventKind::SubagentStarted { .. }
+            | LiveEventKind::SubagentEnded { .. } => {}
         };
         let _ = |error| match error {
             RequestError::Superseded
@@ -324,6 +345,12 @@ mod tests {
         for measure in Measure::ALL {
             let name = serde_json::to_string(&measure).unwrap();
             assert!(EXAMPLES.contains(&format!(r#""measure":{name}"#)), "{measure:?}");
+        }
+        for state in LiveState::ALL {
+            assert!(
+                EXAMPLES.contains(&format!(r#""state":"{}""#, state.name())),
+                "{state:?}"
+            );
         }
         for state in SourceState::ALL {
             assert!(

@@ -13,8 +13,8 @@ use std::{
 };
 
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest, ServiceStatus,
-    SessionDetail, SessionPage, SessionRequest, SessionsRequest, Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, LiveUpdate, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest,
+    ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest, Tools, ToolsRequest,
 };
 
 use crate::{
@@ -215,6 +215,12 @@ impl Client {
         Ok(Changes { freshness, messages })
     }
 
+    /// A second subscription of the same client ends the first.
+    pub fn subscribe_to_live(&self) -> Result<Live, ClientError> {
+        let messages = self.connection.send(Request::SubscribeToLive, None)?;
+        Ok(Live { messages })
+    }
+
     /// Returns once it is accepted. It is carried out in the background, and forgotten if the service stops before it has
     /// ended.
     pub fn reindex(&self, request: ReindexRequest) -> Result<(), ClientError> {
@@ -273,7 +279,7 @@ impl Connection {
             };
             let (id, is_last) = match &message {
                 ServiceMessage::Answer { id, answer, .. } => (*id, *answer != Answer::Subscribed),
-                ServiceMessage::Changed { id, .. } => (*id, false),
+                ServiceMessage::Changed { id, .. } | ServiceMessage::Live { id, .. } => (*id, false),
                 ServiceMessage::Error { id: Some(id), .. } | ServiceMessage::Stopping { id } => (*id, true),
                 ServiceMessage::Error { id: None, error } => return End::SentAway(*error),
             };
@@ -311,7 +317,9 @@ impl<T: FromAnswer> Pending<T> {
                 Ok(Fresh { freshness, value })
             }
             ServiceMessage::Error { error, .. } => Err(error.into()),
-            ServiceMessage::Changed { .. } | ServiceMessage::Stopping { .. } => Err(ClientError::InvalidAnswer),
+            ServiceMessage::Changed { .. } | ServiceMessage::Live { .. } | ServiceMessage::Stopping { .. } => {
+                Err(ClientError::InvalidAnswer)
+            }
         }
     }
 }
@@ -419,7 +427,29 @@ impl Changes {
         match self.messages.recv().map_err(|_| ClientError::Disconnected)?? {
             ServiceMessage::Changed { freshness, .. } => Ok(freshness),
             ServiceMessage::Error { error, .. } => Err(error.into()),
-            ServiceMessage::Answer { .. } | ServiceMessage::Stopping { .. } => Err(ClientError::InvalidAnswer),
+            ServiceMessage::Answer { .. } | ServiceMessage::Live { .. } | ServiceMessage::Stopping { .. } => {
+                Err(ClientError::InvalidAnswer)
+            }
+        }
+    }
+}
+
+/// What [`Request::SubscribeToLive`] tells of, at most twice a second. [`LivePicture`](lustrum_model::LivePicture) puts it
+/// together.
+#[derive(Debug)]
+pub struct Live {
+    messages: Receiver<Received>,
+}
+
+impl Live {
+    /// The first one has every session that is running.
+    pub fn next(&self) -> Result<LiveUpdate, ClientError> {
+        match self.messages.recv().map_err(|_| ClientError::Disconnected)?? {
+            ServiceMessage::Live { update, .. } => Ok(update),
+            ServiceMessage::Error { error, .. } => Err(error.into()),
+            ServiceMessage::Answer { .. } | ServiceMessage::Changed { .. } | ServiceMessage::Stopping { .. } => {
+                Err(ClientError::InvalidAnswer)
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     io::{Read, Write},
     sync::mpsc::{self, Receiver},
     time::Instant,
@@ -7,9 +7,10 @@ use std::{
 
 use lustrum_collect::Online;
 use lustrum_model::{
-    Batch, DateRange, Dimension, Filter, Following, Message, OverviewRequest, Positions, Report, ReportRequest,
-    SessionDetail, SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, Tool, ToolKind,
-    ToolReport, ToolRow, ToolTotals,
+    Batch, Cost, DateRange, Dimension, Filter, Following, LiveEvent, LiveEventKind, LivePicture, LiveSession,
+    LiveSessionUpdate, LiveUpdate, Message, OverviewRequest, Positions, Report, ReportRequest, SessionDetail,
+    SessionKey, SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, Tool, ToolCallDetail,
+    ToolKind, ToolReport, ToolRow, ToolTotals,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
@@ -38,6 +39,7 @@ struct Service {
     sessions: Option<Sessions>,
     connections: Option<Connections>,
     changes: Arc<ChangeFeed>,
+    live: Arc<LiveFeed>,
     status: Arc<StatusBoard>,
     analytics: Receiver<Event>,
     inbox: Inbox,
@@ -52,6 +54,7 @@ impl Service {
         let (events, analytics) = mpsc::channel();
         let inbox = Inbox::default();
         let changes = Arc::<ChangeFeed>::default();
+        let live = Arc::<LiveFeed>::default();
         let folders = Folders {
             config: "/config".into(),
             data: DataFolder::new("/data"),
@@ -75,6 +78,7 @@ impl Service {
                 answer_limit: PATIENCE,
             },
             changes: Arc::clone(&changes),
+            live: Arc::clone(&live),
             status: Arc::clone(&status),
             rereader: inbox.rereader(),
             sessions: sessions.desk(inbox.syncer(), Arc::clone(&changes)),
@@ -87,6 +91,7 @@ impl Service {
             sessions: Some(sessions),
             folder,
             changes,
+            live,
             status,
             analytics,
             inbox,
@@ -1185,4 +1190,288 @@ fn no_session_is_read_once_the_database_must_be_closed() {
     assert!(is_refused(pending.wait(), RequestError::Stopping));
     drop(open_store(&service.folder));
     assert!(!database_in(&service.folder).with_extension("db-wal").exists());
+}
+
+fn running(id: &str, cost: u64) -> LiveSession {
+    LiveSession {
+        session: SessionKey {
+            agent_type: "agent-a".to_owned(),
+            id: id.to_owned(),
+        },
+        sources: vec!["home".to_owned()],
+        state: None,
+        title: None,
+        project: None,
+        started_at: None,
+        model: None,
+        cost: Some(Cost {
+            nanodollars: Some(cost),
+            unpriced_tokens: 0,
+        }),
+        context_tokens: None,
+        active_subagents: 0,
+        current_tool_call: None,
+    }
+}
+
+/// A call that has ended if `ended_at` isn't 0.
+fn called(number: i64, ended_at: i64) -> LiveEvent {
+    LiveEvent {
+        thread: ThreadId::Main,
+        event: LiveEventKind::ToolCall(ToolCallDetail {
+            id: number.to_string(),
+            tool: "tool-shell".to_owned(),
+            descriptor: None,
+            started_at: number,
+            has_exact_start: true,
+            ended_at: (ended_at > 0).then_some(ended_at),
+            outcome: None,
+            input_bytes: None,
+            result_bytes: None,
+        }),
+    }
+}
+
+fn picture_of(update: LiveUpdate) -> LivePicture {
+    let mut picture = LivePicture::default();
+    picture.apply(update);
+    picture
+}
+
+fn picture_now(feed: &LiveFeed) -> LivePicture {
+    picture_of(feed.update(&mut Known::default()))
+}
+
+#[test]
+fn a_subscriber_to_live_gets_everything_first_and_then_what_changes() {
+    let service = Service::start();
+    service.live.set(running("pear", 1), vec![called(1, 0)]);
+    let client = service.client();
+    let live = client.subscribe_to_live().unwrap();
+    let update = |id: &str, cost, events, replaces_events| LiveSessionUpdate {
+        summary: running(id, cost),
+        events,
+        replaces_events,
+    };
+    let told = |sessions, ended| LiveUpdate { sessions, ended };
+    assert_eq!(
+        live.next().unwrap(),
+        told(vec![update("pear", 1, vec![called(1, 0)], true)], vec![])
+    );
+
+    service.live.set(running("pear", 2), vec![called(1, 0), called(2, 0)]);
+    assert_eq!(
+        live.next().unwrap(),
+        told(vec![update("pear", 2, vec![called(2, 0)], false)], vec![])
+    );
+    service.live.set(running("pear", 2), vec![called(1, 5), called(2, 0)]);
+    assert_eq!(
+        live.next().unwrap(),
+        told(vec![update("pear", 2, vec![called(1, 5)], false)], vec![])
+    );
+    service.live.set(running("pear", 2), vec![called(2, 0)]);
+    assert_eq!(
+        live.next().unwrap(),
+        told(vec![update("pear", 2, vec![called(2, 0)], true)], vec![])
+    );
+    service.live.set(running("plum", 3), vec![]);
+    service.live.remove(&running("pear", 2).session);
+    let mut last = live.next().unwrap();
+    if last.ended.is_empty() {
+        last.ended = live.next().unwrap().ended;
+    }
+    assert_eq!(
+        last,
+        told(vec![update("plum", 3, vec![], true)], vec![running("pear", 0).session])
+    );
+}
+
+#[test]
+fn a_subscriber_to_live_hears_at_most_twice_a_second_and_never_of_nothing() {
+    let service = Service::start();
+    let client = service.client();
+    let live = client.subscribe_to_live().unwrap();
+    assert_eq!(live.next().unwrap(), LiveUpdate::default());
+    let started = Instant::now();
+    // One that came and went is no news, and neither is one that is as before.
+    service.live.set(running("plum", 1), vec![]);
+    service.live.remove(&running("plum", 1).session);
+    let mut cost = 0;
+    let mut notices = 0;
+    let mut picture = LivePicture::default();
+    while cost < 400 {
+        cost += 1;
+        service.live.set(running("pear", cost), vec![called(1, 0)]);
+        service.live.set(running("pear", cost), vec![called(1, 0)]);
+        thread::sleep(Duration::from_millis(3));
+    }
+
+    while picture != picture_now(&service.live) {
+        let update = live.next().unwrap();
+        assert_ne!(update, LiveUpdate::default());
+        picture.apply(update);
+        notices += 1;
+    }
+
+    let most = started.elapsed().as_millis() / TIME_BETWEEN_NOTICES.as_millis() + 2;
+    assert!(notices >= 2 && notices <= most, "{notices} of at most {most}");
+}
+
+#[test]
+fn each_client_has_one_subscription_of_each_kind() {
+    let service = Service::start();
+    let client = service.raw_client();
+    let is_live = |message: Option<ServiceMessage>, expected: u64| matches!(message, Some(ServiceMessage::Live { id, .. }) if id == expected);
+    client.ask(1, Some("live"), Request::SubscribeToLive);
+    assert!(is_live(client.next(), 1));
+    client.ask(2, Some("changes"), Request::SubscribeToChanges);
+    assert_eq!(client.next(), subscribed(2, None));
+    service.live.set(running("pear", 1), vec![]);
+    assert!(is_live(client.next(), 1));
+    service.change(1);
+    assert_eq!(client.next(), changed(2, 1_001));
+
+    client.ask(3, None, Request::SubscribeToLive);
+    assert_eq!(client.next(), error(1, RequestError::Superseded));
+    assert!(is_live(client.next(), 3));
+    client.ask(4, Some("live"), Request::SubscribeToLive);
+    assert_eq!(client.next(), error(3, RequestError::Superseded));
+    assert!(is_live(client.next(), 4));
+    client.ask(5, Some("live"), report());
+    assert_eq!(client.next(), error(4, RequestError::Superseded));
+    service.live.set(running("pear", 2), vec![]);
+    service.next_job().finish(answered(1, None));
+    assert_eq!(client.next(), answer(5, 1));
+}
+
+#[test]
+fn a_client_that_comes_back_has_the_right_picture_again() {
+    let service = Service::start();
+    service.live.set(running("pear", 1), vec![called(1, 0)]);
+    service.live.set(running("plum", 1), vec![]);
+    let client = service.client();
+    let before = picture_of(client.subscribe_to_live().unwrap().next().unwrap());
+    drop(client);
+
+    service.live.remove(&running("plum", 1).session);
+    service.live.set(running("pear", 2), vec![called(1, 2), called(3, 0)]);
+
+    let client = service.client();
+    let live = client.subscribe_to_live().unwrap();
+    let after = picture_of(live.next().unwrap());
+    assert_ne!(after, before);
+    assert_eq!(after, picture_now(&service.live));
+    let again = client.subscribe_to_live().unwrap();
+    assert!(is_refused(live.next(), RequestError::Superseded));
+    assert_eq!(picture_of(again.next().unwrap()), after);
+}
+
+#[test]
+fn whatever_a_client_misses_it_ends_with_the_right_picture() {
+    let feed = LiveFeed::default();
+    let mut clients = [(); 3].map(|()| (Known::default(), LivePicture::default()));
+    let mut random = 7_u64;
+    let mut next = |below: u64| {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (random >> 33) % below
+    };
+    let mut calls = BTreeMap::<u64, Vec<(i64, i64)>>::new();
+    let mut time = 0;
+    for _ in 0..3_000 {
+        let id = next(3);
+        let name = id.to_string();
+        let calls = calls.entry(id).or_default();
+        time += 1;
+        match next(12) {
+            0 => {
+                feed.remove(&running(&name, 0).session);
+            }
+            1 if !calls.is_empty() => {
+                calls.remove(next(calls.len() as u64) as usize);
+            }
+            2..5 if !calls.is_empty() => {
+                let index = next(calls.len() as u64) as usize;
+                calls[index].1 = time;
+            }
+            _ => {
+                for _ in 0..next(60) {
+                    time += 1;
+                    calls.push((time, 0));
+                }
+            }
+        }
+        let events = calls.iter().map(|(from, to)| called(*from, *to)).collect();
+        feed.set(running(&name, next(3)), LivePicture::feed_of(events));
+        for (index, (known, picture)) in clients.iter_mut().enumerate() {
+            if next(1 << (2 * index)) == 0 {
+                let update = feed.update(known);
+                assert!(update.ended.iter().all(|key| picture.sessions.contains_key(key)));
+                picture.apply(update);
+                assert_eq!(*picture, picture_now(&feed));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_subscriber_to_live_waits_until_the_picture_is_up_to_date() {
+    let service = Service::start();
+    let (told, subscribers) = mpsc::channel();
+    service.live.attach(move || told.send(()).unwrap());
+    assert!(!service.live.is_wanted());
+    let client = service.client();
+    let live = client.subscribe_to_live().unwrap();
+    subscribers.recv_timeout(PATIENCE).unwrap();
+    assert!(service.live.is_wanted());
+
+    service.live.set(running("pear", 1), vec![]);
+    service.live.set(running("plum", 1), vec![]);
+    service.live.let_subscribers_begin();
+
+    assert_eq!(live.next().unwrap().sessions.len(), 2);
+    let again = client.subscribe_to_live().unwrap();
+    subscribers.recv_timeout(PATIENCE).unwrap();
+    service.live.detach();
+    assert_eq!(again.next().unwrap().sessions.len(), 2);
+
+    drop(client);
+    let started = Instant::now();
+    while service.live.is_wanted() {
+        assert!(started.elapsed() < PATIENCE);
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_subscriber_to_live_that_does_not_read_holds_up_nobody() {
+    let service = Service::start();
+    let stuck = service.raw_client();
+    stuck.ask(1, None, Request::SubscribeToLive);
+    let client = service.client();
+    let live = client.subscribe_to_live().unwrap();
+    let mut picture = picture_of(live.next().unwrap());
+    let started = Instant::now();
+    let mut longest = Duration::ZERO;
+    let mut round = 0;
+
+    // Enough to fill any pipe or socket many times over.
+    while started.elapsed() < TIME_BETWEEN_NOTICES * 6 {
+        round += 1;
+        let before = Instant::now();
+        for id in 0..20 {
+            let events = (0..200).map(|number| called(number, round)).collect();
+            service.live.set(running(&id.to_string(), round.unsigned_abs()), events);
+        }
+        longest = longest.max(before.elapsed());
+    }
+    while picture != picture_now(&service.live) {
+        picture.apply(live.next().unwrap());
+    }
+
+    assert!(longest < Duration::from_secs(2), "{longest:?}");
+    let pending = client.report(report_request("UTC"), None).unwrap();
+    service.next_job().finish(answered(1, None));
+    assert!(pending.wait().is_ok());
 }

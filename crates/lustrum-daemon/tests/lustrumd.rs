@@ -23,15 +23,17 @@ use std::{
 };
 
 use fixtures::*;
+use jiff::Timestamp;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following,
-    MalformedLines, Measure, OverviewRequest, Place, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool,
-    ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy,
-    StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
+    LiveEvent, LiveEventKind, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure, OverviewRequest, Place,
+    ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn, SessionDetail,
+    SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest,
+    UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
-    ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Request, RequestError,
+    ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Live, Request, RequestError,
     connection::Stream,
     frame::{self, Frame},
     stop_service,
@@ -1111,6 +1113,7 @@ fn every_request() -> Vec<Request> {
         | Request::Tools(_)
         | Request::Efficiency(_)
         | Request::SubscribeToChanges
+        | Request::SubscribeToLive
         | Request::Reindex(_)
         | Request::Stop => {}
     };
@@ -1155,7 +1158,7 @@ fn every_request() -> Vec<Request> {
     for (id, sync) in [(SESSION, false), (SESSION, true), (CONTENT, false), (CONTENT, true)] {
         requests.push(Request::Session(session_of(id, sync)));
     }
-    requests.extend([Request::SubscribeToChanges, Request::Stop]);
+    requests.extend([Request::SubscribeToLive, Request::SubscribeToChanges, Request::Stop]);
     requests
 }
 
@@ -1588,6 +1591,187 @@ fn clients_get_what_the_worker_answers_about_sessions_tools_and_efficiency() {
     );
 }
 
+/// A process that has a session open, and does nothing until it is killed.
+struct Agent {
+    process: Child,
+    started_at: i64,
+}
+
+impl Agent {
+    fn start() -> Self {
+        let process = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "wait_for_the_end_of_the_input"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        Self {
+            process,
+            started_at: Timestamp::now().as_millisecond(),
+        }
+    }
+
+    /// It doesn't say which machine it is on, so that this one is assumed.
+    fn open(&self) -> OpenSession<'static> {
+        OpenSession {
+            process: self.process.id(),
+            session: SESSION,
+            status: "busy",
+            started_at: self.started_at,
+            domain: "",
+        }
+    }
+
+    fn kill(&mut self) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+#[test]
+#[ignore = "only a process for other tests to start"]
+fn wait_for_the_end_of_the_input() {
+    std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+}
+
+/// Moves the hour that the fixtures play in to the one that begins with the start of the process.
+fn since_start_of(agent: &Agent, lines: &[String]) -> String {
+    let hour: Timestamp = at(0).parse().unwrap();
+    let text = text_of(lines);
+    let mut moved = String::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("2026-03-02T10:") {
+        let (before, after) = rest.split_at(start);
+        let (time, after) = after.split_at(at(0).len());
+        let since = time.parse::<Timestamp>().unwrap().as_millisecond() - hour.as_millisecond();
+        let time = Timestamp::from_millisecond(agent.started_at + since).unwrap();
+        moved.extend([before, &time.to_string()]);
+        rest = after;
+    }
+    moved + rest
+}
+
+/// Waits until the only running session is like that, and returns it with everything told of its events meanwhile.
+#[track_caller]
+fn next_running(live: &Live, is_awaited: impl Fn(&LiveSession) -> bool) -> (LiveSession, Vec<LiveEvent>) {
+    let mut events = Vec::new();
+    loop {
+        for session in live.next().unwrap().sessions {
+            events.extend(session.events);
+            if is_awaited(&session.summary) {
+                return (session.summary, events);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_running_session_is_followed_until_its_process_ends_without_tidying_up() {
+    let home = Home::new();
+    let mut agent = Agent::start();
+    let write = |path: &str, lines: &[String]| {
+        let text = since_start_of(&agent, lines);
+        if home.claude().path(path).exists() {
+            home.claude().append(path, text);
+        } else {
+            home.claude().write(path, text);
+        }
+    };
+    let shell = &described_calls()[0].1;
+    write(
+        MAIN,
+        &[
+            Main.prompt(0, "p1"),
+            Main.reply(1, "msg_1", &tool_use("toolu_1", "Bash", shell)),
+            title("Pears"),
+        ],
+    );
+    home.claude().write(&agent.open().path(), agent.open().json());
+    let running = Running::start(&home.path());
+    let state = state_of(&home);
+    let client = Client::connect(&state).unwrap();
+    let live = client.subscribe_to_live().unwrap();
+
+    let (shown, events) = next_running(&live, |session| session.title.is_some());
+    let answer = client
+        .session(session_of(SESSION, false), None)
+        .unwrap()
+        .wait()
+        .unwrap()
+        .value;
+    let summary = answer.summary;
+    assert_eq!(shown.session, summary.session);
+    assert_eq!((shown.title, shown.project), (summary.title, summary.project));
+    assert_eq!(shown.cost, Some(summary.usage.cost));
+    assert_eq!(shown.cost.unwrap().unpriced_tokens, 6_930);
+    assert_eq!(
+        (shown.context_tokens, shown.started_at),
+        (answer.context_tokens, summary.started_at)
+    );
+    assert_eq!(shown.model.as_deref(), Some("claude-alder-9"));
+    assert_eq!(
+        (shown.state, shown.sources),
+        (Some(LiveState::Busy), vec!["home".to_owned()])
+    );
+    let call = shown.current_tool_call.unwrap();
+    assert_eq!(
+        (call.id.as_str(), call.descriptor.as_deref()),
+        ("toolu_1", Some("git commit"))
+    );
+    assert_eq!(call.started_at, agent.started_at + 1_000);
+    assert_eq!(events.len(), 2);
+
+    write(MAIN, &[Main.shell_result(2, "p1", "toolu_1")]);
+    write(
+        SUBAGENT,
+        &[
+            Subagent.prompt(2, "p1"),
+            Subagent.reply(3, "msg_2", &tool_use("toolu_2", "Bash", shell)),
+        ],
+    );
+    let (shown, events) = next_running(&live, |session| {
+        session.current_tool_call.is_none() && session.active_subagents == 1
+    });
+    assert_eq!(shown.cost.unwrap().unpriced_tokens, 2 * 6_930);
+    let ended_at = |event: &LiveEvent| match &event.event {
+        LiveEventKind::ToolCall(call) if call.id == "toolu_1" => call.ended_at,
+        _ => None,
+    };
+    assert_eq!(events.iter().find_map(ended_at), Some(agent.started_at + 2_000));
+
+    write(SUBAGENT, &[Subagent.last_result(4, "p1", "toolu_2")]);
+    let (_, events) = next_running(&live, |session| session.active_subagents == 0);
+    let has_ended = |event: &LiveEvent| matches!(event.event, LiveEventKind::SubagentEnded { .. });
+    assert!(events.iter().any(has_ended));
+
+    let idle = OpenSession {
+        status: "idle",
+        ..agent.open()
+    };
+    home.claude().write(&idle.path(), idle.json());
+    next_running(&live, |session| session.state == Some(LiveState::Idle));
+    drop(running);
+    let _running = Running::start(&home.path());
+    let client = Client::connect(&state).unwrap();
+    let live = client.subscribe_to_live().unwrap();
+    let (_, events) = next_running(&live, |session| session.title.is_some());
+    assert!(events.len() >= 4, "{events:?}");
+
+    agent.kill();
+
+    while live.next().unwrap().ended.is_empty() {}
+    let live = client.subscribe_to_live().unwrap();
+    assert_eq!(live.next().unwrap(), LiveUpdate::default());
+    assert!(home.claude().path(&idle.path()).exists());
+}
+
 fn synced(client: &Client, id: &str) -> Result<SessionDetail, ClientError> {
     Ok(client.session(session_of(id, true), None)?.wait()?.value)
 }
@@ -1869,6 +2053,8 @@ fn no_content_reaches_a_file_or_the_log() {
         ));
         let log = MAIN.replace(".jsonl", "/subagents/model-calls/calls.jsonl.record");
         home.claude().write(&log, text_of(&requests));
+        let agent = Agent::start();
+        home.claude().write(&agent.open().path(), agent.open().json());
         let mut command = lustrumd();
         let mut running = Running::spawn(command.env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
         wait_until(&home, "SELECT count(*) FROM message WHERE external_id = 'msg_last'", 1);
@@ -1882,6 +2068,8 @@ fn no_content_reaches_a_file_or_the_log() {
             running.wait_for_log(skipped);
         }
 
+        let client = Client::connect(&state_of(&home)).unwrap();
+        next_running(&client.subscribe_to_live().unwrap(), |session| session.title.is_some());
         // Neither the file nor the reader's own message is quoted.
         home.configure(&format!("[[source]]\nname = 'home'\npath = \"C:\\{MARKER}\"\n"));
         running.wait_for_log("the configuration from before stays in use");
@@ -1906,6 +2094,9 @@ fn no_content_reaches_a_file_or_the_log() {
             r#"{"error":"invalid_json","lines":"#,
             r#""is_synced":true"#,
             r#""triggered_by":""#,
+            r#""update":{"sessions":[{"summary":{"#,
+            r#""state":"busy""#,
+            r#""subagent_started":{"#,
             "unknown_session",
         ] {
             assert!(sent.contains(expected), "{expected}: {sent}");

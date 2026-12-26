@@ -280,6 +280,12 @@ impl StatusBoard {
         self.lock().iter().any(Entry::is_importing)
     }
 
+    pub fn is_reindexing(&self, source: &str) -> bool {
+        let entries = self.lock();
+        let mut of_source = entries.iter().filter(|entry| entry.source.name == source);
+        of_source.any(|entry| entry.reindex.is_some())
+    }
+
     /// Whether something is being imported right now. A source that has never answered, or no longer does, may never go
     /// on.
     pub fn is_reading_import(&self) -> bool {

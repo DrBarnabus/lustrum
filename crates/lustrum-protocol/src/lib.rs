@@ -16,7 +16,7 @@ mod message;
 mod service;
 
 #[cfg(feature = "connection")]
-pub use client::{Changes, Client, ClientError, Fresh, Pending, stop_service};
+pub use client::{Changes, Client, ClientError, Fresh, Live, Pending, stop_service};
 pub use hello::{Hello, PROTOCOL_VERSION};
 #[cfg(feature = "connection")]
 pub use home::{Home, HomeError};

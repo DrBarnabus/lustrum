@@ -157,6 +157,7 @@ fn a_reindex_lasts_until_every_one_that_was_asked_for_is_carried_out() {
     assert_eq!(since(), [(None, true), (None, true)]);
     assert_eq!(board.note_reindex(Some(HOME), 3), Some(true));
     assert_eq!(board.note_reindex(Some(HOME), 4), Some(false));
+    assert!(board.is_reindexing(HOME) && !board.is_reindexing("work"));
     assert_eq!(board.note_reindex(None, 4), Some(true));
     assert_eq!(board.note_reindex(None, 5), Some(false));
     // How much there is to read isn't known before it has been listed.
@@ -166,6 +167,7 @@ fn a_reindex_lasts_until_every_one_that_was_asked_for_is_carried_out() {
     board.note_reindexed(HOME, 3);
     assert_eq!(since(), [(Some(4), false), (Some(3), false)]);
     board.note_reindexed("work", 2);
+    assert!(board.is_reindexing(HOME) && !board.is_reindexing("work"));
     board.note_reindexed(HOME, 1);
     assert_eq!(since(), [(None, true), (None, true)]);
 }

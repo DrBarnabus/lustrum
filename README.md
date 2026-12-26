@@ -10,7 +10,7 @@ Lustrum reads the session files Claude Code already writes and turns them into n
 - **`lustrum-app`**: a native desktop app built with [GPUI](https://gpui.rs).
 - **`lustrumd`**: a background service that collects the data and answers both.
 
-Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere, but nothing shows the numbers yet. `lustrum` can only [control `lustrumd`](#controlling-the-service).
+Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere, but nothing shows the numbers yet. `lustrum` can only [control `lustrumd`](#controlling-the-service).
 
 ## Principles
 

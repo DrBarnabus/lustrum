@@ -2,6 +2,7 @@
 
 mod changes;
 mod connection;
+mod live;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -20,7 +21,10 @@ use lustrum_protocol::connection::{ListenError, Listener, Stream};
 
 use crate::{Stopper, collecting::Rereader, status::StatusBoard, supervisor::Asker};
 pub use changes::ChangeFeed;
-use connection::Connection;
+pub use connection::Connection;
+#[cfg(test)]
+pub use live::Known;
+pub use live::LiveFeed;
 pub use session::{SessionDesk, Sessions};
 
 const MOST_CONNECTIONS: usize = 64;
@@ -31,6 +35,7 @@ const TIME_AFTER_AN_ERROR: Duration = Duration::from_millis(100);
 pub struct Services {
     pub analytics: Asker,
     pub changes: Arc<ChangeFeed>,
+    pub live: Arc<LiveFeed>,
     pub status: Arc<StatusBoard>,
     pub rereader: Rereader,
     pub sessions: SessionDesk,

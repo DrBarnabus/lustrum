@@ -5,7 +5,7 @@ use lustrum_store::{OpenError, ReadOnlyStore, Store, WriteError};
 
 use crate::{
     Claim, Config, Inbox, Limits, Supervisor,
-    server::{ChangeFeed, Connections, Listening, Services, Sessions},
+    server::{ChangeFeed, Connections, Listening, LiveFeed, Services, Sessions},
     status::StatusBoard,
 };
 
@@ -34,6 +34,7 @@ pub struct Daemon {
     pub(crate) claim: Claim,
     connections: Connections,
     pub(crate) changes: Arc<ChangeFeed>,
+    pub(crate) live: Arc<LiveFeed>,
     pub(crate) status: Arc<StatusBoard>,
 }
 
@@ -58,6 +59,7 @@ impl Daemon {
             claim,
             connections: Connections::default(),
             changes: Arc::default(),
+            live: Arc::default(),
             status,
         })
     }
@@ -71,6 +73,7 @@ impl Daemon {
         let services = Services {
             analytics: self.analytics.asker(),
             changes: Arc::clone(&self.changes),
+            live: Arc::clone(&self.live),
             status: Arc::clone(&self.status),
             rereader: inbox.rereader(),
             sessions: self.sessions.desk(inbox.syncer(), Arc::clone(&self.changes)),
