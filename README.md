@@ -2,7 +2,7 @@
 
 Simple, fast, local agent analytics for Claude Code: where did the time, tokens and money go?
 
-> **Status:** early development. There is nothing to install yet.
+> **Status:** early development. The service can be [installed](#installing), but nothing shows its numbers yet.
 
 Lustrum reads the session files Claude Code already writes and turns them into numbers you can explore.
 
@@ -21,17 +21,38 @@ Today `lustrumd` imports your sessions into a local database, and keeps up with 
 
 Windows, macOS and Linux are all supported targets.
 
-## Running it from a checkout
+## Installing
 
-Set `LUSTRUM_HOME` to a folder for everything that `lustrumd` writes, so that it stays apart from any other copy. It stops with Ctrl+C. The first build takes several minutes, because it compiles DuckDB.
+The scripts build the checkout that they are in, so get one first, and stay in its folder:
 
 ```sh
-LUSTRUM_HOME=/path/to/a/folder cargo run --release --bin lustrumd
+git clone https://github.com/DrBarnabus/lustrum.git
+cd lustrum
 ```
 
-In PowerShell, set the variable first: `$env:LUSTRUM_HOME = "C:\path\to\a\folder"`. A development build, without `--release`, doesn't start without it.
+You also need [Rust](https://rustup.rs) and the tools for C and C++ of your system. The scripts check for both, and say what is missing. The first build takes several minutes, because it compiles DuckDB. Lustrum itself needs no administrator, but installing those tools can.
 
-It reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. `lustrumd` takes up changes to it within a few seconds, without a restart. If it can't understand the file, it doesn't start, or goes on with what the file said before if it is already running, and logs what is wrong. If the file is deleted or emptied, or names no source any more, `lustrumd` goes back to the default folder after a minute.
+| | Windows (PowerShell) | macOS, Linux, and Windows (Git Bash or MSYS2) |
+|---|---|---|
+| Install or upgrade | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` | `scripts/install.sh` |
+| Uninstall | `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1` | `scripts/uninstall.sh` |
+
+- **Installing** puts `lustrum` and `lustrumd` into `~/.local/bin`, and the licence notices into `~/.local/share/doc/lustrum`. It starts the service, now and whenever you log in.
+- **PATH** is yours to change. If `~/.local/bin` isn't on it, the script ends by saying what to add and where. For zsh and Bash that is the line `export PATH="$HOME/.local/bin:$PATH"` in the start file that it names, for fish it is `fish_add_path ~/.local/bin`, and on Windows you add the folder to `Path` under "Edit environment variables for your account".
+- **Upgrading** is running `git pull`, and then the same script again. A version older than the installed one is refused. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build fails, the installed version stays as it is and keeps running.
+- **Uninstalling** removes the programs, the notices and the start at login. It leaves your PATH alone, so take the folder off it yourself if no other program needs it. It asks before it deletes the configuration, the database and the logs. Without a terminal it keeps them, unless you pass `--delete-data`, or `-DeleteData` in PowerShell.
+
+`just install` runs `scripts/install.sh`, on Windows too.
+
+**Lustrum is in development, and a new version may not be able to use the database of an older one.** If the service fails after an upgrade, look at the latest [log](#folders) first:
+
+- **It doesn't say why the service stopped:** it may still be updating the database. Wait for some minutes, and run `lustrum service start`.
+- **It says that this version only supports an older schema version:** the database is fine, but comes from a newer Lustrum. Install that one again.
+- **It says that the database is damaged or could not be migrated:** to start again, run `lustrum service stop`, delete `lustrum.db`, `lustrum.db-wal`, `lustrum.db-shm` and `lustrum.db-journal` in the data folder, as far as they exist, and run `lustrum service start`. It then imports your sessions again. Claude Code deletes old sessions, so those that are gone from its folder by then are lost for good.
+
+## Sources and prices
+
+`lustrumd` reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. `lustrumd` takes up changes to it within a few seconds, without a restart. If it can't understand the file, it doesn't start, or goes on with what the file said before if it is already running, and logs what is wrong. If the file is deleted or emptied, or names no source any more, `lustrumd` goes back to the default folder after a minute.
 
 ```toml
 [[source]]
@@ -56,9 +77,9 @@ A price here replaces everything that Lustrum knows about the price of that mode
 
 What was collected from a source stays when you remove it, or point it at another folder.
 
-### Controlling the service
+## Controlling the service
 
-`lustrum` runs the `lustrumd` beside it in the background, so build both with `cargo build --release --workspace`. They are then in `target/release`.
+`lustrum` runs the `lustrumd` beside it in the background.
 
 | Command | |
 |---|---|
@@ -74,7 +95,7 @@ A copy with a `LUSTRUM_HOME` of its own can't be started at login, and neither c
 
 The exit code is 0 for success, 1 for a failure, 2 for invalid arguments, and 3 if the service couldn't be started or reached.
 
-### Folders
+## Folders
 
 They are the same on Windows, macOS and Linux:
 

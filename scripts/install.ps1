@@ -1,0 +1,368 @@
+[CmdletBinding()]
+param(
+    [Parameter(ValueFromRemainingArguments)] [string[]] $Unknown
+)
+
+if ($Unknown) {
+    $Host.UI.WriteErrorLine("error: there is no option $Unknown")
+    exit 2
+}
+
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+$names = 'lustrumd.exe', 'lustrum.exe'
+$version = ''
+$installedVersion = ''
+$cargo = ''
+$isUpgrade = $false
+$isChanging = $false
+$isInstalled = $false
+$hasSucceeded = $false
+$toDo = ''
+$staging = ''
+$probe = ''
+$variables = @{}
+
+function Write-Problem([string] $Message) {
+    $Host.UI.WriteErrorLine($Message)
+}
+
+function Set-TemporaryVariable([string] $Name, [string] $Value) {
+    if (-not $variables.ContainsKey($Name)) {
+        $variables[$Name] = [Environment]::GetEnvironmentVariable($Name)
+    }
+    if ($Value) { Set-Item "env:$Name" $Value } else { Remove-Item "env:$Name" -ErrorAction Ignore }
+}
+
+function Restore-Variables {
+    foreach ($name in $variables.Keys) {
+        if ($null -ne $variables[$name]) {
+            Set-Item "env:$name" $variables[$name]
+        } else {
+            Remove-Item "env:$name" -ErrorAction Ignore
+        }
+    }
+}
+
+# With `Stop`, Windows PowerShell takes any text on standard error for a failure if that is redirected.
+function Invoke-Native([string] $Program, [string[]] $Arguments) {
+    $ErrorActionPreference = 'Continue'
+    & $Program $Arguments
+}
+
+# Anything else with these names belongs to somebody else, and is never moved or deleted.
+function Get-Version([string] $Program) {
+    $ErrorActionPreference = 'Continue'
+    try {
+        $text = & $Program --version 2>$null | Out-String
+        $name = [IO.Path]::GetFileNameWithoutExtension($Program)
+        $found = [regex]::Match($text.Trim(), "^$name (\d+\.\d+\.\d+)([-+]\S+)?$")
+        if ($LASTEXITCODE -eq 0 -and $found.Success) { return $found.Groups[1].Value + $found.Groups[2].Value }
+    } catch { }
+    return ''
+}
+
+function Assert-IsLustrum {
+    foreach ($name in $names) {
+        $file = "$programs\$name"
+        if (-not (Test-Path -LiteralPath $file)) { continue }
+        $found = Get-Version $file
+        if (-not $found) {
+            throw "$file doesn't answer as Lustrum's own does, so it may be something else. Move it away first."
+        }
+        if (-not $isUpgrade -or (Test-IsOlder $installedVersion $found)) { $script:installedVersion = $found }
+        $script:isUpgrade = $true
+    }
+}
+
+function Test-IsOlder([string] $Version, [string] $Other) {
+    return [version] ($Version -replace '[-+].*') -lt [version] ($Other -replace '[-+].*')
+}
+
+# Its output is always UTF-8, which Windows PowerShell wouldn't expect.
+function Read-CargoOutput([string[]] $Arguments) {
+    $start = New-Object Diagnostics.ProcessStartInfo $cargo, ($Arguments -join ' ')
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.WorkingDirectory = (Get-Location).ProviderPath
+    $process = [Diagnostics.Process]::Start($start)
+    $output = $process.StandardOutput.ReadToEnd()
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) { throw 'the build failed, for the reason above.' }
+    return $output
+}
+
+function Assert-BuildTools([string] $Checkout) {
+    Set-TemporaryVariable 'Path' "$env:Path;$userFolder\.cargo\bin"
+    Set-TemporaryVariable 'RUSTUP_AUTO_INSTALL' '0'
+    $tools = @(Get-Command cargo, rustc -CommandType Application -ErrorAction Ignore)
+    if ($tools.Count -lt 2) {
+        throw 'Rust isn''t installed. Get it from https://rustup.rs, open a new terminal and run this again.'
+    }
+    $script:cargo = $tools[0].Source
+    $toolchain = [IO.File]::ReadAllText("$Checkout\rust-toolchain.toml")
+    $needed = [regex]::Match($toolchain, '(?m)^channel = "(.*)"').Groups[1].Value
+    $found = (Invoke-Native 'rustc' '--version' 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $found.StartsWith("rustc $needed ")) {
+        if ($LASTEXITCODE -ne 0) { $found = 'none that works' }
+        throw ("Rust $needed is needed, but found $found. Run 'rustup toolchain install' in $Checkout, and then " +
+            'this again.')
+    }
+    # Programs of the other one need libraries that are missing when Windows starts them.
+    if ((Invoke-Native 'rustc' '-vV' | Out-String) -notmatch '-pc-windows-msvc') {
+        throw 'the Rust that was found isn''t the one for MSVC. Get that one from https://rustup.rs.'
+    }
+
+    $script:probe = Join-Path ([IO.Path]::GetTempPath()) ('lustrum-' + [IO.Path]::GetRandomFileName())
+    [void] [IO.Directory]::CreateDirectory($probe)
+    [IO.File]::WriteAllText("$probe\probe.rs", 'fn main() {}')
+    Invoke-Native 'rustc' '-o', "$probe\probe.exe", "$probe\probe.rs"
+    if ($LASTEXITCODE -ne 0) {
+        throw ('the tools for C and C++, which Rust needs too, are missing or don''t work. Install ' +
+            '''Desktop development with C++'' with the Visual Studio Installer.')
+    }
+}
+
+# Everything after this only needs what it returns, which are lists of files.
+function Build-Checkout {
+    $checkout = Split-Path -Parent $PSScriptRoot
+    Push-Location -LiteralPath $checkout
+    try {
+        Assert-BuildTools $checkout | Out-Host
+        Write-Host "Building Lustrum in $checkout. The first time takes several minutes."
+        $output = Read-CargoOutput 'build', '--release', '--locked', '--package', 'lustrum-daemon', '--package',
+            'lustrum-cli', '--message-format', 'json-render-diagnostics'
+    } finally {
+        Pop-Location
+    }
+    # Cargo's configuration can put them anywhere.
+    $built = @($output -split "`n" | Where-Object { $_ -like '*"executable":"*' } |
+        ForEach-Object { ($_ | ConvertFrom-Json).executable })
+    return @{
+        Programs = @(foreach ($name in $names) {
+            $file = $built | Where-Object { [IO.Path]::GetFileName($_) -eq $name } | Select-Object -Last 1
+            if (-not $file) { throw "the build has made no $name." }
+            $file
+        })
+        Notices = "$checkout\LICENSE-APACHE", "$checkout\LICENSE-MIT",
+            "$checkout\crates\lustrum-prices\prices\LICENSE-LITELLM"
+    }
+}
+
+# In the same file system as the programs, so that replacing them can't run out of space.
+function Copy-ToStaging([string[]] $NewPrograms) {
+    [void] [IO.Directory]::CreateDirectory($programs)
+    $script:staging = "$programs\.lustrum-" + [IO.Path]::GetRandomFileName().Substring(0, 6)
+    foreach ($folder in 'new', 'old') { [void] [IO.Directory]::CreateDirectory("$staging\$folder") }
+    foreach ($program in $NewPrograms) { [IO.File]::Copy($program, "$staging\new\$(Split-Path -Leaf $program)") }
+    foreach ($name in $names) {
+        $script:version = Get-Version "$staging\new\$name"
+        if (-not $version) { throw "the new $name doesn't run on this computer." }
+    }
+    # Again, because a build takes long enough for somebody to have put something else there.
+    Assert-IsLustrum
+    if ($isUpgrade -and (Test-IsOlder $version $installedVersion)) {
+        throw ("Lustrum $installedVersion is installed, and this is the older $version. It may not be able to use " +
+            'the database any more, so get a newer checkout, and run this again.')
+    }
+}
+
+# A virus scanner or a client can hold a program for a moment.
+function Move-Program([string] $From, [string] $To) {
+    foreach ($try in 1..20) {
+        try {
+            [IO.File]::Move($From, $To)
+            return $true
+        } catch {
+            [Threading.Thread]::Sleep(500)
+        }
+    }
+    return $false
+}
+
+function Update-Marker {
+    [IO.File]::WriteAllText($marker, 'upgrading')
+}
+
+function Install-Programs([string[]] $NewNotices) {
+    $script:isChanging = $true
+    Update-Marker
+    Invoke-Native "$staging\new\lustrum.exe" 'service', 'stop'
+    if ($LASTEXITCODE -ne 0) { throw 'the service that runs now can''t be stopped.' }
+    Update-Marker
+    foreach ($name in $names) {
+        if ([IO.File]::Exists("$programs\$name")) {
+            if (-not (Move-Program "$programs\$name" "$staging\old\$name")) {
+                throw "$programs\$name can't be replaced. Close whatever uses it, and run this again."
+            }
+        }
+        if (-not (Move-Program "$staging\new\$name" "$programs\$name")) { throw "$programs\$name can't be written." }
+    }
+    [void] [IO.Directory]::CreateDirectory($notices)
+    foreach ($notice in $NewNotices) {
+        [IO.File]::Copy($notice, (Join-Path $notices (Split-Path -Leaf $notice)), $true)
+    }
+    $script:toDo = "& `"$lustrum`" service restart"
+    if (-not $isUpgrade) { $script:toDo = "& `"$lustrum`" service enable; $toDo" }
+    [IO.File]::Delete($marker)
+    $script:isInstalled = $true
+    $script:isChanging = $false
+    Write-Host "Installed lustrum and lustrumd $version in $programs."
+    Remove-Staging
+    Remove-OlderStaging
+}
+
+function Undo-Installation {
+    $isWhole = $true
+    foreach ($name in $names) {
+        if (-not [IO.File]::Exists("$staging\new\$name")) {
+            $isWhole = (Move-Program "$programs\$name" "$staging\new\$name") -and $isWhole
+        }
+        if ([IO.File]::Exists("$staging\old\$name")) {
+            $isWhole = (Move-Program "$staging\old\$name" "$programs\$name") -and $isWhole
+        }
+    }
+    $script:isChanging = $false
+    [IO.File]::Delete($marker)
+    if (-not $isWhole) {
+        Write-Problem "The programs couldn't be put back. The old ones are in $staging\old. Run this script again."
+        $script:staging = ''
+    } elseif ($isUpgrade) {
+        Write-Problem 'Nothing was changed. What was installed before is still there.'
+        Invoke-Native $lustrum 'service', 'start'
+        if ($LASTEXITCODE -ne 0) { Write-Problem 'It doesn''t run now.' }
+    } else {
+        if ([IO.Directory]::Exists($notices)) {
+            foreach ($notice in 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM') {
+                [IO.File]::Delete("$notices\$notice")
+            }
+            if ([IO.Directory]::GetFileSystemEntries($notices).Length -eq 0) { [IO.Directory]::Delete($notices) }
+        }
+        Write-Problem 'Nothing was installed.'
+    }
+}
+
+function Remove-Staging {
+    if (-not $staging) { return }
+    foreach ($try in 1..10) {
+        try {
+            if ([IO.Directory]::Exists($staging)) { [IO.Directory]::Delete($staging, $true) }
+            $script:staging = ''
+            return
+        } catch {
+            [Threading.Thread]::Sleep(500)
+        }
+    }
+    Write-Host "The old programs are still in use, so they stay in $staging until the next upgrade."
+    $script:staging = ''
+}
+
+# They can hold the only copy of a program, so this must wait until the new ones are in place.
+function Remove-OlderStaging {
+    foreach ($old in [IO.Directory]::GetDirectories($programs, '.lustrum-??????')) {
+        if ([IO.Directory]::GetLastWriteTimeUtc($old) -lt [DateTime]::UtcNow.AddMinutes(-10)) {
+            try { [IO.Directory]::Delete($old, $true) } catch { }
+        }
+    }
+}
+
+function Restart-Quietly {
+    $ErrorActionPreference = 'Continue'
+    & $lustrum service restart 2>$null
+}
+
+function Start-Lustrum {
+    $loginStartWorks = $true
+    if (-not $isUpgrade) {
+        Invoke-Native $lustrum 'service', 'enable'
+        $loginStartWorks = $LASTEXITCODE -eq 0
+    }
+    $script:toDo = "& `"$lustrum`" service restart"
+    # An update of the database can take longer than one try.
+    foreach ($try in 1..5) {
+        Restart-Quietly
+        if ($LASTEXITCODE -eq 0) { break }
+        Start-Sleep -Seconds 1
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Invoke-Native $lustrum 'service', 'restart'
+        if ($LASTEXITCODE -ne 0) {
+            throw ('the service hasn''t answered yet. If it is still updating its database, that is no problem. ' +
+                'Wait for some minutes and try again. Otherwise, its latest log says why it stopped. It is in the ' +
+                'folder logs beside the database.')
+        }
+    }
+    if (-not $loginStartWorks) {
+        $script:toDo = "& `"$lustrum`" service enable"
+        throw 'Lustrum runs, but can''t be started when you log in, for the reason above.'
+    }
+}
+
+function Write-PathAdvice {
+    $folders = $originalPath.Split(';') | ForEach-Object { $_.TrimEnd('\') }
+    if ($folders -notcontains $programs) {
+        Write-Host ("$programs isn't on your PATH. Search the Start menu for 'environment variables', choose 'Edit " +
+            "environment variables for your account', add this folder to Path, and open a new terminal.")
+    }
+}
+
+function Write-Ending([string] $SeparateCopy) {
+    if ($isUpgrade) {
+        Write-Host ("Lustrum is upgraded to $version. Whether it starts when you log in, and its folders, are as " +
+            'they were.')
+    } else {
+        Write-Host "Lustrum $version is installed. Run this script again to upgrade it, and uninstall.ps1 to remove it."
+    }
+    if ($SeparateCopy) {
+        Write-Host ("In this shell, lustrum uses the separate copy in $SeparateCopy, until you remove the variable " +
+            'LUSTRUM_HOME.')
+    }
+}
+
+$originalPath = [string] $env:Path
+try {
+    if ($env:OS -ne 'Windows_NT') { throw 'this script is for Windows. Run install.sh instead.' }
+    $userFolder = [string] $env:USERPROFILE
+    if (-not [IO.Path]::IsPathRooted($userFolder) -or -not [IO.Directory]::Exists($userFolder)) {
+        throw "your home folder can't be found, because USERPROFILE is '$userFolder'."
+    }
+    $userFolder = $userFolder.TrimEnd('\')
+    $programs = "$userFolder\.local\bin"
+    $notices = "$userFolder\.local\share\doc\lustrum"
+    $marker = "$programs\lustrumd.upgrading"
+    $lustrum = "$programs\lustrum.exe"
+
+    $separateCopy = [string] $env:LUSTRUM_HOME
+    if ($separateCopy) {
+        Write-Host 'LUSTRUM_HOME is set, which is for a separate copy of Lustrum. This script ignores it.'
+        Set-TemporaryVariable 'LUSTRUM_HOME' ''
+    }
+
+    Assert-IsLustrum
+    $new = Build-Checkout
+    Copy-ToStaging $new.Programs
+    Install-Programs $new.Notices
+    Start-Lustrum
+    $toDo = ''
+    Write-Ending $separateCopy
+    Write-PathAdvice
+    $hasSucceeded = $true
+} catch {
+    Write-Problem "error: $($_.Exception.Message)"
+} finally {
+    if ($isChanging) {
+        Undo-Installation
+    } elseif (-not $hasSucceeded -and $isInstalled) {
+        if ($toDo) { Write-Problem "Lustrum $version is installed, but this is left to do: $toDo" }
+    } elseif (-not $hasSucceeded) {
+        Write-Problem 'Nothing was changed.'
+    }
+    Remove-Staging
+    if ($probe) { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction Ignore }
+    Restore-Variables
+}
+if (-not $hasSucceeded) { exit 1 }
+exit 0

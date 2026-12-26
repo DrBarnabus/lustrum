@@ -52,6 +52,10 @@ prices:
 reconcile folder="":
     @cargo run --release --locked --quiet --bin reconcile -- {{ if folder == "" { "" } else { quote(folder) } }}
 
+[doc("Build this checkout and install it for you, or upgrade what is installed")]
+install:
+    @scripts/install.sh
+
 [doc("Build for release with the lockfile as it is")]
 build-release:
     cargo build --workspace --release --locked
