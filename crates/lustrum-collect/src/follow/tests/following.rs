@@ -317,6 +317,20 @@ fn an_unreachable_source_is_tried_again_until_it_is_back() {
     followed.stop();
 }
 
+#[test]
+fn a_source_that_goes_just_before_its_status_is_told_is_only_offline() {
+    let home = Home::new();
+    let root = home.root();
+    let vanish = move || {
+        fs::remove_dir_all(&root).unwrap();
+        Ok(())
+    };
+    let mut followed = Followed::start(&home, SourceMode::Watch, watched_by(without_sweeps(), vanish));
+
+    assert_eq!(followed.next(), News::Status(Status::Offline));
+    followed.stop();
+}
+
 /// Windows refuses for as long as anything in the folder is open.
 fn rename_when_possible(from: &Path, to: &Path) {
     let start = Instant::now();

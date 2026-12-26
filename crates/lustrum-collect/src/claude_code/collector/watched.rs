@@ -42,8 +42,11 @@ impl Watched {
         self.disk.open_path(PROJECTS)
     }
 
-    pub fn has_projects(&self) -> bool {
-        !matches!(fs::metadata(self.projects()), Err(error) if error.kind() == ErrorKind::NotFound)
+    pub fn has_projects(&self) -> Result<bool, UnreachableSource> {
+        match fs::metadata(self.projects()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => self.disk.check().map(|()| false),
+            _ => Ok(true),
+        }
     }
 
     pub fn volume(&self) -> Result<Volume, UnreachableSource> {
@@ -80,6 +83,20 @@ mod tests {
     use super::*;
 
     const SESSION: &str = "projects/C--dev-orchard/5e55";
+
+    #[test]
+    fn a_source_that_is_gone_is_not_one_without_projects() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join(".claude");
+        let watched = Watched::new(Disk::new(&root));
+
+        fs::create_dir_all(watched.projects()).unwrap();
+        assert!(watched.has_projects().unwrap());
+        fs::remove_dir(watched.projects()).unwrap();
+        assert!(!watched.has_projects().unwrap());
+        fs::remove_dir(&root).unwrap();
+        assert!(watched.has_projects().is_err());
+    }
 
     #[test]
     fn only_what_can_concern_a_transcript_counts() {

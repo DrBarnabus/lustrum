@@ -250,7 +250,7 @@ impl Worker {
             self.tell(Status::Online {
                 following,
                 failures: self.collector.failures(),
-                has_sessions_folder: self.watched.has_projects(),
+                has_sessions_folder: self.watched.has_projects()?,
             })?;
             let reports = self.receive(schedule.wait(Instant::now()))?;
             let now = Now::read();
