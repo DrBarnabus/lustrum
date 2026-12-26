@@ -124,6 +124,7 @@ pub fn busy_batch() -> Batch {
     Batch {
         sessions: vec![Session {
             id: "session-1".to_owned(),
+            holds_main_thread: true,
             last_position: 0,
             first_event_at: Some(50),
             last_event_at: Some(900),

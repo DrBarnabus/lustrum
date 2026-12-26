@@ -176,6 +176,7 @@ impl Live {
         let entrypoint = rng.weighted(proportions::ENTRYPOINTS).copied().unwrap_or("cli");
         let session = Session {
             id: id.clone(),
+            holds_main_thread: true,
             last_position: 0,
             first_event_at: None,
             last_event_at: None,
@@ -279,6 +280,7 @@ impl Live {
             first_event_at: Some(clock),
             last_event_at: Some(clock),
             title: runner.session.title.clone().filter(|_| runner.is_main()),
+            holds_main_thread: runner.is_main(),
             ..runner.session.clone()
         });
         batch.checkpoint = ids::checkpoint(&mut self.rng, runner.position, clock);

@@ -221,6 +221,7 @@ fn at(position: u64) -> Positions {
 fn session(id: &str, last_position: u64) -> Session {
     Session {
         id: id.to_owned(),
+        holds_main_thread: true,
         last_position,
         first_event_at: None,
         last_event_at: None,

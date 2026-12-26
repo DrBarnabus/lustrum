@@ -74,14 +74,15 @@ fn any_session() -> impl Strategy<Value = Session> {
         host: None,
     });
     (
-        text("session"),
+        (text("session"), any::<bool>()),
         option::of(time()),
         option::of(time()),
         (option::of(project), option::of(guess)),
         (known("/dir"), known("entry"), known("title"), known("version")),
     )
         .prop_map(
-            |(id, first_event_at, last_event_at, (project, guessed_project), facts)| Session {
+            |((id, holds_main_thread), first_event_at, last_event_at, (project, guessed_project), facts)| Session {
+                holds_main_thread,
                 first_event_at,
                 last_event_at,
                 project,

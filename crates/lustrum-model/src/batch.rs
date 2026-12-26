@@ -95,6 +95,8 @@ pub struct ThreadKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
+    /// Whether what the batch was read from holds the main thread, and not only a part such as a subagent.
+    pub holds_main_thread: bool,
     /// Follows the same rule as the `last` of [`Positions`] when a title, client version or project has changed.
     pub last_position: u64,
     pub first_event_at: Option<Timestamp>,

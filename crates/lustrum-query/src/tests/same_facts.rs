@@ -57,6 +57,7 @@ fn tool_call_id() -> impl Strategy<Value = String> {
 prop_compose! {
     fn any_session()(
         id in text("session"),
+        holds_main_thread: bool,
         last_position in 0..6_u64,
         times in (option::of(time()), option::of(time())),
         project in option::of((text("/repo"), text("shop"))),
@@ -64,6 +65,7 @@ prop_compose! {
     ) -> Session {
         Session {
             id,
+            holds_main_thread,
             last_position,
             first_event_at: times.0,
             last_event_at: times.1,

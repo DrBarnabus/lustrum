@@ -133,6 +133,7 @@ fn batch(directory: &str) -> Batch {
     Batch {
         sessions: vec![Session {
             id: thread.session.clone(),
+            holds_main_thread: true,
             last_position: 0,
             first_event_at: None,
             last_event_at: None,

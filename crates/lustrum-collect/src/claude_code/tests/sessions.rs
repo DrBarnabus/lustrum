@@ -27,6 +27,7 @@ fn a_session_keeps_its_first_directory_and_its_last_title_and_version() {
         only_session(Main, &lines),
         Session {
             id: SESSION.to_owned(),
+            holds_main_thread: true,
             last_position: position(&lines, 4),
             first_event_at: Some(milliseconds(3)),
             last_event_at: Some(milliseconds(5)),
@@ -45,6 +46,7 @@ fn a_subagent_does_not_know_where_its_session_started() {
     let session = only_session(Subagent, &[Subagent.user(1, "p1", "")]);
 
     assert_eq!(session.start_directory, None);
+    assert!(!session.holds_main_thread);
     assert_eq!(session.last_event_at, Some(milliseconds(1)));
 }
 

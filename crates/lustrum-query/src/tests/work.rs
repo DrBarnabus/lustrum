@@ -81,6 +81,7 @@ pub fn project(name: &str) -> Project {
 pub fn session(id: &str, project_name: Option<&str>) -> Session {
     Session {
         id: id.to_owned(),
+        holds_main_thread: true,
         last_position: 0,
         first_event_at: None,
         last_event_at: None,

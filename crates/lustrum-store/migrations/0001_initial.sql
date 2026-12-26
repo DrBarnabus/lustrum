@@ -144,6 +144,8 @@ CREATE TABLE session (
 CREATE TABLE session_part (
     session_id INTEGER NOT NULL REFERENCES session (id),
     source_item_id INTEGER NOT NULL REFERENCES source_item (id),
+    -- Whether it is where the session's main thread is kept, even if another item owns every message in it.
+    holds_main_thread INTEGER NOT NULL CHECK (holds_main_thread IN (0, 1)),
     reading INTEGER NOT NULL,
     last_position INTEGER NOT NULL,
     first_event_at INTEGER,

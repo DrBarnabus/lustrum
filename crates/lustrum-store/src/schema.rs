@@ -105,7 +105,7 @@ mod tests {
         INSERT INTO price_multiplier VALUES (1, 'speed', 'fast', 1, 6000000, 0);
         INSERT INTO session (id, change_number, agent_type, external_id, project_id)
             VALUES (1, 1, 'agent-a', 'session-1', 1);
-        INSERT INTO session_part VALUES (1, 1, 1, 0, 1000, 9000, 1, NULL, NULL, NULL, NULL);
+        INSERT INTO session_part VALUES (1, 1, 1, 1, 0, 1000, 9000, 1, NULL, NULL, NULL, NULL);
         INSERT INTO thread (id, change_number, session_id, external_id) VALUES (1, 1, 1, '');
         INSERT INTO turn VALUES (1, 1, 1, 'turn-1', 1000, 'person', 1);
         INSERT INTO turn_span VALUES (1, 'span-1', 1, 9000, 8000, 1);
@@ -271,6 +271,7 @@ mod tests {
             "UPDATE tool_call SET message_id = NULL",
             "UPDATE tool_call SET called_at = NULL",
             "UPDATE model_call SET withdrawn = 2",
+            "UPDATE session_part SET holds_main_thread = 2",
             "UPDATE tool_call SET timing_source = NULL",
             "UPDATE tool_call SET timing_source = 'guessed'",
             "UPDATE tool_call SET outcome = 'other'",

@@ -19,6 +19,7 @@ struct Facts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Part {
+    holds_main_thread: bool,
     reading: u32,
     last_position: i64,
     facts: Facts,
@@ -52,6 +53,7 @@ impl Part {
         }
         let is_later = is_same_reading && read_now.last_position > self.last_position;
         Self {
+            holds_main_thread: self.holds_main_thread || read_now.holds_main_thread,
             reading: self.reading,
             last_position: if is_later {
                 read_now.last_position
@@ -100,6 +102,7 @@ impl Writer<'_> {
             None => None,
         };
         let read_now = Part {
+            holds_main_thread: session.holds_main_thread,
             reading: item.reading,
             last_position: integer(session.last_position)?,
             facts: Facts {
@@ -117,6 +120,7 @@ impl Writer<'_> {
             [session_id, item.id],
             |row| {
                 Ok(Part {
+                    holds_main_thread: row.get("holds_main_thread")?,
                     reading: row.get("reading")?,
                     last_position: row.get("last_position")?,
                     facts: read_facts(row)?,
@@ -140,10 +144,12 @@ impl Writer<'_> {
     fn save_part(&self, session_id: i64, item_id: i64, part: &Part) -> Result<(), WriteError> {
         let facts = &part.facts;
         self.execute(
-            "INSERT INTO session_part (session_id, source_item_id, reading, last_position, first_event_at,
-                                       last_event_at, project_id, start_directory, entrypoint, title, client_version)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO session_part (session_id, source_item_id, holds_main_thread, reading, last_position,
+                                       first_event_at, last_event_at, project_id, start_directory, entrypoint, title,
+                                       client_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (session_id, source_item_id) DO UPDATE SET
+                 holds_main_thread = excluded.holds_main_thread,
                  reading = excluded.reading, last_position = excluded.last_position,
                  first_event_at = excluded.first_event_at, last_event_at = excluded.last_event_at,
                  project_id = excluded.project_id,
@@ -152,6 +158,7 @@ impl Writer<'_> {
             params![
                 session_id,
                 item_id,
+                part.holds_main_thread,
                 part.reading,
                 part.last_position,
                 facts.first_event_at,

@@ -249,6 +249,7 @@ impl Parser {
 
         let session = self.session.get_or_insert_with(|| Session {
             id: self.thread.session.clone(),
+            holds_main_thread: self.thread.thread == ThreadId::Main,
             last_position: position,
             first_event_at: None,
             last_event_at: None,

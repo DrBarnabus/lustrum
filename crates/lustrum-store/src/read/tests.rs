@@ -75,6 +75,7 @@ fn apply(store: &mut Store, batch: &Batch) {
 fn name_session(store: &mut Store, title: &str) {
     let session = Session {
         id: "session-1".to_owned(),
+        holds_main_thread: true,
         last_position: last_change(store),
         first_event_at: None,
         last_event_at: None,

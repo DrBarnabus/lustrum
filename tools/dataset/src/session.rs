@@ -213,6 +213,7 @@ pub fn build(spec: &Spec, index: u64, shape: &Shape, start: Timestamp) -> Built 
     let weeks = (offset - (spec.end - 157 * WEEK_MS)).max(0) / WEEK_MS;
     let session = Session {
         id: session_id,
+        holds_main_thread: true,
         last_position: 0,
         first_event_at: None,
         last_event_at: None,
@@ -316,6 +317,7 @@ fn item_of(rng: &mut Rng, source: &str, session: &Session, file: ThreadFile, tot
             first_event_at,
             last_event_at,
             title: session.title.clone().filter(|_| is_main),
+            holds_main_thread: is_main,
             ..session.clone()
         });
         let position = if steps.peek().is_some() {
