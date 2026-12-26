@@ -39,6 +39,62 @@ impl Usage {
     };
 }
 
+/// The usage of any number of model calls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UsageSum {
+    pub priced_calls: u64,
+    /// The cost of the priced calls.
+    pub nanodollars: u64,
+    /// All tokens of the other calls.
+    pub unpriced_tokens: u64,
+    /// Those of every call.
+    pub tokens: Tokens,
+}
+
+impl UsageSum {
+    pub fn of_call(tokens: Tokens, nanodollars: Option<u64>) -> Self {
+        Self {
+            priced_calls: nanodollars.is_some().into(),
+            nanodollars: nanodollars.unwrap_or(0),
+            unpriced_tokens: if nanodollars.is_some() { 0 } else { tokens.total() },
+            tokens,
+        }
+    }
+
+    /// `None` if a number gets too large.
+    pub fn plus(self, other: &Self) -> Option<Self> {
+        let (one, more) = (self.tokens, other.tokens);
+        let thinking = match (one.thinking, more.thinking) {
+            (Some(one), Some(more)) => Some(one.checked_add(more)?),
+            (one, more) => one.or(more),
+        };
+        Some(Self {
+            priced_calls: self.priced_calls.checked_add(other.priced_calls)?,
+            nanodollars: self.nanodollars.checked_add(other.nanodollars)?,
+            unpriced_tokens: self.unpriced_tokens.checked_add(other.unpriced_tokens)?,
+            tokens: Tokens {
+                input: one.input.checked_add(more.input)?,
+                output: one.output.checked_add(more.output)?,
+                thinking,
+                cache_read: one.cache_read.checked_add(more.cache_read)?,
+                cache_write_5m: one.cache_write_5m.checked_add(more.cache_write_5m)?,
+                cache_write_1h: one.cache_write_1h.checked_add(more.cache_write_1h)?,
+            },
+        })
+    }
+
+    pub fn usage(&self) -> Usage {
+        let is_known = self.priced_calls > 0 || self.unpriced_tokens == 0;
+        Usage {
+            cost: Cost {
+                nanodollars: is_known.then_some(self.nanodollars),
+                unpriced_tokens: self.unpriced_tokens,
+            },
+            tokens: self.tokens,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Totals {
     pub usage: Usage,
@@ -71,4 +127,58 @@ pub enum Group {
     MainThread,
     /// Every subagent of one type.
     SubagentType(Option<String>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKENS: Tokens = Tokens {
+        input: 1,
+        output: 1,
+        thinking: None,
+        cache_read: 1,
+        cache_write_5m: 1,
+        cache_write_1h: 1,
+    };
+
+    fn sum(costs: &[Option<u64>]) -> UsageSum {
+        costs.iter().fold(UsageSum::default(), |sum, cost| {
+            sum.plus(&UsageSum::of_call(TOKENS, *cost)).unwrap()
+        })
+    }
+
+    #[test]
+    fn a_cost_is_unknown_only_if_there_was_usage_and_none_of_it_was_priced() {
+        for (costs, nanodollars, unpriced_tokens) in [
+            (&[][..], Some(0), 0),
+            (&[None], None, 5),
+            (&[Some(0), None], Some(0), 5),
+            (&[Some(3), None, Some(4)], Some(7), 5),
+        ] {
+            let expected = Cost {
+                nanodollars,
+                unpriced_tokens,
+            };
+            assert_eq!(sum(costs).usage().cost, expected);
+        }
+        let without_tokens = UsageSum::of_call(Tokens::default(), None);
+        assert_eq!(without_tokens.usage().cost, Cost::ZERO);
+    }
+
+    #[test]
+    fn a_total_that_does_not_fit_is_none() {
+        assert_eq!(sum(&[Some(u64::MAX)]).plus(&sum(&[Some(1)])), None);
+    }
+
+    #[test]
+    fn thinking_is_unknown_until_a_call_reports_it() {
+        let total = |thinking: [Option<u64>; 2]| {
+            let [one, other] = thinking.map(|thinking| UsageSum::of_call(Tokens { thinking, ..TOKENS }, Some(1)));
+            one.plus(&other).unwrap().usage().tokens.thinking
+        };
+        assert_eq!(total([None, None]), None);
+        assert_eq!(total([Some(0), None]), Some(0));
+        assert_eq!(total([Some(2), Some(3)]), Some(5));
+    }
 }

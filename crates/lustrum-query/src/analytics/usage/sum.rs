@@ -1,57 +1,44 @@
 use std::collections::HashSet;
 
-use lustrum_model::{Cost, Tokens, Totals, Usage};
+use lustrum_model::{Cost, Tokens, Totals, UsageSum};
 
 use super::Used;
 use crate::QueryError;
 
 #[derive(Debug, Default)]
 pub struct Sum {
-    priced_calls: u64,
-    nanodollars: u64,
-    unpriced_tokens: u64,
-    tokens: Tokens,
+    usage: UsageSum,
     sessions: HashSet<i64>,
 }
 
 impl Sum {
     pub fn add(&mut self, used: &Used) -> Result<(), QueryError> {
-        let tokens = &mut self.tokens;
-        let thinking = used
-            .thinking_tokens
-            .map(|more| (tokens.thinking.get_or_insert(0), more));
-        let additions = [
-            (&mut self.priced_calls, used.priced_calls),
-            (&mut self.nanodollars, used.cost_nanodollars),
-            (&mut self.unpriced_tokens, used.unpriced_tokens),
-            (&mut tokens.input, used.input_tokens),
-            (&mut tokens.output, used.output_tokens),
-            (&mut tokens.cache_read, used.cache_read_tokens),
-            (&mut tokens.cache_write_5m, used.cache_write_5m_tokens),
-            (&mut tokens.cache_write_1h, used.cache_write_1h_tokens),
-        ];
-        for (total, more) in additions.into_iter().chain(thinking) {
-            *total = total.checked_add(more).ok_or(QueryError::TotalTooLarge)?;
-        }
+        let more = UsageSum {
+            priced_calls: used.priced_calls,
+            nanodollars: used.cost_nanodollars,
+            unpriced_tokens: used.unpriced_tokens,
+            tokens: Tokens {
+                input: used.input_tokens,
+                output: used.output_tokens,
+                thinking: used.thinking_tokens,
+                cache_read: used.cache_read_tokens,
+                cache_write_5m: used.cache_write_5m_tokens,
+                cache_write_1h: used.cache_write_1h_tokens,
+            },
+        };
+        self.usage = self.usage.plus(&more).ok_or(QueryError::TotalTooLarge)?;
         self.sessions.insert(used.session_id);
         Ok(())
     }
 
     pub fn cost(&self) -> Cost {
-        let is_known = self.priced_calls > 0 || self.unpriced_tokens == 0;
-        Cost {
-            nanodollars: is_known.then_some(self.nanodollars),
-            unpriced_tokens: self.unpriced_tokens,
-        }
+        self.usage.usage().cost
     }
 
     /// Leaves active time at zero.
     pub fn totals(&self) -> Totals {
         Totals {
-            usage: Usage {
-                cost: self.cost(),
-                tokens: self.tokens,
-            },
+            usage: self.usage.usage(),
             sessions: self.sessions.len() as u64,
             active_ms: 0,
         }
@@ -92,38 +79,12 @@ mod tests {
         }
     }
 
-    fn unpriced(unpriced_tokens: u64) -> Used {
-        Used {
-            has_calls: true,
-            unpriced_tokens,
-            ..nothing(1)
-        }
-    }
-
     fn sum<const N: usize>(used: [Used; N]) -> Sum {
         let mut sum = Sum::default();
         for used in &used {
             sum.add(used).unwrap();
         }
         sum
-    }
-
-    #[test]
-    fn a_cost_is_unknown_only_if_there_was_usage_and_none_of_it_was_priced() {
-        for (sum, nanodollars, unpriced_tokens) in [
-            (sum([]), Some(0), 0),
-            (sum([nothing(1)]), Some(0), 0),
-            (sum([unpriced(0)]), Some(0), 0),
-            (sum([unpriced(5)]), None, 5),
-            (sum([priced(0), unpriced(5)]), Some(0), 5),
-            (sum([priced(3), unpriced(5), priced(4)]), Some(7), 5),
-        ] {
-            let expected = Cost {
-                nanodollars,
-                unpriced_tokens,
-            };
-            assert_eq!(sum.cost(), expected);
-        }
     }
 
     #[test]
@@ -136,17 +97,5 @@ mod tests {
     fn a_session_counts_once() {
         let sum = sum([nothing(1), nothing(2), nothing(1)]);
         assert_eq!(sum.totals().sessions, 2);
-    }
-
-    #[test]
-    fn thinking_is_unknown_until_a_call_reports_it() {
-        let thinking = |thinking_tokens| Used {
-            thinking_tokens,
-            ..priced(1)
-        };
-        let total = |used| sum(used).totals().usage.tokens.thinking;
-        assert_eq!(total([thinking(None), thinking(None)]), None);
-        assert_eq!(total([thinking(Some(0)), thinking(None)]), Some(0));
-        assert_eq!(total([thinking(Some(2)), thinking(Some(3))]), Some(5));
     }
 }

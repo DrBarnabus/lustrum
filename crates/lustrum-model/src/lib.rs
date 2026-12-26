@@ -36,7 +36,7 @@ pub use status::{
     StoringFailureReason, UnknownType, Unreadable, UnreadableError,
 };
 pub use tools::{DescriptorRow, SelectedTool, SlowCall, ToolBucket, ToolDetail, ToolSeries, Tools, ToolsRequest};
-pub use totals::{Cost, Group, Totals, Usage};
+pub use totals::{Cost, Group, Totals, Usage, UsageSum};
 
 /// Milliseconds since the Unix epoch, in UTC.
 pub type Timestamp = i64;
