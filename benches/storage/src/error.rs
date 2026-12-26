@@ -62,6 +62,13 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
+/// Leaves out the message as well, for the same reason.
+impl From<duckdb::Error> for Error {
+    fn from(error: duckdb::Error) -> Self {
+        Self::Copy(error.into())
+    }
+}
+
 impl From<CollectError<Self>> for Error {
     fn from(error: CollectError<Self>) -> Self {
         match error {

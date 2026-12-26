@@ -6,6 +6,7 @@ mod error;
 mod events;
 mod first_import;
 mod home;
+mod ids;
 mod import;
 mod live;
 mod lustrumd;
@@ -133,6 +134,7 @@ fn run(spec: Spec, samples: usize) -> Result<(), Error> {
     let questions = requests::questions(spec.end, &events, &everything)?;
 
     let times = phases::running(&home, &workers, spec, samples, &questions)?;
+    ids::print(&home, &scratch.path().join("ids"))?;
     phases::stopped(&home, &workers, spec, samples, &questions)?;
     phases::rebuilding(&home, &workers, spec, samples)?;
 
