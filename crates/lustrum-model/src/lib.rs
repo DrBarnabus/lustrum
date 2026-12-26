@@ -1,3 +1,4 @@
+pub mod activity;
 mod batch;
 mod defect;
 mod efficiency;

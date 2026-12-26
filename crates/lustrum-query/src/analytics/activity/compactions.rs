@@ -1,11 +1,11 @@
 use std::ops::Range;
 
 use duckdb::Connection;
-use lustrum_model::Timestamp;
+use lustrum_model::{Timestamp, activity::owners};
 
 use super::{
-    events::{filtered_messages, message_records},
-    strand::{Message, owners},
+    Message,
+    events::{filtered_messages, of_strand},
 };
 use crate::{
     QueryError,
@@ -78,6 +78,17 @@ pub fn compactions(
     Ok(compactions)
 }
 
+/// The first and last record of each message of the threads in `strand`, from the messages in `filtered`.
+fn message_records() -> String {
+    format!(
+        "SELECT strand.*, unnest([occurred_at, ended_at]) AS moment,
+                unnest([true, occurred_at = ended_at]) AS is_first_record,
+                message_id, location_id, skill_id, passes_filter
+         FROM {}",
+        of_strand("filtered")
+    )
+}
+
 fn query(selection: &Selection) -> String {
     // Without a condition on messages, it makes no difference which one a compaction belongs to.
     let (messages, records) = if selection.is_of_messages() {
@@ -94,7 +105,7 @@ fn query(selection: &Selection) -> String {
              SELECT session_id, thread_id, occurred_at AS moment, tokens_before::UBIGINT AS tokens_before
              FROM compaction WHERE occurred_at >= $1 AND occurred_at < $2 {}
          ),
-         strand AS (SELECT DISTINCT session_id, thread_id, 0 AS turn_id, false AS is_main FROM compacted)
+         strand AS (SELECT DISTINCT session_id, thread_id, 0 AS strand_turn_id, false AS is_main FROM compacted)
          {messages},
          record AS (
              SELECT *, true AS compacts, NULL::BOOLEAN AS is_first_record, NULL::BIGINT AS message_id,

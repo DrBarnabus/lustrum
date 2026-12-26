@@ -1,8 +1,7 @@
 use std::ops::Range;
 
-use lustrum_model::{ActivityHeatmap, Timestamp};
+use lustrum_model::{ActivityHeatmap, Timestamp, activity::length};
 
-use super::ranges::length;
 use crate::{QueryError, analytics::calendar::Calendar};
 
 /// A stretch of time during which the same number of sessions was active.

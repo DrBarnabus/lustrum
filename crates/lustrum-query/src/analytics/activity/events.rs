@@ -1,28 +1,17 @@
 use std::ops::Range;
 
 use duckdb::{Connection, params};
-use lustrum_model::{Timestamp, ToolKind};
+use lustrum_model::{
+    Outcome, Timestamp, ToolKind,
+    activity::{self, LONGEST_GAP_MS, Stretch},
+};
 
-use super::strand::{Edge, Event, LONGEST_GAP_MS, Message};
+use super::Message;
 use crate::{
     QueryError,
     analytics::selection::Selection,
     rows::{self, rows},
 };
-
-fn waits_for_others(kind: ToolKind) -> bool {
-    match kind {
-        ToolKind::Subagent => true,
-        ToolKind::Question
-        | ToolKind::Shell
-        | ToolKind::FileRead
-        | ToolKind::FileEdit
-        | ToolKind::Search
-        | ToolKind::Web
-        | ToolKind::Mcp
-        | ToolKind::Other => kind.waits_for_a_person(),
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Strand {
@@ -33,13 +22,16 @@ pub struct Strand {
 }
 
 rows! {
-    struct EventRow {
+    /// A turn, unless one of the fields that only something else has is set.
+    struct Fact {
         session_id: i64,
         thread_id: i64,
-        turn_id: i64,
-        moment: i64,
-        starts_duration: Option<bool>,
-        runs_until: Option<i64>,
+        strand_turn_id: i64,
+        starts_at: Option<i64>,
+        ends_at: Option<i64>,
+        duration_ms: Option<i64>,
+        is_compaction: Option<bool>,
+        has_run_throughout: Option<bool>,
         message_id: Option<i64>,
         location_id: Option<i64>,
         skill_id: Option<i64>,
@@ -47,75 +39,71 @@ rows! {
     }
 }
 
-impl EventRow {
+impl Fact {
     fn strand(&self) -> Strand {
         Strand {
             session_id: self.session_id,
             thread_id: self.thread_id,
-            turn_id: self.turn_id,
+            turn_id: self.strand_turn_id,
         }
     }
 
-    fn event(&self) -> Event {
-        Event {
-            at: self.moment,
-            duration: self
-                .starts_duration
-                .map(|starts| if starts { Edge::Start } else { Edge::End }),
-            runs_until: self.runs_until,
-            message: self.message_id.map(|id| Message {
+    fn add_to(&self, strand: &mut activity::Strand<Message>) {
+        if let (Some(ended_at), Some(duration_ms)) = (self.ends_at, self.duration_ms) {
+            return strand.add_duration(ended_at, duration_ms);
+        }
+        let Some(starts_at) = self.starts_at else {
+            return;
+        };
+        if let Some(id) = self.message_id {
+            let message = Message {
                 id,
                 location_id: self.location_id,
                 skill_id: self.skill_id,
                 passes_filter: self.passes_filter.unwrap_or(false),
-            }),
+            };
+            strand.add_message(message, starts_at, self.ends_at.unwrap_or(starts_at));
+        } else if let Some(has_run_throughout) = self.has_run_throughout {
+            strand.add_tool_call(starts_at, self.ends_at, has_run_throughout);
+        } else if self.is_compaction.is_some() {
+            strand.add_compaction(starts_at);
+        } else {
+            strand.add_turn(starts_at);
         }
     }
 }
 
-/// Visits every strand that could have been working in the range, with all of its events in order. Each is read whole,
-/// however little of it is in the range, because what fills a gap or owns some work can be any distance away.
+/// Visits when every strand was working that could have been in the range. Each is read whole, however little of it is in
+/// the range, because what fills a gap or owns some work can be any distance away.
 pub fn read_strands(
     connection: &Connection,
     selection: &Selection,
     range: &Range<Timestamp>,
-    mut visit: impl FnMut(Strand, &[Event]),
+    mut visit: impl FnMut(Strand, Vec<Stretch<Message>>),
 ) -> Result<(), QueryError> {
     let mut statement = connection.prepare(&query(selection))?;
     let near = params![range.start - LONGEST_GAP_MS, range.end + LONGEST_GAP_MS];
     let mut current = None;
-    let mut events = Vec::new();
-    rows::read(&mut statement, near, |row: EventRow| {
-        let strand = row.strand();
-        if current != Some(strand) {
-            if let Some(finished) = current.replace(strand) {
-                visit(finished, &events);
-            }
-            events.clear();
+    let mut facts = activity::Strand::default();
+    rows::read(&mut statement, near, |fact: Fact| {
+        let strand = fact.strand();
+        if current != Some(strand)
+            && let Some(finished) = current.replace(strand)
+        {
+            visit(finished, facts.finish());
         }
-        events.push(row.event());
+        fact.add_to(&mut facts);
     })?;
     if let Some(last) = current {
-        visit(last, &events);
+        visit(last, facts.finish());
     }
     Ok(())
 }
 
-fn of_strand(table: &str) -> String {
+pub fn of_strand(table: &str) -> String {
     format!(
         "{table} JOIN strand ON strand.thread_id = {table}.thread_id
-         AND strand.turn_id = CASE WHEN is_main THEN coalesce({table}.turn_id, 0) ELSE 0 END"
-    )
-}
-
-/// The first and last record of each message of the strands in `strand`, from the messages in `filtered`.
-pub fn message_records() -> String {
-    format!(
-        "SELECT strand.*, unnest([occurred_at, ended_at]) AS moment,
-                unnest([true, occurred_at = ended_at]) AS is_first_record,
-                ended_at AS runs_until, message_id, location_id, skill_id, passes_filter
-         FROM {}",
-        of_strand("filtered")
+         AND strand_turn_id = CASE WHEN is_main THEN coalesce({table}.turn_id, 0) ELSE 0 END"
     )
 }
 
@@ -135,13 +123,16 @@ pub fn filtered_messages(selection: &Selection) -> String {
     )
 }
 
+fn names<T: Copy>(all: &[T], is_named: fn(T) -> bool, name: fn(T) -> &'static str) -> String {
+    let named = all.iter().filter(|value| is_named(**value));
+    named
+        .map(|value| format!("'{}'", name(*value)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn query(selection: &Selection) -> String {
-    let waiting_kinds: Vec<_> = ToolKind::ALL
-        .iter()
-        .filter(|&&kind| waits_for_others(kind))
-        .map(|kind| format!("'{}'", kind.name()))
-        .collect();
-    // Of the records at one moment, a message's first comes last, so that what follows belongs to it.
+    // The last condition on tool calls is `lustrum_model::activity::has_run_throughout`.
     format!(
         "WITH near AS (
              SELECT thread_id, turn_id FROM turn_span WHERE ended_at >= $1 AND ended_at - duration_ms <= $2
@@ -153,41 +144,37 @@ fn query(selection: &Selection) -> String {
              SELECT thread_id, NULL FROM compaction WHERE occurred_at BETWEEN $1 AND $2
          ),
          strand AS (
-             SELECT DISTINCT session_id, thread_id, CASE WHEN is_main THEN coalesce(turn_id, 0) ELSE 0 END AS turn_id,
-                             is_main
+             SELECT DISTINCT session_id, thread_id, is_main,
+                             CASE WHEN is_main THEN coalesce(turn_id, 0) ELSE 0 END AS strand_turn_id
              FROM near JOIN thread ON thread.id = thread_id WHERE true {of_sessions}
          ),
          {filtered_messages},
-         strand_turn AS (
-             SELECT strand.*, turn.id, started_at
+         fact AS (
+             SELECT strand.*, started_at AS starts_at
              FROM turn JOIN strand ON strand.thread_id = turn.thread_id
-                                      AND strand.turn_id = CASE WHEN is_main THEN turn.id ELSE 0 END
-         ),
-         event AS (
-             SELECT strand_turn.* EXCLUDE (id, started_at),
-                    unnest([greatest(ended_at - duration_ms, started_at), ended_at]) AS moment,
-                    unnest([true, false]) AS starts_duration
-             FROM turn_span JOIN strand_turn ON strand_turn.id = turn_span.turn_id
-             WHERE is_main AND (started_at IS NULL OR ended_at > started_at)
+                                      AND strand_turn_id = CASE WHEN is_main THEN turn.id ELSE 0 END
              UNION ALL BY NAME
-             SELECT * EXCLUDE (id, started_at), started_at AS moment FROM strand_turn
+             SELECT strand.*, ended_at AS ends_at, duration_ms FROM {turn_span} WHERE is_main
              UNION ALL BY NAME
-             {message_records}
+             SELECT strand.*, occurred_at AS starts_at, ended_at AS ends_at, message_id, location_id, skill_id,
+                    passes_filter
+             FROM {message}
              UNION ALL BY NAME
-             SELECT strand.*, unnest([started_at, ended_at]) AS moment,
-                    CASE WHEN has_exact_start AND outcome IN ('succeeded', 'failed') AND kind NOT IN ({waiting_kinds})
-                         THEN ended_at END AS runs_until
+             SELECT strand.*, started_at AS starts_at, ended_at AS ends_at,
+                    coalesce(has_exact_start AND outcome IN ({ran}) AND kind NOT IN ({waiting}), false)
+                        AS has_run_throughout
              FROM {tool_call} JOIN tool ON tool.id = tool_id
              UNION ALL BY NAME
-             SELECT strand.*, occurred_at AS moment
+             SELECT strand.*, occurred_at AS starts_at, true AS is_compaction
              FROM compaction JOIN strand USING (thread_id) WHERE NOT is_main
          )
-         SELECT * EXCLUDE (is_main, is_first_record) FROM event WHERE moment IS NOT NULL
-         ORDER BY thread_id, turn_id, moment, coalesce(is_first_record, false), message_id NULLS FIRST",
+         SELECT * EXCLUDE (is_main) FROM fact ORDER BY thread_id, strand_turn_id",
         of_sessions = selection.of_sessions(),
         filtered_messages = filtered_messages(selection),
-        message_records = message_records(),
+        turn_span = of_strand("turn_span"),
+        message = of_strand("filtered"),
         tool_call = of_strand("tool_call"),
-        waiting_kinds = waiting_kinds.join(", "),
+        ran = names(Outcome::ALL, Outcome::has_run, Outcome::name),
+        waiting = names(ToolKind::ALL, ToolKind::waits_for_others, ToolKind::name),
     )
 }

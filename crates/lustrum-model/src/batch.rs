@@ -332,6 +332,21 @@ impl ToolKind {
             | Self::Other => false,
         }
     }
+
+    /// Whether its calls take as long as a person or a subagent does.
+    pub fn waits_for_others(self) -> bool {
+        match self {
+            Self::Subagent => true,
+            Self::Question
+            | Self::Shell
+            | Self::FileRead
+            | Self::FileEdit
+            | Self::Search
+            | Self::Web
+            | Self::Mcp
+            | Self::Other => self.waits_for_a_person(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +370,16 @@ pub enum Outcome {
     Succeeded,
     Failed,
     Denied,
+}
+
+impl Outcome {
+    /// Whether the call ran and finished.
+    pub fn has_run(self) -> bool {
+        match self {
+            Self::Succeeded | Self::Failed => true,
+            Self::Denied => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

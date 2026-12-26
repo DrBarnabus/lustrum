@@ -1,8 +1,6 @@
 mod compactions;
 mod events;
 mod levels;
-mod ranges;
-mod strand;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -10,7 +8,10 @@ use std::{
 };
 
 use duckdb::Connection;
-use lustrum_model::{Group, Timestamp};
+use lustrum_model::{
+    Group, Timestamp,
+    activity::{clipped, lengths, united_by_key},
+};
 
 use super::{
     grouping::{Grouping, Groups, Subject, id_list},
@@ -22,8 +23,15 @@ use crate::{
 };
 pub use compactions::{Compaction, compactions};
 pub use levels::{Level, active_ms, active_ms_by_bucket, heatmap, peaks};
-use ranges::{clipped, lengths, united_by_key};
-use strand::Message;
+
+/// Ordered by ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Message {
+    id: i64,
+    location_id: Option<i64>,
+    skill_id: Option<i64>,
+    passes_filter: bool,
+}
 
 /// When each thread was working within a range, as far as the work passes a filter.
 pub struct Activity {
@@ -60,8 +68,8 @@ impl Activity {
     pub fn read(connection: &Connection, selection: &Selection, range: &Range<Timestamp>) -> Result<Self, QueryError> {
         let has_work_without_message = selection.has_work_without_message(connection)?;
         let mut work = Vec::new();
-        events::read_strands(connection, selection, range, |strand, events| {
-            for stretch in strand::stretches(events) {
+        events::read_strands(connection, selection, range, |strand, stretches| {
+            for stretch in stretches {
                 let passes_filter = stretch
                     .owner
                     .map_or(has_work_without_message, |message| message.passes_filter);

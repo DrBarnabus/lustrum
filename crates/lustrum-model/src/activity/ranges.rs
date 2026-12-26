@@ -1,6 +1,6 @@
 use std::{collections::HashMap, hash::Hash, ops::Range};
 
-use lustrum_model::Timestamp;
+use crate::Timestamp;
 
 pub fn length(range: &Range<Timestamp>) -> u64 {
     u64::try_from(range.end - range.start).unwrap_or(0)
@@ -20,7 +20,7 @@ pub fn clipped(range: &Range<Timestamp>, within: &Range<Timestamp>) -> Option<Ra
 }
 
 /// Joins ranges that overlap or touch, so that no moment is in two of them.
-fn united(mut ranges: Vec<Range<Timestamp>>) -> Vec<Range<Timestamp>> {
+pub fn united(mut ranges: Vec<Range<Timestamp>>) -> Vec<Range<Timestamp>> {
     ranges.sort_unstable_by_key(|range| range.start);
     ranges.dedup_by(|next, last| {
         let is_joined = next.start <= last.end;
