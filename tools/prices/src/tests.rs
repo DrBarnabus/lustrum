@@ -300,7 +300,14 @@ fn text_from_the_list_cannot_control_the_terminal() {
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    // Git sets them for a hook, and they lead to the repository of that hook.
+    for (name, _) in env::vars_os() {
+        if name.to_string_lossy().to_uppercase().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    let output = command
         .args([
             "-c",
             "user.name=Sam",
@@ -315,6 +322,22 @@ fn git(folder: &Path, arguments: &[&str]) -> String {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn the_tests_leave_the_repository_of_a_hook_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let of_hook = folder.path().join("of-hook");
+
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "tests::versions_come_from_the_main_branch_of_a_repository"])
+        .env("GIT_DIR", &of_hook)
+        .output()
+        .unwrap();
+
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && said.contains("1 passed"), "{said}");
+    assert!(!of_hook.exists());
 }
 
 #[test]
