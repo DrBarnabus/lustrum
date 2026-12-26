@@ -2,7 +2,8 @@ use std::{fs, path::PathBuf};
 
 use lustrum_model::{
     Batch, ClientRequest, Message, ModelCall, ModelCallKind, Positions, RecordedTotal, RecordedUsage, RequestPurpose,
-    Session, Source, SourceMode, SourceState, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolStart,
+    Session, Source, SourceMode, SourceState, StartedBy, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind,
+    ToolStart, Turn,
 };
 use rusqlite::{params_from_iter, types::Null};
 use tempfile::TempDir;
@@ -430,6 +431,38 @@ fn every_number_of_a_recorded_total_and_a_call_is_read_from_its_own_column() {
             cost_nanodollars: Some(9),
         }]
     );
+}
+
+#[test]
+fn what_started_a_turn_and_stopped_a_message_is_read() {
+    let database = Database::new();
+    let mut store = Store::open(&database.path).unwrap();
+    let mut work = batch();
+    work.messages = vec![
+        Message {
+            stop_reason: Some("done".to_owned()),
+            ..message("message-1", 1, &[])
+        },
+        message("message-2", 2, &[]),
+    ];
+    let turn = |id: &str, started_by| Turn {
+        thread: work.messages[0].thread.clone(),
+        id: id.to_owned(),
+        started_at: None,
+        started_by,
+    };
+    work.turns = vec![turn("turn-1", Some(StartedBy::Sdk)), turn("turn-2", None)];
+    apply(&mut store, &work);
+
+    let mut reader = database.reader();
+    let snapshot = reader.snapshot().unwrap();
+
+    let stops = all::<rows::MessageStop>(&snapshot);
+    let stops: Vec<_> = stops.iter().map(|stop| stop.stop_reason.as_deref()).collect();
+    assert_eq!(stops, [Some("done"), None]);
+    let turns = all::<rows::Turn>(&snapshot);
+    let turns: Vec<_> = turns.iter().map(|turn| turn.started_by.as_deref()).collect();
+    assert_eq!(turns, [Some("sdk"), None]);
 }
 
 #[test]

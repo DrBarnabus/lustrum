@@ -122,6 +122,7 @@ rows! {
         session_id: i64 = "thread.session_id",
         thread_id: i64 = "turn.thread_id",
         started_at: Option<Timestamp> = "turn.started_at",
+        started_by: Option<String> = "turn.started_by",
     }
 
     TurnSpan from "turn_span"
@@ -149,6 +150,12 @@ rows! {
         skill_id: Option<i64> = "message.skill_id",
         occurred_at: Timestamp = "message.occurred_at",
         ended_at: Timestamp = "message.ended_at",
+    }
+
+    /// Why the model stopped writing a message, apart from [`Message`] because hardly anyone needs it.
+    MessageStop from "message" only "message.purpose IS NULL" {
+        message_id: i64 = "message.id",
+        stop_reason: Option<String> = "message.stop_reason",
     }
 
     ModelCall from "model_call"
