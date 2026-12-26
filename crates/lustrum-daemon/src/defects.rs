@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeMap,
-    io,
+    io, mem,
     path::PathBuf,
     sync::{
         Arc,
@@ -21,6 +21,13 @@ const PAUSE: Duration = if cfg!(test) {
     Duration::from_millis(20)
 } else {
     Duration::from_secs(2)
+};
+
+/// From a search that failed until the next one, unless something changes sooner.
+const TIME_TO_RETRY: Duration = if cfg!(test) {
+    Duration::from_millis(20)
+} else {
+    Duration::from_secs(60)
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -93,14 +100,21 @@ struct Search {
 
 impl Search {
     fn run(mut self, woken: &Receiver<()>) {
-        while woken.recv().is_ok() && rest(woken) {
+        let mut has_failed = false;
+        while wait(woken, has_failed) && rest(woken) {
             // Its end wakes this again.
             if self.status.is_importing() {
                 continue;
             }
-            if let Err(error) = self.look() {
-                tracing::warn!("sessions could not be compared with their recorded totals: {error}");
+            let result = self.look();
+            if let Err(error) = &result
+                && !has_failed
+            {
+                tracing::warn!(
+                    "sessions could not be compared with their recorded totals, which is tried again: {error}"
+                );
             }
+            has_failed = result.is_err();
         }
     }
 
@@ -114,7 +128,7 @@ impl Search {
         drop(snapshot);
         // A message can move to another session, which only shows there.
         sessions.extend(self.defects.keys());
-        let known = self.defects.len();
+        let mut defects = self.defects.clone();
         let looked_at = sessions.len();
         for session in sessions {
             if self.has_stopped.load(Relaxed) {
@@ -123,13 +137,14 @@ impl Search {
             match database.snapshot()?.defect(session)? {
                 Some(defect) => {
                     tracing::debug!(session, ?defect.measure, defect.computed, defect.recorded, "a session has a defect");
-                    self.defects.insert(session, defect);
+                    defects.insert(session, defect);
                 }
                 None => {
-                    self.defects.remove(&session);
+                    defects.remove(&session);
                 }
             }
         }
+        let known = mem::replace(&mut self.defects, defects).len();
         self.checked = Some(latest);
         if self.status.note_defects(largest_first(&self.defects).into_iter()) {
             self.changes.tell_of_status();
@@ -158,6 +173,15 @@ fn largest_first(defects: &BTreeMap<i64, Defect>) -> Vec<Defect> {
 }
 
 /// Returns `false` if there is nothing more to look for.
+fn wait(woken: &Receiver<()>, has_failed: bool) -> bool {
+    if has_failed {
+        woken.recv_timeout(TIME_TO_RETRY) != Err(RecvTimeoutError::Disconnected)
+    } else {
+        woken.recv().is_ok()
+    }
+}
+
+/// Returns `false` if there is nothing more to look for.
 fn rest(woken: &Receiver<()>) -> bool {
     let end = Instant::now() + PAUSE;
     loop {
@@ -171,7 +195,7 @@ fn rest(woken: &Receiver<()>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{fs, path::Path};
 
     use lustrum_collect::Online;
     use lustrum_model::{
@@ -361,6 +385,29 @@ mod tests {
         home.is_complete(true);
         finder.wake();
         home.wait_until_found(&["pear"]);
+    }
+
+    #[test]
+    fn a_search_that_fails_is_tried_again_by_itself() {
+        let mut home = Home::new();
+        home.is_complete(true);
+        home.store("pear", 1, 200, Some(100));
+        let Home { folder, store, status } = home;
+        drop(store);
+        let (database, elsewhere) = (folder.path().join("lustrum.db"), folder.path().join("elsewhere.db"));
+        fs::rename(&database, &elsewhere).unwrap();
+        let finder = DefectFinder::start(database.clone(), Arc::clone(&status), Arc::default()).unwrap();
+
+        finder.wake();
+        thread::sleep(PAUSE * 5);
+        assert_eq!(status.describe().defects, None);
+        fs::rename(&elsewhere, &database).unwrap();
+
+        let started = Instant::now();
+        while status.describe().defects.is_none_or(|defects| defects.total != 1) {
+            assert!(started.elapsed() < PATIENCE);
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[test]
