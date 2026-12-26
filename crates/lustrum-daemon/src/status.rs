@@ -142,17 +142,18 @@ impl StatusBoard {
         longest_failure(&self.lock())
     }
 
-    /// Returns `false` if there is no source of that name. Without a name, every source is meant.
-    pub fn note_reindex(&self, source: Option<&str>, now: Timestamp) -> bool {
+    /// Returns whether any source that is meant wasn't waiting for one already, or `None` if there is no source of that
+    /// name. Without a name, every source is meant.
+    pub fn note_reindex(&self, source: Option<&str>, now: Timestamp) -> Option<bool> {
         let mut entries = self.lock();
         let is_meant = |entry: &&mut Entry| source.is_none_or(|source| entry.source.name == source);
-        let mut has_any = source.is_none();
+        let mut is_first = source.is_none().then_some(false);
         for entry in entries.iter_mut().filter(is_meant) {
-            has_any = true;
+            is_first = Some(is_first == Some(true) || entry.reindex.is_none());
             let reindex = entry.reindex.get_or_insert(Reindex { since: now, calls: 0 });
             reindex.calls += 1;
         }
-        has_any
+        is_first
     }
 
     pub fn note_reindexed(&self, source: &str, calls: u64) {

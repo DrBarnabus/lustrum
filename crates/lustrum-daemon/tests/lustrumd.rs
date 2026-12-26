@@ -1183,6 +1183,31 @@ fn a_reindex_reads_everything_that_is_meant_again_and_changes_nothing_else() {
 }
 
 #[test]
+fn a_reindex_that_is_asked_for_many_times_is_logged_once_while_one_waits() {
+    const ASKED: &str = "a client asked to have what there is read again";
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    imported(&home);
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let other = Connection::open(home.data().database()).unwrap();
+
+    // Nothing can be stored until this ends, so the reindex can't end either.
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    home.claude().append(MAIN, reply(2, "msg_2"));
+    eventually("storing has failed", || status_of(&home).storing_failure.is_some());
+    for source in [None, Some("home"), None] {
+        client.reindex(reindex(source, None, "UTC")).unwrap();
+    }
+    other.execute_batch("ROLLBACK").unwrap();
+    eventually("it has been read again", || imported(&home).reindexing_since.is_none());
+    assert_eq!(running.log().matches(ASKED).count(), 1, "{}", running.log());
+
+    client.reindex(reindex(None, None, "UTC")).unwrap();
+    eventually("it is logged again", || running.log().matches(ASKED).count() == 2);
+}
+
+#[test]
 fn clients_hear_when_an_import_ends() {
     let home = Home::new();
     for file in 0..40 {

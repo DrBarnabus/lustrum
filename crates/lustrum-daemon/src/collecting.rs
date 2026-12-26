@@ -248,10 +248,6 @@ impl Collecting<'_> {
     fn read_again(&self, source: Option<&str>, during: During) {
         let is_meant = |followed: &&Followed| source.is_none_or(|source| followed.source.name == source);
         for followed in self.sources.iter().filter(is_meant) {
-            tracing::info!(
-                source = followed.source.name,
-                "a client asked to have what the source has read again"
-            );
             followed.follower.read_again(during);
         }
     }

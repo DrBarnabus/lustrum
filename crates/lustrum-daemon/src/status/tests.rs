@@ -149,17 +149,19 @@ fn a_reindex_lasts_until_every_one_that_was_asked_for_is_carried_out() {
         since
     };
 
-    assert!(!board.note_reindex(Some("orchard"), 2));
+    assert_eq!(board.note_reindex(Some("orchard"), 2), None);
     assert_eq!(since(), [(None, true), (None, true)]);
-    assert!(board.note_reindex(Some(HOME), 3));
-    assert!(board.note_reindex(None, 4));
+    assert_eq!(board.note_reindex(Some(HOME), 3), Some(true));
+    assert_eq!(board.note_reindex(Some(HOME), 4), Some(false));
+    assert_eq!(board.note_reindex(None, 4), Some(true));
+    assert_eq!(board.note_reindex(None, 5), Some(false));
     // How much there is to read isn't known before it has been listed.
     assert_eq!(since(), [(Some(4), false), (Some(3), false)]);
     assert!(!board.is_importing());
 
-    board.note_reindexed(HOME, 1);
+    board.note_reindexed(HOME, 3);
     assert_eq!(since(), [(Some(4), false), (Some(3), false)]);
-    board.note_reindexed("work", 1);
+    board.note_reindexed("work", 2);
     board.note_reindexed(HOME, 1);
     assert_eq!(since(), [(None, true), (None, true)]);
 }

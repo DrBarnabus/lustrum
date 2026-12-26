@@ -276,13 +276,13 @@ mod tests {
                 "{reason:?}"
             );
         }
-        for measure in Measure::ALL {
         for error in UnreadableError::ALL {
             assert!(
                 EXAMPLES.contains(&format!(r#""error":"{}""#, error.name())),
                 "{error:?}"
             );
         }
+        for measure in Measure::ALL {
             let name = serde_json::to_string(&measure).unwrap();
             assert!(EXAMPLES.contains(&format!(r#""measure":{name}"#)), "{measure:?}");
         }

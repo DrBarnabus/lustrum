@@ -13,8 +13,10 @@ pub type During = (Bound<i64>, Bound<i64>);
 pub fn begin(request: ReindexRequest, status: &StatusBoard, rereader: &Rereader) -> Result<(), RequestError> {
     let during = moments_of(request.dates, &request.time_zone)?;
     let now = Timestamp::now().as_millisecond();
-    if !status.note_reindex(request.source.as_deref(), now) {
-        return Err(RequestError::UnknownSource);
+    let source = request.source.as_deref();
+    let is_first = status.note_reindex(source, now).ok_or(RequestError::UnknownSource)?;
+    if is_first {
+        tracing::info!(source, "a client asked to have what there is read again");
     }
     if rereader.read_again(request.source, during) {
         Ok(())
