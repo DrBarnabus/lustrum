@@ -237,6 +237,7 @@ fn a_new_line_is_stored_whether_its_source_is_watched_or_polled() {
             "polling, as configured"
         });
         assert_eq!(find(&home, MESSAGES), Some("msg_1 msg_2 msg_3".to_owned()));
+        assert!(!running.log().contains("no projects folder"), "{}", running.log());
     }
 }
 
@@ -533,6 +534,41 @@ fn a_file_that_cannot_be_read_is_logged_without_its_path() {
     assert!(!log.contains("orchard") && !log.contains("5e550000"), "{log}");
     drop(unreadable);
     wait_for_messages(&home, "msg_1 msg_2");
+}
+
+#[test]
+fn malformed_lines_are_logged_together_with_their_item() {
+    let home = Home::new();
+    home.claude()
+        .write(&MAIN.replace("0001.jsonl", "0002.jsonl"), reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1");
+    drop(running);
+    let first = reply(2, "msg_2");
+    let lines = "no JSON\n{\"type\":\nno JSON either\n{\"type\":\"fruit-basket\"}\n";
+    home.claude().write(MAIN, first.clone() + lines);
+
+    let running = Running::start(&home.path());
+
+    running.wait_for_log("a type that was never seen before");
+    let log = running.log();
+    let item: i64 = find(&home, "SELECT id FROM source_item WHERE name LIKE '%0001.jsonl'").unwrap();
+    let malformed: Vec<_> = log.lines().filter(|line| line.contains("malformed lines")).collect();
+    assert_eq!(malformed.len(), 2, "{log}");
+    for (error, position, lines) in [
+        ("the record isn't valid JSON", first.len(), 2),
+        ("the record is cut off", first.len() + "no JSON\n".len(), 1),
+    ] {
+        let line = malformed.iter().find(|line| line.contains(error)).unwrap();
+        for field in [
+            format!("item={item} "),
+            format!("position={position} "),
+            format!("lines={lines} "),
+        ] {
+            assert!(line.contains(&field), "{field}: {line}");
+        }
+    }
+    assert!(!log.contains("unknown requests"), "{log}");
 }
 
 /// Copies what is stored for analytics as well.
