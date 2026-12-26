@@ -30,6 +30,49 @@ pub enum PriceOrigin {
 
 named!(PriceOrigin);
 
+/// How looking for newer prices went, as far back as anyone needs to know.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PriceCheck {
+    /// The last time that it succeeded.
+    pub checked_at: Option<Timestamp>,
+    /// The last time that it brought other prices than before.
+    pub changed_at: Option<Timestamp>,
+    /// `None` unless it failed the last time.
+    pub failure: Option<PriceCheckFailure>,
+    /// The models that kept the price they had the last time that it succeeded, because the listed one can't be right.
+    pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PriceCheckFailure {
+    pub at: Timestamp,
+    pub problem: PriceCheckProblem,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum PriceCheckProblem {
+    /// The host of the price list or a proxy can't be reached.
+    Unreachable,
+    /// There is no secure connection to the host, for example because its certificate isn't trusted.
+    NotSecure,
+    /// The host doesn't give out the list.
+    Refused,
+    TimedOut,
+    /// What the host sent isn't a price list.
+    NotAList,
+    /// Too few of the models that Lustrum knows have a usable price in it.
+    TooFewModels,
+    /// The service ended before it had a result.
+    Interrupted,
+    /// The new prices couldn't be stored.
+    NotStored,
+    Other,
+}
+
+named!(PriceCheckProblem);
+
 /// In nano-dollars per million tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenRates {

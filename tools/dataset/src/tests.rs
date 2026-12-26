@@ -62,8 +62,9 @@ fn contents(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
                 .into_iter()
                 .filter(|column| table != "write_run" || !["random_id", "changed_at"].contains(&column.as_str()))
                 .collect();
+            let columns = columns.join(", ");
             let mut statement = connection
-                .prepare(&format!("SELECT {} FROM {table} ORDER BY 1, 2", columns.join(", ")))
+                .prepare(&format!("SELECT {columns} FROM {table} ORDER BY {columns}"))
                 .unwrap();
             let columns = statement.column_count();
             let rows = statement

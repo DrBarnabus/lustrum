@@ -1,5 +1,5 @@
 use lustrum_model::{
-    LongContext,
+    LongContext, PriceCheck, PriceCheckFailure, PriceCheckProblem,
     PriceOrigin::{self, Bundled, Downloaded, Override},
     TokenRates,
 };
@@ -261,4 +261,82 @@ fn storing_the_same_prices_again_writes_nothing() {
     }
 
     assert_eq!(store.connection.total_changes(), before);
+}
+
+#[test]
+fn prices_of_several_origins_are_replaced_in_a_single_commit() {
+    let mut store = store_with_calls_at(&[100, 200]);
+    store.replace_prices(Bundled, &[priced(0, 3)]).unwrap();
+    store.replace_prices(Downloaded, &[priced(200, 5)]).unwrap();
+    let before = change_number(&store);
+
+    let bundled = [priced(0, 3), priced(150, 4)];
+    store
+        .replace_prices_together(&[(Bundled, &bundled), (Downloaded, &[])])
+        .unwrap();
+
+    assert_eq!(costs(&store), [Some(3), Some(4)]);
+    // One each for the new price, the one that was withdrawn, and the only cost that changed.
+    assert_eq!(change_number(&store), before + 3);
+}
+
+#[test]
+fn how_a_price_check_went_is_stored_with_the_prices_it_brought() {
+    let mut store = store_with_calls_at(&[100]);
+    let skipped = ["model-c".to_owned(), "model-b".to_owned()];
+    let failure = |at, problem| PriceCheckFailure { at, problem };
+    assert_eq!(store.price_check().unwrap(), PriceCheck::default());
+
+    let unreachable = failure(1, PriceCheckProblem::Unreachable);
+    store.note_failed_price_check(unreachable).unwrap();
+    let mut expected = PriceCheck {
+        failure: Some(unreachable),
+        ..PriceCheck::default()
+    };
+    assert_eq!(store.price_check().unwrap(), expected);
+
+    assert!(store.update_downloaded_prices(&[priced(0, 3)], &skipped, 2).unwrap());
+    assert_eq!(costs(&store), [Some(3)]);
+    expected = PriceCheck {
+        checked_at: Some(2),
+        changed_at: Some(2),
+        failure: None,
+        skipped: vec!["model-b".to_owned(), "model-c".to_owned()],
+    };
+    assert_eq!(store.price_check().unwrap(), expected);
+
+    let before = store.last_change().unwrap();
+    assert!(
+        !store
+            .update_downloaded_prices(&[priced(0, 3)], &skipped[..1], 3)
+            .unwrap()
+    );
+    expected.checked_at = Some(3);
+    expected.skipped = vec!["model-c".to_owned()];
+    assert_eq!(store.price_check().unwrap(), expected);
+
+    for problem in PriceCheckProblem::ALL {
+        store.note_failed_price_check(failure(4, *problem)).unwrap();
+        expected.failure = Some(failure(4, *problem));
+        assert_eq!(store.price_check().unwrap(), expected);
+    }
+    // Nothing that anyone copies has changed.
+    assert_eq!(store.last_change().unwrap(), before);
+}
+
+#[test]
+fn prices_and_how_their_check_went_are_stored_together_or_not_at_all() {
+    let mut store = store_with_calls_at(&[100]);
+    let before = dump(&store);
+    store
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail BEFORE INSERT ON price_check
+             BEGIN SELECT raise(ABORT, 'made to fail'); END",
+        )
+        .unwrap();
+
+    store.update_downloaded_prices(&[priced(0, 3)], &[], 1).unwrap_err();
+
+    assert_eq!(dump(&store), before);
 }

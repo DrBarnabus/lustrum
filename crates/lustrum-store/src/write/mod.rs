@@ -4,6 +4,7 @@ mod lookup;
 mod message;
 mod model_call;
 mod price;
+mod price_check;
 mod record;
 mod session;
 mod shared;
@@ -16,7 +17,9 @@ mod tool_call;
 
 use std::{collections::BTreeMap, mem};
 
-use lustrum_model::{Batch, Price, PriceOrigin, SkippedCount, Source, SourceItem, Timestamp};
+use lustrum_model::{
+    Batch, Price, PriceCheck, PriceCheckFailure, PriceOrigin, SkippedCount, Source, SourceItem, Timestamp,
+};
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior};
 
 pub use cache::Caches;
@@ -39,7 +42,35 @@ impl Store {
     /// Takes these as every price of the origin, and withdraws those that are no longer among them. If two have the same
     /// model and start, the last one counts. Every stored call gets the cost that all prices together now give it.
     pub fn replace_prices(&mut self, origin: PriceOrigin, prices: &[Price]) -> Result<(), WriteError> {
-        self.write(|writer| writer.replace_prices(origin, prices))
+        self.replace_prices_together(&[(origin, prices)])
+    }
+
+    /// As [`Self::replace_prices`] for several origins in a single commit, which prices every stored call only once.
+    pub fn replace_prices_together(&mut self, lists: &[(PriceOrigin, &[Price])]) -> Result<(), WriteError> {
+        self.write(|writer| writer.replace_prices(lists).map(drop))
+    }
+
+    /// As [`Self::replace_prices`] for downloaded ones, and notes in the same commit when that was and which models were
+    /// `skipped`. Returns whether any price is different.
+    pub fn update_downloaded_prices(
+        &mut self,
+        prices: &[Price],
+        skipped: &[String],
+        now: Timestamp,
+    ) -> Result<bool, WriteError> {
+        self.write(|writer| {
+            let has_changed = writer.replace_prices(&[(PriceOrigin::Downloaded, prices)])?;
+            writer.note_price_check(skipped, has_changed, now)?;
+            Ok(has_changed)
+        })
+    }
+
+    pub fn note_failed_price_check(&mut self, failure: PriceCheckFailure) -> Result<(), WriteError> {
+        self.write(|writer| writer.note_failed_price_check(failure))
+    }
+
+    pub fn price_check(&self) -> Result<PriceCheck, WriteError> {
+        price_check::read(&self.connection)
     }
 
     /// Every price of the origin that hasn't been withdrawn, by model and start.
@@ -113,7 +144,7 @@ impl Store {
         changes::last(&self.connection)
     }
 
-    fn write(&mut self, work: impl FnOnce(&mut Writer<'_>) -> Result<(), WriteError>) -> Result<(), WriteError> {
+    fn write<T>(&mut self, work: impl FnOnce(&mut Writer<'_>) -> Result<T, WriteError>) -> Result<T, WriteError> {
         // Left empty unless the transaction commits, because the caches could name rows that were rolled back.
         let mut caches = mem::take(&mut self.caches);
         let transaction = self
@@ -124,13 +155,13 @@ impl Store {
             caches: &mut caches,
             changes: Changes::load(&transaction)?,
         };
-        work(&mut writer)?;
+        let result = work(&mut writer)?;
         let has_changes = writer.changes.any();
         writer.changes.save(&transaction, self.has_write_run)?;
         transaction.commit()?;
         self.has_write_run |= has_changes;
         self.caches = caches;
-        Ok(())
+        Ok(result)
     }
 }
 

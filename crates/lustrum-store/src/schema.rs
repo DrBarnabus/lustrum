@@ -172,7 +172,17 @@ mod tests {
                  WHERE name = 'change_number' AND \"notnull\"
              )",
         );
-        assert_eq!(without, ["meta", "write_run", "session_part", "skipped"]);
+        assert_eq!(
+            without,
+            [
+                "meta",
+                "write_run",
+                "price_check",
+                "skipped_price",
+                "session_part",
+                "skipped"
+            ]
+        );
     }
 
     #[test]

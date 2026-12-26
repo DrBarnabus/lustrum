@@ -22,9 +22,9 @@ mod tests {
     use serde::Serialize;
 
     use crate::{
-        ConfigurationProblemKind, ConfigurationWarningKind, LiveState, ModelCallKind, Outcome, PriceOrigin,
-        RequestPurpose, SourceMode, SourceState, StartedBy, StoringFailureReason, ToolKind, UnreadableError,
-        WaitingReason,
+        ConfigurationProblemKind, ConfigurationWarningKind, LiveState, ModelCallKind, Outcome, PriceCheckProblem,
+        PriceOrigin, RequestPurpose, SourceMode, SourceState, StartedBy, StoringFailureReason, ToolKind,
+        UnreadableError, WaitingReason,
     };
 
     fn assert_serialised_by_name<T: Copy + Serialize>(all: &[T], name: fn(T) -> &'static str) {
@@ -49,6 +49,7 @@ mod tests {
         assert_serialised_by_name(LiveState::ALL, LiveState::name);
         assert_serialised_by_name(ModelCallKind::ALL, ModelCallKind::name);
         assert_serialised_by_name(Outcome::ALL, Outcome::name);
+        assert_serialised_by_name(PriceCheckProblem::ALL, PriceCheckProblem::name);
         assert_serialised_by_name(PriceOrigin::ALL, PriceOrigin::name);
         assert_serialised_by_name(RequestPurpose::ALL, RequestPurpose::name);
         assert_serialised_by_name(SourceMode::ALL, SourceMode::name);

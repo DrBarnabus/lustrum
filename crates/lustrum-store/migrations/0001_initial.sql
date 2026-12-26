@@ -124,6 +124,23 @@ CREATE TABLE price_multiplier (
     PRIMARY KEY (price_id, applies_to, value)
 ) STRICT, WITHOUT ROWID;
 
+-- How looking for newer prices went. It has one row, or none before the first time.
+CREATE TABLE price_check (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    -- The last time that it succeeded, and the last time that it brought other prices than before.
+    checked_at INTEGER,
+    changed_at INTEGER,
+    -- NULL unless it failed the last time.
+    failed_at INTEGER,
+    failure TEXT,
+    CHECK ((failed_at IS NULL) = (failure IS NULL))
+) STRICT;
+
+-- The models that kept the price they had the last time that it succeeded, because the listed one can't be right.
+CREATE TABLE skipped_price (
+    model_name TEXT PRIMARY KEY
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE session (
     id INTEGER PRIMARY KEY,
     change_number INTEGER NOT NULL,

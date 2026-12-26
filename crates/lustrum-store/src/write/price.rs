@@ -1,4 +1,7 @@
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use lustrum_model::{LongContext, Price, PriceOrigin, Timestamp, TokenRates};
 use rusqlite::{Connection, Row, params};
@@ -307,7 +310,21 @@ impl Writer<'_> {
         Ok(prices)
     }
 
-    pub fn replace_prices(&mut self, origin: PriceOrigin, prices: &[Price]) -> Result<(), WriteError> {
+    /// Returns whether any price is different.
+    pub fn replace_prices(&mut self, lists: &[(PriceOrigin, &[Price])]) -> Result<bool, WriteError> {
+        let mut repriced = BTreeSet::new();
+        for (origin, prices) in lists {
+            repriced.extend(self.replace_prices_from(*origin, prices)?);
+        }
+        if repriced.is_empty() {
+            return Ok(false);
+        }
+        self.reprice(&repriced.into_iter().collect::<Vec<_>>())?;
+        Ok(true)
+    }
+
+    /// Returns the models whose prices are different, and whose calls still have their old costs.
+    fn replace_prices_from(&mut self, origin: PriceOrigin, prices: &[Price]) -> Result<Vec<i64>, WriteError> {
         let mut listed: BTreeMap<i64, BTreeMap<Timestamp, &Price>> = self
             .list(
                 "SELECT DISTINCT model_id FROM price WHERE origin = ?1 AND NOT withdrawn",
@@ -330,10 +347,7 @@ impl Writer<'_> {
             }
             self.caches.prices.insert(model_id, after);
         }
-        if repriced.is_empty() {
-            return Ok(());
-        }
-        self.reprice(&repriced)
+        Ok(repriced)
     }
 
     fn replace_prices_of(
