@@ -32,8 +32,8 @@ fn write_all(text: &mut String, comparison: &Comparison, skipped: &Skipped) -> f
     let left_out = comparison.without_total + comparison.outdated;
     writeln!(
         text,
-        "Sessions: {}. Compared: {}. Left out because they have no recorded total: {}, or a message that ended after \
-         it: {}.",
+        "Sessions: {}. Compared: {}. Left out because they have no recorded total: {}, or a message or client request \
+         that ended after it: {}.",
         comparison.sessions,
         comparison.sessions - left_out,
         comparison.without_total,
@@ -203,7 +203,8 @@ fn write_limits(text: &mut String, comparison: &Comparison, skipped: &Skipped) -
         (
             None,
             limits::are_enough_current(comparison),
-            "At most one in ten of the sessions with a recorded total left out because a message ended after it"
+            "At most one in ten of the sessions with a recorded total left out because a message or client request \
+             ended after it"
                 .to_owned(),
         ),
         (

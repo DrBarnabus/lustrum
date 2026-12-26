@@ -60,8 +60,9 @@ pub enum Subject {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionComparison {
     WithoutTotal,
-    /// A message ended after the latest one that the total covers.
+    /// A message or client request ended after the latest message that the total covers.
     Outdated,
+    /// Calls whose model isn't known are left out, unless the total has usage without a model too.
     Current {
         latest_message_at: Option<Timestamp>,
         models: BTreeMap<Subject, (Computed, Recorded)>,
@@ -197,11 +198,9 @@ fn of_session_query<T: OfSession>() -> String {
     format!("{} WHERE {} = ?1", T::SELECT, T::SESSION)
 }
 
-const HAS_MESSAGE_AFTER: &str = "
+const ENDED_AFTER: &str = "
     SELECT EXISTS (SELECT 1 FROM thread JOIN message ON message.thread_id = thread.id
-                   WHERE thread.session_id = ?1 AND message.occurred_at > ?2 AND message.purpose IS NULL)
-        OR EXISTS (SELECT 1 FROM thread JOIN message ON message.thread_id = thread.id
-                   WHERE thread.session_id = ?1 AND message.ended_at > ?2 AND message.purpose IS NULL)";
+                   WHERE thread.session_id = ?1 AND message.ended_at > ?2)";
 
 const WITH_TOTAL: &str = "SELECT session_id FROM recorded_total WHERE change_number > ?1";
 
@@ -239,7 +238,7 @@ impl Snapshot<'_> {
             return Ok(SessionComparison::WithoutTotal);
         };
         let (latest_message_at, ..) = total.key;
-        let is_outdated: bool = self.transaction.prepare_cached(HAS_MESSAGE_AFTER)?.query_row(
+        let is_outdated: bool = self.transaction.prepare_cached(ENDED_AFTER)?.query_row(
             params![session_id, latest_message_at.unwrap_or(Timestamp::MIN)],
             |row| row.get(0),
         )?;
@@ -247,14 +246,15 @@ impl Snapshot<'_> {
             return Ok(SessionComparison::Outdated);
         }
 
+        let names_no_model = total.by_model.contains_key(&Subject::UnnamedModel);
         let mut computed: BTreeMap<Subject, Computed> = BTreeMap::new();
         self.visit(
             &of_session_query::<rows::ModelCall>(),
             [session_id],
             |call: rows::ModelCall| {
-                if !call.withdrawn {
-                    let of_model = computed.entry(subject(call.model_id)).or_default();
-                    of_model.add(&(&call).into());
+                let subject = subject(call.model_id);
+                if !call.withdrawn && (subject != Subject::UnnamedModel || names_no_model) {
+                    computed.entry(subject).or_default().add(&(&call).into());
                 }
                 Ok::<_, ReadError>(())
             },

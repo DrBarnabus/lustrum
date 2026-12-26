@@ -136,6 +136,21 @@ fn message(session: &str, ended_at: Timestamp, model_calls: Vec<ModelCall>) -> M
     }
 }
 
+fn request(session: &str, started_at: Timestamp, ended_at: Timestamp, model_calls: Vec<ModelCall>) -> ClientRequest {
+    ClientRequest {
+        id: format!("{session} request"),
+        thread: thread(session, ThreadId::Main),
+        purpose: RequestPurpose::Compaction,
+        position: 20,
+        started_at,
+        ended_at,
+        turn: None,
+        location: None,
+        effort: None,
+        model_calls,
+    }
+}
+
 fn usage(model: Option<&str>, input: u64, output: u64) -> Usage {
     Usage {
         model: model.map(str::to_owned),
@@ -209,21 +224,9 @@ fn only_a_total_that_is_current_can_show_a_defect() {
     let ended_later = batch(vec![message("pear", 105, too_many())], vec![recorded(100)]);
     let started_later = batch(vec![message("pear", 150, too_many())], vec![recorded(100)]);
     let without_total = batch(vec![message("pear", 100, too_many())], vec![]);
-    let request = ClientRequest {
-        id: "request".to_owned(),
-        thread: thread("pear", ThreadId::Main),
-        purpose: RequestPurpose::Compaction,
-        position: 20,
-        started_at: 200,
-        ended_at: 200,
-        turn: None,
-        location: None,
-        effort: None,
-        model_calls: Vec::new(),
-    };
-    let with_later_request = Batch {
-        client_requests: vec![request],
-        ..current.clone()
+    let with_request = |started_at, ended_at| Batch {
+        client_requests: vec![request("pear", started_at, ended_at, vec![call("model-a", 200, 0)])],
+        ..batch(vec![message("pear", 100, vec![])], vec![recorded(100)])
     };
 
     for (batch, is_defect) in [
@@ -231,9 +234,36 @@ fn only_a_total_that_is_current_can_show_a_defect() {
         (ended_later, false),
         (started_later, false),
         (without_total, false),
-        (with_later_request, true),
+        (with_request(90, 100), true),
+        (with_request(90, 101), false),
+        (with_request(200, 210), false),
     ] {
         assert_eq!(Database::with(&batch).defect("pear").is_some(), is_defect, "{batch:?}");
+    }
+}
+
+#[test]
+fn a_call_without_a_model_is_only_compared_with_a_total_without_one() {
+    let unnamed = || ModelCall {
+        model: None,
+        ..call("", 200, 0)
+    };
+    let calls = || vec![call("model-a", 100, 0), unnamed()];
+    let of_model_a = || usage(Some("model-a"), 100, 0);
+    for (recorded, defect) in [
+        (vec![of_model_a()], None),
+        (vec![of_model_a(), usage(None, 200, 0)], None),
+        (
+            vec![of_model_a(), usage(None, 100, 0)],
+            Some((Measure::Input, 200, 100)),
+        ),
+    ] {
+        let mut database = Database::with(&batch(
+            vec![message("pear", 100, calls())],
+            vec![total("pear", 100, recorded.clone())],
+        ));
+
+        assert_eq!(database.defect("pear"), defect, "{recorded:?}");
     }
 }
 
@@ -325,7 +355,7 @@ fn looking_at_one_session_reads_nothing_of_the_others() {
     let calls = of_session_query::<rows::ModelCall>();
     let totals = of_session_query::<rows::RecordedTotal>();
 
-    for query in [&calls, &totals, HAS_MESSAGE_AFTER, WITH_TOTAL, CHANGED_WITH_TOTAL] {
+    for query in [&calls, &totals, ENDED_AFTER, WITH_TOTAL, CHANGED_WITH_TOTAL] {
         let explained = format!("EXPLAIN QUERY PLAN {query}");
         let mut statement = snapshot.transaction.prepare(&explained).unwrap();
         let parameters = vec![1; statement.parameter_count()];
