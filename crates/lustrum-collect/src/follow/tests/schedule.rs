@@ -6,6 +6,7 @@ const DATE: Timestamp = 1_772_445_600_000;
 struct Clock {
     start: Instant,
     seconds: f64,
+    waits: u32,
 }
 
 impl Clock {
@@ -16,7 +17,17 @@ impl Clock {
         }
     }
 
+    fn new(start: Instant) -> Self {
+        Self {
+            start,
+            seconds: 0.0,
+            waits: 0,
+        }
+    }
+
     fn wait_for(&mut self, schedule: &Schedule) -> Now {
+        self.waits += 1;
+        assert!(self.waits < 1000, "it keeps looking without a pause");
         self.seconds += schedule.wait(self.at(self.seconds).at).as_secs_f64();
         self.at(self.seconds)
     }
@@ -28,7 +39,7 @@ fn date(seconds: f64) -> Timestamp {
 
 fn schedule(is_watching: bool) -> (Schedule, Clock) {
     let start = Instant::now();
-    let clock = Clock { start, seconds: 0.0 };
+    let clock = Clock::new(start);
     (Schedule::new(Intervals::default(), is_watching, start), clock)
 }
 
@@ -329,7 +340,7 @@ fn a_planned_sweep_keeps_a_suspicion_and_lost_notifications_end_it() {
             ..Intervals::default()
         };
         let start = Instant::now();
-        let mut clock = Clock { start, seconds: 0.0 };
+        let mut clock = Clock::new(start);
         let mut schedule = Schedule::new(intervals, true, start);
         schedule.next(clock.at(0.0));
         schedule.finish(vec![], vec![], start);

@@ -41,6 +41,18 @@ fn watched_by(intervals: Intervals, start_watcher: impl FnMut() -> notify::Resul
     }
 }
 
+fn reporting(intervals: Intervals) -> (Options, Receiver<Reporter>) {
+    let (sender, reporters) = mpsc::channel();
+    let options = Options {
+        intervals,
+        start_watcher: Box::new(move |_, reporter| {
+            sender.send(reporter.clone()).unwrap();
+            Ok(Box::new(()))
+        }),
+    };
+    (options, reporters)
+}
+
 fn source(home: &Home, mode: SourceMode) -> Source {
     Source { mode, ..home.source() }
 }
@@ -169,6 +181,27 @@ fn assert_changes_are_noticed(home: &Home, followed: &mut Followed) {
 }
 
 #[test]
+fn only_a_remote_source_in_the_automatic_mode_is_polled_unasked() {
+    let polled = |reason| Following::Polling(reason);
+    for (mode, is_remote, expected) in [
+        (SourceMode::Auto, false, WATCHING),
+        (SourceMode::Auto, true, polled(PollReason::Remote)),
+        (SourceMode::Watch, true, WATCHING),
+        (SourceMode::Poll, false, polled(PollReason::Chosen)),
+    ] {
+        let volume = Volume {
+            is_remote,
+            lists_open_files_exactly: true,
+        };
+        assert_eq!(
+            Following::choose(mode, false, || Ok(volume)).unwrap(),
+            expected,
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
 fn the_operating_system_reports_changes_to_a_watched_source() {
     let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
     let options = Options {
@@ -241,17 +274,23 @@ fn a_source_that_cannot_be_watched_is_polled() {
     followed.stop();
 }
 
+/// macOS starts a watcher without opening the folder.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_watcher_that_cannot_see_the_projects_does_not_start() {
+    let home = Home::new();
+    let watched = Collector::new(&home.source(), []).watched();
+    let (signals, _received) = mpsc::channel();
+    let reporter = Reporter { watcher: 1, signals };
+    let _unreadable = Unreadable::make(&home.path("projects"));
+
+    assert!(watcher::start(&watched, &reporter).is_err());
+}
+
 #[test]
 fn a_source_whose_watcher_fails_later_is_polled() {
     let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
-    let (sender, reporters) = mpsc::channel();
-    let options = Options {
-        intervals: without_sweeps(),
-        start_watcher: Box::new(move |_, reporter| {
-            sender.send(reporter.clone()).unwrap();
-            Ok(Box::new(()))
-        }),
-    };
+    let (options, reporters) = reporting(without_sweeps());
     let mut followed = Followed::start(&home, SourceMode::Auto, options);
     followed.until_read("msg_first");
     assert_eq!(followed.following, Some(WATCHING));
@@ -269,26 +308,95 @@ fn a_source_whose_watcher_fails_later_is_polled() {
 }
 
 #[test]
-fn a_change_that_the_watcher_never_reports_is_found_and_ends_watching() {
+fn a_watcher_that_was_replaced_has_no_more_say() {
+    let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
+    let (options, reporters) = reporting(without_sweeps());
+    let mut followed = Followed::start(&home, SourceMode::Auto, options);
+    followed.until_read("msg_first");
+    let replaced = reporters.recv_timeout(LIMIT).unwrap();
+    replaced.send(Report::Changed(Change::Watched));
+    let current = reporters.recv_timeout(LIMIT).unwrap();
+
+    replaced.send(Report::Failed);
+    // The first can be read before that report is noticed.
+    for message in ["msg_second", "msg_third"] {
+        home.append(MAIN, reply(2, message));
+        current.send(Report::Unknown);
+        followed.until_read(message);
+    }
+
+    assert_eq!(followed.following, Some(WATCHING));
+    followed.stop();
+}
+
+#[test]
+fn a_change_that_was_reported_before_a_sweep_found_it_was_not_missed() {
+    let home = Home::with(MAIN, &[Main.reply(0, "msg_0", &text())]);
+    let intervals = Intervals {
+        notification: Duration::ZERO,
+        gathering: NEVER,
+        ..often()
+    };
+    let (options, reporters) = reporting(intervals);
+    let (release, released) = mpsc::channel();
+    let (sender, told) = mpsc::channel();
+    let hand_over = move |news: News| {
+        let must_wait = !messages(&news).is_empty();
+        sender.send(news).unwrap();
+        if must_wait { released.recv() } else { Ok(()) }
+    };
+    let _follower = Follower::start_with(options, &source(&home, SourceMode::Watch), [], hand_over).unwrap();
+    let reporter = reporters.recv_timeout(LIMIT).unwrap();
+
+    assert_eq!(told.recv_timeout(LIMIT).unwrap(), online(WATCHING));
+    for second in 0..5 {
+        assert_eq!(messages(&told.recv_timeout(LIMIT).unwrap()), [format!("msg_{second}")]);
+        home.append(MAIN, reply(second + 1, &format!("msg_{}", second + 1)));
+        reporter.send(Report::Changed(Change::Transcript(home.path(MAIN))));
+        release.send(()).unwrap();
+    }
+    // Otherwise the follower couldn't stop while it hands over the last one.
+    drop(release);
+}
+
+#[test]
+fn a_change_that_the_watcher_never_reports_is_found_and_ends_watching_for_good() {
+    const MISSED_CHANGE: Following = Following::Polling(PollReason::MissedChange);
+
     let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
     let intervals = Intervals {
         notification: Duration::ZERO,
         ..often()
     };
-    let mut followed = Followed::start(&home, SourceMode::Auto, watched_by(intervals, || Ok(())));
+    let (options, reporters) = reporting(intervals);
+    let mut followed = Followed::start(&home, SourceMode::Auto, options);
     followed.until_read("msg_first");
     assert_eq!(followed.following, Some(WATCHING));
 
     // One that is written while a sweep runs isn't proof.
-    for second in 2.. {
+    for second in 2..500 {
         let message = format!("msg_{second}");
         home.append(MAIN, reply(second, &message));
         followed.until_read(&message);
-        if followed.following == Some(Following::Polling(PollReason::MissedChange)) {
+        if followed.following == Some(MISSED_CHANGE) {
             break;
         }
     }
+    assert_eq!(followed.following, Some(MISSED_CHANGE));
 
+    reporters.recv_timeout(LIMIT).unwrap().send(Report::Failed);
+    // The first can be read before that report is noticed.
+    for message in ["msg_polled", "msg_polled_again"] {
+        home.append(MAIN, reply(600, message));
+        followed.until_read(message);
+    }
+    assert_eq!(followed.following, Some(MISSED_CHANGE));
+
+    let away = home.root().with_extension("away");
+    rename_when_possible(&home.root(), &away);
+    followed.until_told(&News::Status(Status::Offline));
+    rename_when_possible(&away, &home.root());
+    assert_eq!(followed.next(), online(MISSED_CHANGE));
     followed.stop();
 }
 
@@ -316,6 +424,21 @@ fn an_unreachable_source_is_tried_again_until_it_is_back() {
 
     assert_eq!(followed.next(), polling);
     followed.until_read("msg_away");
+    followed.stop();
+}
+
+#[test]
+fn a_source_whose_projects_cannot_be_listed_is_only_offline() {
+    let home = Home::with(MAIN, &[Main.reply(1, "msg_first", &text())]);
+    let unreadable = Unreadable::make(&home.path("projects"));
+    let options = watched_by(without_sweeps(), || panic!("it isn't watched"));
+    let mut followed = Followed::start(&home, SourceMode::Poll, options);
+    assert_eq!(followed.next(), News::Status(Status::Offline));
+
+    drop(unreadable);
+
+    assert_eq!(followed.next(), online(Following::Polling(PollReason::Chosen)));
+    followed.until_read("msg_first");
     followed.stop();
 }
 
@@ -465,6 +588,37 @@ fn news_that_is_refused_is_told_again() {
     assert_eq!(told.next(), Some(online(WATCHING)));
     for _ in 0..2 {
         assert_eq!(messages(&told.next().unwrap()), ["msg_first"]);
+    }
+}
+
+#[test]
+fn a_pause_is_short_again_once_everything_was_read() {
+    let home = Home::with(MAIN, &[]);
+    let (sender, stored) = mpsc::channel();
+    let mut is_refused = false;
+    let hand_over = move |news: News| {
+        if messages(&news).is_empty() {
+            return Ok(());
+        }
+        is_refused = !is_refused;
+        if is_refused {
+            return Err(());
+        }
+        sender.send(news).map_err(drop)
+    };
+    let intervals = Intervals {
+        longest_pause: NEVER,
+        ..often()
+    };
+    let options = watched_by(intervals, || Ok(()));
+    let _follower = Follower::start_with(options, &source(&home, SourceMode::Watch), [], hand_over).unwrap();
+
+    // If each pause were twice as long as the one before, the last would be over the limit.
+    let limit = Duration::from_secs(20);
+    for second in 1..=11 {
+        let message = format!("msg_{second}");
+        home.append(MAIN, reply(second, &message));
+        assert_eq!(messages(&stored.recv_timeout(limit).unwrap()), [message]);
     }
 }
 
