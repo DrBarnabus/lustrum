@@ -390,7 +390,7 @@ fn a_worker_that_hangs_is_replaced_after_the_time_limit() {
     assert_eq!(ask_until_ready(&supervisor), Err(RequestError::TimedOut));
 
     assert!(asked.elapsed() >= limits.answer);
-    ask_until_ready(&supervisor).unwrap();
+    eventually("the next worker answers", || ask(&supervisor).is_ok());
     assert!(!misbehaves(&home));
 }
 
