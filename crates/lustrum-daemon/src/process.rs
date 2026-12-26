@@ -26,8 +26,10 @@ pub struct Worker {
 pub enum Stage {
     Opening,
     Idle,
-    /// Without a job if nobody is waiting for the answer any more.
+    /// Without a job if it took too long for whoever asked.
     Answering(Option<Job>),
+    /// Answering a job that was cancelled.
+    Unwanted,
 }
 
 impl Worker {

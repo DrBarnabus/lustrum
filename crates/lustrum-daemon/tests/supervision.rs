@@ -21,11 +21,15 @@ use std::{
 
 use clap::Parser;
 use libtest_mimic::{Arguments, Trial};
-use lustrum_daemon::{Daemon, DataFolder, Limits, RequestError, Supervisor, WorkerMode};
+use lustrum_daemon::{Daemon, DataFolder, Inbox, Limits, RequestError, Supervisor, WorkerMode};
 use lustrum_model::{
-    DateRange, Dimension, Filter, Location, Message, Overview, OverviewRequest, Report, ReportRequest, StackBy, Totals,
+    DateRange, Dimension, Filter, Location, Message, Overview, OverviewRequest, Report, ReportRequest, StackBy,
+    ToolReport, ToolTotals, Totals,
 };
-use lustrum_protocol::frame::{self, Frame};
+use lustrum_protocol::{
+    self as protocol, Client, ClientError, Pending,
+    frame::{self, Frame},
+};
 use lustrum_query::{
     Replica,
     worker::{Answer, CopyPosition, Failure, Refusal, Reply, Request},
@@ -69,6 +73,9 @@ tests![
     a_worker_that_does_not_make_sense_is_replaced,
     a_request_that_waited_too_long_does_not_cost_a_healthy_worker,
     a_refused_request_does_not_cost_the_worker,
+    a_superseded_request_that_waits_never_reaches_the_worker,
+    a_superseded_request_that_runs_soon_gives_way,
+    a_superseded_request_that_ends_soon_does_not_cost_the_worker,
     an_overview_and_a_report_include_the_latest_commits,
     a_request_that_makes_no_sense_is_refused_and_does_not_cost_the_worker,
     an_answer_can_be_as_large_as_a_frame_and_no_larger,
@@ -141,7 +148,8 @@ fn be_worker() {
         now => {
             say(&Reply::Ready);
             let mut step = 0;
-            while let Some(Request::CatchUp) = frame::read(&mut io::stdin()).unwrap() {
+            while let Some(request) = frame::read::<Request>(&mut io::stdin()).unwrap() {
+                note(&folder, &request);
                 match now {
                     "crash" => return,
                     "hang" => return wait_for_end_of_input(),
@@ -160,7 +168,7 @@ fn be_worker() {
                     }
                     "answer when told" => {
                         wait_for_go_ahead(&folder, step);
-                        say(&answer());
+                        say(&answer_to(&request));
                         step += 1;
                     }
                     other => panic!("{other}"),
@@ -196,6 +204,29 @@ fn answered(answer: Answer) -> Reply {
     }
 }
 
+fn answer_to(request: &Request) -> Reply {
+    match request {
+        Request::Report(_) => answered(Answer::Report(Report::Tools(ToolReport {
+            period: None,
+            total: ToolTotals::ZERO,
+            rows: Vec::new(),
+        }))),
+        _ => answer(),
+    }
+}
+
+/// Keeps the time zone of a report, by which a test can tell it from others.
+fn note(folder: &DataFolder, request: &Request) {
+    if let Request::Report(report) = request {
+        let notes = fs::OpenOptions::new().create(true).append(true).open(notes(folder));
+        writeln!(notes.unwrap(), "{}", report.filter.time_zone).unwrap();
+    }
+}
+
+fn notes(folder: &DataFolder) -> PathBuf {
+    folder.path().join("notes")
+}
+
 fn wait_for_end_of_input() {
     io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
 }
@@ -209,6 +240,7 @@ fn patient() -> Limits {
     Limits {
         answer: Duration::from_mins(1),
         opening: LONG,
+        unwanted: LONG,
         idle: LONG,
         copy_wait: Duration::from_mins(1),
     }
@@ -427,6 +459,82 @@ fn a_refused_request_does_not_cost_the_worker() {
     assert!(worker.is_some());
     ask(&supervisor).unwrap();
     assert_eq!(supervisor.worker_id(), worker);
+}
+
+/// A daemon that clients can connect to, and whose only worker answers reports when told.
+fn listening_daemon(home: &Home, unwanted: Duration) -> (Daemon, Client) {
+    let limits = Limits { unwanted, ..patient() };
+    let mut daemon = Daemon::start(claim(&home.path()), this_program(), limits).unwrap();
+    daemon.listen(Inbox::default().stopper()).unwrap();
+    let client = Client::connect(&home.path().join("state")).unwrap();
+    (daemon, client)
+}
+
+fn report_in(time_zone: &str) -> ReportRequest {
+    ReportRequest {
+        filter: Filter::new(time_zone, DateRange::default()),
+        by: Dimension::Tool,
+    }
+}
+
+fn wait_until_asked(home: &Home, expected: &str) {
+    eventually("the worker is asked", || {
+        fs::read_to_string(notes(&home.data())).is_ok_and(|notes| notes == expected)
+    });
+}
+
+#[track_caller]
+fn assert_superseded(pending: Pending<Report>) {
+    assert!(matches!(
+        pending.wait(),
+        Err(ClientError::Refused(protocol::RequestError::Superseded))
+    ));
+}
+
+fn a_superseded_request_that_waits_never_reaches_the_worker() {
+    let home = home_where_workers(&["answer when told"]);
+    let (_daemon, client) = listening_daemon(&home, LONG);
+    let running = client.report(report_in("Europe/Paris"), None).unwrap();
+    let waiting = client.report(report_in("Europe/Rome"), Some("page")).unwrap();
+
+    let last = client.report(report_in("Europe/Oslo"), Some("page")).unwrap();
+
+    assert_superseded(waiting);
+    give_go_ahead(&home, 0);
+    give_go_ahead(&home, 1);
+    running.wait().unwrap();
+    last.wait().unwrap();
+    wait_until_asked(&home, "Europe/Paris\nEurope/Oslo\n");
+}
+
+fn a_superseded_request_that_runs_soon_gives_way() {
+    let home = home_where_workers(&["answer when told"]);
+    let (daemon, client) = listening_daemon(&home, SOON);
+    let running = client.report(report_in("Europe/Paris"), Some("page")).unwrap();
+    wait_until_asked(&home, "Europe/Paris\n");
+    let worker = daemon.analytics.worker_id();
+
+    let last = client.report(report_in("Europe/Oslo"), Some("page")).unwrap();
+
+    assert_superseded(running);
+    last.wait().unwrap();
+    assert_ne!(daemon.analytics.worker_id(), worker);
+}
+
+fn a_superseded_request_that_ends_soon_does_not_cost_the_worker() {
+    let home = home_where_workers(&["answer when told"]);
+    let (daemon, client) = listening_daemon(&home, LONG);
+    let running = client.report(report_in("Europe/Paris"), Some("page")).unwrap();
+    wait_until_asked(&home, "Europe/Paris\n");
+    let worker = daemon.analytics.worker_id();
+
+    let last = client.report(report_in("Europe/Oslo"), Some("page")).unwrap();
+    assert_superseded(running);
+    give_go_ahead(&home, 0);
+    give_go_ahead(&home, 1);
+
+    last.wait().unwrap();
+    assert_eq!(daemon.analytics.worker_id(), worker);
 }
 
 fn every_day_from(first: &str, last: &str) -> Filter {

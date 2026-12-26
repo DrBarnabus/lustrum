@@ -1,0 +1,738 @@
+use std::{
+    io::{Read, Write},
+    sync::mpsc::{self, Receiver},
+    time::Instant,
+};
+
+use lustrum_model::{
+    DateRange, Dimension, Filter, OverviewRequest, Report, ReportRequest, StackBy, Tool, ToolKind, ToolReport, ToolRow,
+    ToolTotals,
+};
+use lustrum_protocol::{
+    Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
+    RequestError, ServiceMessage,
+    frame::{self, Frame, MAX_FRAME_BYTES},
+};
+use lustrum_query::worker::{self, Failure, Refusal};
+use lustrum_store::LastChange;
+use tempfile::TempDir;
+
+use super::{connection::*, *};
+use crate::{
+    Inbox,
+    supervisor::{self, Answered, Event, Job, JobId, Outcome},
+};
+
+const PATIENCE: Duration = Duration::from_secs(60);
+/// More than any pipe or socket holds by itself.
+const MORE_THAN_FITS: usize = 1024 * 1024;
+
+/// A server whose analytics are in the hands of the test.
+struct Service {
+    folder: TempDir,
+    listening: Option<Listening>,
+    connections: Option<Connections>,
+    changes: Arc<ChangeFeed>,
+    analytics: Receiver<Event>,
+    inbox: Inbox,
+}
+
+impl Service {
+    fn start() -> Self {
+        Self::start_in(tempfile::tempdir().unwrap())
+    }
+
+    fn start_in(folder: TempDir) -> Self {
+        let (events, analytics) = mpsc::channel();
+        let inbox = Inbox::default();
+        let changes = Arc::<ChangeFeed>::default();
+        let services = Services {
+            analytics: Asker {
+                events,
+                answer_limit: PATIENCE,
+            },
+            changes: Arc::clone(&changes),
+            stopper: inbox.stopper(),
+        };
+        let connections = Connections::default();
+        Self {
+            listening: Some(Listening::start(folder.path(), &connections, services).unwrap()),
+            connections: Some(connections),
+            folder,
+            changes,
+            analytics,
+            inbox,
+        }
+    }
+
+    fn client(&self) -> Client {
+        Client::connect(self.folder.path()).unwrap()
+    }
+
+    fn raw_client(&self) -> RawClient {
+        let stream = self.silent_client();
+        assert_eq!(Hello::exchange(&stream).unwrap(), Hello::own());
+        RawClient(stream)
+    }
+
+    /// Doesn't even say hello.
+    fn silent_client(&self) -> Stream {
+        Stream::connect(self.folder.path()).unwrap()
+    }
+
+    #[track_caller]
+    fn next_job(&self) -> Job {
+        match self.analytics.recv_timeout(PATIENCE).unwrap() {
+            Event::Asked(job) => job,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[track_caller]
+    fn next_cancelled(&self) -> JobId {
+        match self.analytics.recv_timeout(PATIENCE).unwrap() {
+            Event::Cancelled(job) => job,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn change(&self, number: i64) {
+        let stored_at = 1_000 + number;
+        self.changes.tell(Some(LastChange { number, stored_at }));
+    }
+}
+
+/// Sends and receives message by message, so that a test can do what no client should.
+struct RawClient(Stream);
+
+impl RawClient {
+    fn ask(&self, id: u64, slot: Option<&str>, request: Request) {
+        let slot = slot.map(str::to_owned);
+        self.send(&Frame::new(&ClientMessage { id, slot, request }).unwrap());
+    }
+
+    fn send(&self, frame: &Frame) {
+        frame.write(&mut &self.0).unwrap();
+    }
+
+    fn send_bytes(&self, bytes: &[u8]) {
+        (&self.0).write_all(bytes).unwrap();
+    }
+
+    /// `None` once the connection has closed.
+    fn next(&self) -> Option<ServiceMessage> {
+        frame::read(&mut &self.0).unwrap()
+    }
+}
+
+fn report() -> Request {
+    Request::Report(report_request("UTC"))
+}
+
+fn report_request(time_zone: &str) -> ReportRequest {
+    ReportRequest {
+        filter: Filter::new(time_zone, DateRange::default()),
+        by: Dimension::Tool,
+    }
+}
+
+fn overview_request() -> OverviewRequest {
+    OverviewRequest {
+        filter: Filter::new("UTC", DateRange::default()),
+        stack_by: StackBy::Model,
+        now: 0,
+    }
+}
+
+fn report_of(calls: u64) -> Report {
+    Report::Tools(ToolReport {
+        period: None,
+        total: ToolTotals {
+            calls,
+            ..ToolTotals::ZERO
+        },
+        rows: Vec::new(),
+    })
+}
+
+fn answered(calls: u64, changed_at: Option<i64>) -> Outcome {
+    Ok(Answered {
+        answer: worker::Answer::Report(report_of(calls)),
+        changed_at,
+    })
+}
+
+fn answer(id: u64, calls: u64) -> Option<ServiceMessage> {
+    Some(ServiceMessage::Answer {
+        id,
+        freshness: Freshness { changed_at: None },
+        answer: Answer::Report(report_of(calls)),
+    })
+}
+
+fn error(id: impl Into<Option<u64>>, error: RequestError) -> Option<ServiceMessage> {
+    Some(ServiceMessage::Error { id: id.into(), error })
+}
+
+fn subscribed(id: u64, changed_at: Option<i64>) -> Option<ServiceMessage> {
+    Some(ServiceMessage::Answer {
+        id,
+        freshness: Freshness { changed_at },
+        answer: Answer::Subscribed,
+    })
+}
+
+fn changed(id: u64, changed_at: i64) -> Option<ServiceMessage> {
+    Some(ServiceMessage::Changed {
+        id,
+        freshness: Freshness {
+            changed_at: Some(changed_at),
+        },
+    })
+}
+
+fn is_refused<T>(result: Result<T, ClientError>, reason: RequestError) -> bool {
+    matches!(result, Err(ClientError::Refused(error)) if error == reason)
+}
+
+#[test]
+fn an_answer_says_how_fresh_it_is() {
+    let service = Service::start();
+    let client = service.client();
+    assert_eq!(*client.service(), Hello::own());
+
+    for changed_at in [Some(1_766_700_000_000), None] {
+        let pending = client.report(report_request("UTC"), None).unwrap();
+        service.next_job().finish(answered(7, changed_at));
+
+        let answer = pending.wait().unwrap();
+        assert_eq!(answer.value, report_of(7));
+        assert_eq!(answer.freshness, Freshness { changed_at });
+    }
+}
+
+#[test]
+fn an_answer_to_something_else_is_not_taken_for_one() {
+    let service = Service::start();
+    let client = service.client();
+
+    let pending = client.overview(overview_request(), None).unwrap();
+    service.next_job().finish(answered(7, None));
+
+    assert!(matches!(pending.wait(), Err(ClientError::InvalidAnswer)));
+}
+
+#[test]
+fn several_requests_are_answered_in_any_order() {
+    let service = Service::start();
+    let client = service.client();
+    let pending = [(); 3].map(|()| client.report(report_request("UTC"), None).unwrap());
+    let jobs = [(); 3].map(|()| service.next_job());
+
+    for (calls, job) in jobs.into_iter().enumerate().rev() {
+        job.finish(answered(calls as u64, None));
+    }
+
+    for (calls, pending) in pending.into_iter().enumerate() {
+        assert_eq!(pending.wait().unwrap().value, report_of(calls as u64));
+    }
+}
+
+#[test]
+fn a_request_that_fails_says_why_and_whether_to_try_again() {
+    use supervisor::RequestError as Supervised;
+
+    let service = Service::start();
+    let client = service.client();
+    for (failure, reason) in [
+        (Supervised::Preparing, RequestError::Preparing),
+        (Supervised::TimedOut, RequestError::TimedOut),
+        (Supervised::Crashed, RequestError::AnalyticsFailed),
+        (Supervised::InvalidReply, RequestError::AnalyticsFailed),
+        (
+            Supervised::NotStarted(std::io::ErrorKind::NotFound),
+            RequestError::AnalyticsFailed,
+        ),
+        (Supervised::Failed(Failure::CopyInUse), RequestError::AnalyticsFailed),
+        (Supervised::Failed(Failure::Copy), RequestError::AnalyticsFailed),
+        (Supervised::Failed(Failure::Database), RequestError::AnalyticsFailed),
+        (
+            Supervised::Failed(Failure::SqliteDatabase),
+            RequestError::AnalyticsBlocked,
+        ),
+        (
+            Supervised::Refused(Refusal::AnswerTooLarge),
+            RequestError::AnswerTooLarge,
+        ),
+        (
+            Supervised::Refused(Refusal::UnknownTimeZone),
+            RequestError::UnknownTimeZone,
+        ),
+        (
+            Supervised::Refused(Refusal::DatesOutOfOrder),
+            RequestError::DatesOutOfOrder,
+        ),
+        (Supervised::Refused(Refusal::PeriodTooLong), RequestError::PeriodTooLong),
+        (
+            Supervised::Refused(Refusal::DateOutOfRange),
+            RequestError::DateOutOfRange,
+        ),
+        (Supervised::Refused(Refusal::GroupNotFound), RequestError::GroupNotFound),
+        (Supervised::Refused(Refusal::TotalTooLarge), RequestError::TotalTooLarge),
+        (Supervised::TooLarge, RequestError::RequestTooLarge),
+    ] {
+        assert_eq!(reason.is_retryable(), failure.is_retryable(), "{failure:?}");
+        let pending = client.report(report_request("UTC"), None).unwrap();
+        service.next_job().finish(Err(failure));
+        assert!(is_refused(pending.wait(), reason), "{reason:?}");
+    }
+}
+
+#[test]
+fn once_the_analytics_have_stopped_a_request_may_be_tried_again_later() {
+    let mut service = Service::start();
+    let client = service.client();
+    let pending = client.report(report_request("UTC"), None).unwrap();
+    drop(service.next_job());
+    assert!(is_refused(pending.wait(), RequestError::Stopping));
+
+    (_, service.analytics) = mpsc::channel();
+    let pending = client.report(report_request("UTC"), None).unwrap();
+
+    assert!(is_refused(pending.wait(), RequestError::Stopping));
+    assert!(RequestError::Stopping.is_retryable());
+}
+
+#[test]
+fn a_request_takes_the_place_of_the_last_one_in_its_slot() {
+    let service = Service::start();
+    let client = service.raw_client();
+    client.ask(1, Some("page"), report());
+    client.ask(2, Some("sidebar"), report());
+    client.ask(3, None, report());
+    let [replaced, other, without_slot] = [(); 3].map(|()| service.next_job());
+
+    client.ask(4, Some("page"), report());
+
+    assert_eq!(service.next_cancelled(), replaced.id);
+    let current = service.next_job();
+    assert_eq!(client.next(), error(1, RequestError::Superseded));
+    replaced.finish(answered(1, None));
+    for (id, job) in [(2, other), (3, without_slot), (4, current)] {
+        job.finish(answered(id, None));
+        assert_eq!(client.next(), answer(id, id));
+    }
+
+    client.ask(5, Some("page"), report());
+    service.next_job().finish(answered(5, None));
+    assert_eq!(client.next(), answer(5, 5));
+}
+
+#[test]
+fn a_slot_belongs_to_one_connection() {
+    let service = Service::start();
+    let clients = [(); 2].map(|()| service.client());
+
+    let pending = clients.each_ref().map(|client| {
+        let pending = client.report(report_request("UTC"), Some("page")).unwrap();
+        (pending, service.next_job())
+    });
+
+    for (pending, job) in pending {
+        job.finish(answered(1, None));
+        pending.wait().unwrap();
+    }
+}
+
+#[test]
+fn a_client_that_leaves_ends_its_requests() {
+    let service = Service::start();
+    let client = service.raw_client();
+    client.ask(1, None, report());
+    client.ask(2, Some("page"), report());
+    let jobs = [(); 2].map(|()| service.next_job());
+
+    drop(client);
+
+    for job in &jobs {
+        assert_eq!(service.next_cancelled(), job.id);
+    }
+    for job in jobs {
+        job.finish(answered(1, None));
+    }
+    service.assert_answers();
+}
+
+#[test]
+fn a_client_that_leaves_in_the_middle_of_a_message_does_no_harm() {
+    let service = Service::start();
+    let mut message = Vec::new();
+    let frame = Frame::new(&ClientMessage {
+        id: 1,
+        slot: None,
+        request: report(),
+    });
+    frame.unwrap().write(&mut message).unwrap();
+    for length in [1, 4, message.len() - 1] {
+        let client = service.raw_client();
+        client.send_bytes(&message[..length]);
+        drop(client);
+    }
+    let silent = service.silent_client();
+    (&silent).write_all(&message[..3]).unwrap();
+    drop(silent);
+
+    service.assert_answers();
+}
+
+impl Service {
+    /// Also that nothing else has been asked of the analytics before.
+    #[track_caller]
+    fn assert_answers(&self) {
+        let client = self.client();
+        let pending = client.report(report_request("UTC"), None).unwrap();
+        self.next_job().finish(answered(42, None));
+        assert_eq!(pending.wait().unwrap().value, report_of(42));
+    }
+}
+
+#[test]
+fn a_message_that_cannot_be_understood_is_refused_without_being_quoted() {
+    let service = Service::start();
+    let client = service.raw_client();
+    for message in [
+        r#"{"id":8,"request":"secret"}"#,
+        r#"{"id":8,"request":{"secret":{}}}"#,
+        r#"{"id":8,"request":{"report":{"filter":"secret"}}}"#,
+        r#"{"id":8,"slot":["secret"],"request":"changes.subscribe"}"#,
+        r#"{"id":8}"#,
+    ] {
+        client.send_bytes(&(message.len() as u32).to_le_bytes());
+        client.send_bytes(message.as_bytes());
+        let answer = frame::read_body(&mut &client.0, MAX_FRAME_BYTES).unwrap().unwrap();
+        assert_eq!(
+            str::from_utf8(&answer).unwrap(),
+            r#"{"error":{"id":8,"error":"not_understood"}}"#
+        );
+    }
+    client.ask(9, None, report());
+    service.next_job().finish(answered(1, None));
+    assert_eq!(client.next(), answer(9, 1));
+}
+
+#[test]
+fn a_client_that_makes_no_sense_is_told_so_and_sent_away() {
+    let service = Service::start();
+    for message in ["secret", "", "[]", r#"{"id":"secret"}"#, r#"{"id":-1}"#] {
+        let client = service.raw_client();
+        client.send_bytes(&(message.len() as u32).to_le_bytes());
+        client.send_bytes(message.as_bytes());
+        assert_eq!(client.next(), error(None, RequestError::NotUnderstood), "{message}");
+        assert_eq!(client.next(), None);
+    }
+    let silent = service.silent_client();
+    (&silent).write_all(b"\x06\0\0\0secret").unwrap();
+    let mut hello = Vec::new();
+    (&silent).read_to_end(&mut hello).unwrap();
+    assert!(!String::from_utf8_lossy(&hello).contains("secret"));
+    service.assert_answers();
+}
+
+#[test]
+fn a_request_that_is_too_large_is_refused_before_it_is_read() {
+    let service = Service::start();
+    for length in [MAX_REQUEST_BYTES + 1, u32::MAX] {
+        let client = service.raw_client();
+        client.send_bytes(&length.to_le_bytes());
+        assert_eq!(client.next(), error(None, RequestError::RequestTooLarge));
+        assert_eq!(client.next(), None);
+    }
+
+    let client = service.client();
+    let too_large = report_request(&"x".repeat(MAX_REQUEST_BYTES as usize));
+    assert!(is_refused(
+        client.report(too_large, None),
+        RequestError::RequestTooLarge
+    ));
+    let envelope = Frame::new(&ClientMessage {
+        id: 1,
+        slot: None,
+        request: Request::Report(report_request("")),
+    });
+    let mut bytes = Vec::new();
+    envelope.unwrap().write(&mut bytes).unwrap();
+    let room = MAX_REQUEST_BYTES as usize - (bytes.len() - 4);
+    let pending = client.report(report_request(&"x".repeat(room)), None).unwrap();
+    service.next_job().finish(answered(1, None));
+    pending.wait().unwrap();
+}
+
+#[test]
+fn an_answer_that_is_too_large_is_refused() {
+    let service = Service::start();
+    let client = service.client();
+    let pending = client.report(report_request("UTC"), None).unwrap();
+
+    service.next_job().finish(large_answer(MAX_FRAME_BYTES as usize));
+
+    assert!(is_refused(pending.wait(), RequestError::AnswerTooLarge));
+    service.assert_answers();
+}
+
+fn large_answer(bytes: usize) -> Outcome {
+    let row = ToolRow {
+        tool: Tool {
+            name: "x".repeat(bytes),
+            kind: ToolKind::Other,
+            mcp_server: None,
+        },
+        totals: ToolTotals::ZERO,
+    };
+    let report = Report::Tools(ToolReport {
+        period: None,
+        total: ToolTotals::ZERO,
+        rows: vec![row],
+    });
+    Ok(Answered {
+        answer: worker::Answer::Report(report),
+        changed_at: None,
+    })
+}
+
+#[test]
+fn another_version_can_do_nothing_but_stop_the_service() {
+    let service = Service::start();
+    let stream = service.silent_client();
+    let other = Hello {
+        protocol_version: PROTOCOL_VERSION + 1,
+        ..Hello::own()
+    };
+    let client = RawClient(stream);
+    client.send(&Frame::new(&other).unwrap());
+    let hello: Hello = frame::read(&mut &client.0).unwrap().unwrap();
+    assert_eq!(hello, Hello::own());
+
+    client.ask(1, None, report());
+    client.ask(2, None, Request::SubscribeToChanges);
+    client.ask(3, None, Request::Stop);
+
+    assert_eq!(client.next(), error(1, RequestError::NotUnderstood));
+    assert_eq!(client.next(), error(2, RequestError::NotUnderstood));
+    assert_eq!(client.next(), Some(ServiceMessage::Stopping { id: 3 }));
+}
+
+#[test]
+fn a_client_that_leaves_without_reading_still_stops_the_service() {
+    for answers in [0, 1, 5] {
+        let service = Service::start();
+        let client = service.raw_client();
+        for id in 0..answers {
+            client.ask(id, None, report());
+            service.next_job().finish(large_answer(MORE_THAN_FITS));
+        }
+        client.ask(answers, None, Request::Stop);
+        // Requests are read in order, so the stop has been read once this one has.
+        client.ask(answers + 1, None, report());
+        let _job = service.next_job();
+
+        drop(client);
+
+        assert!(service.inbox.is_told_to_stop_within(PATIENCE), "{answers}");
+    }
+}
+
+#[test]
+fn a_client_that_does_not_read_is_only_read_from_up_to_a_limit() {
+    let service = Service::start();
+    let client = service.raw_client();
+    let other = service.client();
+
+    thread::scope(|scope| {
+        let asking = scope.spawn(|| {
+            for id in 0..10_000 {
+                let slot = None;
+                let frame = Frame::new(&ClientMessage {
+                    id,
+                    slot,
+                    request: report(),
+                });
+                if frame.unwrap().write(&mut &client.0).is_err() {
+                    return;
+                }
+            }
+        });
+        let jobs: Vec<_> = (0..MOST_UNFINISHED).map(|_| service.next_job()).collect();
+        for job in jobs {
+            job.finish(large_answer(MORE_THAN_FITS));
+        }
+        // One of them is being written, and so makes room for another.
+        let last = service.next_job();
+
+        // Were more read than that, they would come before this one.
+        let pending = other.report(report_request("UTC"), None).unwrap();
+        service.next_job().finish(answered(2, None));
+
+        assert_eq!(pending.wait().unwrap().value, report_of(2));
+        drop(last);
+        client.0.close();
+        asking.join().unwrap();
+    });
+}
+
+#[test]
+fn a_subscriber_is_told_of_the_last_change_but_not_of_each() {
+    let service = Service::start();
+    service.change(1);
+    let client = service.raw_client();
+    client.ask(1, None, Request::SubscribeToChanges);
+    assert_eq!(client.next(), subscribed(1, Some(1_001)));
+
+    service.change(1);
+    service.change(2);
+    assert_eq!(client.next(), changed(1, 1_002));
+    for number in 3..=50 {
+        service.change(number);
+    }
+
+    let notices = std::iter::from_fn(|| client.next()).take_while(|notice| *notice != changed(1, 1_050).unwrap());
+    assert!(notices.count() < 47);
+    client.ask(2, None, report());
+    service.next_job().finish(answered(1, None));
+    assert_eq!(client.next(), answer(2, 1));
+}
+
+#[test]
+fn a_new_subscription_ends_the_last_one() {
+    let service = Service::start();
+    let client = service.raw_client();
+    client.ask(1, Some("page"), Request::SubscribeToChanges);
+    assert_eq!(client.next(), subscribed(1, None));
+
+    client.ask(2, Some("changes"), Request::SubscribeToChanges);
+    assert_eq!(client.next(), error(1, RequestError::Superseded));
+    assert_eq!(client.next(), subscribed(2, None));
+    service.change(1);
+    assert_eq!(client.next(), changed(2, 1_001));
+
+    client.ask(3, Some("changes"), report());
+    assert_eq!(client.next(), error(2, RequestError::Superseded));
+    service.change(2);
+    service.next_job().finish(answered(1, None));
+    assert_eq!(client.next(), answer(3, 1));
+}
+
+#[test]
+fn the_client_hears_of_changes_beside_its_answers() {
+    let service = Service::start();
+    let client = service.client();
+    let changes = client.subscribe_to_changes().unwrap();
+    assert_eq!(changes.freshness, Freshness { changed_at: None });
+
+    let pending = client.report(report_request("UTC"), None).unwrap();
+    service.change(5);
+    assert_eq!(
+        changes.next().unwrap(),
+        Freshness {
+            changed_at: Some(1_005)
+        }
+    );
+    service.next_job().finish(answered(1, Some(1_005)));
+    assert_eq!(pending.wait().unwrap().freshness.changed_at, Some(1_005));
+
+    let newer = client.subscribe_to_changes().unwrap();
+    assert!(is_refused(changes.next(), RequestError::Superseded));
+    drop(client);
+    assert!(matches!(newer.next(), Err(ClientError::Disconnected)));
+}
+
+#[test]
+fn a_subscriber_that_does_not_read_holds_up_nobody() {
+    let service = Service::start();
+    let stuck = service.raw_client();
+    stuck.ask(1, None, Request::SubscribeToChanges);
+    let client = service.client();
+    let changes = client.subscribe_to_changes().unwrap();
+
+    for number in 1..100_000 {
+        service.change(number);
+    }
+
+    let last = 1_000 + 99_999;
+    while changes.next().unwrap().changed_at != Some(last) {}
+}
+
+#[test]
+fn silent_clients_make_room_for_others() {
+    let service = Service::start();
+    let _silent: Vec<_> = (0..MOST_CONNECTIONS + 8).map(|_| service.silent_client()).collect();
+
+    let clients: Vec<_> = (0..MOST_CONNECTIONS).map(|_| service.client()).collect();
+    // One that is answered has certainly been greeted.
+    let assert_all_are_answered = || {
+        for client in &clients {
+            let pending = client.report(report_request("UTC"), None).unwrap();
+            service.next_job().finish(answered(1, None));
+            pending.wait().unwrap();
+        }
+    };
+
+    assert_all_are_answered();
+    assert!(matches!(
+        Client::connect(service.folder.path()),
+        Err(ClientError::Disconnected)
+    ));
+    assert_all_are_answered();
+    drop(clients);
+    let started = Instant::now();
+    while Client::connect(service.folder.path()).is_err() {
+        assert!(started.elapsed() < PATIENCE);
+    }
+}
+
+#[test]
+fn stopping_waits_for_no_client() {
+    let mut service = Service::start();
+    let silent = service.silent_client();
+    let idle = service.raw_client();
+    let waiting = service.client();
+    let pending = waiting.report(report_request("UTC"), None).unwrap();
+    let _job = service.next_job();
+    let stuck = service.raw_client();
+    for id in 0..MOST_UNFINISHED as u64 {
+        stuck.ask(id, None, report());
+        service.next_job().finish(large_answer(MORE_THAN_FITS));
+    }
+
+    service.listening = None;
+    idle.ask(1, None, report());
+    service.next_job().finish(answered(1, None));
+    assert_eq!(idle.next(), answer(1, 1));
+
+    service.connections = None;
+    assert_eq!(idle.next(), None);
+    assert!(matches!(pending.wait(), Err(ClientError::Disconnected)));
+    drop((silent, stuck));
+    Service::start_in(service.folder).assert_answers();
+}
+
+#[test]
+fn stopping_never_waits_for_a_client_to_come() {
+    let (sender, stopped) = mpsc::channel();
+    thread::spawn(move || {
+        let mut folder = tempfile::tempdir().unwrap();
+        for round in 0..500 {
+            let service = Service::start_in(folder);
+            let _client = (round % 2 == 1).then(|| service.silent_client());
+            let Service {
+                folder: used,
+                listening,
+                ..
+            } = service;
+            drop(listening);
+            folder = used;
+        }
+        sender.send(()).unwrap();
+    });
+
+    stopped.recv_timeout(PATIENCE).unwrap();
+}

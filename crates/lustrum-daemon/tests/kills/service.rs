@@ -135,6 +135,7 @@ fn limits() -> Limits {
     Limits {
         answer: LONG,
         opening: LONG,
+        unwanted: LONG,
         idle: LONG,
         copy_wait: Duration::from_mins(1),
     }

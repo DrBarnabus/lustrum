@@ -13,16 +13,23 @@ mod unreadable;
 
 use std::{
     fs,
-    io::{BufRead, BufReader},
-    path::Path,
+    io::{BufRead, BufReader, Write},
+    iter,
+    path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{Arc, Mutex},
     thread,
 };
 
 use fixtures::*;
-use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
-use lustrum_query::worker::Request;
+use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits};
+use lustrum_model::{DateRange, Dimension, Filter, OverviewRequest, Report, ReportRequest, StackBy};
+use lustrum_protocol::{
+    Client, ClientError, ClientMessage, Hello, Request,
+    connection::Stream,
+    frame::{self, Frame},
+    stop_service,
+};
 use rusqlite::{Connection, OpenFlags, types::FromSql};
 use support::{Claude, Home, WORKER_PROGRAM, claim, eventually, logged_by, logged_in, lustrumd};
 use unreadable::Unreadable;
@@ -779,10 +786,191 @@ fn malformed_lines_are_logged_together_with_their_item() {
     assert!(!log.contains("unknown requests"), "{log}");
 }
 
-/// Copies what is stored for analytics as well.
-fn catch_up(home: &Home) {
-    let supervisor = Supervisor::start(WORKER_PROGRAM.into(), home.data(), Limits::default()).unwrap();
-    eventually("the copy is made", || supervisor.request(&Request::CatchUp).is_ok());
+fn state_of(home: &Home) -> PathBuf {
+    home.path().join("state")
+}
+
+fn everything_in(time_zone: &str) -> Filter {
+    Filter::new(time_zone, DateRange::default())
+}
+
+fn report_by(by: Dimension) -> ReportRequest {
+    let filter = everything_in("Europe/London");
+    ReportRequest { filter, by }
+}
+
+/// At least one of each kind. The last one stops the service.
+fn every_request() -> Vec<Request> {
+    // A new kind has to be added here and below.
+    let _ = |request| match request {
+        Request::Overview(_) | Request::Report(_) | Request::SubscribeToChanges | Request::Stop => {}
+    };
+    let mut requests = Vec::new();
+    for time_zone in ["Europe/London", CONTENT] {
+        for stack_by in [StackBy::Model, StackBy::Project] {
+            let filter = everything_in(time_zone);
+            let now = 0;
+            requests.push(Request::Overview(OverviewRequest { filter, stack_by, now }));
+        }
+    }
+    for by in [
+        Dimension::Day,
+        Dimension::Project,
+        Dimension::Branch,
+        Dimension::Model,
+        Dimension::Tool,
+        Dimension::Skill,
+        Dimension::Subagent,
+    ] {
+        requests.push(Request::Report(report_by(by)));
+    }
+    requests.extend([Request::SubscribeToChanges, Request::Stop]);
+    requests
+}
+
+/// Every byte of the answers to every request, and to some that make no sense.
+fn everything_sent_by(home: &Home) -> String {
+    let stream = Stream::connect(&state_of(home)).unwrap();
+    Hello::exchange(&stream).unwrap();
+    let mut messages: Vec<_> = [
+        format!(r#"{{"id":1,"request":"{MARKER}"}}"#),
+        format!(r#"{{"id":1,"{MARKER}":0}}"#),
+    ]
+    .map(String::into_bytes)
+    .to_vec();
+    for (id, request) in (2..).zip(every_request()) {
+        let slot = Some(MARKER.to_owned());
+        let mut message = Vec::new();
+        let frame = Frame::new(&ClientMessage { id, slot, request }).unwrap();
+        frame.write(&mut message).unwrap();
+        messages.push(message.split_off(size_of::<u32>()));
+    }
+    let next = || frame::read_body(&mut &stream, frame::MAX_FRAME_BYTES).unwrap();
+    let mut sent = Vec::new();
+    for message in messages {
+        (&stream).write_all(&(message.len() as u32).to_le_bytes()).unwrap();
+        (&stream).write_all(&message).unwrap();
+        sent.extend(next());
+    }
+    sent.extend(iter::from_fn(next));
+    sent.into_iter().map(|body| String::from_utf8(body).unwrap()).collect()
+}
+
+#[test]
+fn what_is_stored_can_be_asked_for_before_anything_is_collected() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    drop(home.collected());
+    let mut daemon = Daemon::start(claim(&home.path()), WORKER_PROGRAM.into(), Limits::default()).unwrap();
+
+    daemon.listen(Inbox::default().stopper()).unwrap();
+
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let answer = client
+        .report(report_by(Dimension::Model), None)
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert_eq!(sessions_in(&answer.value), 1);
+    let changed_at = find(&home, "SELECT changed_at FROM write_run ORDER BY id DESC LIMIT 1");
+    assert_eq!(answer.freshness.changed_at, changed_at);
+    assert!(changed_at.is_some());
+    assert_eq!(client.subscribe_to_changes().unwrap().freshness, answer.freshness);
+}
+
+impl Home {
+    /// Until everything there is has been stored.
+    fn collected(&self) -> Running {
+        let running = Running::start(&self.path());
+        wait_for_messages(self, "msg_1");
+        running
+    }
+}
+
+fn sessions_in(report: &Report) -> u64 {
+    match report {
+        Report::Usage(usage) => usage.total.sessions,
+        Report::Tools(_) => panic!("{report:?}"),
+    }
+}
+
+#[test]
+fn clients_hear_of_what_is_collected_and_then_find_it_in_their_answers() {
+    let home = Home::new();
+    let _running = Running::start(&home.path());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+
+    home.claude().write(MAIN, reply(1, "msg_1"));
+
+    loop {
+        let notice = changes.next().unwrap();
+        let answer = client.report(report_by(Dimension::Day), None).unwrap().wait().unwrap();
+        assert!(answer.freshness.changed_at >= notice.changed_at);
+        if sessions_in(&answer.value) == 1 {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_client_can_stop_it_whatever_the_others_do() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let mut running = home.collected();
+    let state = state_of(&home);
+    let silent = Stream::connect(&state).unwrap();
+    let [subscribed, idle] = [(); 2].map(|()| Client::connect(&state).unwrap());
+    let changes = subscribed.subscribe_to_changes().unwrap();
+    idle.report(report_by(Dimension::Day), None).unwrap().wait().unwrap();
+
+    stop_service(&state).unwrap();
+
+    let copy_lock = fs::File::open(home.data().copy().with_added_extension("lock")).unwrap();
+    copy_lock.try_lock().unwrap();
+    drop((claim(&home.path()), copy_lock));
+    assert!(!home.data().database().with_extension("db-wal").exists());
+    assert!(running.process.wait().unwrap().success());
+    let end = iter::repeat_with(|| changes.next()).find_map(Result::err);
+    assert!(matches!(end, Some(ClientError::Disconnected)));
+    assert!(idle.report(report_by(Dimension::Day), None).is_err());
+    let _again = Running::start(&home.path());
+    drop(silent);
+    assert!(Client::connect(&state).is_ok());
+}
+
+#[test]
+fn a_client_that_asks_it_to_stop_need_not_stay() {
+    let home = Home::new();
+    let mut running = Running::start(&home.path());
+    let stream = Stream::connect(&state_of(&home)).unwrap();
+    Hello::exchange(&stream).unwrap();
+    let request = Request::Stop;
+    let stop = Frame::new(&ClientMessage {
+        id: 1,
+        slot: None,
+        request,
+    })
+    .unwrap();
+
+    stop.write(&mut &stream).unwrap();
+    drop(stream);
+
+    assert!(running.process.wait().unwrap().success());
+}
+
+#[test]
+fn it_can_be_reached_again_after_it_was_killed() {
+    let home = Home::new();
+    let running = Running::start(&home.path());
+    let state = state_of(&home);
+    let client = Client::connect(&state).unwrap();
+
+    drop(running);
+    let _again = Running::start(&home.path());
+
+    assert!(client.subscribe_to_changes().is_err());
+    assert!(Client::connect(&state).unwrap().subscribe_to_changes().is_ok());
 }
 
 #[test]
@@ -811,7 +999,7 @@ fn no_content_reaches_a_file_or_the_log() {
         let log = MAIN.replace(".jsonl", "/subagents/model-calls/calls.jsonl.record");
         home.claude().write(&log, text_of(&requests));
         let mut command = lustrumd();
-        let running = Running::spawn(command.env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
+        let mut running = Running::spawn(command.env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
         wait_until(&home, "SELECT count(*) FROM message WHERE external_id = 'msg_last'", 1);
         wait_until(&home, "SELECT count(*) FROM message WHERE purpose IS NOT NULL", 5);
         for skipped in [
@@ -823,8 +1011,13 @@ fn no_content_reaches_a_file_or_the_log() {
             running.wait_for_log(skipped);
         }
 
-        catch_up(&home);
+        let sent = everything_sent_by(&home);
 
+        for expected in ["alder", "Bash", "unknown_time_zone", "subscribed"] {
+            assert!(sent.contains(expected), "{expected}: {sent}");
+        }
+        assert!(!sent.contains(MARKER), "{sent}");
+        running.process.wait().unwrap();
         let log = running.log();
         drop(running);
         for log in [log, logged_by("lustrumd", &home.data())] {

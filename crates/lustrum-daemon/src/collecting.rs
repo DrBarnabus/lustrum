@@ -1,8 +1,13 @@
+#[cfg(test)]
+use std::time::Duration;
 use std::{
     collections::BTreeSet,
     io, mem,
     path::Path,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
 };
 
 use lustrum_collect::{
@@ -13,7 +18,7 @@ use lustrum_model::{PriceOrigin, Source, SourceState};
 use lustrum_prices::{PriceFile, PriceFileError};
 use lustrum_store::{Store, WriteError};
 
-use crate::{Config, Daemon, config::is_same_folder};
+use crate::{Config, Daemon, config::is_same_folder, server::ChangeFeed};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -74,6 +79,11 @@ impl Inbox {
     pub fn stopper(&self) -> Stopper {
         Stopper(self.sender.clone())
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_told_to_stop_within(&self, limit: Duration) -> bool {
+        matches!(self.events.recv_timeout(limit), Ok(Event::Stop))
+    }
 }
 
 impl Stopper {
@@ -89,10 +99,12 @@ impl Daemon {
             .replace_prices(PriceOrigin::Bundled, &PriceFile::bundled()?.prices)?;
         self.store
             .replace_prices(PriceOrigin::Override, &config.price_overrides)?;
+        self.changes.tell(self.store.last_change()?);
         let mut collecting = Collecting {
             events: inbox.events,
             sources: Vec::with_capacity(config.sources.len()),
             store: &mut self.store,
+            changes: Arc::clone(&self.changes),
         };
         for source in &config.sources {
             collecting.follow(source, inbox.sender.clone())?;
@@ -108,6 +120,7 @@ struct Collecting<'a> {
     events: Receiver<Event>,
     sources: Vec<Followed>,
     store: &'a mut Store,
+    changes: Arc<ChangeFeed>,
 }
 
 struct Followed {
@@ -163,9 +176,13 @@ impl Collecting<'_> {
             let Some(followed) = self.sources.get_mut(source) else {
                 continue;
             };
-            match followed.store(&news, self.store) {
-                Ok(()) => {
+            let result = followed
+                .store(&news, self.store)
+                .and_then(|()| self.store.last_change());
+            match result {
+                Ok(last_change) => {
                     let _ = stored.send(());
+                    self.changes.tell(last_change);
                     followed.log(news, self.store);
                 }
                 Err(error) if error.is_corruption() => return Err(error.into()),

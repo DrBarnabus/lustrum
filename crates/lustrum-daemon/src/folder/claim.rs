@@ -13,6 +13,7 @@ use crate::platform;
 #[derive(Debug)]
 pub struct Claim {
     pub folders: Folders,
+    pub(crate) state: PathBuf,
     pub(crate) had_saved_folders: bool,
     _locks: [File; 2],
 }
@@ -41,6 +42,7 @@ impl Claim {
         let data_lock = data_lock.ok_or(FolderError::DataInUse)?;
         Ok(Self {
             folders,
+            state,
             had_saved_folders,
             _locks: [state_lock, data_lock],
         })
