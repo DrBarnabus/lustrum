@@ -673,6 +673,25 @@ fn a_subscriber_hears_when_an_import_begins_and_ends() {
 }
 
 #[test]
+fn a_subscriber_hears_of_news_in_the_status_at_most_twice_a_second() {
+    let service = Service::start();
+    let client = service.client();
+    let changes = client.subscribe_to_changes().unwrap();
+    service.change(1);
+    assert_eq!(changes.next().unwrap(), fresh(Some(1_001)));
+
+    let started = Instant::now();
+    for _ in 0..50 {
+        service.changes.tell_of_status();
+    }
+
+    assert_eq!(changes.next().unwrap(), fresh(Some(1_001)));
+    assert!(started.elapsed() >= TIME_BETWEEN_NOTICES - Duration::from_millis(100));
+    service.change(2);
+    assert_eq!(changes.next().unwrap(), fresh(Some(1_002)));
+}
+
+#[test]
 fn an_answer_is_incomplete_if_an_import_was_under_way_at_any_time() {
     let service = Service::start();
     let client = service.client();

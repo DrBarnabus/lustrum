@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{DateRange, Following, Remaining, SourceMode, SourceState, Timestamp};
+use crate::{DateRange, Defect, Following, Remaining, SourceMode, SourceState, Timestamp};
 
 /// Reads files that are still there again from the start. What is stored from others is kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +24,9 @@ pub struct ServiceStatus {
     pub folders: ServiceFolders,
     /// In the order of the configuration.
     pub sources: Vec<SourceStatus>,
+    /// Only sessions whose recorded total is current can have one. `None` until they have been looked for, which waits
+    /// until nothing is being imported. They are then looked for again shortly after every change.
+    pub defects: Option<FirstOf<Defect>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

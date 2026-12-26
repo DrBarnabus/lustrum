@@ -8,7 +8,7 @@ use lustrum_store::LastChange;
 
 use super::connection::Connection;
 
-/// Tells subscribed clients that stored data has changed, or that an import has begun or ended.
+/// Tells subscribed clients that stored data or something in the status that they should know of has changed.
 #[derive(Default)]
 pub struct ChangeFeed(Mutex<Feed>);
 
@@ -27,14 +27,12 @@ impl ChangeFeed {
             return;
         }
         (feed.last_change, feed.is_importing) = (last_change, is_importing);
-        let freshness = feed.freshness();
-        feed.subscribers.retain(|subscriber| match subscriber.upgrade() {
-            Some(connection) => {
-                connection.note_change(freshness);
-                true
-            }
-            None => false,
-        });
+        feed.notify();
+    }
+
+    /// Says that the status has news, even though the data is as fresh as before. Never waits for a client.
+    pub fn tell_of_status(&self) {
+        self.lock().notify();
     }
 
     pub fn freshness(&self) -> Freshness {
@@ -57,6 +55,17 @@ impl ChangeFeed {
 }
 
 impl Feed {
+    fn notify(&mut self) {
+        let freshness = self.freshness();
+        self.subscribers.retain(|subscriber| match subscriber.upgrade() {
+            Some(connection) => {
+                connection.note_change(freshness);
+                true
+            }
+            None => false,
+        });
+    }
+
     fn freshness(&self) -> Freshness {
         Freshness {
             changed_at: self.last_change.map(|change| change.stored_at),

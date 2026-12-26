@@ -391,7 +391,7 @@ impl FromAnswer for Reindexing {
     }
 }
 
-/// Notices of stored changes, and of the start and end of an import, at most two a second. Changes that come sooner share one.
+/// What [`Request::SubscribeToChanges`] tells of, at most twice a second. Changes that come sooner share one notice.
 #[derive(Debug)]
 pub struct Changes {
     /// How fresh the data was at the start of the subscription.

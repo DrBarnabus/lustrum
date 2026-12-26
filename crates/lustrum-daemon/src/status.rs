@@ -10,8 +10,8 @@ use std::{
 
 use lustrum_collect::{Online, claude_code::Progress};
 use lustrum_model::{
-    FirstOf, MalformedLines, Remaining, ServiceFolders, ServiceStatus, SkipReason, SkippedCount, Source, SourceState,
-    SourceStatus, Timestamp, UnknownType, Unreadable,
+    Defect, FirstOf, MalformedLines, Remaining, ServiceFolders, ServiceStatus, SkipReason, SkippedCount, Source,
+    SourceState, SourceStatus, Timestamp, UnknownType, Unreadable,
 };
 use lustrum_protocol::PROTOCOL_VERSION;
 
@@ -24,6 +24,8 @@ pub struct StatusBoard {
     folders: ServiceFolders,
     database_version: u32,
     sources: Mutex<Vec<Entry>>,
+    /// `None` until they have been looked for.
+    defects: Mutex<Option<FirstOf<Defect>>>,
 }
 
 #[derive(Debug)]
@@ -58,6 +60,7 @@ impl StatusBoard {
             },
             database_version,
             sources: Mutex::default(),
+            defects: Mutex::default(),
         }
     }
 
@@ -139,6 +142,15 @@ impl StatusBoard {
         });
     }
 
+    /// Returns whether any have come, gone or changed.
+    pub fn note_defects(&self, defects: impl ExactSizeIterator<Item = Defect>) -> bool {
+        let found = FirstOf::new(defects);
+        let mut known = self.lock_defects();
+        let is_news = known.as_ref().map_or(found.total > 0, |known| *known != found);
+        *known = Some(found);
+        is_news
+    }
+
     pub fn is_importing(&self) -> bool {
         self.lock().iter().any(Entry::is_importing)
     }
@@ -150,6 +162,7 @@ impl StatusBoard {
             database_version: self.database_version,
             folders: self.folders.clone(),
             sources: self.lock().iter().map(Entry::describe).collect(),
+            defects: self.lock_defects().clone(),
         }
     }
 
@@ -157,6 +170,10 @@ impl StatusBoard {
         let mut entries = self.lock();
         let entry = entries.iter_mut().find(|entry| entry.source.name == source);
         entry.map(change)
+    }
+
+    fn lock_defects(&self) -> MutexGuard<'_, Option<FirstOf<Defect>>> {
+        self.defects.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Entry>> {

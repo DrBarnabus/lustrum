@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 
 use lustrum_collect::claude_code::Failure;
-use lustrum_model::{Following, PollReason, SourceMode};
+use lustrum_model::{Following, Measure, PollReason, SessionKey, SourceMode};
 
 use super::*;
 use crate::DataFolder;
@@ -162,6 +162,30 @@ fn a_reindex_lasts_until_every_one_that_was_asked_for_is_carried_out() {
     board.note_reindexed("work", 1);
     board.note_reindexed(HOME, 1);
     assert_eq!(since(), [(None, true), (None, true)]);
+}
+
+#[test]
+fn only_other_defects_than_before_are_news() {
+    let board = board(&[]);
+    let defect = |session: &str, computed| Defect {
+        session: SessionKey {
+            agent_type: "claude-code".to_owned(),
+            id: session.to_owned(),
+        },
+        measure: Measure::Output,
+        computed,
+        recorded: 100,
+    };
+    let note = |defects: Vec<Defect>| board.note_defects(defects.into_iter());
+
+    assert!(!note(vec![]));
+    assert_eq!(board.describe().defects.unwrap().total, 0);
+    assert!(note(vec![defect("pear", 200)]));
+    assert!(!note(vec![defect("pear", 200)]));
+    assert!(note(vec![defect("pear", 300)]));
+    assert!(note(vec![defect("plum", 300)]));
+    assert!(note(vec![]));
+    assert!(!note(vec![]));
 }
 
 #[test]

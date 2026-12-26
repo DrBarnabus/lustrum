@@ -5,6 +5,7 @@
 mod collecting;
 mod config;
 mod daemon;
+mod defects;
 mod folder;
 mod log_file;
 mod platform;

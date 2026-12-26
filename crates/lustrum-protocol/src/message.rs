@@ -32,8 +32,8 @@ pub enum Request {
     Tools(ToolsRequest),
     #[serde(rename = "efficiency")]
     Efficiency(EfficiencyRequest),
-    /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed, or an import begins or
-    /// ends. A connection has one subscription, and a new one ends the last.
+    /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed, an import begins or ends,
+    /// or defects come or go. A connection has one subscription, and a new one ends the last.
     #[serde(rename = "changes.subscribe")]
     SubscribeToChanges,
     /// Answered as soon as it is certain to be carried out. The status shows how it is getting on. If one is still running,
@@ -53,6 +53,7 @@ pub enum ServiceMessage {
         freshness: Freshness,
         answer: Answer,
     },
+    /// The freshness is the same as before if only the status has news.
     Changed {
         id: u64,
         freshness: Freshness,
@@ -153,8 +154,8 @@ impl RequestError {
 #[cfg(test)]
 mod tests {
     use lustrum_model::{
-        BucketSize, Dimension, Direction, Following, Group, PollReason, SessionColumn, SourceMode, SourceState,
-        StackBy, ThreadId, ToolKind,
+        BucketSize, Dimension, Direction, Following, Group, Measure, PollReason, SessionColumn, SourceMode,
+        SourceState, StackBy, ThreadId, ToolKind,
     };
 
     use super::*;
@@ -267,6 +268,10 @@ mod tests {
         }
         for mode in SourceMode::ALL {
             assert!(EXAMPLES.contains(&format!(r#""mode":"{}""#, mode.name())), "{mode:?}");
+        }
+        for measure in Measure::ALL {
+            let name = serde_json::to_string(&measure).unwrap();
+            assert!(EXAMPLES.contains(&format!(r#""measure":{name}"#)), "{measure:?}");
         }
         for state in SourceState::ALL {
             assert!(

@@ -1,0 +1,372 @@
+use std::{
+    collections::BTreeMap,
+    io,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use lustrum_model::Defect;
+use lustrum_store::{OpenError, ReadError, ReadOnlyStore};
+
+use crate::{server::ChangeFeed, status::StatusBoard};
+
+/// From a change until its sessions are looked at, so that a session that is running isn't looked at all the time.
+const PAUSE: Duration = if cfg!(test) {
+    Duration::from_millis(20)
+} else {
+    Duration::from_secs(2)
+};
+
+#[derive(Debug, thiserror::Error)]
+enum FindError {
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error(transparent)]
+    Read(#[from] ReadError),
+}
+
+/// Looks for sessions with a defect in the background, until it is dropped.
+#[derive(Debug)]
+pub struct DefectFinder {
+    wake: Option<SyncSender<()>>,
+    has_stopped: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl DefectFinder {
+    /// Drop it before the writer closes the database, which can't remove its log while anyone else has it open.
+    pub fn start(database: PathBuf, status: Arc<StatusBoard>, changes: Arc<ChangeFeed>) -> io::Result<Self> {
+        let (wake, woken) = mpsc::sync_channel(1);
+        let has_stopped = Arc::<AtomicBool>::default();
+        let search = Search {
+            database,
+            status,
+            changes,
+            has_stopped: Arc::clone(&has_stopped),
+            checked: None,
+            defects: BTreeMap::new(),
+        };
+        let thread = thread::Builder::new()
+            .name("defects".to_owned())
+            .spawn(move || search.run(&woken))?;
+        Ok(Self {
+            wake: Some(wake),
+            has_stopped,
+            thread: Some(thread),
+        })
+    }
+
+    /// Says that something was stored, or that an import has ended. It never waits.
+    pub fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            let _ = wake.try_send(());
+        }
+    }
+}
+
+impl Drop for DefectFinder {
+    fn drop(&mut self) {
+        self.has_stopped.store(true, Relaxed);
+        self.wake = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct Search {
+    database: PathBuf,
+    status: Arc<StatusBoard>,
+    changes: Arc<ChangeFeed>,
+    has_stopped: Arc<AtomicBool>,
+    /// The latest change that has been looked at.
+    checked: Option<i64>,
+    /// By the ID of the session in the database.
+    defects: BTreeMap<i64, Defect>,
+}
+
+impl Search {
+    fn run(mut self, woken: &Receiver<()>) {
+        while woken.recv().is_ok() && rest(woken) {
+            // Its end wakes this again.
+            if self.status.is_importing() {
+                continue;
+            }
+            if let Err(error) = self.look() {
+                tracing::warn!("sessions could not be compared with their recorded totals: {error}");
+            }
+        }
+    }
+
+    /// Reads one session at a time, because the writer can't tidy up its log while anything is being read.
+    fn look(&mut self) -> Result<(), FindError> {
+        let started = Instant::now();
+        let mut database = ReadOnlyStore::open(&self.database)?;
+        let snapshot = database.snapshot()?;
+        let latest = snapshot.position().change_number;
+        let mut sessions = snapshot.sessions_with_total(self.checked)?;
+        drop(snapshot);
+        // A message can move to another session, which only shows there.
+        sessions.extend(self.defects.keys());
+        let known = self.defects.len();
+        let looked_at = sessions.len();
+        for session in sessions {
+            if self.has_stopped.load(Relaxed) {
+                return Ok(());
+            }
+            match database.snapshot()?.defect(session)? {
+                Some(defect) => {
+                    tracing::debug!(session, ?defect.measure, defect.computed, defect.recorded, "a session has a defect");
+                    self.defects.insert(session, defect);
+                }
+                None => {
+                    self.defects.remove(&session);
+                }
+            }
+        }
+        self.checked = Some(latest);
+        if self.status.note_defects(self.defects.values().cloned()) {
+            self.changes.tell_of_status();
+        }
+        let milliseconds = started.elapsed().as_millis();
+        tracing::debug!(
+            sessions = looked_at,
+            milliseconds,
+            "sessions were compared with their recorded totals"
+        );
+        if self.defects.len() > known {
+            tracing::warn!(
+                sessions = self.defects.len(),
+                "more usage was computed for some sessions than was recorded for them, so something is counted wrongly"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Returns `false` if there is nothing more to look for.
+fn rest(woken: &Receiver<()>) -> bool {
+    let end = Instant::now() + PAUSE;
+    loop {
+        match woken.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => return true,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use lustrum_collect::Online;
+    use lustrum_model::{
+        Batch, Following, Measure, Message, ModelCall, ModelCallKind, Positions, RecordedTotal, RecordedUsage, Source,
+        SourceMode, SourceState, ThreadId, ThreadKey, Timestamp, Tokens,
+    };
+    use lustrum_store::Store;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::{DataFolder, Folders};
+
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    struct Home {
+        folder: TempDir,
+        store: Store,
+        status: Arc<StatusBoard>,
+    }
+
+    impl Home {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let mut store = Store::open(folder.path().join("lustrum.db")).unwrap();
+            let source = Source {
+                name: "home".to_owned(),
+                path: "/home/sam/.claude".to_owned(),
+                agent_type: "claude-code".to_owned(),
+                mode: SourceMode::Auto,
+                state: SourceState::Online,
+            };
+            store.register_source(&source).unwrap();
+            let folders = Folders {
+                config: "/config".into(),
+                data: DataFolder::new(folder.path()),
+                default_source: "/claude".into(),
+            };
+            let status = Arc::new(StatusBoard::new(Path::new("/state"), &folders, 1));
+            status.list(&[source]);
+            Self { folder, store, status }
+        }
+
+        fn finder(&self) -> DefectFinder {
+            let database = self.folder.path().join("lustrum.db");
+            DefectFinder::start(database, Arc::clone(&self.status), Arc::default()).unwrap()
+        }
+
+        fn store(&mut self, session: &str, ended_at: Timestamp, output: u64, recorded: Option<u64>) {
+            let batch = Batch {
+                source: "home".to_owned(),
+                item: format!("{session} {ended_at}"),
+                parser_version: 1,
+                reading: 1,
+                messages: vec![message(session, ended_at, output)],
+                recorded_totals: recorded
+                    .map(|output| total(session, ended_at, output))
+                    .into_iter()
+                    .collect(),
+                ..Batch::default()
+            };
+            self.store.apply(&batch).unwrap();
+        }
+
+        fn is_complete(&self, is_complete: bool) {
+            let online = Online {
+                following: Following::Watching,
+                failures: Vec::new(),
+                unread_files: Vec::new(),
+                has_sessions_folder: true,
+                is_complete,
+            };
+            self.status.note_online("home", online, 1);
+        }
+
+        /// The sessions with a defect, or `None` before they have been looked for.
+        fn found(&self) -> Option<Vec<String>> {
+            let defects = self.status.describe().defects?;
+            Some(defects.first.into_iter().map(|defect| defect.session.id).collect())
+        }
+
+        #[track_caller]
+        fn wait_until_found(&self, sessions: &[&str]) {
+            let started = Instant::now();
+            while self.found().is_none_or(|found| found != sessions) {
+                assert!(started.elapsed() < PATIENCE, "{:?}", self.found());
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    fn message(session: &str, ended_at: Timestamp, output: u64) -> Message {
+        let call = ModelCall {
+            kind: ModelCallKind::Message,
+            model: Some("model-a".to_owned()),
+            speed: None,
+            inference_region: None,
+            web_searches: 0,
+            tokens: Tokens {
+                output,
+                ..Tokens::default()
+            },
+        };
+        Message {
+            id: format!("{session} {ended_at}"),
+            thread: ThreadKey {
+                session: session.to_owned(),
+                thread: ThreadId::Main,
+            },
+            positions: Positions { first: 0, last: 0 },
+            occurred_at: ended_at,
+            ended_at,
+            turn: None,
+            location: None,
+            stop_reason: None,
+            skill: None,
+            effort: None,
+            context_tokens: None,
+            model_calls: vec![call],
+            tool_calls: Vec::new(),
+        }
+    }
+
+    fn total(session: &str, latest_message_at: Timestamp, output: u64) -> RecordedTotal {
+        let usage = RecordedUsage {
+            model: Some("model-a".to_owned()),
+            web_searches: 0,
+            input_tokens: 0,
+            output_tokens: output,
+            thinking_tokens: None,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            cache_write_5m_tokens: None,
+            cache_write_1h_tokens: None,
+            cost_nanodollars: None,
+        };
+        RecordedTotal {
+            session: session.to_owned(),
+            position: 1,
+            latest_message_at: Some(latest_message_at),
+            usage: vec![usage],
+        }
+    }
+
+    #[test]
+    fn defects_come_and_go_with_what_is_stored() {
+        let mut home = Home::new();
+        home.is_complete(true);
+        home.store("pear", 1, 200, Some(100));
+        home.store("plum", 1, 100, Some(100));
+        let finder = home.finder();
+
+        finder.wake();
+        home.wait_until_found(&["pear"]);
+        let [defect] = home.status.describe().defects.unwrap().first.try_into().unwrap();
+        assert_eq!(
+            (defect.measure, defect.computed, defect.recorded),
+            (Measure::Output, 200, 100)
+        );
+
+        home.store("fig", 1, 300, Some(100));
+        finder.wake();
+        home.wait_until_found(&["pear", "fig"]);
+
+        // The total of a session that goes on isn't current any more.
+        home.store("pear", 2, 1, None);
+        finder.wake();
+        home.wait_until_found(&["fig"]);
+    }
+
+    #[test]
+    fn nothing_is_looked_for_until_an_import_has_ended() {
+        let mut home = Home::new();
+        home.is_complete(false);
+        home.store("pear", 1, 200, Some(100));
+        let finder = home.finder();
+
+        finder.wake();
+        thread::sleep(PAUSE * 5);
+        assert_eq!(home.found(), None);
+
+        home.is_complete(true);
+        finder.wake();
+        home.wait_until_found(&["pear"]);
+    }
+
+    #[test]
+    fn it_stops_at_once_and_leaves_the_log_to_the_writer() {
+        let mut home = Home::new();
+        home.is_complete(true);
+        for number in 0..200 {
+            home.store(&format!("session-{number}"), 1, 200, Some(100));
+        }
+        for wait in 0..20 {
+            let finder = home.finder();
+            finder.wake();
+            thread::sleep(PAUSE + Duration::from_millis(wait));
+            drop(finder);
+        }
+        let Home { folder, store, .. } = home;
+
+        drop(store);
+
+        assert!(!folder.path().join("lustrum.db-wal").exists());
+    }
+}

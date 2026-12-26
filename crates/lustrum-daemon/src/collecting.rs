@@ -19,7 +19,10 @@ use lustrum_model::{Following, PollReason, PriceOrigin, SkipReason, Source, Sour
 use lustrum_prices::{PriceFile, PriceFileError};
 use lustrum_store::{Store, WriteError};
 
-use crate::{Config, Daemon, config::is_same_folder, reindex::During, server::ChangeFeed, status::StatusBoard};
+use crate::{
+    Config, Daemon, config::is_same_folder, defects::DefectFinder, reindex::During, server::ChangeFeed,
+    status::StatusBoard,
+};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -30,6 +33,8 @@ pub enum CollectError {
     Store(#[source] WriteError),
     #[error("a source could not be followed: {0}")]
     Follower(#[source] io::Error),
+    #[error("defects can't be looked for: {0}")]
+    DefectFinder(#[source] io::Error),
     #[error("the database is damaged. The file is kept, because its history can't be collected again: {0}")]
     Damaged(#[source] WriteError),
 }
@@ -122,12 +127,18 @@ impl Daemon {
             .replace_prices(PriceOrigin::Override, &config.price_overrides)?;
         self.status.list(&config.sources);
         self.changes.tell(self.store.last_change()?, self.status.is_importing());
+        let database = self.claim.folders.data.database();
+        let defects = DefectFinder::start(database, Arc::clone(&self.status), Arc::clone(&self.changes))
+            .map_err(CollectError::DefectFinder)?;
+        // What an earlier start stored can have some even if there is nothing left to collect.
+        defects.wake();
         let mut collecting = Collecting {
             events: inbox.events,
             sources: Vec::with_capacity(config.sources.len()),
             store: &mut self.store,
             changes: Arc::clone(&self.changes),
             status: Arc::clone(&self.status),
+            defects,
         };
         for source in &config.sources {
             collecting.follow(source, inbox.sender.clone())?;
@@ -145,6 +156,7 @@ struct Collecting<'a> {
     store: &'a mut Store,
     changes: Arc<ChangeFeed>,
     status: Arc<StatusBoard>,
+    defects: DefectFinder,
 }
 
 struct Followed {
@@ -213,6 +225,7 @@ impl Collecting<'_> {
                     let _ = stored.send(());
                     followed.note(news, self.store, &self.status);
                     self.changes.tell(last_change, self.status.is_importing());
+                    self.defects.wake();
                 }
                 Err(error) if error.is_corruption() => return Err(error.into()),
                 Err(error) => tracing::error!(

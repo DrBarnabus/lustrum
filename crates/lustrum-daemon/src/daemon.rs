@@ -30,7 +30,7 @@ pub struct Daemon {
     listening: Option<Listening>,
     pub analytics: Supervisor,
     pub store: Store,
-    claim: Claim,
+    pub(crate) claim: Claim,
     connections: Connections,
     pub(crate) changes: Arc<ChangeFeed>,
     pub(crate) status: Arc<StatusBoard>,

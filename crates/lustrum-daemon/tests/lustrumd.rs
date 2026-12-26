@@ -24,9 +24,9 @@ use std::{
 use fixtures::*;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, OverviewRequest,
-    ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn, SessionsRequest,
-    SourceState, SourceStatus, StackBy, ToolsRequest,
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, Measure,
+    OverviewRequest, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn,
+    SessionsRequest, SourceState, SourceStatus, StackBy, ToolsRequest,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Client, ClientError, ClientMessage, Hello, Request, RequestError,
@@ -1054,6 +1054,61 @@ fn a_restart_does_not_forget_what_was_skipped_or_count_it_twice() {
     home.claude().append(MAIN, unknown);
     eventually("it is seen again", || imported(&home).unknown_types.first[0].times == 2);
     assert!(!running.log().contains(NEVER_SEEN), "{}", running.log());
+}
+
+#[test]
+fn a_session_that_exceeds_its_recorded_total_is_a_defect() {
+    let home = Home::new();
+    let transcript = |replies: u32| {
+        let mut lines: Vec<_> = (0..replies)
+            .map(|second| Main.reply(second, &format!("msg_{replies}_{second}"), &text()))
+            .collect();
+        lines.push(cost_state());
+        text_of(&lines)
+    };
+    home.claude().write(MAIN, transcript(3));
+    let other = transcript(1).replace(SESSION, "5e550000-0000-4000-8000-000000000002");
+    home.claude()
+        .write(&MAIN.replace("000001.jsonl", "000002.jsonl"), other);
+    let defects_become = |expected: &[&str]| {
+        eventually("the defects have been looked for", || {
+            let defects = status_of(&home).defects;
+            defects.is_some_and(|defects| {
+                let sessions = defects.first.iter().map(|defect| defect.session.id.as_str());
+                sessions.collect::<Vec<_>>() == expected
+            })
+        });
+    };
+
+    for _ in 0..2 {
+        let running = Running::start(&home.path());
+        defects_become(&[SESSION]);
+        running.wait_for_log("more usage was computed for some sessions");
+        assert!(!running.log().contains(SESSION), "{}", running.log());
+        assert!(!home.data().copy().exists());
+    }
+    let defect = {
+        let _running = Running::start(&home.path());
+        let client = Client::connect(&state_of(&home)).unwrap();
+        let changes = client.subscribe_to_changes().unwrap();
+        // Asks only when told to, so it would wait for ever if nobody said that the defects have changed.
+        let defects_are_told = |total: u64| loop {
+            changes.next().unwrap();
+            let defects = client.status().unwrap().wait().unwrap().value.defects;
+            if let Some(defects) = defects.filter(|defects| defects.total == total) {
+                break defects.first;
+            }
+        };
+        let defect = defects_are_told(1).remove(0);
+        home.claude().append(MAIN, reply(10, "msg_later"));
+        defects_are_told(0);
+        defect
+    };
+    // Three replies write 978 tokens to the cache each.
+    assert_eq!(
+        (defect.measure, defect.computed, defect.recorded),
+        (Measure::CacheWrite, 2_934, 1_718)
+    );
 }
 
 #[test]
