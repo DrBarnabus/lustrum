@@ -1,3 +1,17 @@
-//! How the programs of Lustrum talk to each other.
+//! How the app and the command line tool talk to `lustrumd`.
+//!
+//! Both sides first send a [`Hello`]. The client then sends any number of [`ClientMessage`]s, and the service answers
+//! each with a [`ServiceMessage`] of the same ID, in any order.
 
+#[cfg(feature = "connection")]
+mod client;
+#[cfg(feature = "connection")]
+pub mod connection;
 pub mod frame;
+mod hello;
+mod message;
+
+#[cfg(feature = "connection")]
+pub use client::{Changes, Client, ClientError, Fresh, Pending, stop_service};
+pub use hello::{Hello, PROTOCOL_VERSION};
+pub use message::{Answer, ClientMessage, Freshness, MAX_REQUEST_BYTES, Request, RequestError, ServiceMessage};

@@ -1,0 +1,207 @@
+use lustrum_model::{Overview, OverviewRequest, Report, ReportRequest, Timestamp};
+use serde::{Deserialize, Serialize};
+
+/// Far lower than for answers, because the service holds the requests of all its clients at once.
+pub const MAX_REQUEST_BYTES: u32 = 256 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientMessage {
+    /// Chosen by the client, which must not use it again while it can still get answers to it.
+    pub id: u64,
+    /// Ends whatever was last asked in the same slot of the same connection, unless it has been answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    pub request: Request,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Request {
+    #[serde(rename = "overview")]
+    Overview(OverviewRequest),
+    #[serde(rename = "report")]
+    Report(ReportRequest),
+    /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed. A connection has
+    /// one subscription, and a new one ends the last.
+    #[serde(rename = "changes.subscribe")]
+    SubscribeToChanges,
+    /// Answered with [`ServiceMessage::Stopping`]. The connection ends once the service has released its locks.
+    #[serde(rename = "admin.stop")]
+    Stop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceMessage {
+    Answer {
+        id: u64,
+        freshness: Freshness,
+        answer: Answer,
+    },
+    Changed {
+        id: u64,
+        freshness: Freshness,
+    },
+    Error {
+        /// `None` if it can't be told what was asked. The connection then closes.
+        id: Option<u64>,
+        error: RequestError,
+    },
+    Stopping {
+        id: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Overview(Box<Overview>),
+    Report(Report),
+    Subscribed,
+}
+
+/// How recent the data is that a message is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Freshness {
+    /// When the latest change that is included was stored, or `None` if nothing ever was. The clock can be set back, so
+    /// another time means other data, but not that it is newer.
+    pub changed_at: Option<Timestamp>,
+}
+
+/// Why a request wasn't answered. None of these quote anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestError {
+    #[error("a newer request took its place")]
+    Superseded,
+    #[error("the service is stopping")]
+    Stopping,
+    #[error("the service doesn't understand the request")]
+    NotUnderstood,
+    #[error("the request is too large")]
+    RequestTooLarge,
+    #[error("the analytics are still being prepared")]
+    Preparing,
+    #[error("the answer took too long")]
+    TimedOut,
+    #[error("the analytics failed")]
+    AnalyticsFailed,
+    #[error("another program's database is where the analytics keep theirs")]
+    AnalyticsBlocked,
+    #[error("the answer is too large to send")]
+    AnswerTooLarge,
+    #[error("there is no such time zone")]
+    UnknownTimeZone,
+    #[error("the first date is after the last")]
+    DatesOutOfOrder,
+    #[error("the dates cover too many years")]
+    PeriodTooLong,
+    #[error("a date is too far in the past or future")]
+    DateOutOfRange,
+    #[error("a group could not be found for something that was used or done")]
+    GroupNotFound,
+    #[error("a total is too large")]
+    TotalTooLarge,
+}
+
+impl RequestError {
+    /// Whether the same request may succeed if it is made again.
+    pub fn is_retryable(self) -> bool {
+        match self {
+            Self::Stopping | Self::Preparing | Self::TimedOut | Self::AnalyticsFailed => true,
+            Self::Superseded
+            | Self::NotUnderstood
+            | Self::RequestTooLarge
+            | Self::AnalyticsBlocked
+            | Self::AnswerTooLarge
+            | Self::UnknownTimeZone
+            | Self::DatesOutOfOrder
+            | Self::PeriodTooLong
+            | Self::DateOutOfRange
+            | Self::GroupNotFound
+            | Self::TotalTooLarge => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lustrum_model::{BucketSize, Dimension, Group, StackBy, ToolKind};
+
+    use super::*;
+    use crate::PROTOCOL_VERSION;
+
+    const EXAMPLES: &str = include_str!("examples.jsonl");
+
+    /// If this fails, a message has changed. From the first release on, that needs a new version as well as a new
+    /// example, because an older program would misunderstand it.
+    #[test]
+    fn messages_are_as_in_the_examples_of_this_version() {
+        assert_eq!(PROTOCOL_VERSION, 1);
+        for example in EXAMPLES.lines() {
+            let again = match serde_json::from_str::<ClientMessage>(example) {
+                Ok(message) => serde_json::to_string(&message),
+                Err(_) => serde_json::to_string(&serde_json::from_str::<ServiceMessage>(example).expect(example)),
+            };
+            assert_eq!(again.unwrap(), example);
+        }
+    }
+
+    #[test]
+    fn every_kind_of_message_has_an_example() {
+        // None of these compiles with a new kind, which then needs an example.
+        let _ = |request| match request {
+            Request::Overview(_) | Request::Report(_) | Request::SubscribeToChanges | Request::Stop => {}
+        };
+        let _ = |message| match message {
+            ServiceMessage::Answer { .. }
+            | ServiceMessage::Changed { .. }
+            | ServiceMessage::Error { .. }
+            | ServiceMessage::Stopping { .. } => {}
+        };
+        let _ = |answer| match answer {
+            Answer::Overview(_) | Answer::Report(Report::Usage(_) | Report::Tools(_)) | Answer::Subscribed => {}
+        };
+        let _ = |group| match group {
+            Group::Day(_)
+            | Group::Project(_)
+            | Group::Branch { .. }
+            | Group::Model(_)
+            | Group::Skill(_)
+            | Group::MainThread
+            | Group::Subagent(_) => {}
+        };
+        let _ = |error| match error {
+            RequestError::Superseded
+            | RequestError::Stopping
+            | RequestError::NotUnderstood
+            | RequestError::RequestTooLarge
+            | RequestError::Preparing
+            | RequestError::TimedOut
+            | RequestError::AnalyticsFailed
+            | RequestError::AnalyticsBlocked
+            | RequestError::AnswerTooLarge
+            | RequestError::UnknownTimeZone
+            | RequestError::DatesOutOfOrder
+            | RequestError::PeriodTooLong
+            | RequestError::DateOutOfRange
+            | RequestError::GroupNotFound
+            | RequestError::TotalTooLarge => {}
+        };
+        let _ = |by, stack_by, size| match (by, stack_by, size) {
+            (
+                Dimension::Day
+                | Dimension::Project
+                | Dimension::Branch
+                | Dimension::Model
+                | Dimension::Tool
+                | Dimension::Skill
+                | Dimension::Subagent,
+                StackBy::Model | StackBy::Project,
+                BucketSize::Hour | BucketSize::Day | BucketSize::Week | BucketSize::Month,
+            ) => {}
+        };
+        for kind in ToolKind::ALL {
+            assert!(EXAMPLES.contains(&format!(r#""kind":"{}""#, kind.name())), "{kind:?}");
+        }
+    }
+}

@@ -1,0 +1,117 @@
+use std::{
+    fs::{self, Permissions},
+    io::{self, ErrorKind},
+    net::Shutdown,
+    os::unix::{fs::PermissionsExt, net::SocketAddr},
+    path::{Path, PathBuf},
+};
+
+use interprocess::local_socket::{ConnectOptions, GenericFilePath, Listener, ListenerOptions, Stream, prelude::*};
+use rustix::process::geteuid;
+
+use super::{ConnectError, ListenError};
+
+/// Clients of every version look for it here.
+fn socket(state_folder: &Path) -> PathBuf {
+    state_folder.join("lustrumd.sock")
+}
+
+pub fn listen(state_folder: &Path) -> Result<Listener, ListenError> {
+    let socket = socket(state_folder);
+    if SocketAddr::from_pathname(&socket).is_err() {
+        return Err(ListenError::PathTooLong);
+    }
+    let name = socket.as_path().to_fs_name::<GenericFilePath>()?;
+    let listener = ListenerOptions::new().name(name).try_overwrite(true).create_sync()?;
+    // Whoever connects before this is still turned away by `accept`.
+    fs::set_permissions(&socket, Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+pub fn accept(listener: &Listener) -> io::Result<Stream> {
+    loop {
+        let stream = listener.accept()?;
+        if matches!(is_of_current_user(&stream), Ok(true)) {
+            return Ok(stream);
+        }
+    }
+}
+
+pub fn connect(state_folder: &Path) -> Result<Stream, ConnectError> {
+    let socket = socket(state_folder);
+    if SocketAddr::from_pathname(&socket).is_err() {
+        return Err(ConnectError::NotRunning);
+    }
+    let name = socket.as_path().to_fs_name::<GenericFilePath>()?;
+    let stream = ConnectOptions::new()
+        .name(name)
+        .connect_sync()
+        .map_err(|error| match error.kind() {
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused => ConnectError::NotRunning,
+            ErrorKind::PermissionDenied => ConnectError::OtherUser,
+            _ => error.into(),
+        })?;
+    if is_of_current_user(&stream)? {
+        Ok(stream)
+    } else {
+        Err(ConnectError::OtherUser)
+    }
+}
+
+fn is_of_current_user(stream: &Stream) -> io::Result<bool> {
+    Ok(stream.peer_creds()?.euid() == Some(geteuid().as_raw()))
+}
+
+pub fn interrupt(stream: &Stream) {
+    let Stream::UdSocket(stream) = stream;
+    let _ = stream.inner().shutdown(Shutdown::Both);
+}
+
+pub fn prepare_to_drop(_stream: &Stream) {}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use crate::connection::{
+        ConnectError, ListenError, Listener, Stream,
+        tests::{assert_leads_to, state_folder},
+    };
+
+    use super::*;
+
+    #[test]
+    fn only_its_user_may_use_the_socket() {
+        let folder = state_folder();
+        let _listener = Listener::open(folder.path()).unwrap();
+
+        let socket = fs::metadata(folder.path().join("lustrumd.sock")).unwrap();
+
+        assert_eq!(socket.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_socket_that_was_left_behind_is_replaced() {
+        let folder = state_folder();
+        let socket = folder.path().join("lustrumd.sock");
+        drop(UnixListener::bind(&socket).unwrap());
+        assert!(socket.exists());
+        assert!(matches!(Stream::connect(folder.path()), Err(ConnectError::NotRunning)));
+
+        let listener = Listener::open(folder.path()).unwrap();
+
+        assert_leads_to(&listener, folder.path());
+        drop(listener);
+        assert!(!socket.exists());
+    }
+
+    #[test]
+    fn a_path_that_is_too_long_for_a_socket_is_reported_as_such() {
+        let folder = state_folder();
+        let long = folder.path().join("x".repeat(100));
+        fs::create_dir(&long).unwrap();
+
+        assert!(matches!(Listener::open(&long), Err(ListenError::PathTooLong)));
+        assert!(matches!(Stream::connect(&long), Err(ConnectError::NotRunning)));
+    }
+}
