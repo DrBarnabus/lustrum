@@ -1,16 +1,24 @@
-use lustrum_model::{LongContext, TokenRates};
+use std::collections::BTreeMap;
+
+use lustrum_model::{LongContext, Price, TokenRates};
 
 use crate::file::read;
 
 const FILE: &str = r#"
 litellm_commit = "0123456789abcdef0123456789abcdef01234567"
+compared = 2025-07-01
 web_search = 0.01
 
 [[model]]
 names = ["model-a", "model-a-20250101"]
 speeds = { fast = 2 }
 regions = { us = 1.1 }
-unlike_litellm = "Pears are cheaper here."
+
+[model.unlike_litellm]
+reason = "Pears are cheaper here."
+speeds = { fast = 4 }
+rates = { input = 7, output = 35, cache_read = 0.7, cache_write_1h = 14 }
+long_context = { over = 100000, rates = { input = 8, output = 40 } }
 
 [[model.price]]
 from = 2025-01-01
@@ -83,15 +91,40 @@ fn a_file_without_mistakes_is_read() {
         [("us".to_owned(), 1_100_000)].into()
     );
     assert!(file.prices[4].speed_multipliers.is_empty());
-    let reason = || "Pears are cheaper here.".to_owned();
-    assert_eq!(
-        file.unlike_litellm,
-        [
-            ("model-a".to_owned(), reason()),
-            ("model-a-20250101".to_owned(), reason())
-        ]
-        .into()
-    );
+    assert_eq!(file.compared_at, 1_751_328_000_000);
+    let unlike: Vec<_> = file.unlike_litellm.iter().collect();
+    let [(first, one), (second, other)] = unlike.as_slice() else {
+        panic!("{unlike:?}");
+    };
+    assert_eq!([first.as_str(), second], ["model-a", "model-a-20250101"]);
+    assert_eq!(one.reason, "Pears are cheaper here.");
+    let theirs = Price {
+        model: "model-a".to_owned(),
+        starts_at: file.compared_at,
+        rates: TokenRates {
+            input: 7_000_000_000,
+            output: 35_000_000_000,
+            cache_read: Some(700_000_000),
+            cache_write_5m: None,
+            cache_write_1h: Some(14_000_000_000),
+        },
+        long_context: Some(LongContext {
+            threshold_tokens: 100_000,
+            rates: TokenRates {
+                input: 8_000_000_000,
+                output: 40_000_000_000,
+                cache_read: None,
+                cache_write_5m: None,
+                cache_write_1h: None,
+            },
+        }),
+        web_search_nanodollars: Some(10_000_000),
+        speed_multipliers: [("fast".to_owned(), 4_000_000)].into(),
+        inference_region_multipliers: BTreeMap::new(),
+    };
+    assert_eq!(one.price, theirs);
+    let model = (*second).clone();
+    assert_eq!(other.price, Price { model, ..theirs });
 }
 
 #[test]
@@ -135,7 +168,25 @@ fn every_mistake_is_refused() {
             r#"["cache_reads"]"#,
             "unknown variant `cache_reads`",
         ),
-        ("cache_read = 0.3, ", "", "missing field `cache_read`"),
+        ("cache_read = 0.3, ", "", "2025-01-01 has no cache_read rate"),
+        ("cache_write_1h = 8 ", "", "2025-06-01 has no cache_write_1h rate"),
+        ("cache_write_5m = 3.75, ", "", "2025-01-01 has no cache_write_5m rate"),
+        ("input = 3, ", "", "missing field `input`"),
+        ("2025-07-01", "2025-07-01T09:30:00Z", "comparison isn't a plain date"),
+        ("compared = 2025-07-01\n", "", "missing field `compared`"),
+        ("reason = \"Pears are cheaper here.\"\n", "", "missing field `reason`"),
+        (
+            "input = 7",
+            "input = 0",
+            "from LiteLLM has a rate that isn't above zero",
+        ),
+        (
+            "over = 100000",
+            "over = 0",
+            "from LiteLLM has a long context that starts at nothing",
+        ),
+        ("fast = 4", "fast = 0.4", "fast isn't a multiplier above one"),
+        ("speeds = { fast = 4 }", "web_search = 0", "a web search needs a price"),
         ("input = 3", "input = 0", "a rate that isn't above zero"),
         ("input = 3", "input = -3", "a rate that isn't above zero"),
         ("input = 3", "input = nan", "a rate that isn't above zero"),
@@ -176,4 +227,24 @@ fn a_model_needs_a_price() {
     let without = FILE[..start].replace(r#"names = ["model-b"]"#, "names = [\"model-b\"]\nprice = []");
 
     assert_eq!(read(&without).unwrap_err().to_string(), "model-b has no price");
+}
+
+#[test]
+fn a_recorded_price_of_litellms_must_differ() {
+    let start = FILE.find("speeds = { fast = 4 }").unwrap();
+    let end = FILE.find("[[model.price]]").unwrap();
+    let june = FILE.find("rates = { input = 2,").unwrap();
+    let same = &FILE[june..FILE.rfind("[[model]]").unwrap()];
+    let recorded = |more: &str| {
+        let theirs = format!("speeds = {{ fast = 2 }}\nregions = {{ us = 1.1 }}\n{more}{same}");
+        read(&format!("{}{theirs}{}", &FILE[..start], &FILE[end..]))
+    };
+
+    assert_eq!(
+        recorded("").unwrap_err().to_string(),
+        "model-a: LiteLLM's price is recorded, but it is the same"
+    );
+    let differs = recorded("web_search = 0.02\n").unwrap();
+    let theirs = &differs.unlike_litellm["model-a"].price;
+    assert_eq!(theirs.web_search_nanodollars, Some(20_000_000));
 }

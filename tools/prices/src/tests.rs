@@ -11,13 +11,15 @@ use std::{
 
 use jiff::civil::date;
 use lustrum_model::{LongContext, Price, TokenRates};
-use lustrum_prices::PriceFile;
+use lustrum_prices::{PriceFile, UnlikeLitellm};
 
 use crate::{history::Version, report::Report, whats_new};
 
 const LIST: &str = "model_prices_and_context_window.json";
 const FIRST: &str = "0123456789abcdef0123456789abcdef01234567";
 const SECOND: &str = "89abcdef0123456789abcdef0123456789abcdef";
+/// 1 May 2026, the date of the first version.
+const COMPARED_AT: i64 = 1_777_593_600_000;
 
 fn entry(fields: &str) -> String {
     format!(
@@ -55,6 +57,7 @@ fn pear(starts_at: i64) -> Price {
 fn file(litellm_commit: &str, prices: Vec<Price>) -> PriceFile {
     PriceFile {
         litellm_commit: litellm_commit.to_owned(),
+        compared_at: COMPARED_AT,
         unlike_litellm: BTreeMap::new(),
         prices,
     }
@@ -73,7 +76,7 @@ fn report_with(file: &PriceFile, versions: &[String]) -> String {
         };
         report.add(&version, text.as_bytes());
     }
-    report.finish(SECOND)
+    report.finish(SECOND, date(2026, 5, 20))
 }
 
 #[test]
@@ -108,7 +111,7 @@ claude-quince-2
 Latest bundled prices that differ from LiteLLM's:
   claude-plum-3: not bundled
 
-Newer versions compared: 2. Latest commit: 89abcdef0123456789abcdef0123456789abcdef.
+Newer versions compared: 2. Latest commit: 89abcdef0123456789abcdef0123456789abcdef, compared on 2026-05-20.
 "
     );
 }
@@ -130,7 +133,7 @@ fn only_what_sets_a_price_through_the_anthropic_api_counts() {
 
     assert_eq!(
         report(&versions),
-        format!("Nothing new. Newer versions compared: 1. Latest commit: {SECOND}.\n")
+        format!("Nothing new. Newer versions compared: 1. Latest commit: {SECOND}, compared on 2026-05-20.\n")
     );
 }
 
@@ -159,15 +162,74 @@ fn latest_prices_are_compared_with_litellms_even_when_nothing_is_new() {
                     output over 200k 15, not none";
     assert_eq!(differences(&wrong).as_deref(), Some(expected));
 
-    let reason = [("claude-pear-1".to_owned(), "pears are dear".to_owned())];
-    wrong.unlike_litellm = reason.clone().into();
+    let unlike = UnlikeLitellm {
+        reason: "pears are dear".to_owned(),
+        price: same.clone(),
+    };
+    let unlike: BTreeMap<_, _> = [("claude-pear-1".to_owned(), unlike)].into();
+    wrong.unlike_litellm = unlike.clone();
     assert_eq!(differences(&wrong), Some(format!("{expected} (meant: pears are dear)")));
     let mut stale = file(FIRST, vec![same]);
-    stale.unlike_litellm = reason.into();
+    stale.unlike_litellm = unlike;
     assert_eq!(
         differences(&stale).as_deref(),
         Some("the same, though it is meant to differ")
     );
+}
+
+/// What the report says is wrong in the bundled file.
+fn mistakes(file: &PriceFile, versions: &[String]) -> Vec<String> {
+    let report = report_with(file, versions);
+    let mistakes = report
+        .lines()
+        .filter_map(|line| line.strip_prefix("Wrong in the bundled file: "));
+    mistakes.map(str::to_owned).collect()
+}
+
+#[test]
+fn every_difference_must_be_recorded_as_it_was_in_the_version_that_was_compared() {
+    let versions = [
+        list(&[("claude-pear-1", entry("")), ("claude-quince-2", entry(""))]),
+        list(&[("claude-pear-1", entry("").replace("1.5e-05", "2e-05"))]),
+    ];
+    let mut dear = pear(0);
+    dear.rates.output += 1_000_000_000;
+    let mut unlike = file(FIRST, vec![dear.clone()]);
+    let unrecorded = "`unlike_litellm` doesn't say what LiteLLM listed for claude-pear-1: output 16, not 15.";
+    assert_eq!(mistakes(&unlike, &versions), [unrecorded]);
+
+    let mut record = |price| {
+        let reason = "pears are dear".to_owned();
+        unlike.unlike_litellm = [("claude-pear-1".to_owned(), UnlikeLitellm { reason, price })].into();
+        mistakes(&unlike, &versions)
+    };
+    assert_eq!(record(pear(0)), [""; 0]);
+    dear.rates.output += 1_000_000_000;
+    assert_eq!(record(dear), [unrecorded.replace("16", "17")]);
+}
+
+#[test]
+fn the_day_of_the_comparison_must_fit_the_versions() {
+    let versions = [
+        list(&[("claude-pear-1", entry(""))]),
+        list(&[]),
+        list(&[("claude-pear-1", entry(""))]),
+    ];
+    let compared_on = |day: i64| {
+        let compared_at = COMPARED_AT + (day - 1) * 86_400_000;
+        let file = PriceFile {
+            compared_at,
+            ..file(FIRST, vec![pear(0)])
+        };
+        mistakes(&file, &versions)
+    };
+
+    assert_eq!(compared_on(1), [""; 0]);
+    assert_eq!(compared_on(2), [""; 0]);
+    assert_eq!(compared_on(0), ["`compared` is before the day of `litellm_commit`."]);
+    let too_late = "`compared` is after a version that is newer than `litellm_commit`.";
+    assert_eq!(compared_on(3), [too_late]);
+    assert_eq!(compared_on(21), [too_late, "`compared` is in the future."]);
 }
 
 #[test]
@@ -200,7 +262,9 @@ fn a_version_that_cannot_be_read_is_skipped() {
 
     assert_eq!(
         report(&versions),
-        format!("Nothing new. Newer versions compared: 1. Latest commit: {SECOND}. Versions that can't be read: 2.\n")
+        format!(
+            "Nothing new. Newer versions compared: 1. Latest commit: {SECOND}, compared on 2026-05-20. Versions that can't be read: 2.\n"
+        )
     );
 }
 
@@ -274,7 +338,7 @@ fn versions_come_from_the_main_branch_of_a_repository() {
     let path = folder.to_str().unwrap().replace('\\', "/");
     let url = format!("file:///{}", path.trim_start_matches('/'));
 
-    let report = whats_new(&url, &file(&reviewed, vec![pear(0)])).unwrap();
+    let report = whats_new(&url, &file(&reviewed, vec![pear(0)]), date(2026, 5, 20)).unwrap();
 
     let changes: Vec<_> = report.lines().filter(|line| line.contains("->")).collect();
     assert_eq!(changes.len(), 1, "{report}");
@@ -283,11 +347,13 @@ fn versions_come_from_the_main_branch_of_a_repository() {
         "{report}"
     );
     assert!(
-        report.ends_with(&format!("Newer versions compared: 1. Latest commit: {latest}.\n")),
+        report.ends_with(&format!(
+            "Newer versions compared: 1. Latest commit: {latest}, compared on 2026-05-20.\n"
+        )),
         "{report}"
     );
 
-    whats_new(&url, &file(FIRST, Vec::new())).unwrap_err();
+    whats_new(&url, &file(FIRST, Vec::new()), date(2026, 5, 20)).unwrap_err();
 }
 
 const SERVER: &str = "PRICE_HISTORY_TEST_SERVER";
@@ -334,7 +400,7 @@ fn read_request(stream: &TcpStream) -> String {
 #[test]
 fn requests_say_nothing_about_the_user() {
     if let Ok(url) = env::var(SERVER) {
-        whats_new(&url, &file(FIRST, Vec::new())).unwrap_err();
+        whats_new(&url, &file(FIRST, Vec::new()), date(2026, 5, 20)).unwrap_err();
         return;
     }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

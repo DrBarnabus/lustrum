@@ -7,6 +7,7 @@ mod tests;
 
 use std::{error::Error, process::ExitCode};
 
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use lustrum_prices::PriceFile;
 
 use history::{History, HistoryError};
@@ -28,12 +29,13 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<String, Box<dyn Error>> {
-    Ok(whats_new(LITELLM, &PriceFile::bundled()?)?)
+    let today = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date();
+    Ok(whats_new(LITELLM, &PriceFile::bundled()?, today)?)
 }
 
-fn whats_new(url: &str, bundled: &PriceFile) -> Result<String, HistoryError> {
+fn whats_new(url: &str, bundled: &PriceFile, today: Date) -> Result<String, HistoryError> {
     let history = History::fetch(url)?;
     let mut report = Report::new(bundled);
     history.visit(&bundled.litellm_commit, |version, text| report.add(version, text))?;
-    Ok(report.finish(history.latest()))
+    Ok(report.finish(history.latest(), today))
 }

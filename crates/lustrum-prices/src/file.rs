@@ -1,11 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter,
+};
 
 use jiff::{civil::Date, tz::TimeZone};
 use lustrum_model::{LongContext, Price, Timestamp, TokenRates};
 use serde::Deserialize;
 use toml::value::Datetime;
 
-use crate::PriceFile;
+use crate::{PriceFile, UnlikeLitellm, costs_the_same};
 
 const NANODOLLARS: f64 = 1_000_000_000.0;
 const MILLION: u64 = 1_000_000;
@@ -17,6 +20,8 @@ pub enum PriceFileError {
     Format(#[from] toml::de::Error),
     #[error("the LiteLLM commit isn't a full commit ID")]
     Commit,
+    #[error("the day of the comparison isn't a plain date")]
+    Compared,
     #[error("a web search needs a price above zero, to the nano-dollar")]
     WebSearch,
     #[error("a model has no name")]
@@ -35,6 +40,12 @@ pub enum PriceFileError {
     NoSource { model: String, from: String },
     #[error("{model}: the price from {from} has a rate that isn't above zero, to the nano-dollar")]
     Rate { model: String, from: String },
+    #[error("{model}: the price from {from} has no {rate} rate")]
+    MissingRate {
+        model: String,
+        from: String,
+        rate: &'static str,
+    },
     #[error("{model}: the price from {from} has a long context that starts at nothing")]
     Threshold { model: String, from: String },
     #[error("{model}: the price from {from} should name these rates as unusual: [{unusual}]")]
@@ -43,6 +54,8 @@ pub enum PriceFileError {
         from: String,
         unusual: String,
     },
+    #[error("{0}: LiteLLM's price is recorded, but it is the same")]
+    LikeLitellm(String),
 }
 
 /// A rate that is normally a fixed multiple of the input rate.
@@ -89,6 +102,7 @@ impl Ratio {
 #[serde(deny_unknown_fields)]
 struct File {
     litellm_commit: String,
+    compared: Datetime,
     web_search: f64,
     model: Vec<Model>,
 }
@@ -101,7 +115,7 @@ struct Model {
     speeds: Speeds,
     #[serde(default)]
     regions: Regions,
-    unlike_litellm: Option<String>,
+    unlike_litellm: Option<LitellmRates>,
     price: Vec<DatedRates>,
 }
 
@@ -128,6 +142,19 @@ struct DatedRates {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LitellmRates {
+    reason: String,
+    #[serde(default)]
+    speeds: Speeds,
+    #[serde(default)]
+    regions: Regions,
+    web_search: Option<f64>,
+    rates: Rates,
+    long_context: Option<LongRates>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LongRates {
     over: u64,
     rates: Rates,
@@ -138,9 +165,9 @@ struct LongRates {
 struct Rates {
     input: f64,
     output: f64,
-    cache_read: f64,
-    cache_write_5m: f64,
-    cache_write_1h: f64,
+    cache_read: Option<f64>,
+    cache_write_5m: Option<f64>,
+    cache_write_1h: Option<f64>,
     #[serde(default)]
     unusual: BTreeSet<Ratio>,
 }
@@ -155,25 +182,35 @@ pub fn read(text: &str) -> Result<PriceFile, PriceFileError> {
     if !is_commit {
         return Err(PriceFileError::Commit);
     }
+    let compared_at = start_of_day(&file.compared).ok_or(PriceFileError::Compared)?;
     let web_search = nanodollars(file.web_search).ok_or(PriceFileError::WebSearch)?;
     let mut names = BTreeSet::new();
     let mut prices = Vec::new();
     let mut unlike_litellm = BTreeMap::new();
     for model in &file.model {
         let model_prices = model.prices(web_search)?;
+        let litellm_price = model.litellm_price(compared_at, web_search, model_prices.last())?;
         for name in &model.names {
             if !names.insert(name) {
                 return Err(PriceFileError::ListedTwice(name.clone()));
             }
-            prices.extend(model_prices.iter().map(|price| Price {
+            let named = |price: &Price| Price {
                 model: name.clone(),
                 ..price.clone()
+            };
+            prices.extend(model_prices.iter().map(named));
+            unlike_litellm.extend(litellm_price.iter().map(|unlike| {
+                let unlike = UnlikeLitellm {
+                    reason: unlike.reason.clone(),
+                    price: named(&unlike.price),
+                };
+                (name.clone(), unlike)
             }));
-            unlike_litellm.extend(model.unlike_litellm.iter().map(|reason| (name.clone(), reason.clone())));
         }
     }
     Ok(PriceFile {
         litellm_commit: file.litellm_commit,
+        compared_at,
         unlike_litellm,
         prices,
     })
@@ -193,11 +230,27 @@ impl Model {
         let inference_region_multipliers = multipliers(name, "us", self.regions.us)?;
         let mut prices: Vec<Price> = Vec::with_capacity(self.price.len());
         for dated in &self.price {
+            let from = dated.from.to_string();
+            let Some(starts_at) = start_of_day(&dated.from) else {
+                return Err(PriceFileError::NotADate {
+                    model: name.clone(),
+                    from,
+                });
+            };
+            for rates in iter::once(&dated.rates).chain(dated.long_context.as_ref().map(|long| &long.rates)) {
+                if let Some(rate) = rates.missing() {
+                    return Err(PriceFileError::MissingRate {
+                        model: name.clone(),
+                        from,
+                        rate: rate.name(),
+                    });
+                }
+            }
             let price = Price {
                 model: name.clone(),
-                starts_at: dated.starts_at(name)?,
-                rates: dated.token_rates(name, &dated.rates)?,
-                long_context: dated.long_context(name)?,
+                starts_at,
+                rates: dated.rates.read(name, &from)?,
+                long_context: long_context(name, &from, dated.long_context.as_ref())?,
                 web_search_nanodollars: Some(web_search),
                 speed_multipliers: speed_multipliers.clone(),
                 inference_region_multipliers: inference_region_multipliers.clone(),
@@ -205,69 +258,104 @@ impl Model {
             if prices.last().is_some_and(|last| last.starts_at >= price.starts_at) {
                 return Err(PriceFileError::OutOfOrder {
                     model: name.clone(),
-                    from: dated.from.to_string(),
+                    from,
                 });
             }
             if !dated.source.starts_with("https://") {
                 return Err(PriceFileError::NoSource {
                     model: name.clone(),
-                    from: dated.from.to_string(),
+                    from,
                 });
             }
             prices.push(price);
         }
         Ok(prices)
     }
-}
 
-impl DatedRates {
-    fn starts_at(&self, model: &str) -> Result<Timestamp, PriceFileError> {
-        start_of_day(&self.from).ok_or_else(|| PriceFileError::NotADate {
-            model: model.to_owned(),
-            from: self.from.to_string(),
-        })
-    }
-
-    fn long_context(&self, model: &str) -> Result<Option<LongContext>, PriceFileError> {
-        let Some(long) = &self.long_context else {
+    fn litellm_price(
+        &self,
+        compared_at: Timestamp,
+        web_search: u64,
+        latest: Option<&Price>,
+    ) -> Result<Option<UnlikeLitellm>, PriceFileError> {
+        const FROM: &str = "LiteLLM";
+        let (Some(theirs), Some(latest)) = (&self.unlike_litellm, latest) else {
             return Ok(None);
         };
-        if long.over == 0 {
-            return Err(PriceFileError::Threshold {
-                model: model.to_owned(),
-                from: self.from.to_string(),
-            });
+        let model = &latest.model;
+        let price = Price {
+            model: model.clone(),
+            starts_at: compared_at,
+            rates: theirs.rates.read(model, FROM)?,
+            long_context: long_context(model, FROM, theirs.long_context.as_ref())?,
+            web_search_nanodollars: match theirs.web_search {
+                Some(price) => Some(nanodollars(price).ok_or(PriceFileError::WebSearch)?),
+                None => Some(web_search),
+            },
+            speed_multipliers: multipliers(model, "fast", theirs.speeds.fast)?,
+            inference_region_multipliers: multipliers(model, "us", theirs.regions.us)?,
+        };
+        if costs_the_same(&price, latest) {
+            return Err(PriceFileError::LikeLitellm(model.clone()));
         }
-        Ok(Some(LongContext {
-            threshold_tokens: long.over,
-            rates: self.token_rates(model, &long.rates)?,
+        Ok(Some(UnlikeLitellm {
+            reason: theirs.reason.clone(),
+            price,
         }))
     }
+}
 
-    fn token_rates(&self, model: &str, rates: &Rates) -> Result<TokenRates, PriceFileError> {
+impl Rates {
+    fn missing(&self) -> Option<Ratio> {
+        [
+            (Ratio::CacheRead, self.cache_read),
+            (Ratio::CacheWrite5m, self.cache_write_5m),
+            (Ratio::CacheWrite1h, self.cache_write_1h),
+        ]
+        .into_iter()
+        .find_map(|(ratio, rate)| rate.is_none().then_some(ratio))
+    }
+
+    fn read(&self, model: &str, from: &str) -> Result<TokenRates, PriceFileError> {
         let nanodollars = |dollars: f64| {
             nanodollars(dollars).ok_or_else(|| PriceFileError::Rate {
                 model: model.to_owned(),
-                from: self.from.to_string(),
+                from: from.to_owned(),
             })
         };
         let token_rates = TokenRates {
-            input: nanodollars(rates.input)?,
-            output: nanodollars(rates.output)?,
-            cache_read: Some(nanodollars(rates.cache_read)?),
-            cache_write_5m: Some(nanodollars(rates.cache_write_5m)?),
-            cache_write_1h: Some(nanodollars(rates.cache_write_1h)?),
+            input: nanodollars(self.input)?,
+            output: nanodollars(self.output)?,
+            cache_read: self.cache_read.map(nanodollars).transpose()?,
+            cache_write_5m: self.cache_write_5m.map(nanodollars).transpose()?,
+            cache_write_1h: self.cache_write_1h.map(nanodollars).transpose()?,
         };
         let unusual = Ratio::broken_by(&token_rates);
-        if unusual != rates.unusual {
+        if unusual != self.unusual {
             return Err(PriceFileError::Unusual {
                 model: model.to_owned(),
-                from: self.from.to_string(),
+                from: from.to_owned(),
                 unusual: unusual.into_iter().map(Ratio::name).collect::<Vec<_>>().join(", "),
             });
         }
         Ok(token_rates)
     }
+}
+
+fn long_context(model: &str, from: &str, long: Option<&LongRates>) -> Result<Option<LongContext>, PriceFileError> {
+    let Some(long) = long else {
+        return Ok(None);
+    };
+    if long.over == 0 {
+        return Err(PriceFileError::Threshold {
+            model: model.to_owned(),
+            from: from.to_owned(),
+        });
+    }
+    Ok(Some(LongContext {
+        threshold_tokens: long.over,
+        rates: long.rates.read(model, from)?,
+    }))
 }
 
 fn multipliers(model: &str, value: &str, times: Option<f64>) -> Result<BTreeMap<String, u64>, PriceFileError> {

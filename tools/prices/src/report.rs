@@ -3,8 +3,9 @@ use std::{
     fmt::Write,
 };
 
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use lustrum_prices::{
-    PriceFile,
+    PriceFile, UnlikeLitellm,
     litellm::{self, Entry, List},
 };
 
@@ -14,10 +15,12 @@ use crate::history::Version;
 pub struct Report {
     /// Each model's latest price.
     bundled: List,
-    unlike_litellm: BTreeMap<String, String>,
+    unlike_litellm: BTreeMap<String, UnlikeLitellm>,
+    compared: Date,
+    mistakes: BTreeSet<String>,
     known: Option<List>,
     changes: BTreeMap<String, Vec<String>>,
-    compared: usize,
+    newer: usize,
     skipped: usize,
 }
 
@@ -36,21 +39,33 @@ impl Report {
                 .map(|(name, price)| (name.clone(), Entry::from(price)))
                 .collect(),
             unlike_litellm: file.unlike_litellm.clone(),
+            compared: Timestamp::from_millisecond(file.compared_at)
+                .unwrap_or_default()
+                .to_zoned_datetime(TimeZone::UTC)
+                .date(),
+            mistakes: BTreeSet::new(),
             known: None,
             changes: BTreeMap::new(),
-            compared: 0,
+            newer: 0,
             skipped: 0,
         }
     }
 
-    /// The first version that can be read is what the others are compared with.
+    /// The first version is the one that the bundled prices were compared with.
     pub fn add(&mut self, version: &Version, text: &[u8]) {
-        let Some(entries) = litellm::read(text) else {
+        let entries = litellm::read(text);
+        if self.known.is_none() && self.skipped == 0 {
+            self.check_comparison(version, entries.as_ref());
+        } else if version.date < self.compared {
+            self.mistakes
+                .insert("`compared` is after a version that is newer than `litellm_commit`".to_owned());
+        }
+        let Some(entries) = entries else {
             self.skipped += 1;
             return;
         };
         if let Some(known) = &self.known {
-            self.compared += 1;
+            self.newer += 1;
             let names: BTreeSet<_> = known.keys().chain(entries.keys()).collect();
             for name in names {
                 let change = describe(known.get(name), entries.get(name));
@@ -66,7 +81,29 @@ impl Report {
         self.known = Some(entries);
     }
 
-    pub fn finish(self, latest: &str) -> String {
+    fn check_comparison(&mut self, version: &Version, entries: Option<&List>) {
+        if version.date > self.compared {
+            self.mistakes
+                .insert("`compared` is before the day of `litellm_commit`".to_owned());
+        }
+        for (name, theirs) in entries.into_iter().flatten() {
+            let recorded = match self.unlike_litellm.get(name) {
+                Some(unlike) => Some(Entry::from(&unlike.price)),
+                None => self.bundled.get(name).cloned(),
+            };
+            let wrong = recorded.map(|recorded| differences(&recorded, theirs));
+            if let Some(wrong) = wrong.filter(|wrong| !wrong.is_empty()) {
+                self.mistakes.insert(format!(
+                    "`unlike_litellm` doesn't say what LiteLLM listed for {name}: {wrong}"
+                ));
+            }
+        }
+    }
+
+    pub fn finish(mut self, latest: &str, today: Date) -> String {
+        if self.compared > today {
+            self.mistakes.insert("`compared` is in the future".to_owned());
+        }
         let mut text = String::new();
         for (name, changes) in &self.changes {
             text.push_str(&format!("{}\n", printable(name)));
@@ -81,12 +118,18 @@ impl Report {
                 "Latest bundled prices that differ from LiteLLM's:\n{differences}\n"
             ));
         }
+        for mistake in &self.mistakes {
+            text.push_str(&format!("Wrong in the bundled file: {mistake}.\n"));
+        }
+        if !self.mistakes.is_empty() {
+            text.push('\n');
+        }
         if self.changes.is_empty() {
             text.push_str("Nothing new. ");
         }
         text.push_str(&format!(
-            "Newer versions compared: {}. Latest commit: {latest}.",
-            self.compared
+            "Newer versions compared: {}. Latest commit: {latest}, compared on {today}.",
+            self.newer
         ));
         if self.skipped > 0 {
             text.push_str(&format!(" Versions that can't be read: {}.", self.skipped));
@@ -102,16 +145,13 @@ impl Report {
                 text.push_str(&format!("  {}: not bundled\n", printable(name)));
                 continue;
             };
-            let rates: Vec<_> = differing(Some(ours), theirs)
-                .map(|(rate, ours, theirs)| format!("{} {}, not {}", printable(rate), shown(ours), shown(theirs)))
-                .collect();
-            let reason = self.unlike_litellm.get(name);
-            match (rates.is_empty(), reason) {
-                (true, None) => continue,
+            let rates = differences(ours, theirs);
+            match (rates.is_empty(), self.unlike_litellm.get(name)) {
+                (true, None) => {}
                 (true, Some(_)) => text.push_str(&format!("  {name}: the same, though it is meant to differ\n")),
-                (false, None) => text.push_str(&format!("  {name}: {}\n", rates.join("; "))),
-                (false, Some(reason)) => {
-                    text.push_str(&format!("  {name}: {} (meant: {reason})\n", rates.join("; ")));
+                (false, None) => text.push_str(&format!("  {name}: {rates}\n")),
+                (false, Some(unlike)) => {
+                    text.push_str(&format!("  {name}: {rates} (meant: {})\n", unlike.reason));
                 }
             }
         }
@@ -125,6 +165,13 @@ fn differing<'a>(old: Option<&'a Entry>, new: &'a Entry) -> impl Iterator<Item =
         let (old, new) = (old.and_then(|old| old.0.get(name)), new.0.get(name));
         (old != new).then_some((name.as_str(), old.copied(), new.copied()))
     })
+}
+
+fn differences(ours: &Entry, theirs: &Entry) -> String {
+    let rates: Vec<_> = differing(Some(ours), theirs)
+        .map(|(rate, ours, theirs)| format!("{} {}, not {}", printable(rate), shown(ours), shown(theirs)))
+        .collect();
+    rates.join("; ")
 }
 
 fn shown(price: Option<f64>) -> String {

@@ -3,9 +3,11 @@
 # Rates are in US dollars per million tokens and start at 00:00 UTC. `web_search` is in US dollars per search.
 # Output normally costs 5 times the input rate, a cache read 0.1, a 5 minute write 1.25 and a 1 hour write 2.
 # Rates that are meant to differ from that are named in `unusual`.
-# `unlike_litellm` says why a latest price is meant to differ from LiteLLM's.
+# `compared` is the day, in UTC, on which the latest prices were compared with LiteLLM's as of `litellm_commit`.
+# Where a latest price is meant to differ from LiteLLM's, `unlike_litellm` says why and records all that LiteLLM lists.
 
 litellm_commit = "cec2f4ae551779ba813148d8f280c12b3d612271"
+compared = 2026-12-25
 web_search = 0.01
 
 [[model]]
@@ -83,7 +85,10 @@ rates = { input = 15, output = 75, cache_read = 1.5, cache_write_5m = 18.75, cac
 
 [[model]]
 names = ["claude-sonnet-4-5", "claude-sonnet-4-5-20250929"]
-unlike_litellm = "LiteLLM dropped the long context rates once the model no longer took prompts that long."
+
+[model.unlike_litellm]
+reason = "LiteLLM dropped the long context rates once the model no longer took prompts that long."
+rates = { input = 3, output = 15, cache_read = 0.3, cache_write_5m = 3.75, cache_write_1h = 6 }
 
 [[model.price]]
 from = 2025-09-29
@@ -111,7 +116,11 @@ rates = { input = 5, output = 25, cache_read = 0.5, cache_write_5m = 6.25, cache
 names = ["claude-opus-4-6", "claude-opus-4-6-20260205"]
 speeds = { fast = 6 }
 regions = { us = 1.1 }
-unlike_litellm = "LiteLLM dropped the fast rate once fast mode was removed."
+
+[model.unlike_litellm]
+reason = "LiteLLM dropped the fast rate once fast mode was removed."
+regions = { us = 1.1 }
+rates = { input = 5, output = 25, cache_read = 0.5, cache_write_5m = 6.25, cache_write_1h = 10 }
 
 [[model.price]]
 from = 2026-02-05
@@ -142,7 +151,11 @@ rates = { input = 3, output = 15, cache_read = 0.3, cache_write_5m = 3.75, cache
 [[model]]
 names = ["claude-mythos-preview"]
 regions = { us = 1.1 }
-unlike_litellm = "LiteLLM lists the price of Claude Mythos 5."
+
+[model.unlike_litellm]
+reason = "LiteLLM lists the price of Claude Mythos 5."
+regions = { us = 1.1 }
+rates = { input = 10, output = 50, cache_read = 1, cache_write_5m = 12.5, cache_write_1h = 20 }
 
 [[model.price]]
 from = 2026-04-07
@@ -153,7 +166,11 @@ rates = { input = 25, output = 125, cache_read = 2.5, cache_write_5m = 31.25, ca
 names = ["claude-opus-4-7", "claude-opus-4-7-20260416"]
 speeds = { fast = 6 }
 regions = { us = 1.1 }
-unlike_litellm = "LiteLLM dropped the fast rate once fast mode was removed."
+
+[model.unlike_litellm]
+reason = "LiteLLM dropped the fast rate once fast mode was removed."
+regions = { us = 1.1 }
+rates = { input = 5, output = 25, cache_read = 0.5, cache_write_5m = 6.25, cache_write_1h = 10 }
 
 [[model.price]]
 from = 2026-04-16
@@ -164,7 +181,11 @@ rates = { input = 5, output = 25, cache_read = 0.5, cache_write_5m = 6.25, cache
 names = ["claude-opus-4-8"]
 speeds = { fast = 2 }
 regions = { us = 1.1 }
-unlike_litellm = "LiteLLM dropped the fast rate once fast mode was removed."
+
+[model.unlike_litellm]
+reason = "LiteLLM dropped the fast rate once fast mode was removed."
+regions = { us = 1.1 }
+rates = { input = 5, output = 25, cache_read = 0.5, cache_write_5m = 6.25, cache_write_1h = 10 }
 
 [[model.price]]
 from = 2026-05-28
@@ -284,7 +305,11 @@ rates = { input = 8, output = 40, cache_read = 0.2, cache_write_5m = 10, cache_w
 names = ["claude-opus-5-6"]
 speeds = { fast = 2 }
 regions = { us = 1.1 }
-unlike_litellm = "LiteLLM has no fast rate, but Anthropic publishes one."
+
+[model.unlike_litellm]
+reason = "LiteLLM has no fast rate, but Anthropic publishes one."
+regions = { us = 1.1 }
+rates = { input = 4, output = 20, cache_read = 0.2, cache_write_5m = 5, cache_write_1h = 8, unusual = ["cache_read"] }
 
 [[model.price]]
 from = 2026-12-21

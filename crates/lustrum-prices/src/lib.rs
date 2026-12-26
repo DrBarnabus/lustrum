@@ -7,7 +7,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 
-use lustrum_model::Price;
+use lustrum_model::{Price, Timestamp};
 
 pub use file::{PriceFileError, Ratio, nanodollars, start_of_day};
 
@@ -17,13 +17,30 @@ const BUNDLED: &str = include_str!("../prices/claude.toml");
 pub struct PriceFile {
     /// The latest version of LiteLLM's price list that these were compared with.
     pub litellm_commit: String,
-    /// Why a model's latest price is meant to differ from LiteLLM's.
-    pub unlike_litellm: BTreeMap<String, String>,
+    /// 00:00 UTC on the day of that comparison.
+    pub compared_at: Timestamp,
+    /// The models whose latest price is meant to differ from LiteLLM's.
+    pub unlike_litellm: BTreeMap<String, UnlikeLitellm>,
     pub prices: Vec<Price>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnlikeLitellm {
+    pub reason: String,
+    /// What LiteLLM's list said when it was compared.
+    pub price: Price,
 }
 
 impl PriceFile {
     pub fn bundled() -> Result<Self, PriceFileError> {
         file::read(BUNDLED)
     }
+}
+
+/// Whenever each of them starts.
+fn costs_the_same(one: &Price, other: &Price) -> bool {
+    Price {
+        starts_at: other.starts_at,
+        ..one.clone()
+    } == *other
 }
