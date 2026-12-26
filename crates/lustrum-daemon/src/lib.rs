@@ -11,6 +11,7 @@ mod live;
 mod log_file;
 mod login_start;
 mod platform;
+mod prices;
 mod process;
 mod reindex;
 mod same_folder;

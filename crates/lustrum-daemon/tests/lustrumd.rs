@@ -15,9 +15,13 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     iter,
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -28,8 +32,8 @@ use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following,
     LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure,
-    OverviewRequest, Place, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus,
-    SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy,
+    OverviewRequest, Place, PriceCheckProblem, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool,
+    ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy,
     StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
@@ -1115,6 +1119,7 @@ fn every_request() -> Vec<Request> {
         | Request::SubscribeToChanges
         | Request::SubscribeToLive
         | Request::Reindex(_)
+        | Request::UpdatePrices
         | Request::Stop => {}
     };
     let mut requests = vec![Request::Status];
@@ -1158,7 +1163,12 @@ fn every_request() -> Vec<Request> {
     for (id, sync) in [(SESSION, false), (SESSION, true), (CONTENT, false), (CONTENT, true)] {
         requests.push(Request::Session(session_of(id, sync)));
     }
-    requests.extend([Request::SubscribeToLive, Request::SubscribeToChanges, Request::Stop]);
+    requests.extend([
+        Request::UpdatePrices,
+        Request::SubscribeToLive,
+        Request::SubscribeToChanges,
+        Request::Stop,
+    ]);
     requests
 }
 
@@ -1486,6 +1496,54 @@ fn a_reindex_that_is_asked_for_many_times_is_logged_once_while_one_waits() {
 
     client.reindex(reindex(None, None, "UTC")).unwrap();
     eventually("it is logged again", || running.log().matches(ASKED).count() == 2);
+}
+
+/// The only way to the network for a `lustrumd` that uses it. It lets nobody through, and passes on what it was asked for.
+fn proxy() -> (String, Receiver<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (sender, asked) = mpsc::channel();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let head = BufReader::new(&stream).lines().map_while(Result::ok);
+            let head = head.take_while(|line| !line.is_empty()).collect();
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+            sender.send(head).unwrap();
+        }
+    });
+    (address, asked)
+}
+
+#[test]
+fn only_a_client_that_asks_for_newer_prices_makes_it_use_the_network() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let (proxy, asked) = proxy();
+    let running = Running::spawn(lustrumd().env("LUSTRUM_HOME", home.path()).env("ALL_PROXY", proxy));
+    imported(&home);
+    eventually("the first search has ended", || status_of(&home).defects.is_some());
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+
+    client.update_prices().unwrap();
+
+    let status = next_status(&client, &changes, |status| status.prices.problem.is_some());
+    assert_eq!(status.prices.checking_since, None);
+    assert_eq!(status.prices.problem.unwrap().kind, PriceCheckProblem::Unreachable);
+    assert_eq!(
+        asked.recv().unwrap(),
+        [
+            "CONNECT raw.githubusercontent.com:443 HTTP/1.1",
+            "Host: raw.githubusercontent.com:443",
+            "User-Agent: lustrum",
+            "Proxy-Connection: Keep-Alive",
+        ]
+    );
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    running.wait_for_log("a client asked for newer prices");
+    running.wait_for_log("newer prices could not be looked for: LiteLLM's price list can't be downloaded");
 }
 
 #[test]
@@ -2197,6 +2255,7 @@ fn no_content_reaches_a_file_or_the_log() {
             "unknown_time_zone",
             "unknown_source",
             r#""answer":"reindexing""#,
+            r#""answer":"updating_prices""#,
             "subscribed",
             r#""title":"Pears""#,
             r#""branches":["feature/pears"]"#,

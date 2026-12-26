@@ -69,6 +69,7 @@ impl Daemon {
     pub fn listen(&mut self, config: &Config, inbox: &Inbox) -> Result<(), StartError> {
         self.store.expire_other_sources(&config.source_names())?;
         self.status.configure(config);
+        self.status.note_last_price_check(self.store.price_check()?);
         self.changes.tell(self.store.last_change()?, &self.status);
         let services = Services {
             analytics: self.analytics.asker(),
@@ -76,6 +77,7 @@ impl Daemon {
             live: Arc::clone(&self.live),
             status: Arc::clone(&self.status),
             rereader: inbox.rereader(),
+            price_checker: inbox.price_checker(),
             sessions: self.sessions.desk(inbox.syncer(), Arc::clone(&self.changes)),
             stopper: inbox.stopper(),
         };

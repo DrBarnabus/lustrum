@@ -228,6 +228,12 @@ impl Client {
         reindexing.wait().map(drop)
     }
 
+    /// Has newer prices downloaded in the background, and returns once that has begun.
+    pub fn update_prices(&self) -> Result<(), ClientError> {
+        let updating: Pending<UpdatingPrices> = self.ask(Request::UpdatePrices, None)?;
+        updating.wait().map(drop)
+    }
+
     fn ask<T>(&self, request: Request, slot: Option<&str>) -> Result<Pending<T>, ClientError> {
         let messages = self.connection.send(request, slot)?;
         Ok(Pending {
@@ -411,6 +417,14 @@ struct Reindexing;
 impl FromAnswer for Reindexing {
     fn from_answer(answer: Answer) -> Option<Self> {
         (answer == Answer::Reindexing).then_some(Self)
+    }
+}
+
+struct UpdatingPrices;
+
+impl FromAnswer for UpdatingPrices {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        (answer == Answer::UpdatingPrices).then_some(Self)
     }
 }
 

@@ -19,9 +19,10 @@ use lustrum_collect::{
     claude_code::{Collected, Item, PARSER_VERSION, RecordError, Report},
 };
 use lustrum_model::{
-    Following, PollReason, Price, PriceOrigin, SkipReason, SkippedCount, Source, SourceItem, SourceState,
+    FirstOf, Following, PollReason, Price, PriceCheckFailure, PriceCheckProblem, PriceOrigin, SkipReason, SkippedCount,
+    Source, SourceItem, SourceState,
 };
-use lustrum_prices::{PriceFile, PriceFileError};
+use lustrum_prices::{PriceFile, PriceFileError, Update};
 use lustrum_store::{Store, WriteError};
 
 use crate::{
@@ -29,6 +30,7 @@ use crate::{
     config::ConfigWatcher,
     defects::DefectFinder,
     live::{LiveSource, LiveTracker},
+    prices::{CheckError, PriceList},
     reindex::During,
     same_folder::{find_same, is_spelled_alike},
     server::ChangeFeed,
@@ -93,6 +95,10 @@ pub struct Stopper {
 #[derive(Debug, Clone)]
 pub struct Rereader(Sender<Event>);
 
+/// Has newer prices looked for by [`Daemon::collect`], even before it has begun.
+#[derive(Debug, Clone)]
+pub struct PriceChecker(Sender<Event>);
+
 /// Has the sources read what is new in a session, for as long as [`Daemon::collect`] runs.
 #[derive(Debug, Clone)]
 pub struct Syncer {
@@ -148,6 +154,9 @@ enum Event {
     },
     /// There is another [`NextConfig`].
     Configured,
+    /// Whoever sends it has noted in the status that this has begun.
+    CheckPrices,
+    PricesChecked(Result<Update, CheckError>),
     /// Only wakes, because a stop doesn't wait for what arrived before it.
     Stop,
 }
@@ -222,6 +231,10 @@ impl Inbox {
         Rereader(self.sender.clone())
     }
 
+    pub(crate) fn price_checker(&self) -> PriceChecker {
+        PriceChecker(self.sender.clone())
+    }
+
     pub(crate) fn syncer(&self) -> Syncer {
         Syncer {
             events: self.sender.clone(),
@@ -259,6 +272,13 @@ impl Rereader {
     /// Returns `false` if nothing is collected any more.
     pub fn read_again(&self, source: Option<String>, during: During) -> bool {
         self.0.send(Event::ReadAgain { source, during }).is_ok()
+    }
+}
+
+impl PriceChecker {
+    /// Returns `false` if nothing is collected any more.
+    pub fn check(&self) -> bool {
+        self.0.send(Event::CheckPrices).is_ok()
     }
 }
 
@@ -319,6 +339,10 @@ impl Daemon {
     /// Prices what is stored, then collects from every source on this thread until it is told to stop. From then on, it
     /// takes up whatever changes in the configuration file, of which `config` is what it said before.
     pub fn collect(&mut self, config: &Config, inbox: Inbox) -> Result<(), CollectError> {
+        self.collect_with(config, inbox, PriceList::of_litellm())
+    }
+
+    fn collect_with(&mut self, config: &Config, inbox: Inbox, price_list: PriceList) -> Result<(), CollectError> {
         let bundled = PriceFile::bundled()?;
         let downloaded = bundled.without_judged(self.store.prices(PriceOrigin::Downloaded)?);
         self.store.replace_prices_together(&[
@@ -345,6 +369,7 @@ impl Daemon {
             defects,
             live,
             price_overrides: Vec::new(),
+            price_list,
             next_config: next_config.clone(),
             unstored: None,
         };
@@ -377,6 +402,7 @@ struct Collecting<'a> {
     live: LiveTracker,
     /// As they were last stored.
     price_overrides: Vec<Price>,
+    price_list: PriceList,
     next_config: NextConfig,
     unstored: Option<Unstored>,
 }
@@ -521,6 +547,8 @@ impl Collecting<'_> {
                         self.reconfigure(config, SHORTEST_PAUSE)?;
                     }
                 }
+                Some(Event::CheckPrices) => self.check_prices()?,
+                Some(Event::PricesChecked(found)) => self.finish_price_check(found)?,
                 Some(Event::Stop) => break,
                 None => {
                     if let Some(unstored) = self.unstored.take() {
@@ -610,6 +638,76 @@ impl Collecting<'_> {
             }
         }
         Ok(())
+    }
+
+    fn check_prices(&mut self) -> Result<(), CollectError> {
+        let events = self.inbox.sender.clone();
+        // Stored first, so that a list which ends the process can't do that again at every start.
+        let interrupted = PriceCheckFailure {
+            at: Timestamp::now().as_millisecond(),
+            problem: PriceCheckProblem::Interrupted,
+        };
+        let noted = self.store.note_failed_price_check(interrupted);
+        let stored = noted.and_then(|()| self.store.prices(PriceOrigin::Downloaded));
+        let begun = stored.map_err(CheckError::Store).and_then(|stored| {
+            let tell = move |found| {
+                let _ = events.send(Event::PricesChecked(found));
+            };
+            self.price_list.compare(stored, tell).map_err(CheckError::Thread)
+        });
+        begun.or_else(|error| self.finish_price_check(Err(error)))
+    }
+
+    fn finish_price_check(&mut self, found: Result<Update, CheckError>) -> Result<(), CollectError> {
+        let now = Timestamp::now().as_millisecond();
+        let stored = found.and_then(|Update { prices, skipped }| {
+            let has_changed = self.store.update_downloaded_prices(&prices, &skipped, now)?;
+            Ok((skipped, has_changed))
+        });
+        match stored {
+            Ok((skipped, has_changed)) => {
+                if has_changed {
+                    tracing::info!("LiteLLM's price list has newer prices, which are in use");
+                    self.note_new_prices();
+                } else {
+                    tracing::info!("LiteLLM's price list has no newer prices");
+                }
+                if !skipped.is_empty() {
+                    let FirstOf { total, first } = FirstOf::new(skipped.iter().map(String::as_str));
+                    tracing::warn!(
+                        total,
+                        models = first.join(", "),
+                        "models keep what they had, because the price listed for them can't be read or can't be right"
+                    );
+                }
+                self.status.note_prices_checked(skipped, has_changed, now);
+                match self.store.last_change() {
+                    Ok(last_change) => self.changes.tell(last_change, &self.status),
+                    Err(error) if error.is_corruption() => return Err(error.into()),
+                    Err(error) => {
+                        tracing::warn!("the time of the latest change could not be read: {error}");
+                        self.changes.tell_of_failure(&self.status);
+                    }
+                }
+                Ok(())
+            }
+            Err(CheckError::Store(error)) if error.is_corruption() => Err(error.into()),
+            Err(error) => {
+                tracing::warn!("newer prices could not be looked for: {error}");
+                let problem = error.problem();
+                let failure = PriceCheckFailure { at: now, problem };
+                self.status.note_price_check_failed(failure);
+                self.changes.tell_of_status(&self.status);
+                match self.store.note_failed_price_check(failure) {
+                    Err(error) if error.is_corruption() => Err(error.into()),
+                    Err(error) => {
+                        tracing::warn!("how looking for newer prices went could not be stored: {error}");
+                        Ok(())
+                    }
+                    Ok(()) => Ok(()),
+                }
+            }
+        }
     }
 
     fn read_again(&self, source: Option<&str>, during: During) {

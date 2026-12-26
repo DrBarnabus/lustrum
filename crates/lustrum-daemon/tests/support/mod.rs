@@ -29,7 +29,10 @@ pub fn lustrumd() -> Command {
     isolated(WORKER_PROGRAM)
 }
 
-/// Whatever it does, it can't find the real folders of Claude Code or Lustrum.
+/// Leads to nobody, because nothing can listen there.
+const DEAD_PROXY: &str = "http://127.0.0.1:0";
+
+/// Whatever it does, it can't find the real folders of Claude Code or Lustrum, or reach the network.
 pub fn isolated(program: impl AsRef<OsStr>) -> Command {
     let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nowhere");
     let mut command = Command::new(program);
@@ -43,6 +46,7 @@ pub fn isolated(program: impl AsRef<OsStr>) -> Command {
     ] {
         command.env(variable, &nowhere);
     }
+    command.env("ALL_PROXY", DEAD_PROXY).env("NO_PROXY", "");
     command.env_remove("LUSTRUM_HOME").env_remove("LUSTRUM_LOG");
     command
 }

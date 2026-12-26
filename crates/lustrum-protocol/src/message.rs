@@ -49,6 +49,10 @@ pub enum Request {
     /// it, together with any others that wait. It is forgotten if the service stops before it has ended.
     #[serde(rename = "admin.reindex")]
     Reindex(ReindexRequest),
+    /// Has newer prices looked for in LiteLLM's public list, which is downloaded. Answered as soon as that has begun, or if
+    /// it already had, and the status then shows how it went.
+    #[serde(rename = "admin.update_prices")]
+    UpdatePrices,
     /// Answered with [`ServiceMessage::Stopping`]. The connection ends once the service has released its locks.
     #[serde(rename = "admin.stop")]
     Stop,
@@ -96,6 +100,7 @@ pub enum Answer {
     Efficiency(Efficiency),
     Subscribed,
     Reindexing,
+    UpdatingPrices,
 }
 
 /// How recent the data is that a message is about.
@@ -188,8 +193,8 @@ impl RequestError {
 mod tests {
     use lustrum_model::{
         BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, Dimension, Direction, Following, Group,
-        LiveEventKind, LiveState, Measure, PollReason, SessionColumn, SourceMode, SourceState, StackBy,
-        StoringFailureReason, ThreadId, ToolKind, UnreadableError, WaitingReason,
+        LiveEventKind, LiveState, Measure, PollReason, PriceCheckProblem, SessionColumn, SourceMode, SourceState,
+        StackBy, StoringFailureReason, ThreadId, ToolKind, UnreadableError, WaitingReason,
     };
 
     use super::*;
@@ -225,6 +230,7 @@ mod tests {
             | Request::SubscribeToChanges
             | Request::SubscribeToLive
             | Request::Reindex(_)
+            | Request::UpdatePrices
             | Request::Stop => {}
         };
         let _ = |message| match message {
@@ -243,7 +249,8 @@ mod tests {
             | Answer::Tools(_)
             | Answer::Efficiency(_)
             | Answer::Subscribed
-            | Answer::Reindexing => {}
+            | Answer::Reindexing
+            | Answer::UpdatingPrices => {}
         };
         let _ = |group| match group {
             Group::Day(_)
@@ -329,6 +336,10 @@ mod tests {
         }
         for kind in ConfigurationWarningKind::ALL {
             assert!(EXAMPLES.contains(&format!(r#""kind":"{}""#, kind.name())), "{kind:?}");
+        }
+        for problem in PriceCheckProblem::ALL {
+            let example = format!(r#""problem":{{"at":1798297230000,"kind":"{}""#, problem.name());
+            assert!(EXAMPLES.contains(&example), "{problem:?}");
         }
         for reason in WaitingReason::ALL {
             assert!(

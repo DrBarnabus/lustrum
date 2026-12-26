@@ -12,6 +12,7 @@ use lustrum_model::{
     DateRange, ReindexRequest, ServiceStatus, SessionRequest, SourceMode, SourceStatus, StoringFailureReason,
     WaitingReason,
 };
+use lustrum_prices::DownloadError;
 use lustrum_protocol::{Client, Home};
 use rusqlite::{Connection, types::FromSql};
 use tempfile::TempDir;
@@ -44,7 +45,28 @@ struct Service {
     changes: Arc<ChangeFeed>,
     rereader: Rereader,
     stopper: Stopper,
+    log: Log,
     collecting: Option<JoinHandle<Result<(), CollectError>>>,
+}
+
+/// What the thread that collects has logged.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(text)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
 }
 
 fn new_folder(config: &str) -> TempDir {
@@ -54,7 +76,12 @@ fn new_folder(config: &str) -> TempDir {
 }
 
 impl Service {
+    /// Nothing can be downloaded.
     fn start(folder: TempDir) -> Self {
+        Self::start_with(folder, PriceList::made_up(|| Err(DownloadError::Unreachable)))
+    }
+
+    fn start_with(folder: TempDir, price_list: PriceList) -> Self {
         let environment = Environment {
             home: Home {
                 lustrum: Some(folder.path().to_owned()),
@@ -68,13 +95,22 @@ impl Service {
         let mut daemon = Daemon::start(claim, "nowhere".into(), Limits::default()).unwrap();
         let inbox = Inbox::default();
         daemon.listen(&config, &inbox).unwrap();
+        let log = Log::default();
+        let writer = log.clone();
+        let logging = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
         Self {
             folder,
             status: Arc::clone(&daemon.status),
             changes: Arc::clone(&daemon.changes),
             rereader: inbox.rereader(),
             stopper: inbox.stopper(),
-            collecting: Some(thread::spawn(move || daemon.collect(&config, inbox))),
+            log,
+            collecting: Some(thread::spawn(move || {
+                tracing::subscriber::with_default(logging, || daemon.collect_with(&config, inbox, price_list))
+            })),
         }
     }
 

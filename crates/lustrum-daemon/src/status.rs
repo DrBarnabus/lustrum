@@ -13,13 +13,14 @@ use std::{
 
 use lustrum_collect::{Online, claude_code::Progress};
 use lustrum_model::{
-    ConfigurationProblem, ConfigurationStatus, ConfigurationWarning, Defect, FirstOf, MalformedLines, Remaining,
-    ServiceFolders, ServiceStatus, SkipReason, SkippedCount, Source, SourceState, SourceStatus, StoringFailure,
-    StoringFailureReason, Timestamp, UnknownType, Unreadable, UnreadableError, WaitingConfiguration, WaitingReason,
+    ConfigurationProblem, ConfigurationStatus, ConfigurationWarning, Defect, FirstOf, MalformedLines, PriceCheck,
+    PriceCheckFailure, PricesProblem, PricesStatus, Remaining, ServiceFolders, ServiceStatus, SkipReason, SkippedCount,
+    Source, SourceState, SourceStatus, StoringFailure, StoringFailureReason, Timestamp, UnknownType, Unreadable,
+    UnreadableError, WaitingConfiguration, WaitingReason,
 };
 use lustrum_protocol::PROTOCOL_VERSION;
 
-use crate::{Config, ConfigError, Folders, Warning};
+use crate::{Config, ConfigError, Folders, Warning, prices};
 
 /// For how long a source can say nothing in the middle of its import before nobody waits for its end any more.
 const LONGEST_SILENCE: Duration = if cfg!(test) {
@@ -38,6 +39,35 @@ pub struct StatusBoard {
     sources: Mutex<Vec<Entry>>,
     /// `None` until they have been looked for.
     defects: Mutex<Option<FirstOf<Defect>>>,
+    prices: Mutex<Prices>,
+}
+
+#[derive(Debug, Default)]
+struct Prices {
+    checking_since: Option<Timestamp>,
+    last_check: PriceCheck,
+}
+
+impl Prices {
+    fn describe(&self) -> PricesStatus {
+        let PriceCheck {
+            checked_at,
+            changed_at,
+            failure,
+            skipped,
+        } = &self.last_check;
+        PricesStatus {
+            checking_since: self.checking_since,
+            checked_at: *checked_at,
+            changed_at: *changed_at,
+            problem: failure.map(|PriceCheckFailure { at, problem }| PricesProblem {
+                at,
+                kind: problem,
+                message: prices::message_of(problem).to_owned(),
+            }),
+            skipped_models: FirstOf::new(skipped.iter().cloned()),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -135,6 +165,7 @@ impl StatusBoard {
             configuration: Mutex::default(),
             sources: Mutex::default(),
             defects: Mutex::default(),
+            prices: Mutex::default(),
         }
     }
 
@@ -279,6 +310,41 @@ impl StatusBoard {
         *self.lock_defects() = Some(FirstOf::new(defects));
     }
 
+    /// Returns whether nobody was looking for newer prices already. Whoever gets `true` must see to it that this ends with
+    /// one of the notes below.
+    pub fn note_price_check_begun(&self, now: Timestamp) -> bool {
+        let mut prices = self.lock_prices();
+        let is_first = prices.checking_since.is_none();
+        prices.checking_since.get_or_insert(now);
+        is_first
+    }
+
+    /// How an earlier one went.
+    pub fn note_last_price_check(&self, check: PriceCheck) {
+        self.lock_prices().last_check = check;
+    }
+
+    pub fn note_prices_checked(&self, skipped: Vec<String>, has_changed: bool, now: Timestamp) {
+        let mut prices = self.lock_prices();
+        prices.checking_since = None;
+        prices.last_check = PriceCheck {
+            checked_at: Some(now),
+            changed_at: if has_changed {
+                Some(now)
+            } else {
+                prices.last_check.changed_at
+            },
+            failure: None,
+            skipped,
+        };
+    }
+
+    pub fn note_price_check_failed(&self, failure: PriceCheckFailure) {
+        let mut prices = self.lock_prices();
+        prices.checking_since = None;
+        prices.last_check.failure = Some(failure);
+    }
+
     pub fn is_importing(&self) -> bool {
         self.lock().iter().any(Entry::is_importing)
     }
@@ -312,6 +378,7 @@ impl StatusBoard {
             },
             sources: entries.iter().map(Entry::describe).collect(),
             defects: self.lock_defects().clone(),
+            prices: self.lock_prices().describe(),
             storing_failure: longest_failure(&entries, &configuration),
         }
     }
@@ -340,6 +407,10 @@ impl StatusBoard {
 
     fn lock_defects(&self) -> MutexGuard<'_, Option<FirstOf<Defect>>> {
         self.defects.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_prices(&self) -> MutexGuard<'_, Prices> {
+        self.prices.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Entry>> {

@@ -15,10 +15,10 @@ use lustrum_protocol::{
 use lustrum_query::worker::{self, Failure, Refusal};
 use serde::Deserialize;
 
-use super::{LiveFeed, Services, SessionDesk, live::Known};
+use super::{ChangeFeed, LiveFeed, Services, SessionDesk, live::Known};
 use crate::{
     collecting::Canceller,
-    reindex,
+    prices, reindex,
     supervisor::{self, JobId, Outcome},
 };
 
@@ -202,17 +202,12 @@ impl Connection {
             Request::SubscribeToChanges => return services.changes.subscribe(self, id, slot),
             Request::SubscribeToLive => return services.live.subscribe(self, id, slot),
             Request::Reindex(request) => {
-                let freshness = services.changes.freshness();
-                return self.send(
-                    match reindex::begin(request, &services.status, &services.changes, &services.rereader) {
-                        Ok(()) => ServiceMessage::Answer {
-                            id,
-                            freshness,
-                            answer: Answer::Reindexing,
-                        },
-                        Err(reason) => error(id, reason),
-                    },
-                );
+                let begun = reindex::begin(request, &services.status, &services.changes, &services.rereader);
+                return self.confirm(id, begun, Answer::Reindexing, &services.changes);
+            }
+            Request::UpdatePrices => {
+                let begun = prices::begin(&services.status, &services.changes, &services.price_checker);
+                return self.confirm(id, begun, Answer::UpdatingPrices, &services.changes);
             }
             Request::Stop => {
                 self.lock().must_stop = true;
@@ -377,6 +372,15 @@ impl Connection {
             self.has_message.notify_one();
         }
         is_subscribed
+    }
+
+    /// Answers a request for something that happens in the background.
+    fn confirm(&self, id: u64, begun: Result<(), RequestError>, answer: Answer, changes: &ChangeFeed) {
+        let freshness = changes.freshness();
+        self.send(match begun {
+            Ok(()) => ServiceMessage::Answer { id, freshness, answer },
+            Err(reason) => error(id, reason),
+        });
     }
 
     fn refuse(&self, id: Option<u64>, error: RequestError) {

@@ -81,6 +81,7 @@ impl Service {
             live: Arc::clone(&live),
             status: Arc::clone(&status),
             rereader: inbox.rereader(),
+            price_checker: inbox.price_checker(),
             sessions: sessions.desk(inbox.syncer(), Arc::clone(&changes)),
             stopper: inbox.stopper(),
         };

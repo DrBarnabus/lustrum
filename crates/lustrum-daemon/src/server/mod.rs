@@ -19,7 +19,12 @@ use std::{
 
 use lustrum_protocol::connection::{ListenError, Listener, Stream};
 
-use crate::{Stopper, collecting::Rereader, status::StatusBoard, supervisor::Asker};
+use crate::{
+    Stopper,
+    collecting::{PriceChecker, Rereader},
+    status::StatusBoard,
+    supervisor::Asker,
+};
 pub use changes::ChangeFeed;
 pub use connection::Connection;
 #[cfg(test)]
@@ -38,6 +43,7 @@ pub struct Services {
     pub live: Arc<LiveFeed>,
     pub status: Arc<StatusBoard>,
     pub rereader: Rereader,
+    pub price_checker: PriceChecker,
     pub sessions: SessionDesk,
     pub stopper: Stopper,
 }

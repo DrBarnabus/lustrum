@@ -42,9 +42,9 @@ pub use sessions::{Direction, SessionColumn, SessionKey, SessionPage, SessionRow
 pub use source::{Following, PollReason, Remaining, Source, SourceItem, SourceMode, SourceState};
 pub use status::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationStatus, ConfigurationWarning,
-    ConfigurationWarningKind, FirstOf, MalformedLines, Place, ReindexRequest, ServiceFolders, ServiceStatus,
-    SourceStatus, StoringFailure, StoringFailureReason, UnknownType, Unreadable, UnreadableError, WaitingConfiguration,
-    WaitingReason,
+    ConfigurationWarningKind, FirstOf, MalformedLines, Place, PricesProblem, PricesStatus, ReindexRequest,
+    ServiceFolders, ServiceStatus, SourceStatus, StoringFailure, StoringFailureReason, UnknownType, Unreadable,
+    UnreadableError, WaitingConfiguration, WaitingReason,
 };
 pub use tools::{DescriptorRow, SelectedTool, SlowCall, ToolBucket, ToolDetail, ToolSeries, Tools, ToolsRequest};
 pub use totals::{Cost, Group, Totals, Usage, UsageSum};

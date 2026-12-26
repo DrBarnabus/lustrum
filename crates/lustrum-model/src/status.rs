@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
 
-use crate::{DateRange, Defect, Following, Remaining, SourceMode, SourceState, Timestamp, named::named};
+use crate::{
+    DateRange, Defect, Following, PriceCheckProblem, Remaining, SourceMode, SourceState, Timestamp, named::named,
+};
 
 /// Reads files that are still there again from the start. What is stored from others is kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +32,7 @@ pub struct ServiceStatus {
     /// until nothing is being imported from any source that answers. They are then looked for again shortly after every
     /// change. The largest excess, compared with what was recorded, comes first.
     pub defects: Option<FirstOf<Defect>>,
+    pub prices: PricesStatus,
     /// `None` unless something could not be stored and still has to be. It is tried again.
     pub storing_failure: Option<StoringFailure>,
 }
@@ -150,6 +153,30 @@ pub enum StoringFailureReason {
 }
 
 named!(StoringFailureReason);
+
+/// How looking for newer prices than the bundled ones goes, which are downloaded from LiteLLM's public list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PricesStatus {
+    /// `None` unless they are being looked for right now.
+    pub checking_since: Option<Timestamp>,
+    /// The last time that this succeeded, whether or not anything was new. `None` if it never has.
+    pub checked_at: Option<Timestamp>,
+    /// The last time that it brought other prices than before. `None` if it never has.
+    pub changed_at: Option<Timestamp>,
+    /// `None` unless it failed the last time. The prices from before stay in use.
+    pub problem: Option<PricesProblem>,
+    /// The models that kept what they had the last time that it succeeded, because the price listed for them can't be
+    /// read or can't be right.
+    pub skipped_models: FirstOf<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PricesProblem {
+    pub at: Timestamp,
+    pub kind: PriceCheckProblem,
+    /// In English, and complete without the rest.
+    pub message: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceFolders {

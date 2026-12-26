@@ -107,8 +107,8 @@ mod tests {
 
     use lustrum_collect::{Online, claude_code::Failure};
     use lustrum_model::{
-        Defect, Following, Measure, PollReason, SessionKey, SkipReason, SkippedCount, Source, SourceMode, SourceState,
-        StoringFailureReason,
+        Defect, Following, Measure, PollReason, PriceCheckFailure, PriceCheckProblem, SessionKey, SkipReason,
+        SkippedCount, Source, SourceMode, SourceState, StoringFailureReason,
     };
 
     use super::*;
@@ -164,7 +164,7 @@ mod tests {
         let has_news = || feed.lock().has_news(&status);
         assert!(has_news());
 
-        let happenings: [(&str, &dyn Fn()); 18] = [
+        let happenings: [(&str, &dyn Fn()); 22] = [
             ("online", &|| told(online())),
             ("unreadable", &|| {
                 told(Online {
@@ -209,6 +209,13 @@ mod tests {
             }),
             ("its end", &|| status.note_configuration_stored(1)),
             ("another source", &|| status.list(&[])),
+            ("a look for newer prices", &|| assert!(status.note_price_check_begun(7))),
+            ("its failure", &|| {
+                let problem = PriceCheckProblem::TimedOut;
+                status.note_price_check_failed(PriceCheckFailure { at: 8, problem });
+            }),
+            ("another look", &|| assert!(status.note_price_check_begun(9))),
+            ("its end", &|| status.note_prices_checked(Vec::new(), false, 10)),
         ];
         for (what, happen) in happenings {
             assert!(!has_news(), "before {what}");
