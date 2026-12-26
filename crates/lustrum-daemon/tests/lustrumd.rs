@@ -1547,6 +1547,30 @@ fn only_a_client_that_asks_for_newer_prices_makes_it_use_the_network() {
 }
 
 #[test]
+fn a_failed_look_for_newer_prices_is_not_repeated_by_a_restart() {
+    let home = Home::new();
+    home.configure(&(home.claude().as_source("home") + "[prices]\nauto_update = true\n"));
+    let (proxy, asked) = proxy();
+    let start = || Running::spawn(lustrumd().env("LUSTRUM_HOME", home.path()).env("ALL_PROXY", &proxy));
+
+    let running = start();
+    running.wait_for_log("newer prices are looked for, as config.toml says");
+    asked.recv().unwrap();
+    eventually("it has failed", || status_of(&home).prices.problem.is_some());
+    let failed = "SELECT failure FROM price_check";
+    wait_until(&home, failed, "unreachable".to_owned());
+    let prices = status_of(&home).prices;
+    drop(running);
+
+    let _running = start();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    wait_for_messages(&home, "msg_1");
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(status_of(&home).prices, prices);
+    assert!(prices.auto_update);
+}
+
+#[test]
 fn clients_hear_when_an_import_ends() {
     let home = Home::new();
     for file in 0..40 {

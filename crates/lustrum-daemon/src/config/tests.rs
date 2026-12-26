@@ -57,6 +57,9 @@ fn the_documented_example_is_understood() {
         path = '{}'
         mode = "poll"
 
+        [prices]
+        auto_update = true
+
         [prices.models."claude-example"]
         input = 5.0      # dollars per million tokens
         output = 25.0
@@ -73,6 +76,7 @@ fn the_documented_example_is_understood() {
             ("wsl", at_home("elsewhere").as_str())
         ]
     );
+    assert!(config.auto_update_prices);
     let modes: Vec<_> = config.sources.iter().map(|source| source.mode).collect();
     assert_eq!(modes, [SourceMode::Auto, SourceMode::Poll]);
     let [price] = &config.price_overrides[..] else {
@@ -105,6 +109,7 @@ fn without_sources_the_users_own_folder_is_collected() {
         let config = parse(text).unwrap();
         assert_eq!(names_and_paths(&config), [("default", at_home(".claude").as_str())]);
         assert_eq!((config.price_overrides, config.warnings), (vec![], vec![]));
+        assert!(!config.auto_update_prices);
     }
 
     let elsewhere = Surroundings {
@@ -189,7 +194,7 @@ fn unknown_keys_are_named_and_have_no_effect() {
         path = "~/.claude"
         pth = 1
         [prices]
-        auto_update = true
+        auto_updates = true
         [prices.models.pear]
         input = 1
         output = 2
@@ -212,7 +217,7 @@ fn unknown_keys_are_named_and_have_no_effect() {
 
     let expected = [
         ("colour", 2),
-        ("prices.auto_update", 8),
+        ("prices.auto_updates", 8),
         ("prices.models.pear.inptu", 16),
         ("prices.models.plum.0.until", 24),
         ("source.0.pth", 6),
@@ -223,6 +228,7 @@ fn unknown_keys_are_named_and_have_no_effect() {
         assert_eq!(found.unwrap().in_full(), format!("{text}: {name}"));
     }
     assert_eq!(config.warnings.len(), expected.len());
+    assert!(!config.auto_update_prices);
     assert_eq!(config.sources.len(), 1);
     let pear = &config.price_overrides[0];
     assert_eq!(pear.starts_at, 0);
@@ -257,6 +263,10 @@ fn what_cannot_be_understood_is_refused_with_its_place_and_without_being_quoted(
         (
             "[source]\npath = \"secret\"",
             "config.toml has a value of the wrong type at line 1, column 1",
+        ),
+        (
+            "[prices]\nauto_update = \"secret\"",
+            "config.toml has a value of the wrong type at line 2, column 15",
         ),
         (
             "[prices.models]\npear = \"secret\"",
@@ -509,7 +519,7 @@ fn an_unknown_key_beside_no_source_is_refused() {
 
     for text in [
         "source = []\n[[sources]]\nname = 'home'",
-        "[prices]\nauto_update = false",
+        "[prices]\nauto_updates = false",
     ] {
         assert_eq!(parse(text).unwrap().warnings.len(), 1, "{text}");
     }

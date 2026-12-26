@@ -112,7 +112,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{ConfigError, DataFolder, Folders, status::Understood};
+    use crate::{Config, ConfigError, DataFolder, Folders, status::Understood};
 
     fn online() -> Online {
         Online {
@@ -164,7 +164,7 @@ mod tests {
         let has_news = || feed.lock().has_news(&status);
         assert!(has_news());
 
-        let happenings: [(&str, &dyn Fn()); 22] = [
+        let happenings: [(&str, &dyn Fn()); 23] = [
             ("online", &|| told(online())),
             ("unreadable", &|| {
                 told(Online {
@@ -209,6 +209,15 @@ mod tests {
             }),
             ("its end", &|| status.note_configuration_stored(1)),
             ("another source", &|| status.list(&[])),
+            ("a setting", &|| {
+                status.configure(&Config {
+                    sources: Vec::new(),
+                    uses_default_source: false,
+                    price_overrides: Vec::new(),
+                    auto_update_prices: true,
+                    warnings: Vec::new(),
+                });
+            }),
             ("a look for newer prices", &|| assert!(status.note_price_check_begun(7))),
             ("its failure", &|| {
                 let problem = PriceCheckProblem::TimedOut;

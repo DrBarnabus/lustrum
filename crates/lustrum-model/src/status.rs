@@ -157,6 +157,11 @@ named!(StoringFailureReason);
 /// How looking for newer prices than the bundled ones goes, which are downloaded from LiteLLM's public list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PricesStatus {
+    /// Whether they are looked for every 24 hours, as the configuration says. Otherwise that only happens when a client asks.
+    pub auto_update: bool,
+    /// Whether that waits, because `config.toml` isn't in use as it is now: it has a problem, names no source any more or
+    /// has only just changed. A client can still ask.
+    pub is_paused: bool,
     /// `None` unless they are being looked for right now.
     pub checking_since: Option<Timestamp>,
     /// The last time that this succeeded, whether or not anything was new. `None` if it never has.

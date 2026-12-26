@@ -30,7 +30,7 @@ use crate::{
     config::ConfigWatcher,
     defects::DefectFinder,
     live::{LiveSource, LiveTracker},
-    prices::{CheckError, PriceList},
+    prices::{self, CheckError, PriceList},
     reindex::During,
     same_folder::{find_same, is_spelled_alike},
     server::ChangeFeed,
@@ -415,6 +415,10 @@ struct Unstored {
 }
 
 impl Unstored {
+    fn time_until_retry(&self) -> Duration {
+        self.try_at.saturating_duration_since(Instant::now())
+    }
+
     /// What to store instead, and how long to wait if that fails as well.
     fn retry(self, next: &NextConfig) -> (NumberedConfig, Duration) {
         match next.take() {
@@ -550,27 +554,40 @@ impl Collecting<'_> {
                 Some(Event::CheckPrices) => self.check_prices()?,
                 Some(Event::PricesChecked(found)) => self.finish_price_check(found)?,
                 Some(Event::Stop) => break,
-                None => {
-                    if let Some(unstored) = self.unstored.take() {
-                        let (config, pause) = unstored.retry(&self.next_config);
-                        self.reconfigure(config, pause)?;
-                    }
-                }
+                None => self.do_what_is_due()?,
             }
         }
         Ok(())
     }
 
-    /// `None` when it is time to try again to store the configuration.
+    /// `None` when something may be due.
     fn next_event(&self) -> Option<Event> {
-        let Some(unstored) = &self.unstored else {
+        let until_retry = self.unstored.as_ref().map(Unstored::time_until_retry);
+        let until_check = self.status.time_until_price_check(Timestamp::now().as_millisecond());
+        let Some(wait) = until_retry.into_iter().chain(until_check).min() else {
             return Some(self.inbox.events.recv().unwrap_or(Event::Stop));
         };
-        let wait = unstored.try_at.checked_duration_since(Instant::now())?;
-        match self.inbox.events.recv_timeout(wait) {
+        if wait.is_zero() {
+            return None;
+        }
+        match self.inbox.events.recv_timeout(wait.min(prices::LONGEST_WAIT)) {
             Err(RecvTimeoutError::Timeout) => None,
             event => Some(event.unwrap_or(Event::Stop)),
         }
+    }
+
+    fn do_what_is_due(&mut self) -> Result<(), CollectError> {
+        if let Some(unstored) = self.unstored.take_if(|unstored| unstored.time_until_retry().is_zero()) {
+            let (config, pause) = unstored.retry(&self.next_config);
+            self.reconfigure(config, pause)?;
+        }
+        let now = Timestamp::now().as_millisecond();
+        if self.status.time_until_price_check(now) == Some(Duration::ZERO) && self.status.note_price_check_begun(now) {
+            tracing::info!("newer prices are looked for, as config.toml says");
+            self.changes.tell_of_status(&self.status);
+            self.check_prices()?;
+        }
+        Ok(())
     }
 
     /// As [`Self::take_up`], but if it can't be stored, that is tried again after the pause.

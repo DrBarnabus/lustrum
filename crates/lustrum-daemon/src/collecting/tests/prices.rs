@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
-use lustrum_model::{FirstOf, LiveSession, Measure, PriceCheckProblem, PricesStatus, TokenRates};
+use lustrum_model::{FirstOf, LiveSession, Measure, PriceCheck, PriceCheckProblem, PricesStatus, TokenRates};
 
 use super::*;
-use crate::prices::Downloaded;
+use crate::prices::{Downloaded, LONGEST_WAIT};
 
 const DAY: i64 = 24 * 60 * 60 * 1_000;
 /// Has no bundled price.
@@ -478,5 +478,245 @@ fn newer_prices_are_in_use_even_if_the_database_fails_right_afterwards() {
     service.wait_until("the defect is found", |status| {
         status.defects.as_ref().is_some_and(|defects| defects.total == 1)
     });
+    service.stop();
+}
+
+const AUTO_UPDATE: &str = "[prices]\nauto_update = true\n";
+const HOUR: i64 = 60 * 60 * 1_000;
+
+fn now() -> i64 {
+    Timestamp::now().as_millisecond()
+}
+
+/// As if this was how newer prices were last looked for, and nothing was new.
+fn note_check(folder: &TempDir, outcome: Result<(), PriceCheckProblem>, at: i64) {
+    let mut store = store_in(folder);
+    match outcome {
+        Ok(()) => assert!(!store.update_downloaded_prices(&[], &[], at).unwrap()),
+        Err(problem) => store
+            .note_failed_price_check(PriceCheckFailure { at, problem })
+            .unwrap(),
+    }
+}
+
+#[test]
+fn newer_prices_are_looked_for_as_soon_as_that_is_turned_on() {
+    let host = Host::new();
+    let service = unpriced(&host);
+    let entry_of_home = service.entry("home", "home");
+    assert!(!service.status.describe().prices.auto_update);
+
+    service.configure(&format!("{entry_of_home}{AUTO_UPDATE}"));
+    service.wait_until("it is turned on", |status| status.prices.auto_update);
+    host.answer(Ok(list(&[entry(ALDER, &usual_rates(5))])));
+    service.wait_for(COSTS, &"20847500".to_owned());
+    service.wait_until_checked();
+
+    // Neither turning it off nor turning it on again makes the next one due.
+    for (config, auto_update) in [("", false), (AUTO_UPDATE, true), ("", false)] {
+        service.configure(&format!("{entry_of_home}{config}"));
+        service.wait_until("the setting is taken up", |status| {
+            status.prices.auto_update == auto_update && status.configuration.waiting.is_none()
+        });
+    }
+    assert_eq!(host.downloads(), 1);
+    // What was downloaded stays in use.
+    assert_eq!(service.find::<String>(COSTS), "20847500");
+    service.stop();
+}
+
+#[test]
+fn a_restart_does_not_make_the_next_look_for_newer_prices_due() {
+    let host = Host::new();
+    let service = unpriced(&host);
+    let on = service.entry("home", "home") + AUTO_UPDATE;
+    let off = service.entry("home", "home");
+    let mut folder = service.stop();
+    let earlier = [
+        (Ok(()), 23 * HOUR, false),
+        (Ok(()), 25 * HOUR, true),
+        (Err(PriceCheckProblem::TimedOut), HOUR / 2, false),
+        (Err(PriceCheckProblem::TimedOut), 2 * HOUR, true),
+        // The clock was set back.
+        (Ok(()), -HOUR, true),
+    ];
+
+    for (second, (outcome, age, is_due)) in (10..).zip(earlier) {
+        for (config, is_expected) in [(&off, false), (&on, is_due)] {
+            note_check(&folder, outcome, now() - age);
+            fs::write(folder.path().join("config.toml"), config).unwrap();
+            let before = host.downloads();
+            let service = Service::start_with(folder, host.price_list());
+            if is_expected {
+                host.answer(Err(DownloadError::TimedOut));
+                service.wait_until("it is downloaded", |_| host.downloads() == before + 1);
+                service.wait_until_checked();
+            }
+            let message = format!("msg_{second}_{is_expected}_{}", config.len());
+            service.append("home", MAIN, &reply(second, &message));
+            let stored = format!("SELECT count(*) FROM message WHERE external_id = '{message}'");
+            service.wait_for(&stored, &1);
+            assert_eq!(host.downloads(), before + u64::from(is_expected), "{second}");
+            folder = service.stop();
+        }
+    }
+}
+
+#[test]
+fn newer_prices_are_looked_for_again_when_the_time_has_come() {
+    let host = Host::new();
+    let service = unpriced(&host);
+    let on = service.entry("home", "home") + AUTO_UPDATE;
+    let folder = service.stop();
+    fs::write(folder.path().join("config.toml"), on).unwrap();
+    let soon = 1_500;
+
+    let checked_at = now() - DAY + soon;
+    store_in(&folder)
+        .update_downloaded_prices(&[], &[], checked_at)
+        .unwrap();
+    let service = Service::start_with(folder, host.price_list());
+    service.wait_until("it has begun", |_| host.downloads() == 1);
+    assert!(service.status.describe().prices.checking_since.unwrap() >= checked_at + DAY);
+    host.answer(Err(DownloadError::TimedOut));
+    assert!(service.wait_until_checked().problem.is_some());
+    let folder = service.stop();
+
+    let failed_at = now() - HOUR + soon;
+    note_check(&folder, Err(PriceCheckProblem::TimedOut), failed_at);
+    let service = Service::start_with(folder, host.price_list());
+    service.wait_until("it is tried again", |_| host.downloads() == 2);
+    assert!(service.status.describe().prices.checking_since.unwrap() >= failed_at + HOUR);
+    service.stop();
+}
+
+/// It has looked for newer prices once, and does so every day.
+fn updating(host: &Host) -> Service {
+    let service = unpriced(host);
+    service.configure(&(service.entry("home", "home") + AUTO_UPDATE));
+    host.answer(Ok(list(&[])));
+    service.wait_until("it is turned on", |status| {
+        status.prices.checked_at.is_some() && !status.prices.is_paused
+    });
+    service
+}
+
+impl Service {
+    /// As if a day had gone by.
+    fn make_check_due(&self) {
+        self.status.note_last_price_check(PriceCheck {
+            checked_at: Some(now() - DAY),
+            ..PriceCheck::default()
+        });
+    }
+}
+
+#[test]
+fn turning_it_off_counts_even_if_the_configuration_cannot_be_stored() {
+    let host = Host::new();
+    let service = updating(&host);
+    let other = service.database();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    service.configure(&(service.entry("home", "home") + &override_with(5)));
+    service.wait_until("storing fails", |status| status.storing_failure.is_some());
+    service.make_check_due();
+    thread::sleep(LONGEST_WAIT * 5);
+
+    other.execute_batch("ROLLBACK").unwrap();
+    drop(other);
+    service.wait_for(COSTS, &"20847500".to_owned());
+    service.wait_until("it is in use", |status| status.configuration.waiting.is_none());
+    assert!(!service.status.describe().prices.auto_update);
+    service.stop();
+    assert_eq!(host.downloads(), 1);
+}
+
+#[test]
+fn turning_it_off_counts_even_if_the_next_check_becomes_due_before_it_is_taken_up() {
+    let host = Host::new();
+    let service = updating(&host);
+    let other = service.database();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // Storing it has to wait, and so does everything after it.
+    service.append("home", MAIN, &reply(2, "msg_2"));
+    thread::sleep(Duration::from_millis(500));
+
+    service.configure(&service.entry("home", "home"));
+    service.wait_until("it is understood", |status| status.configuration.waiting.is_some());
+    service.make_check_due();
+    other.execute_batch("ROLLBACK").unwrap();
+    drop(other);
+
+    let status = service.wait_until("it is in use", |status| status.configuration.waiting.is_none());
+    assert!(!status.prices.auto_update);
+    service.wait_for(MESSAGES, &"msg_1 msg_2".to_owned());
+    service.stop();
+    assert_eq!(host.downloads(), 1);
+}
+
+#[test]
+fn turning_it_off_during_a_download_ends_only_the_ones_after_it() {
+    let host = Host::new();
+    let service = updating(&host);
+    service.make_check_due();
+    service.wait_until("it has begun", |_| host.downloads() == 2);
+
+    service.configure(&service.entry("home", "home"));
+    service.wait_until("it is turned off", |status| !status.prices.auto_update);
+    host.answer(Ok(list(&[entry(ALDER, &usual_rates(5))])));
+
+    service.wait_for(COSTS, &"20847500".to_owned());
+    service.wait_until_checked();
+    service.make_check_due();
+    thread::sleep(LONGEST_WAIT * 5);
+    service.stop();
+    assert_eq!(host.downloads(), 2);
+}
+
+#[test]
+fn nothing_is_downloaded_by_itself_while_the_file_cannot_be_understood() {
+    let host = Host::new();
+    let service = updating(&host);
+    let entry_of_home = service.entry("home", "home");
+
+    service.configure(&format!("{entry_of_home}[prices]\nauto_update = off\n"));
+    let status = service.wait_until("it has a problem", |status| status.configuration.problem.is_some());
+    assert!(status.prices.auto_update && status.prices.is_paused);
+    service.make_check_due();
+    thread::sleep(LONGEST_WAIT * 5);
+    assert_eq!(host.downloads(), 1);
+    service.client().update_prices().unwrap();
+    host.answer(Ok(list(&[])));
+    service.wait_until_checked();
+    assert_eq!(host.downloads(), 2);
+
+    service.make_check_due();
+    service.configure(&(entry_of_home + AUTO_UPDATE));
+    service.wait_until("it goes on", |_| host.downloads() == 3);
+    assert!(!service.status.describe().prices.is_paused);
+    service.stop();
+}
+
+#[test]
+fn a_request_counts_like_a_check_that_was_due() {
+    let host = Host::new();
+    let service = updating(&host);
+    let time_until_check = || service.status.time_until_price_check(now()).unwrap();
+    let hours = |hours| Duration::from_hours(hours);
+
+    for (answer, longest) in [(Ok(list(&[])), hours(24)), (Err(DownloadError::TimedOut), hours(1))] {
+        // Not due yet, but sooner than after the request.
+        service.status.note_last_price_check(PriceCheck {
+            checked_at: Some(now() - DAY + HOUR / 2),
+            ..PriceCheck::default()
+        });
+        service.client().update_prices().unwrap();
+        host.answer(answer);
+        service.wait_until_checked();
+        let time = time_until_check();
+        assert!(time <= longest && time > longest - hours(1) / 4, "{time:?}");
+    }
+    assert_eq!(host.downloads(), 3);
     service.stop();
 }

@@ -334,6 +334,7 @@ fn the_configuration_can_fail_to_be_understood_or_stored() {
         sources: vec![source(HOME)],
         uses_default_source: false,
         price_overrides: Vec::new(),
+        auto_update_prices: false,
         warnings: vec![Warning::UnknownKey(UnknownKey {
             name: "colour".to_owned(),
             place: Some(Place { line: 1, column: 2 }),
@@ -402,4 +403,48 @@ fn a_change_waits_until_it_is_in_use() {
     board.note_configuration_understood(without_source(68), 8);
     board.note_configuration_problem(&ConfigError::NoName(1), 9);
     assert_eq!(waiting(), None);
+}
+
+#[test]
+fn newer_prices_are_only_due_while_the_file_is_in_use_as_it_is() {
+    let board = board(&[HOME]);
+    let time = || board.time_until_price_check(100);
+    let without_source = Understood::NamesNoSource { takes_effect_at: 65 };
+    assert_eq!(time(), None);
+    board.configure(&Config {
+        sources: vec![source(HOME)],
+        uses_default_source: false,
+        price_overrides: Vec::new(),
+        auto_update_prices: true,
+        warnings: Vec::new(),
+    });
+    assert_eq!(time(), Some(Duration::ZERO));
+
+    let paused = Some(prices::LONGEST_WAIT);
+    let happenings: [(&dyn Fn(), _); 7] = [
+        (&|| board.note_configuration_problem(&ConfigError::NoName(1), 1), paused),
+        (
+            &|| assert!(board.note_configuration_understood(without_source, 2)),
+            paused,
+        ),
+        (
+            &|| assert!(!board.note_configuration_understood(Understood::AsBefore, 3)),
+            Some(Duration::ZERO),
+        ),
+        (
+            &|| assert!(!board.note_configuration_understood(Understood::Changed, 4)),
+            paused,
+        ),
+        (
+            &|| board.note_configuration_not_stored(StoringFailureReason::DiskFull, 5),
+            paused,
+        ),
+        (&|| board.note_configuration_stored(1), Some(Duration::ZERO)),
+        (&|| assert!(board.note_price_check_begun(6)), None),
+    ];
+    for (index, (happen, expected)) in happenings.into_iter().enumerate() {
+        happen();
+        assert_eq!(time(), expected, "{index}");
+        assert_eq!(board.describe().prices.is_paused, expected == paused, "{index}");
+    }
 }

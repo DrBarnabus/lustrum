@@ -28,6 +28,8 @@ pub struct Config {
     pub uses_default_source: bool,
     /// They come before every other price of their models.
     pub price_overrides: Vec<Price>,
+    /// Newer prices are only downloaded without being asked for if the user has turned that on.
+    pub auto_update_prices: bool,
     pub warnings: Vec<Warning>,
 }
 
@@ -238,6 +240,7 @@ impl Config {
             sources: source::sources(file.source.as_deref(), surroundings)?,
             uses_default_source: file.source.is_none(),
             price_overrides,
+            auto_update_prices: file.prices.auto_update,
             warnings: unknown_keys.chain(price_warnings).collect(),
         })
     }

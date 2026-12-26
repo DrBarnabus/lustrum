@@ -493,6 +493,7 @@ fn only_the_latest_change_is_carried_out_or_tried_again() {
         sources: Vec::new(),
         uses_default_source: false,
         price_overrides: Vec::new(),
+        auto_update_prices: false,
         warnings: vec![Warning::UnknownKey(UnknownKey {
             name: name.to_owned(),
             place: None,

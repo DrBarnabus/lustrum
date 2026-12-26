@@ -34,6 +34,7 @@ pub struct SourceEntry {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Prices {
+    pub auto_update: bool,
     pub models: BTreeMap<String, PriceEntries>,
 }
 

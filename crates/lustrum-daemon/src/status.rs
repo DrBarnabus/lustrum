@@ -44,12 +44,13 @@ pub struct StatusBoard {
 
 #[derive(Debug, Default)]
 struct Prices {
+    auto_update: bool,
     checking_since: Option<Timestamp>,
     last_check: PriceCheck,
 }
 
 impl Prices {
-    fn describe(&self) -> PricesStatus {
+    fn describe(&self, configuration: &Configuration) -> PricesStatus {
         let PriceCheck {
             checked_at,
             changed_at,
@@ -57,6 +58,8 @@ impl Prices {
             skipped,
         } = &self.last_check;
         PricesStatus {
+            auto_update: self.auto_update,
+            is_paused: self.auto_update && !configuration.is_in_use(),
             checking_since: self.checking_since,
             checked_at: *checked_at,
             changed_at: *changed_at,
@@ -85,6 +88,11 @@ struct Configuration {
 }
 
 impl Configuration {
+    /// Whether the file says the same as the configuration that is in use, as far as anyone knows.
+    fn is_in_use(&self) -> bool {
+        self.problem.is_none() && self.without_source.is_none() && self.taking_up_since.is_none()
+    }
+
     fn waiting(&self) -> Option<WaitingConfiguration> {
         let (since, takes_effect_at, reason, message) = match (self.without_source, self.taking_up_since) {
             (Some((since, at)), _) => (
@@ -174,6 +182,7 @@ impl StatusBoard {
     pub fn configure(&self, config: &Config) {
         self.list(&config.sources);
         self.lock_configuration().warnings = config.warnings.iter().map(Warning::describe).collect();
+        self.lock_prices().auto_update = config.auto_update_prices;
     }
 
     pub fn list(&self, sources: &[Source]) {
@@ -310,6 +319,22 @@ impl StatusBoard {
         *self.lock_defects() = Some(FirstOf::new(defects));
     }
 
+    /// How long until newer prices may have to be looked for without anyone asking. `None` if that is turned off, or if it
+    /// is happening already. It is never due while the user may have turned it off in a file that isn't in use.
+    pub fn time_until_price_check(&self, now: Timestamp) -> Option<Duration> {
+        let is_paused = !self.lock_configuration().is_in_use();
+        let prices = self.lock_prices();
+        if !prices.auto_update || prices.checking_since.is_some() {
+            return None;
+        }
+        let time = prices::time_until_due(&prices.last_check, now);
+        Some(if is_paused {
+            time.max(prices::LONGEST_WAIT)
+        } else {
+            time
+        })
+    }
+
     /// Returns whether nobody was looking for newer prices already. Whoever gets `true` must see to it that this ends with
     /// one of the notes below.
     pub fn note_price_check_begun(&self, now: Timestamp) -> bool {
@@ -378,7 +403,7 @@ impl StatusBoard {
             },
             sources: entries.iter().map(Entry::describe).collect(),
             defects: self.lock_defects().clone(),
-            prices: self.lock_prices().describe(),
+            prices: self.lock_prices().describe(&configuration),
             storing_failure: longest_failure(&entries, &configuration),
         }
     }

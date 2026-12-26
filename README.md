@@ -15,7 +15,7 @@ Today `lustrumd` imports your sessions into a local database, and keeps up with 
 ## Principles
 
 - **Numbers only.** No AI analysis, and it never spends your tokens.
-- **Private.** Everything stays on your machine, with no telemetry. Lustrum keeps numbers, plus session titles, file paths, branch names and short tool descriptions, such as `cargo build` or the site a page was fetched from. It never keeps prompts, replies or file contents.
+- **Private.** Everything stays on your machine, with no telemetry, and Lustrum only uses the network if you ask for [newer prices](#newer-prices). Lustrum keeps numbers, plus session titles, file paths, branch names and short tool descriptions, such as `cargo build` or the site a page was fetched from. It never keeps prompts, replies or file contents.
 - **Fast.** Quick to open, quick to filter, and it keeps up with running sessions.
 - **Small.** It does a few things well.
 
@@ -63,6 +63,9 @@ path = "~/.claude"
 name = "wsl"
 path = '\\wsl.localhost\Ubuntu\home\me\.claude'
 
+[prices]
+auto_update = false  # see "Newer prices" below
+
 [prices.models."claude-example"]
 input = 5.0          # dollars per million tokens
 output = 25.0
@@ -76,6 +79,21 @@ from = 2026-12-01    # optional; without it, applies to all dates
 A price here replaces everything that Lustrum knows about the price of that model from then on: calls in fast mode or limited to one region get no cost, and calls with a long context cost the normal rates.
 
 What was collected from a source stays when you remove it, or point it at another folder.
+
+### Newer prices
+
+Lustrum comes with the prices of Claude models, each checked by a person. It can also download newer ones, which nobody has checked. That is off unless you turn it on:
+
+```toml
+[prices]
+auto_update = true
+```
+
+`lustrumd` then downloads [LiteLLM's public price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) from `raw.githubusercontent.com` at once, and again every 24 hours. If that fails, it tries again after an hour. The request says nothing about you or your computer, but GitHub sees the address it comes from, as with any download. It goes through the proxy in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY`, or the one in Windows' settings.
+
+Only the prices of Claude models are kept. A new price applies from the day it was first downloaded, so earlier costs stay as they are, unless their model had no price at all. A price that can't be right, such as one that is ten times higher than before, is left out and named in the log. Your own prices in `config.toml` come first.
+
+If you turn it off again, nothing more is downloaded, but the prices that were stay in use. `lustrumd` also downloads nothing by itself as long as it can't understand `config.toml`, or in the minute after the file stopped naming a source. Another program that talks to `lustrumd` can also ask for a single download, but `lustrum` doesn't do that yet.
 
 ## Controlling the service
 
