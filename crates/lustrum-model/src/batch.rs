@@ -43,6 +43,7 @@ pub struct Positions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ThreadId {
     Main,
     /// Never empty.
@@ -354,7 +355,19 @@ named!(ModelCallKind, Outcome, RequestPurpose, StartedBy, ToolKind);
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn a_thread_is_serialised_like_a_group() {
+        for (thread, expected) in [
+            (ThreadId::Main, json!("main")),
+            (ThreadId::Subagent("agent-1".to_owned()), json!({"subagent": "agent-1"})),
+        ] {
+            assert_eq!(serde_json::to_value(thread).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn the_cache_hit_rate_is_the_share_of_all_input_read_from_the_cache() {

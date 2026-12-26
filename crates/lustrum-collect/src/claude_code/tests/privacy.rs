@@ -14,7 +14,7 @@ fn assert_free_of_content(parsed: &Parsed, line: &str) {
     ];
     let thread_ids = [
         format!(r#"Subagent("{MEMBER}")"#),
-        format!(r#"{{"Subagent":"{MEMBER}"}}"#),
+        format!(r#"{{"subagent":"{MEMBER}"}}"#),
     ];
     for returned in returned {
         assert!(!returned.contains(MARKER), "{line}\ngave\n{returned}");
