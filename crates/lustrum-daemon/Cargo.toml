@@ -49,7 +49,12 @@ tracing-subscriber = { workspace = true, features = ["fmt"] }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 duckdb = { workspace = true, features = ["bundled"] }
@@ -64,7 +69,12 @@ tempfile.workspace = true
 [target.'cfg(windows)'.dev-dependencies]
 interprocess.workspace = true
 widestring.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+] }
 
 [lints]
 workspace = true

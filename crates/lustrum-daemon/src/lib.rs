@@ -21,6 +21,7 @@ pub use collecting::{CollectError, Inbox, Stopper};
 pub use config::{Config, ConfigError, Warning};
 pub use daemon::{Daemon, StartError};
 pub use folder::{Claim, DataFolder, Environment, FolderError, Folders};
+pub use platform::use_terminal_of_parent;
 pub use setup::{log_to_files, set_up_process};
 pub use supervisor::{Limits, RequestError, Supervisor};
 pub use worker::WorkerMode;

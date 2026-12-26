@@ -6,6 +6,12 @@ use lustrum_protocol::{Client, Service, ServiceError};
 /// Does what its argument says, and then names the service that it is connected to.
 pub fn run() {
     let action = env::args().nth(1).unwrap();
+    #[cfg(windows)]
+    if action == "run-service" {
+        let service = env::current_exe().unwrap().with_file_name(crate::installation::SERVICE);
+        let status = process::Command::new(service).status().unwrap();
+        process::exit(status.code().unwrap_or(1));
+    }
     if action == "stay-when-told" {
         io::stdin().read_line(&mut String::new()).unwrap();
     }

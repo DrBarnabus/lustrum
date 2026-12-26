@@ -21,5 +21,7 @@ pub use hello::{Hello, PROTOCOL_VERSION};
 #[cfg(feature = "connection")]
 pub use home::{Home, HomeError};
 pub use message::{Answer, ClientMessage, Freshness, MAX_REQUEST_BYTES, Request, RequestError, ServiceMessage};
+#[cfg(all(windows, feature = "connection"))]
+pub use service::DETACHED;
 #[cfg(feature = "connection")]
 pub use service::{ALREADY_RUNNING, Service, ServiceError};

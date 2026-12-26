@@ -162,6 +162,46 @@ fn a_development_build_does_not_start_without_a_home() {
     assert_eq!(elsewhere.path().read_dir().unwrap().count(), 0);
 }
 
+/// Windows opens a window for a program with a console before that can do anything about it.
+#[cfg(windows)]
+#[test]
+fn windows_opens_no_window_for_it_at_login() {
+    const WITHOUT_CONSOLE: u8 = 2;
+    let program = fs::read(WORKER_PROGRAM).unwrap();
+    let header = usize::from(program[0x3c]) + usize::from(program[0x3d]) * 256;
+
+    assert_eq!(program[header..header + 4], *b"PE\0\0");
+    assert_eq!(program[header + 0x5c], WITHOUT_CONSOLE);
+}
+
+/// Unlike this program, `cmd` leaves it to `lustrumd` to find out that something is redirected.
+#[cfg(windows)]
+#[test]
+fn what_cmd_redirects_does_not_go_to_the_terminal() {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("output");
+    let run = |command: &str| {
+        let mut cmd = support::isolated("cmd");
+        cmd.raw_arg(format!(r#"/d /s /c ""{WORKER_PROGRAM}" {command}""#));
+        // With a terminal of its own, but without a window for it.
+        let output = cmd.creation_flags(CREATE_NO_WINDOW).output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let redirected = |command: &str| {
+        assert_eq!(run(&format!("{command} \"{}\"", file.display())), "");
+        fs::read_to_string(&file).unwrap()
+    };
+    let version = concat!("lustrumd ", env!("CARGO_PKG_VERSION"));
+
+    assert_eq!(redirected("--version >").trim_end(), version);
+    let errors = redirected("nonsense 2>");
+    assert!(errors.contains("nonsense"), "{errors}");
+    assert_eq!(run("--version | findstr lustrumd").trim_end(), version);
+}
+
 #[test]
 fn only_one_runs_for_a_home() {
     let (home, other_home) = (Home::new(), Home::new());

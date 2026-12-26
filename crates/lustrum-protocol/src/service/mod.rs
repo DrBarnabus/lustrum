@@ -19,6 +19,10 @@ use platform::Detached;
 /// The exit code of a `lustrumd` that found another one running for the same home.
 pub const ALREADY_RUNNING: u8 = 3;
 
+/// Set for a `lustrumd` that must outlive the terminal of whoever started it, and so keeps away from it.
+#[cfg(windows)]
+pub const DETACHED: &str = "LUSTRUMD_DETACHED";
+
 const START_LIMIT: Duration = Duration::from_secs(5);
 const UPGRADE_LIMIT: Duration = Duration::from_secs(30);
 /// An upgrade that takes longer has failed, unless its marker was renewed since.

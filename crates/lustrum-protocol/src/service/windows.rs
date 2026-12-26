@@ -23,6 +23,8 @@ use windows_sys::Win32::{
     },
 };
 
+use super::DETACHED;
+
 /// A `lustrumd` that outlives this process, and that uses nothing of it.
 pub struct Detached(OwnedHandle);
 
@@ -99,9 +101,10 @@ fn environment(lustrum_home: Option<&Path>) -> U16String {
     let mut variables: BTreeMap<_, _> = env::vars_os()
         .map(|(name, value)| (name.to_ascii_uppercase(), (name, value)))
         .collect();
+    let mut set = |name: &str, value: OsString| variables.insert(name.into(), (name.into(), value));
+    set(DETACHED, "1".into());
     if let Some(home) = lustrum_home {
-        let name = OsString::from("LUSTRUM_HOME");
-        variables.insert(name.clone(), (name, home.into()));
+        set("LUSTRUM_HOME", home.into());
     }
     let mut block = U16String::new();
     for (name, value) in variables.values() {

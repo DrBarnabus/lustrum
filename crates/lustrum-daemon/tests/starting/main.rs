@@ -14,6 +14,8 @@ mod support;
 
 use std::{
     env, fs,
+    io::Write,
+    path::PathBuf,
     sync::Barrier,
     thread,
     time::{Duration, SystemTime},
@@ -64,6 +66,7 @@ tests![
     #[cfg(windows)]
     a_pipe_name_that_somebody_else_has_taken_leads_to_a_start,
     closing_the_terminal_of_a_client_does_not_stop_the_service,
+    a_service_that_is_run_in_a_terminal_logs_there_and_stops_with_ctrl_c,
     #[cfg(windows)]
     ending_the_job_of_a_client_only_stops_the_service_if_it_must,
     a_client_whose_output_is_captured_ends_at_once,
@@ -215,6 +218,51 @@ fn closing_the_terminal_of_a_client_does_not_stop_the_service() {
     client.wait().unwrap();
     success_of(installation.client("connect"));
     assert_eq!(installation.only_service(), service);
+}
+
+fn a_service_that_is_run_in_a_terminal_logs_there_and_stops_with_ctrl_c() {
+    use portable_pty::{PtySize, native_pty_system};
+
+    #[cfg(windows)]
+    platform::let_children_receive_ctrl_c();
+    let installation = Installation::new();
+    let shell = |program: PathBuf, arguments: &[&str]| {
+        let mut shell = support::isolated(if cfg!(windows) { "cmd" } else { "sh" });
+        shell.args(if cfg!(windows) {
+            ["/d", "/c"].as_slice()
+        } else {
+            &["-c", r#"exec "$0" "$@""#]
+        });
+        shell.arg(program).args(arguments);
+        shell.env("LUSTRUM_HOME", installation.home.path());
+        shell
+    };
+
+    let commands = [
+        shell(installation.program(installation::SERVICE), &[]),
+        // As Cargo does. Elsewhere, there is no difference.
+        #[cfg(windows)]
+        shell(installation.program(installation::CLIENT), &["run-service"]),
+    ];
+    for command in commands {
+        let terminal = native_pty_system().openpty(PtySize::default()).unwrap();
+        let mut input = terminal.master.take_writer().unwrap();
+        let shown = platform::read(&*terminal.master, &mut input);
+        let mut process = terminal
+            .slave
+            .spawn_command(installation::in_terminal(command))
+            .unwrap();
+        drop(terminal.slave);
+        let shows = |text: &str| String::from_utf8_lossy(&shown.lock().unwrap()).contains(text);
+        eventually("the terminal shows that the service is ready", || shows("ready"));
+        installation.only_service();
+
+        input.write_all(b"\x03").unwrap();
+
+        eventually("the terminal shows that the service has stopped", || shows("stopped"));
+        eventually("the service has ended", || installation.services().is_empty());
+        process.wait().unwrap();
+    }
 }
 
 #[cfg(windows)]

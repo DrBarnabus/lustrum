@@ -1,9 +1,11 @@
+#![windows_subsystem = "windows"]
+
 use std::{env, io, process::ExitCode};
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use lustrum_daemon::{
     Claim, CollectError, Config, ConfigError, Daemon, Environment, FolderError, Inbox, Limits, StartError, WorkerMode,
-    log_to_files, set_up_process,
+    log_to_files, set_up_process, use_terminal_of_parent,
 };
 use lustrum_protocol::ALREADY_RUNNING;
 
@@ -14,7 +16,13 @@ const LOG_NAME: &str = "lustrumd";
 #[command(name = "lustrumd", version)]
 struct Arguments {
     #[command(subcommand)]
-    mode: Option<WorkerMode>,
+    mode: Option<Mode>,
+}
+
+#[derive(Subcommand)]
+enum Mode {
+    #[command(flatten)]
+    Worker(WorkerMode),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -44,8 +52,18 @@ impl RunError {
 
 fn main() -> ExitCode {
     set_up_process();
-    match Arguments::parse().mode {
-        Some(worker) => match worker.run() {
+    let arguments = Arguments::try_parse();
+    // Ctrl+C must only reach the service, which then ends its worker.
+    if !matches!(
+        arguments,
+        Ok(Arguments {
+            mode: Some(Mode::Worker(_))
+        })
+    ) {
+        use_terminal_of_parent();
+    }
+    match arguments.unwrap_or_else(|error| error.exit()).mode {
+        Some(Mode::Worker(worker)) => match worker.run() {
             Ok(()) => ExitCode::SUCCESS,
             // The worker has already logged it.
             Err(_) => ExitCode::FAILURE,
