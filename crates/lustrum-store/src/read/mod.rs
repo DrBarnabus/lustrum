@@ -1,5 +1,6 @@
 pub mod comparison;
 pub mod rows;
+mod session;
 #[cfg(test)]
 mod tests;
 
@@ -7,7 +8,8 @@ use lustrum_model::Timestamp;
 use rusqlite::{OptionalExtension, Params, Transaction};
 
 use crate::{ReadError, ReadOnlyStore, schema};
-use rows::StoredRow;
+use rows::{FromRow, StoredRow};
+pub use session::MOST_LISTED_CALLS;
 
 /// How far a reader has got in one database's changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +115,7 @@ impl Snapshot<'_> {
         Ok(Some(count.unwrap_or(0)))
     }
 
-    fn visit<T: StoredRow, E: From<ReadError>>(
+    fn visit<T: FromRow, E: From<ReadError>>(
         &self,
         query: &str,
         params: impl Params,

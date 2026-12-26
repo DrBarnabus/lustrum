@@ -5,6 +5,7 @@ mod client_requests;
 mod comparison;
 mod efficiency;
 mod facts;
+mod one_session;
 mod overview;
 mod rebuild;
 mod report;

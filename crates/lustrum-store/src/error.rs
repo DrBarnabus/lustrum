@@ -116,6 +116,8 @@ pub enum ReadError {
     OlderSchema { found: u32, supported: u32 },
     #[error("a stored value isn't of the expected type")]
     UnexpectedValue,
+    #[error("a total is too large")]
+    TotalTooLarge,
     #[error("the database could not be read")]
     Sqlite(#[source] ffi::Error),
 }

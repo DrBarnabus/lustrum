@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Filter, Group, Period, Tool, Totals, share};
+use crate::{Filter, Group, Outcome, Period, Tool, ToolCallDetail, Totals, share};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportRequest {
@@ -82,6 +82,44 @@ impl ToolTotals {
         results: None,
     };
 
+    pub fn of<'a>(calls: impl IntoIterator<Item = &'a ToolCallDetail>) -> Self {
+        let mut totals = Self::ZERO;
+        let mut times = Vec::new();
+        let mut exactly_timed_calls = 0;
+        for call in calls {
+            totals.calls += 1;
+            match call.outcome {
+                Some(Outcome::Succeeded) => totals.succeeded += 1,
+                Some(Outcome::Failed) => totals.failed += 1,
+                Some(Outcome::Denied) => totals.denied += 1,
+                None => {}
+            }
+            let Some(elapsed_ms) = call.elapsed_ms() else {
+                continue;
+            };
+            times.push(elapsed_ms);
+            exactly_timed_calls += u64::from(call.has_exact_start);
+            if let Some(bytes) = call.result_bytes {
+                let results = totals.results.get_or_insert(ResultSizes {
+                    total_bytes: 0,
+                    largest_bytes: 0,
+                });
+                results.total_bytes = results.total_bytes.saturating_add(bytes);
+                results.largest_bytes = results.largest_bytes.max(bytes);
+            }
+        }
+        times.sort_unstable();
+        totals.time = percentile(&times, 50)
+            .zip(percentile(&times, 95))
+            .map(|(p50_ms, p95_ms)| ToolTime {
+                total_ms: times.iter().fold(0, |total, time| total.saturating_add(*time)),
+                p50_ms,
+                p95_ms,
+                exactly_timed_calls,
+            });
+        totals
+    }
+
     pub fn unfinished(&self) -> u64 {
         self.calls - self.succeeded - self.failed - self.denied
     }
@@ -90,6 +128,12 @@ impl ToolTotals {
     pub fn failure_rate(&self) -> Option<f64> {
         failure_rate(self.succeeded, self.failed)
     }
+}
+
+/// The smallest value that at least that many hundredths of them don't exceed.
+fn percentile(sorted: &[u64], hundredths: usize) -> Option<u64> {
+    let rank = (sorted.len() * hundredths).div_ceil(100);
+    sorted.get(rank.checked_sub(1)?).copied()
 }
 
 pub fn failure_rate(succeeded: u64, failed: u64) -> Option<f64> {
@@ -116,6 +160,19 @@ pub struct ResultSizes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_percentile_is_the_smallest_value_that_enough_do_not_exceed() {
+        let up_to = |last: u64| (1..=last).collect::<Vec<_>>();
+        for (count, p50, p95) in [(1, 1, 1), (2, 1, 2), (3, 2, 3), (20, 10, 19), (21, 11, 20)] {
+            let values = up_to(count);
+            assert_eq!(
+                (percentile(&values, 50), percentile(&values, 95)),
+                (Some(p50), Some(p95))
+            );
+        }
+        assert_eq!(percentile(&[], 50), None);
+    }
 
     #[test]
     fn a_call_without_any_outcome_is_unfinished() {

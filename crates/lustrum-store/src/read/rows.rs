@@ -8,7 +8,11 @@ pub trait StoredRow: Query {}
 mod private {
     use rusqlite::Row;
 
-    pub trait Query: Sized {
+    pub trait FromRow: Sized {
+        fn read(row: &Row<'_>) -> rusqlite::Result<Self>;
+    }
+
+    pub trait Query: FromRow {
         const TABLE: &'static str;
         /// A joined table whose values in the row can change. Those from any other joined table never do.
         const INCLUDES: Option<&'static str>;
@@ -16,10 +20,9 @@ mod private {
         /// Which of the table's rows are of this kind, unless all are. It must never change for a row.
         const ONLY: Option<&'static str>;
         const COUNT: Option<&'static str>;
-
-        fn read(row: &Row<'_>) -> rusqlite::Result<Self>;
     }
 }
+pub(super) use private::FromRow;
 use private::Query;
 
 macro_rules! rows {
@@ -45,7 +48,9 @@ macro_rules! rows {
             const ONLY: Option<&'static str> = [$(Some($only),)? None][0];
             const SELECT: &'static str =
                 concat!("SELECT 0", $(", ", $column,)* " FROM ", $table, $(" ", $joins)?);
+        }
 
+        impl FromRow for $name {
             fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
                 let mut columns = 1..;
                 let mut next = || columns.next().unwrap_or_default();

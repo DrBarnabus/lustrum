@@ -69,6 +69,16 @@ pub enum SessionComparison {
     },
 }
 
+impl SessionComparison {
+    /// In nano-dollars. `None` unless the total is current and has a cost to compare for every model.
+    pub fn recorded_cost(&self) -> Option<i128> {
+        match self {
+            Self::Current { models, .. } => models.values().map(|(_, recorded)| recorded.cost).sum(),
+            Self::WithoutTotal | Self::Outdated => None,
+        }
+    }
+}
+
 impl Computed {
     pub fn of(&self, measure: Measure) -> i128 {
         match measure {
