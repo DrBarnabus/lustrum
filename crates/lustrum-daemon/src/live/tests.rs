@@ -1,7 +1,7 @@
 use lustrum_collect::claude_code::{Finished, Launch};
 use lustrum_model::{
-    Batch, LiveSession, LiveState, LiveUpdate, Message, ModelCall, ModelCallKind, Outcome, Positions, SourceMode,
-    SourceState, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolResult,
+    Batch, LiveSession, LiveState, LiveUpdate, Message, ModelCall, ModelCallKind, Outcome, Positions, Price,
+    PriceOrigin, SourceMode, SourceState, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolResult,
 };
 use lustrum_protocol::connection::{Listener, Stream};
 use lustrum_store::Store;
@@ -627,6 +627,42 @@ fn nothing_is_read_while_nobody_is_subscribed() {
     let shown = shown_by(&desk.tracking.feed);
     assert_eq!(ids(&shown), ["session-1"]);
     assert_eq!(unpriced_tokens(&shown[0]), Some(1_300));
+}
+
+#[test]
+fn new_prices_concern_every_running_session() {
+    let mut desk = Desk::new();
+    desk.tell(1, &[open("session-1"), open("session-2")]);
+    for session in ["session-1", "session-2"] {
+        desk.collect(&[message(session, thread_of(session, None), desk.now.date)]);
+    }
+    let costs = |shown: Vec<LiveSession>| {
+        let costs = shown.into_iter().map(|session| session.cost.unwrap().nanodollars);
+        costs.collect::<Vec<_>>()
+    };
+    assert_eq!(costs(desk.shown()), [None, None]);
+
+    let price = Price {
+        model: "model-a".to_owned(),
+        starts_at: 0,
+        rates: TokenRates {
+            input: 1_000_000_000,
+            output: 2_000_000_000,
+            cache_read: None,
+            cache_write_5m: None,
+            cache_write_1h: None,
+        },
+        long_context: None,
+        web_search_nanodollars: None,
+        speed_multipliers: BTreeMap::new(),
+        inference_region_multipliers: BTreeMap::new(),
+    };
+    desk.store.replace_prices(PriceOrigin::Override, &[price]).unwrap();
+    assert_eq!(costs(desk.shown()), [None, None], "nobody has said so");
+    desk.tracking.note_new_prices(desk.now);
+
+    // 1,250 at $1 and 50 at $2 a million.
+    assert_eq!(costs(desk.shown()), [Some(1_350_000); 2]);
 }
 
 #[test]

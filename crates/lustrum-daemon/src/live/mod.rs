@@ -60,6 +60,7 @@ enum Event {
     Open(SourceId, OpenSessions),
     Left(SourceId),
     Stored(News),
+    Repriced,
     Subscribed,
     Stop,
 }
@@ -132,6 +133,11 @@ impl LiveTracker {
     /// Says what has just been stored, and whether it can be from long ago, as in an import or a reindex. It never waits.
     pub fn note_stored(&self, agent_type: &str, items: &[Item], can_be_old: bool) {
         let _ = self.events.send(Event::Stored(News::of(agent_type, items, can_be_old)));
+    }
+
+    /// Says that prices were stored that can change what any session costs. It never waits.
+    pub fn note_new_prices(&self) {
+        let _ = self.events.send(Event::Repriced);
     }
 }
 
@@ -323,6 +329,7 @@ impl Tracking {
                     Event::Open(source, open) => self.replace(source, Some(open), Now::read()),
                     Event::Left(source) => self.replace(source, None, Now::read()),
                     Event::Stored(news) => self.note_stored(news, Now::read()),
+                    Event::Repriced => self.note_new_prices(Now::read()),
                     Event::Subscribed => has_subscribed = true,
                     Event::Stop => return,
                 }
@@ -391,6 +398,12 @@ impl Tracking {
                 tracked.note_event(latest_event, news.is_new, now);
                 tracked.outdated_since.get_or_insert(now.at);
             }
+        }
+    }
+
+    fn note_new_prices(&mut self, now: Now) {
+        for tracked in self.sessions.values_mut() {
+            tracked.outdated_since.get_or_insert(now.at);
         }
     }
 

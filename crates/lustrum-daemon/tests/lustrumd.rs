@@ -27,10 +27,10 @@ use jiff::Timestamp;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following,
-    LiveEvent, LiveEventKind, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure, OverviewRequest, Place,
-    ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn, SessionDetail,
-    SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest,
-    UnreadableError, WaitingReason,
+    LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure,
+    OverviewRequest, Place, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus,
+    SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy,
+    StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Live, Request, RequestError,
@@ -1770,6 +1770,46 @@ fn a_running_session_is_followed_until_its_process_ends_without_tidying_up() {
     let live = client.subscribe_to_live().unwrap();
     assert_eq!(live.next().unwrap(), LiveUpdate::default());
     assert!(home.claude().path(&idle.path()).exists());
+}
+
+/// Takes in what is told until the running sessions are like that.
+#[track_caller]
+fn follow(live: &Live, picture: &mut LivePicture, is_awaited: impl Fn(&LivePicture) -> bool) {
+    while !is_awaited(picture) {
+        picture.apply(live.next().unwrap());
+    }
+}
+
+fn has_messages(picture: &LivePicture, session: &str, count: u64) -> bool {
+    let shown = picture
+        .sessions
+        .values()
+        .find(|shown| shown.summary.session.id == session);
+    let cost = shown.and_then(|shown| shown.summary.cost);
+    cost.is_some_and(|cost| cost.unpriced_tokens == count * 6_930)
+}
+
+#[test]
+fn a_changed_override_changes_the_cost_of_a_running_session_at_once() {
+    let home = Home::new();
+    let agent = Agent::start();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    home.claude().write(&agent.open().path(), agent.open().json());
+    let _running = Running::start(&home.path());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let live = client.subscribe_to_live().unwrap();
+    let mut picture = LivePicture::default();
+    follow(&live, &mut picture, |picture| has_messages(picture, SESSION, 1));
+
+    let source = home.claude().as_source("home");
+    home.configure(&format!(
+        "{source}[prices.models.claude-alder-9]\ninput = 5\noutput = 25\ncache_read = 0.5\n\
+         cache_write_5m = 6.25\ncache_write_1h = 10\n"
+    ));
+
+    follow(&live, &mut picture, |picture| !has_messages(picture, SESSION, 1));
+    let shown = picture.sessions.into_values().next().unwrap();
+    assert_eq!(shown.summary.cost.unwrap().nanodollars, Some(20_847_500));
 }
 
 fn synced(client: &Client, id: &str) -> Result<SessionDetail, ClientError> {

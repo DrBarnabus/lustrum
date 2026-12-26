@@ -399,12 +399,18 @@ impl Collecting<'_> {
         // An override can end or begin a defect in the cost of any session, even if it changes no cost.
         if self.price_overrides != config.price_overrides {
             self.price_overrides.clone_from(&config.price_overrides);
-            self.defects.start_over();
+            self.note_new_prices();
         } else {
             // What an earlier start stored can have defects even if nothing is collected.
             self.defects.wake();
         }
         Ok(())
+    }
+
+    /// Has to be called whenever other prices than before were stored, wherever they come from.
+    fn note_new_prices(&self) {
+        self.defects.start_over();
+        self.live.note_new_prices();
     }
 
     /// Follows these sources and no others. One that is followed just like that already isn't disturbed.
