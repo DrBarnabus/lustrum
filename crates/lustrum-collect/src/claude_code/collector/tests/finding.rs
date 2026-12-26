@@ -1,6 +1,7 @@
 use lustrum_model::{ThreadId, ThreadKey};
 
 use super::*;
+use crate::claude_code::parser::Content;
 
 const SESSION_FOLDER: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001";
 
@@ -12,6 +13,7 @@ fn the_path_of_a_transcript_names_its_session_thread_and_run() {
                 session: SESSION.to_owned(),
                 thread,
             },
+            content: Content::Thread,
             run: run.map(str::to_owned),
         })
     };
@@ -24,12 +26,22 @@ fn the_path_of_a_transcript_names_its_session_thread_and_run() {
         Transcript::at(&format!("{SESSION_FOLDER}/subagents/deeper/still/agent-{MEMBER}.jsonl")),
         transcript(subagent(MEMBER), None)
     );
+    let of_requests = Transcript::at(CLIENT_REQUESTS).unwrap();
+    assert_eq!(of_requests.content, Content::ClientRequests);
+    assert_eq!(
+        Some(of_requests.thread),
+        transcript(ThreadId::Main, None).map(|main| main.thread)
+    );
     for other in [
         format!("{SESSION_FOLDER}/subagents/workflows/{RUN}/journal.jsonl"),
         format!("{SESSION_FOLDER}/subagents/agent-{AGENT}.meta.json"),
         format!("{SESSION_FOLDER}/subagents/agent-.jsonl"),
         format!("{SESSION_FOLDER}/tool-results/agent-{AGENT}.jsonl"),
         format!("projects/C--dev-orchard/agent-{AGENT}.jsonl"),
+        format!("{SESSION_FOLDER}/subagents/calls.jsonl.record"),
+        format!("{SESSION_FOLDER}/subagents/model-calls/calls.jsonl"),
+        format!("{SESSION_FOLDER}/subagents/deeper/model-calls/calls.jsonl.record"),
+        format!("{SESSION_FOLDER}/model-calls/calls.jsonl.record"),
         "projects/C--dev-orchard/.jsonl".to_owned(),
         "projects/5e550000.jsonl".to_owned(),
         "history.jsonl".to_owned(),
@@ -56,9 +68,11 @@ fn main_threads_and_subagents_at_any_depth_are_found_and_nothing_else() {
         home.write(&other, &reply);
     }
 
+    home.write(CLIENT_REQUESTS, text_of(&every_request_record()));
+
     let look = home.database().import();
 
-    let mut expected = [MAIN, SUBAGENT, IN_RUN, deep.as_str()];
+    let mut expected = [MAIN, SUBAGENT, IN_RUN, CLIENT_REQUESTS, deep.as_str()];
     expected.sort_unstable();
     assert_eq!(look.names(), expected);
 }
@@ -165,6 +179,52 @@ fn looking_for_recent_changes_lists_only_main_threads_and_active_sessions() {
     let mut expected = vec![quiet.as_str(), SUBAGENT, quiet_subagent.as_str()];
     expected.sort_unstable();
     assert_eq!(look.gone, expected);
+}
+
+#[test]
+fn a_look_that_lists_only_main_threads_expires_no_client_requests() {
+    let home = Home::with(MAIN, &conversation());
+    home.write(CLIENT_REQUESTS, text_of(&every_request_record()));
+    for path in [MAIN, CLIENT_REQUESTS] {
+        home.touch(path, 5);
+    }
+    let mut database = home.database();
+    database.import();
+    home.remove(CLIENT_REQUESTS);
+    // A new collector knows of no session that changed recently.
+    let mut collector = database.collector();
+
+    let since = Scope::ChangedSince(milliseconds(hours_before_now(1)));
+    assert!(database.look(&mut collector, since).is_empty());
+
+    assert_eq!(database.look(&mut collector, Scope::Everything).gone, [CLIENT_REQUESTS]);
+}
+
+#[test]
+fn an_answer_that_comes_later_completes_its_request() {
+    let lines = every_request_record();
+    let home = Home::with(CLIENT_REQUESTS, &lines[..4]);
+    let mut database = home.database();
+    assert!(database.import().only().batch.client_requests.is_empty());
+
+    home.append(CLIENT_REQUESTS, text_of(&lines[4..]));
+    let look = database.import();
+
+    let requests = &look.only().batch.client_requests;
+    let facts: Vec<_> = requests
+        .iter()
+        .map(|request| (request.id.as_str(), request.turn.as_deref()))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("req_1", Some("p1")),
+            ("req_2", Some("p1")),
+            ("req_3", Some("p2")),
+            ("req_4", Some("p3"))
+        ]
+    );
+    assert_eq!(database.facts(), home.facts_when_imported_at_once());
 }
 
 #[test]

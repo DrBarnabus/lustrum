@@ -51,19 +51,37 @@ pub fn any_record(writer: Writer) -> impl Strategy<Value = String> {
     })
 }
 
+/// Requests with few enough times that their records often belong together.
+pub fn any_request_record() -> impl Strategy<Value = String> {
+    let source = prop::sample::select(vec!["compact", "WebFetch", "WebSearch", "orchard"]);
+    (0..7_u8, source, (0..12_u32, 0..12_u32), 0..4_u32, 0..3_u32).prop_map(
+        |(kind, source, (second, parent), request, prompt)| match kind {
+            0 => request_sent(second, source),
+            1 => request_prompt(second, parent, &format!("p{prompt}")),
+            2 => request_aborted(second, parent, source),
+            3 => compaction_sent(second, &[None]),
+            4 => compaction_sent(second, &[None, Some(AGENT)]),
+            _ => {
+                let usage = usage(u64::from(second), 2, 3, 4, 5, 1);
+                request_answer(second, parent, source, &format!("req_{request}"), &usage)
+            }
+        },
+    )
+}
+
 fn any_transcript() -> impl Strategy<Value = (Writer, Vec<String>)> {
     prop_oneof![Just(Main), Just(Subagent)].prop_flat_map(|writer| (Just(writer), vec(any_record(writer), 0..40)))
 }
 
 /// Reads the lines with a stop before each of the cuts, carrying on from the state's serialised form.
-fn parse_in_parts(writer: Writer, lines: &[String], cuts: &[usize]) -> Vec<Parsed> {
+fn parse_in_parts(start: impl Fn(State) -> Parser, lines: &[String], cuts: &[usize]) -> Vec<Parsed> {
     let mut parts = Vec::new();
-    let mut parser = Parser::new(thread(writer), State::default(), NOW);
+    let mut parser = start(State::default());
     for (index, (position, line)) in with_positions(lines).enumerate() {
         if cuts.contains(&index) {
             let part = parser.finish();
             let saved = serde_json::to_vec(&part.state).unwrap();
-            parser = Parser::new(thread(writer), serde_json::from_slice(&saved).unwrap(), NOW);
+            parser = start(serde_json::from_slice(&saved).unwrap());
             parts.push(part);
         }
         parser.read_line(position, line);
@@ -76,6 +94,7 @@ fn parse_in_parts(writer: Writer, lines: &[String], cuts: &[usize]) -> Vec<Parse
 fn followed_by(mut earlier: Parsed, later: Parsed) -> Parsed {
     earlier.state = later.state;
     earlier.workflow_runs.extend(later.workflow_runs);
+    earlier.report.unmatched_answers += later.report.unmatched_answers;
     earlier.report.malformed_lines.extend(later.report.malformed_lines);
     for (unknown_type, count) in later.report.unknown_types {
         *earlier.report.unknown_types.entry(unknown_type).or_default() += count;
@@ -83,6 +102,7 @@ fn followed_by(mut earlier: Parsed, later: Parsed) -> Parsed {
 
     let (known, new) = (&mut earlier.batch, later.batch);
     known.threads.extend(new.threads);
+    known.client_requests.extend(new.client_requests);
     known.turns.extend(new.turns);
     known.turn_spans.extend(new.turn_spans);
     known.tool_starts.extend(new.tool_starts);
@@ -142,9 +162,22 @@ proptest! {
     ) {
         let cuts: Vec<_> = cuts.iter().map(|cut| cut.index(lines.len() + 1)).collect();
 
-        let parts = parse_in_parts(writer, &lines, &cuts);
+        let parts = parse_in_parts(|state| parser(writer, state), &lines, &cuts);
 
         let joined = parts.into_iter().reduce(followed_by).unwrap();
         prop_assert_eq!(joined, parse_any(writer, &lines));
+    }
+
+    #[test]
+    fn stopping_after_any_line_finds_the_same_client_requests(
+        lines in vec(any_request_record(), 0..40),
+        cuts in vec(any::<Index>(), 0..8),
+    ) {
+        let cuts: Vec<_> = cuts.iter().map(|cut| cut.index(lines.len() + 1)).collect();
+
+        let parts = parse_in_parts(request_parser, &lines, &cuts);
+
+        let joined = parts.into_iter().reduce(followed_by).unwrap();
+        prop_assert_eq!(joined, parse_requests(&lines));
     }
 }

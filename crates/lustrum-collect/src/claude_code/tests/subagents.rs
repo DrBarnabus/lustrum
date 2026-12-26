@@ -7,7 +7,7 @@ fn described_by(metadata: &str) -> Thread {
 }
 
 fn described_for(writer: Writer, metadata: &str) -> Thread {
-    let mut parser = Parser::new(thread(writer), State::default(), NOW);
+    let mut parser = parser(writer, State::default());
     parser.read_metadata(metadata.as_bytes()).unwrap();
     let parsed = parser.finish();
     assert_eq!(parsed.batch.threads.len(), 1);
@@ -101,7 +101,7 @@ fn a_team_member_is_the_same_thread_in_its_parents_file_and_its_own() {
         ];
         let from_parent = parse(Main, &parents_lines).batch.threads;
 
-        let mut parser = Parser::new(thread(Member), State::default(), NOW);
+        let mut parser = parser(Member, State::default());
         parser
             .read_metadata(team_member_metadata(spawned_type).as_bytes())
             .unwrap();
@@ -138,7 +138,7 @@ fn metadata_that_cannot_be_read_describes_nothing() {
         ),
         (format!("[{metadata}]"), RecordError::UnexpectedValue),
     ] {
-        let mut parser = Parser::new(thread(Subagent), State::default(), NOW);
+        let mut parser = parser(Subagent, State::default());
         assert_eq!(parser.read_metadata(json.as_bytes()), None);
         let parsed = parser.finish();
         assert!(parsed.batch.threads.is_empty());

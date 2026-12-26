@@ -4,7 +4,7 @@ use std::{
     process::Command,
 };
 
-use lustrum_model::{Location, Message, Positions, Session, ThreadId, ThreadKey};
+use lustrum_model::{ClientRequest, Location, Message, Positions, RequestPurpose, Session, ThreadId, ThreadKey};
 use tempfile::TempDir;
 
 use super::*;
@@ -117,7 +117,15 @@ fn other() -> Resolver {
     Resolver::on(Machine::Other { host }, WORKTREE_FOLDER)
 }
 
+/// A session with a message and a client request, all in one place.
 fn batch(directory: &str) -> Batch {
+    let location = Location {
+        host: None,
+        directory: directory.to_owned(),
+        branch: None,
+        worktree: None,
+        guessed_worktree: None,
+    };
     let thread = ThreadKey {
         session: "session-1".to_owned(),
         thread: ThreadId::Main,
@@ -135,6 +143,18 @@ fn batch(directory: &str) -> Batch {
             title: None,
             client_version: None,
         }],
+        client_requests: vec![ClientRequest {
+            id: "request-1".to_owned(),
+            thread: thread.clone(),
+            purpose: RequestPurpose::Compaction,
+            position: 0,
+            started_at: 0,
+            ended_at: 0,
+            turn: None,
+            location: Some(location.clone()),
+            effort: None,
+            model_calls: Vec::new(),
+        }],
         messages: vec![Message {
             id: "message-1".to_owned(),
             thread,
@@ -142,13 +162,7 @@ fn batch(directory: &str) -> Batch {
             occurred_at: 0,
             ended_at: 0,
             turn: None,
-            location: Some(Location {
-                host: None,
-                directory: directory.to_owned(),
-                branch: None,
-                worktree: None,
-                guessed_worktree: None,
-            }),
+            location: Some(location.clone()),
             stop_reason: None,
             skill: None,
             effort: None,
@@ -187,6 +201,7 @@ fn project(resolver: &mut Resolver, directory: &str) -> (Project, Resolved) {
     resolver.resolve(&mut batch);
     let session = batch.sessions.remove(0);
     let location = batch.messages.remove(0).location.unwrap();
+    assert_eq!(batch.client_requests[0].location.as_ref(), Some(&location));
     assert_eq!(session.start_directory.as_deref(), Some(directory));
     assert_eq!(location.directory, directory);
     assert!(location.worktree.is_none() || session.project.is_some());

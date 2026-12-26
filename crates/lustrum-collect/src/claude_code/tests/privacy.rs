@@ -36,7 +36,17 @@ fn after_calls(writer: Writer) -> State {
 }
 
 fn read_after(state: &State, writer: Writer, line: &[u8]) -> Parsed {
-    let mut parser = Parser::new(thread(writer), state.clone(), NOW);
+    let mut parser = parser(writer, state.clone());
+    parser.read_line(0, line);
+    parser.finish()
+}
+
+/// Reads one line of the log of client requests while the one it belongs to waits for its answer.
+fn read_request_record(line: &[u8]) -> Parsed {
+    let mut parser = request_parser(State::default());
+    for second in 1..13 {
+        parser.read_line(0, request_sent(second, "compact").as_bytes());
+    }
     parser.read_line(0, line);
     parser.finish()
 }
@@ -121,6 +131,33 @@ fn a_value_of_the_wrong_type_gives_nothing_away() {
 }
 
 #[test]
+fn client_requests_give_nothing_away() {
+    let lines = every_request_record();
+    assert!(lines.iter().filter(|line| line.contains(MARKER)).count() > 8);
+    let parsed = parse_requests(&lines);
+    assert!(!parsed.batch.client_requests.is_empty());
+    assert_free_of_content(&parsed, "every request record");
+
+    let unknown = request_answer(5, 2, CONTENT, "req_1", &usage(1, 1, 0, 0, 0, 0));
+    let untold = compaction_sent(5, &[None, Some(AGENT)]);
+    for line in lines.iter().chain([&unknown, &untold]) {
+        assert_free_of_content(&read_request_record(line.as_bytes()), line);
+        for cut in 0..line.len() {
+            let (start, end) = line.as_bytes().split_at(cut);
+            assert_free_of_content(&read_request_record(start), line);
+            assert_free_of_content(&read_request_record(end), line);
+        }
+        let record: Value = serde_json::from_str(line).unwrap();
+        for replacement in wrongly_typed() {
+            for record in with_one_replaced(&record, &replacement) {
+                let line = record.to_string();
+                assert_free_of_content(&read_request_record(line.as_bytes()), &line);
+            }
+        }
+    }
+}
+
+#[test]
 fn metadata_gives_nothing_away() {
     for metadata in [
         agent_metadata(),
@@ -136,7 +173,7 @@ fn metadata_gives_nothing_away() {
         }
         for version in versions {
             let json = version.to_string();
-            let mut parser = Parser::new(thread(Member), State::default(), NOW);
+            let mut parser = parser(Member, State::default());
             parser.read_metadata(json.as_bytes());
             assert_free_of_content(&parser.finish(), &json);
         }

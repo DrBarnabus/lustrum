@@ -10,9 +10,10 @@ use serde_json::value::RawValue;
 
 use super::{
     PARSER_VERSION,
+    client_request::Sent,
     json::{MAX_COUNT, Object, text_length},
     metadata,
-    record::{self, CompactMetadata, Record, ResultBlock, Started},
+    record::{self, CompactMetadata, Record, ResultBlock, Started, Usage},
     report::{MalformedLine, RecordError, Report, TypeOf},
     tool,
     turn::CurrentTurn,
@@ -68,6 +69,8 @@ pub struct State {
     pub turn: Option<CurrentTurn>,
     /// Calls that can start subagents and have no result yet.
     pub spawning_calls: BTreeSet<String>,
+    /// Client requests without an answer yet, in the order they were sent.
+    pub sent: Vec<Sent>,
 }
 
 /// A call to `Workflow`, and the run it started. The run's folder holds the transcripts of its subagents.
@@ -87,23 +90,33 @@ pub struct Parsed {
     pub workflow_runs: Vec<WorkflowRun>,
 }
 
+/// What the lines of a file are about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    Thread,
+    /// Requests that Claude Code made for itself. The file describes neither its thread nor its session.
+    ClientRequests,
+}
+
 /// Turns consecutive lines of one transcript into a batch.
 pub struct Parser {
-    thread: ThreadKey,
+    pub(super) thread: ThreadKey,
+    content: Content,
     now: Timestamp,
-    state: State,
+    pub(super) state: State,
     session: Option<Session>,
     messages: IndexMap<String, Message>,
-    batch: Batch,
-    report: Report,
+    pub(super) batch: Batch,
+    pub(super) report: Report,
     workflow_runs: Vec<WorkflowRun>,
 }
 
 impl Parser {
     /// `state` is the default one at the start of a transcript.
-    pub fn new(thread: ThreadKey, state: State, now: Timestamp) -> Self {
+    pub fn new(thread: ThreadKey, content: Content, state: State, now: Timestamp) -> Self {
         Self {
             thread,
+            content,
             now,
             state,
             session: None,
@@ -136,7 +149,11 @@ impl Parser {
         if line.trim_ascii().is_empty() {
             return;
         }
-        if let Err(error) = self.read_record(position, line) {
+        let read = match self.content {
+            Content::Thread => self.read_record(position, line),
+            Content::ClientRequests => self.read_client_request(position, line),
+        };
+        if let Err(error) = read {
             self.report.malformed_lines.push(MalformedLine { position, error });
         }
     }
@@ -155,8 +172,7 @@ impl Parser {
     /// A record that is refused describes nothing but the session.
     fn read_record(&mut self, position: u64, line: &[u8]) -> Result<(), RecordError> {
         let Object(mut record): Object<Record<'_>> = serde_json::from_slice(line)?;
-        let possible_times = EARLIEST_TIME..=self.now.saturating_add(CLOCK_TOLERANCE_MS);
-        record.timestamp = record.timestamp.filter(|time| possible_times.contains(time));
+        record.timestamp = self.possible(record.timestamp);
         let kind = record.kind.as_deref().ok_or(RecordError::MissingValue)?;
         self.read_session(position, &record);
         match kind {
@@ -188,6 +204,15 @@ impl Parser {
                 Ok(())
             }
         }
+    }
+
+    fn possible(&self, time: Option<Timestamp>) -> Option<Timestamp> {
+        let possible_times = EARLIEST_TIME..=self.now.saturating_add(CLOCK_TOLERANCE_MS);
+        time.filter(|time| possible_times.contains(time))
+    }
+
+    pub(super) fn read_time(&mut self, time: Option<Timestamp>) {
+        self.state.latest_time = self.possible(time).or(self.state.latest_time);
     }
 
     fn read_session(&mut self, position: u64, record: &Record<'_>) {
@@ -226,7 +251,7 @@ impl Parser {
         }
     }
 
-    fn time(&self) -> Result<Timestamp, RecordError> {
+    pub(super) fn time(&self) -> Result<Timestamp, RecordError> {
         self.state.latest_time.ok_or(RecordError::UnknownTime)
     }
 
@@ -243,15 +268,8 @@ impl Parser {
         let tool_calls = tool_calls(&reply, position, time)?;
         let turn = self.read_turn_of_reply(record, time)?;
 
-        for Object(entry) in reply
-            .usage
-            .iter()
-            .flat_map(|Object(usage)| usage.iterations.iter().flatten())
-        {
-            let kind = entry.kind.as_deref();
-            if !matches!(kind, Some(usage::STEP | usage::ADVISOR)) {
-                self.report.add_unknown_type(TypeOf::UsageEntry, kind);
-            }
+        if let Some(Object(usage)) = &reply.usage {
+            self.report_usage_entries(usage);
         }
         let spawning = tool_calls.iter().filter(|call| tool::starts_agents(&call.tool.name));
         self.state.spawning_calls.extend(spawning.map(|call| call.id.clone()));
@@ -279,7 +297,7 @@ impl Parser {
         message.occurred_at = message.occurred_at.min(time);
         message.ended_at = message.ended_at.max(time);
         message.turn = turn.or(message.turn.take());
-        message.location = location(record).or(message.location.take());
+        message.location = location_of(record.cwd.as_deref(), record.git_branch.as_deref()).or(message.location.take());
         keep_last(&mut message.stop_reason, reply.stop_reason.as_deref());
         keep_last(&mut message.skill, record.attribution_skill.as_deref());
         keep_last(&mut message.effort, record.effort.as_deref());
@@ -297,6 +315,15 @@ impl Parser {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn report_usage_entries(&mut self, usage: &Usage<'_>) {
+        for Object(entry) in usage.iterations.iter().flatten() {
+            let kind = entry.kind.as_deref();
+            if !matches!(kind, Some(usage::STEP | usage::ADVISOR)) {
+                self.report.add_unknown_type(TypeOf::UsageEntry, kind);
+            }
+        }
     }
 
     fn read_turn_of_reply(&mut self, record: &Record<'_>, time: Timestamp) -> Result<Option<String>, RecordError> {
@@ -457,11 +484,11 @@ fn tool_calls(reply: &record::Message<'_>, position: u64, called_at: Timestamp) 
         .collect()
 }
 
-fn location(record: &Record<'_>) -> Option<Location> {
+pub(super) fn location_of(directory: Option<&str>, branch: Option<&str>) -> Option<Location> {
     Some(Location {
         host: None,
-        directory: record.cwd.as_deref()?.to_owned(),
-        branch: record.git_branch.as_deref().map(str::to_owned),
+        directory: directory?.to_owned(),
+        branch: branch.map(str::to_owned),
         worktree: None,
         guessed_worktree: None,
     })
@@ -492,7 +519,7 @@ fn json_length(value: &RawValue) -> u64 {
     value.get().len() as u64
 }
 
-fn required(value: Option<&str>) -> Result<String, RecordError> {
+pub(super) fn required(value: Option<&str>) -> Result<String, RecordError> {
     value.map(str::to_owned).ok_or(RecordError::MissingValue)
 }
 

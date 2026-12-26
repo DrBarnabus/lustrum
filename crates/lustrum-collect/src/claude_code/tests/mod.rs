@@ -1,3 +1,4 @@
+mod client_requests;
 mod descriptors;
 pub mod fixtures;
 mod messages;
@@ -12,7 +13,7 @@ mod turns;
 use lustrum_model::{Message, ThreadId, ThreadKey, Timestamp};
 
 use super::{
-    parser::{Parsed, Parser, State, WorkflowRun},
+    parser::{Content, Parsed, Parser, State, WorkflowRun},
     *,
 };
 use fixtures::{AGENT, MEMBER, Main, Member, SESSION, Subagent, Writer};
@@ -50,8 +51,12 @@ fn position(lines: &[String], index: usize) -> u64 {
     with_positions(lines).nth(index).unwrap().0
 }
 
+fn parser(writer: Writer, state: State) -> Parser {
+    Parser::new(thread(writer), Content::Thread, state, NOW)
+}
+
 fn parse_any<T: AsRef<[u8]>>(writer: Writer, lines: &[T]) -> Parsed {
-    let mut parser = Parser::new(thread(writer), State::default(), NOW);
+    let mut parser = parser(writer, State::default());
     for (position, line) in with_positions(lines) {
         parser.read_line(position, line);
     }
@@ -74,4 +79,16 @@ fn only_error(writer: Writer, line: &str) -> RecordError {
     let parsed = parse_any(writer, &[line]);
     assert_eq!(parsed.report.malformed_lines.len(), 1, "{line}");
     parsed.report.malformed_lines[0].error
+}
+
+fn request_parser(state: State) -> Parser {
+    Parser::new(thread(Main), Content::ClientRequests, state, NOW)
+}
+
+fn parse_requests<T: AsRef<[u8]>>(lines: &[T]) -> Parsed {
+    let mut parser = request_parser(State::default());
+    for (position, line) in with_positions(lines) {
+        parser.read_line(position, line);
+    }
+    parser.finish()
 }

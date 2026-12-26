@@ -28,6 +28,8 @@ pub const SUBAGENT: &str =
     "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/agent-a0b1c2d3e4f5a6b7c.jsonl";
 pub const SUBAGENT_METADATA: &str =
     "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/agent-a0b1c2d3e4f5a6b7c.meta.json";
+pub const CLIENT_REQUESTS: &str =
+    "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/model-calls/calls.jsonl.record";
 const RUN: &str = "wf_1a2b-3c";
 const IN_RUN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/workflows/wf_1a2b-3c/\
                       agent-a0b1c2d3e4f5a6b7c.jsonl";

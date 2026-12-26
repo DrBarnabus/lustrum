@@ -107,6 +107,7 @@ mod tests {
         let folder = |path: &str| Some(Change::Folder(disk.open_path(path)));
         let main = format!("{SESSION}.jsonl");
         let subagent = format!("{SESSION}/subagents/workflows/wf_1/agent-a1.jsonl");
+        let requests = format!("{SESSION}/subagents/model-calls/calls.jsonl.record");
 
         for (path, when_moved, when_changed) in [
             (main.clone(), transcript(&main), transcript(&main)),
@@ -116,6 +117,7 @@ mod tests {
                 transcript(&subagent),
                 transcript(&subagent),
             ),
+            (requests.clone(), transcript(&requests), transcript(&requests)),
             (SESSION.to_owned(), folder(SESSION), None),
             (
                 "projects/C--dev-orchard".to_owned(),

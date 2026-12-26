@@ -1,3 +1,4 @@
+mod client_request;
 mod collector;
 mod json;
 mod metadata;

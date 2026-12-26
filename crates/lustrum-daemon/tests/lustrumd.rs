@@ -535,13 +535,26 @@ fn no_content_reaches_a_file_or_the_log() {
         home.claude()
             .write(SUBAGENT, text_of(&every_record(Subagent)).replace("msg_", "msg_sub_"));
         home.claude().write(SUBAGENT_METADATA, &agent_metadata()[..60]);
+        let mut requests = every_request_record();
+        requests.extend(requests.clone().iter().map(|line| line[..line.len() / 2].to_owned()));
+        requests.push(request_answer(
+            20,
+            19,
+            "compact",
+            "req_unmatched",
+            &usage(1, 2, 0, 0, 0, 0),
+        ));
+        let log = MAIN.replace(".jsonl", "/subagents/model-calls/calls.jsonl.record");
+        home.claude().write(&log, text_of(&requests));
         let mut command = lustrumd();
         let running = Running::spawn(command.env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
         wait_until(&home, "SELECT count(*) FROM message WHERE external_id = 'msg_last'", 1);
+        wait_until(&home, "SELECT count(*) FROM message WHERE purpose IS NOT NULL", 5);
         for skipped in [
             "malformed lines were skipped",
             "malformed metadata was skipped",
-            "a type that was never seen before was skipped",
+            "a type that was never seen before",
+            "answers to unknown requests were stored without a model",
         ] {
             running.wait_for_log(skipped);
         }

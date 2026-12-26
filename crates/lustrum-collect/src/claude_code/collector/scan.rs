@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use lustrum_model::{ThreadId, Timestamp};
+use lustrum_model::Timestamp;
 
 use super::{
     Failure,
@@ -151,7 +151,7 @@ impl<'a> Scan<'a> {
         let transcript = described_by(path);
         let path = transcript.as_deref().unwrap_or(path);
         let holds_main_threads = match Transcript::at(path) {
-            Some(transcript) => transcript.thread.thread == ThreadId::Main,
+            Some(transcript) => transcript.is_main_thread(),
             None => path.split('/').count() <= 2,
         };
         let mut folders = iter::successors(Some(path), |path| path.rsplit_once('/').map(|(folder, _)| folder));

@@ -10,6 +10,8 @@ pub struct Report {
     pub malformed_metadata: Option<RecordError>,
     /// How often each was seen.
     pub unknown_types: BTreeMap<UnknownType, u64>,
+    /// Answers to client requests that aren't known, and so neither is their model.
+    pub unmatched_answers: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,10 @@ pub enum TypeOf {
     SystemRecord,
     /// An entry in the usage of a message, which may be a model call that isn't counted.
     UsageEntry,
+    /// What Claude Code made a request of its own for.
+    ClientRequest,
+    /// Whose records a compaction was made from, if that isn't exactly one thread.
+    CompactedThread,
 }
 
 impl Report {

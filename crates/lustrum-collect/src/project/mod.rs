@@ -73,11 +73,9 @@ impl Resolver {
                 session.project = project;
             }
         }
-        for location in batch
-            .messages
-            .iter_mut()
-            .filter_map(|message| message.location.as_mut())
-        {
+        let of_messages = batch.messages.iter_mut().map(|message| &mut message.location);
+        let of_requests = batch.client_requests.iter_mut().map(|request| &mut request.location);
+        for location in of_messages.chain(of_requests).flatten() {
             location.host = self.machine.host().map(str::to_owned);
             let Some(answer) = self.answer(&location.directory) else {
                 continue;

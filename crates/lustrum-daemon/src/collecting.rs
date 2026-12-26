@@ -7,7 +7,7 @@ use std::{
 
 use lustrum_collect::{
     Follower, Following, News, PollReason, Status,
-    claude_code::{Collected, Failure, Item, RecordError, TypeOf, UnknownType},
+    claude_code::{Collected, Failure, Item, RecordError, Report, TypeOf, UnknownType},
 };
 use lustrum_model::{PriceOrigin, Source, SourceState};
 use lustrum_prices::{PriceFile, PriceFileError};
@@ -247,7 +247,7 @@ impl Followed {
     }
 
     fn log_skipped(&mut self, Item { batch, report, .. }: &Item, store: &Store) {
-        if report.malformed_lines.is_empty() && report.malformed_metadata.is_none() && report.unknown_types.is_empty() {
+        if *report == Report::default() {
             return;
         }
         let source = &self.source.name;
@@ -267,24 +267,28 @@ impl Followed {
         if let Some(error) = report.malformed_metadata {
             tracing::warn!(source, item, %error, "a subagent's malformed metadata was skipped");
         }
+        if report.unmatched_answers > 0 {
+            let answers = report.unmatched_answers;
+            tracing::warn!(
+                source,
+                item,
+                answers,
+                "answers to unknown requests were stored without a model"
+            );
+        }
         for (unknown, times) in &report.unknown_types {
             let of = match unknown.of {
                 TypeOf::Record => "record",
                 TypeOf::SystemRecord => "system record",
                 TypeOf::UsageEntry => "usage entry",
+                TypeOf::ClientRequest => "client request",
+                TypeOf::CompactedThread => "compacted thread",
             };
             let name = unknown.name.as_deref();
             if self.unknown_types.insert(unknown.clone()) {
-                tracing::warn!(
-                    source,
-                    item,
-                    of,
-                    name,
-                    times,
-                    "a type that was never seen before was skipped"
-                );
+                tracing::warn!(source, item, of, name, times, "a type that was never seen before");
             } else {
-                tracing::debug!(source, item, of, name, times, "an unknown type was skipped again");
+                tracing::debug!(source, item, of, name, times, "an unknown type was seen again");
             }
         }
     }

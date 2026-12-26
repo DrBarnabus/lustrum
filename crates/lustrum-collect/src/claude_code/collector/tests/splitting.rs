@@ -1,7 +1,7 @@
 use proptest::{collection::vec, prelude::*, sample::Index};
 
 use super::*;
-use crate::claude_code::tests::splitting::any_record;
+use crate::claude_code::tests::splitting::{any_record, any_request_record};
 
 #[derive(Debug, Clone)]
 struct Transcripts {
@@ -33,11 +33,12 @@ enum Metadata {
 const WORKER: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/workflows/wf_1a2b-3c/\
                       agent-a1c2e3a4c5e6a7c8e.jsonl";
 
-const FILES: [(&str, Writer); 4] = [
+const FILES: [(&str, Writer); 5] = [
     (MAIN, Main),
     (SUBAGENT, Subagent),
     (WORKER, Subagent),
     ("projects/C--dev-hedge/5e550000-0000-4000-8000-000000000002.jsonl", Main),
+    (CLIENT_REQUESTS, Main),
 ];
 
 /// The files that have metadata.
@@ -58,8 +59,13 @@ fn with_own_call(record: String) -> String {
 
 /// IDs belong to one file, and only main threads start others, as in real transcripts.
 fn any_content(file: usize) -> impl Strategy<Value = String> {
-    let (_, writer) = FILES[file];
-    let records = (vec(any_record(writer), 0..12), any::<Index>());
+    let (path, writer) = FILES[file];
+    let record = if path == CLIENT_REQUESTS {
+        any_request_record().boxed()
+    } else {
+        any_record(writer).boxed()
+    };
+    let records = (vec(record, 0..12), any::<Index>());
     (records, any::<bool>()).prop_map(move |((records, start), is_complete)| {
         let mut records: Vec<_> = records.into_iter().map(with_own_call).collect();
         if file == 0 {

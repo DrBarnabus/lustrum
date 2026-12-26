@@ -83,7 +83,12 @@ pub fn read(disk: &Disk, task: &Task, now: Timestamp) -> io::Result<Outcome> {
     });
     let mut ends = ends.filter(|_| resumed.is_some()).unwrap_or_default();
 
-    let mut parser = Parser::new(task.transcript.thread.clone(), checkpoint.state.clone(), now);
+    let mut parser = Parser::new(
+        task.transcript.thread.clone(),
+        task.transcript.content,
+        checkpoint.state.clone(),
+        now,
+    );
     let metadata = match task.transcript.thread.thread {
         ThreadId::Main => Ok(None),
         ThreadId::Subagent(_) => read_changed_metadata(disk, &task.path, checkpoint.metadata),
@@ -125,11 +130,13 @@ pub fn read(disk: &Disk, task: &Task, now: Timestamp) -> io::Result<Outcome> {
     checkpoint.ends = ends.hash();
     checkpoint.state = parsed.state;
     checkpoint.parser_version = checkpoint.parser_version.min(PARSER_VERSION);
-    for session in &parsed.batch.sessions {
-        if let Some((first, last)) = session.first_event_at.zip(session.last_event_at) {
-            let (earliest, latest) = checkpoint.events.unwrap_or((first, last));
-            checkpoint.events = Some((earliest.min(first), latest.max(last)));
-        }
+    let of_sessions = parsed.batch.sessions.iter();
+    let of_sessions = of_sessions.filter_map(|session| session.first_event_at.zip(session.last_event_at));
+    let of_requests = parsed.batch.client_requests.iter();
+    let of_requests = of_requests.map(|request| (request.started_at, request.ended_at));
+    for (first, last) in of_sessions.chain(of_requests) {
+        let (earliest, latest) = checkpoint.events.unwrap_or((first, last));
+        checkpoint.events = Some((earliest.min(first), latest.max(last)));
     }
     for run in &parsed.workflow_runs {
         if !checkpoint.workflow_runs.contains(run) {

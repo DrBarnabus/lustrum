@@ -37,7 +37,7 @@ use transcript::{Transcript, described_by};
 pub(crate) use watched::{Change, Watched};
 
 pub const MOST_READERS: usize = 4;
-/// How many messages and tool results are handed over at once, unless a single batch has more.
+/// How many messages, client requests and tool results are handed over at once, unless a single batch has more.
 const MOST_FACTS: usize = 4000;
 
 /// Which files to look at.
@@ -393,7 +393,8 @@ impl Collector {
                     continue;
                 };
                 let (item, known) = self.complete(&task.transcript, *reading);
-                facts += item.batch.messages.len() + item.batch.tool_results.len();
+                let batch = &item.batch;
+                facts += batch.messages.len() + batch.client_requests.len() + batch.tool_results.len();
                 items.push(item);
                 read.push((path.clone(), known));
                 if facts >= MOST_FACTS {

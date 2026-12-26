@@ -364,6 +364,109 @@ pub fn every_record(writer: Writer) -> Vec<String> {
     lines
 }
 
+/// The start of a compaction, with the threads whose records it is made from. `None` is the main one.
+pub fn compaction_sent(second: u32, threads: &[Option<&str>]) -> String {
+    let run = |agent: Option<&str>, first: u32, last: u32, count: u32| {
+        let agent_id = agent.map_or_else(String::new, |agent| format!(r#""agentId":"{agent}","#));
+        format!(
+            r#"{{{agent_id}"first":"{}","last":"{}","count":{count}}}"#,
+            uuid(first),
+            uuid(last)
+        )
+    };
+    let mut runs: Vec<_> = threads.iter().map(|thread| run(*thread, 0, 1, 40)).collect();
+    runs.push(run(Some("model-calls"), 1, 1, 1));
+    let details = format!(
+        r#""thinking":{{"type":"adaptive","display":"omitted"}},"output_config":{{"effort":"high"}},"betas":["{CONTENT}"],"turns":[{{"role":"user","uuid":"{}"}}],"from":{{"runs":[{}],"edited":[]}}"#,
+        uuid(1),
+        runs.join(",")
+    );
+    sent(second, "compact", &details)
+}
+
+/// The start of a request that the client makes for itself. `source` says what for. A compaction is that of a subagent.
+pub fn request_sent(second: u32, source: &str) -> String {
+    let details = match source {
+        "compact" => return compaction_sent(second, &[Some(AGENT)]),
+        "WebSearch" => format!(
+            r#""output_config":{{"effort":"high"}},"tool_choice":{{"type":"auto"}},"betas":["{CONTENT}"],"tools":[{{"type":"web_search_20250305","name":"web_search","max_uses":8,"search_profile":"{CONTENT}"}}],"turns":[{{"role":"prompt"}},{{"role":"user"}}]"#
+        ),
+        _ => format!(
+            r#""output_config":{{"effort":"high"}},"betas":["{CONTENT}"],"tools":[],"turns":[{{"role":"prompt"}},{{"role":"user"}}]"#
+        ),
+    };
+    sent(second, source, &details)
+}
+
+fn sent(second: u32, source: &str, details: &str) -> String {
+    let sent = format!(r#""sent":{{"model":"claude-alder-9","max_tokens":32000,{details},"digest":"{CONTENT}"}}"#);
+    request_attachment(second, "null", source, &sent)
+}
+
+/// `parent` is the second of the record before it in the same request.
+pub fn request_prompt(second: u32, parent: u32, prompt: &str) -> String {
+    format!(
+        r#"{{"parentUuid":"{parent}","isSidechain":true,"promptId":"{prompt}","agentId":"model-calls","type":"user","message":{{"role":"user","content":[{block}]}},"isMeta":true,"uuid":"{uuid}","timestamp":"{time}",{ending}}}"#,
+        parent = uuid(parent),
+        block = text(),
+        uuid = uuid(second),
+        time = at(second),
+        ending = Main.ending(),
+    )
+}
+
+/// `parent` is as in [`request_prompt`].
+pub fn request_answer(second: u32, parent: u32, source: &str, request: &str, usage: &str) -> String {
+    let came = format!(
+        r#""came":{{"requestId":"{request}","isAborted":false,"isAnswered":true,"stop_reason":"end_turn","usage":{usage}}}"#
+    );
+    request_attachment(second, &format!(r#""{}""#, uuid(parent)), source, &came)
+}
+
+pub fn request_aborted(second: u32, parent: u32, source: &str) -> String {
+    let came = r#""came":{"isAborted":true,"isAnswered":false}"#;
+    request_attachment(second, &format!(r#""{}""#, uuid(parent)), source, came)
+}
+
+fn request_attachment(second: u32, parent: &str, source: &str, details: &str) -> String {
+    format!(
+        r#"{{"parentUuid":{parent},"isSidechain":true,"agentId":"model-calls","attachment":{{"type":"model_call","source":"{source}",{details}}},"type":"attachment","uuid":"{uuid}","timestamp":"{time}",{ending}}}"#,
+        uuid = uuid(second),
+        time = at(second),
+        ending = Main.ending(),
+    )
+}
+
+/// Usage with a second step, as when the client searches the web.
+pub fn usage_in_two_steps() -> String {
+    let steps = [step(10, 100, 0, 0, 0), step(20, 300, 50, 0, 0)].join(",");
+    let whole = usage(30, 400, 50, 0, 0, 0);
+    let start = whole.split(r#""iterations":"#).next().unwrap_or_default();
+    format!(r#"{start}"iterations":[{steps}],"speed":"standard","fallback_credit":null}}"#)
+}
+
+/// Every kind of request, two of them at the same time and one aborted.
+pub fn every_request_record() -> Vec<String> {
+    vec![
+        request_sent(1, "WebFetch"),
+        request_prompt(2, 1, "p1"),
+        request_sent(3, "WebSearch"),
+        request_prompt(4, 3, "p1"),
+        request_answer(5, 2, "WebFetch", "req_1", &usage(12, 340, 0, 0, 0, 0)),
+        request_answer(6, 4, "WebSearch", "req_2", &usage_in_two_steps()),
+        request_sent(7, "compact"),
+        request_prompt(8, 7, "p2"),
+        request_prompt(9, 8, "p2"),
+        request_answer(10, 9, "compact", "req_3", &usage(12, 340, 5_600, 78, 900, 150)),
+        request_sent(11, "WebFetch"),
+        request_prompt(12, 11, "p2"),
+        request_aborted(13, 12, "WebFetch"),
+        compaction_sent(14, &[None]),
+        request_prompt(15, 14, "p3"),
+        request_answer(16, 15, "compact", "req_4", &usage(12, 340, 5_600, 78, 900, 150)),
+    ]
+}
+
 pub fn agent_metadata() -> String {
     format!(
         r#"{{"agentType":"general-purpose","isBuiltIn":true,"launchedOnNamedModel":true,"description":"{CONTENT}","toolUseId":"toolu_spawn","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"claude-alder-9","effort":"medium","pickedEffortModel":"claude-alder-9","finished":true}}"#
