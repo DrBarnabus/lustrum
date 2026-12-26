@@ -174,6 +174,8 @@ rows! {
         source_id: i64 = "source_item.source_id",
         skill_id: Option<i64> = "message.skill_id",
         occurred_at: Timestamp = "message.occurred_at",
+        /// Whether another model was only asked for advice, instead of writing the message.
+        is_advisor: bool = "model_call.kind = 'advisor'",
         model_id: Option<i64> = "model_call.model_id",
         input_tokens: i64 = "model_call.input_tokens",
         output_tokens: i64 = "model_call.output_tokens",

@@ -1,8 +1,9 @@
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use lustrum_model::{
-    Batch, LongContext, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage,
-    Source, SourceMode, SourceState, ThreadId, ThreadKey, Timestamp, TokenRates, Tokens,
+    Batch, ClientRequest, LongContext, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, RecordedTotal,
+    RecordedUsage, RequestPurpose, Source, SourceMode, SourceState, StartedBy, ThreadId, ThreadKey, Timestamp,
+    TokenRates, Tokens, Turn,
 };
 use lustrum_store::{ReadOnlyStore, Store};
 
@@ -18,7 +19,7 @@ use unreadable::Unreadable;
 use crate::{
     compare::{Compared, Comparison, Measure, Recorded, Subject, compare},
     import::Skipped,
-    limits::{Fault, SHORTFALL_LIMITS, are_met, faults},
+    limits::{Fault, Limit, are_met, faults},
     reconcile,
     report::describe,
 };
@@ -177,20 +178,26 @@ fn session_of(calls: Vec<ModelCall>, recorded: Vec<RecordedUsage>) -> Comparison
 }
 
 fn only(comparison: &Comparison) -> &Compared {
-    assert_eq!(comparison.compared.len(), 1, "{comparison:?}");
-    &comparison.compared[0]
+    let compared: Vec<_> = comparison.models().collect();
+    assert_eq!(compared.len(), 1, "{comparison:?}");
+    compared[0]
 }
 
-fn all_faults(comparison: &Comparison) -> Vec<Fault> {
-    comparison.compared.iter().flat_map(faults).collect()
+/// The limit, measure and how far beyond it each case is.
+type Case = (Limit, Measure, Option<i128>);
+
+fn cases(comparison: &Comparison) -> Vec<Case> {
+    let case = |fault: &Fault<'_>| (fault.limit, fault.measure, fault.beyond);
+    faults(comparison).iter().map(case).collect()
 }
 
-fn exceeds(measure: Measure, computed: i128, recorded: i128) -> Fault {
-    Fault::Exceeds {
-        measure,
-        computed,
-        recorded,
-    }
+fn is_met(comparison: &Comparison) -> bool {
+    are_met(comparison, &Skipped::default())
+}
+
+fn limit_in(text: &str, number: usize) -> &str {
+    let start = format!("{number}. ");
+    text.lines().find(|line| line.starts_with(&start)).unwrap()
 }
 
 #[test]
@@ -234,12 +241,12 @@ fn too_many_sessions_whose_total_is_not_current_prove_nothing() {
         comparison_of(&[batch(messages, totals)], &prices())
     };
 
-    assert!(are_met(&sessions(2, 0), &Skipped::default()));
+    assert!(is_met(&sessions(2, 0)));
     // Sessions without a total are no reason to accept more.
     for comparison in [sessions(3, 0), sessions(3, 20)] {
-        assert!(!are_met(&comparison, &Skipped::default()));
+        assert!(!is_met(&comparison));
         let text = describe(&comparison, &Skipped::default());
-        assert!(text.contains("- BROKEN: At most one in ten of the sessions"), "{text}");
+        assert!(text.contains("BROKEN: At most one in ten of the sessions"), "{text}");
     }
 }
 
@@ -274,10 +281,10 @@ fn what_one_model_exceeds_hides_nothing_that_another_lacks() {
 
     let comparison = session_of(calls, recorded);
 
-    assert_eq!(all_faults(&comparison), []);
+    assert_eq!(cases(&comparison), []);
     // 25 of 2,000 are missing, and the 9 that are too many make up for none of them.
     let text = describe(&comparison, &Skipped::default());
-    assert!(text.contains("1.6% overall, and it is 1.250%."), "{text}");
+    assert!(limit_in(&text, 8).contains("and it is 1.250%."), "{text}");
     let rows = text.lines().filter(|line| line.contains("| Output "));
     let rows: Vec<_> = rows
         .map(|line| line.split('|').skip(1).take(7).map(str::trim).collect::<Vec<_>>())
@@ -396,48 +403,346 @@ fn a_total_is_exceeded_by_more_than_a_hundredth_of_it_however_small() {
         session_of(vec![call("claude-a", tokens(0, output))], vec![recorded])
     };
 
-    assert_eq!(all_faults(&computed(1_010, 1_000)), []);
+    assert_eq!(cases(&computed(1_010, 1_000)), []);
     assert_eq!(
-        all_faults(&computed(1_011, 1_000)),
+        cases(&computed(1_011, 1_000)),
         [
-            exceeds(Measure::Output, 1_011, 1_000),
-            exceeds(Measure::Cost, 20_220_000, 20_000_000)
+            (Limit::Excess, Measure::Output, Some(1)),
+            (Limit::Excess, Measure::Cost, Some(20_000)),
         ]
     );
-    assert_eq!(all_faults(&computed(3, 2)).len(), 2);
-    assert!(!are_met(&computed(3, 2), &Skipped::default()));
+    assert_eq!(cases(&computed(3, 2)).len(), 2);
+    assert!(!is_met(&computed(3, 2)));
+}
+
+/// One session, whose recorded cost isn't known.
+struct Made {
+    started_by: Vec<StartedBy>,
+    /// Why each message stopped, and its calls.
+    main: Vec<(&'static str, Vec<ModelCall>)>,
+    subagent: Vec<ModelCall>,
+    request: Vec<ModelCall>,
+    recorded: Vec<RecordedUsage>,
+}
+
+impl Made {
+    /// Interactive, with one message that finished.
+    fn new(calls: Vec<ModelCall>, recorded: Vec<RecordedUsage>) -> Self {
+        Self {
+            started_by: vec![StartedBy::Person],
+            main: vec![("end_turn", calls)],
+            subagent: Vec::new(),
+            request: Vec::new(),
+            recorded,
+        }
+    }
+
+    fn batch(self, session: &str) -> Batch {
+        let thread = |thread| ThreadKey {
+            session: session.to_owned(),
+            thread,
+        };
+        let turns = (0..).zip(self.started_by).map(|(number, started_by)| Turn {
+            thread: thread(ThreadId::Main),
+            id: format!("turn-{number}"),
+            started_at: None,
+            started_by: Some(started_by),
+        });
+        let of_main = (1..).zip(self.main).map(|(at, (stop_reason, calls))| Message {
+            stop_reason: Some(stop_reason.to_owned()),
+            ..message(session, ThreadId::Main, at, calls)
+        });
+        let of_subagent = Message {
+            stop_reason: Some("end_turn".to_owned()),
+            ..message(session, ThreadId::Subagent("agent-1".to_owned()), 50, self.subagent)
+        };
+        Batch {
+            item: session.to_owned(),
+            turns: turns.collect(),
+            client_requests: vec![ClientRequest {
+                id: format!("{session}-request"),
+                thread: thread(ThreadId::Main),
+                purpose: RequestPurpose::Compaction,
+                position: 60,
+                started_at: 60,
+                ended_at: 60,
+                turn: None,
+                location: None,
+                effort: None,
+                model_calls: self.request,
+            }],
+            ..batch(
+                of_main.chain([of_subagent]).collect(),
+                vec![total(session, 100, self.recorded)],
+            )
+        }
+    }
+}
+
+fn compared(sessions: impl IntoIterator<Item = Made>) -> Comparison {
+    let batches = (1..)
+        .zip(sessions)
+        .map(|(number, made)| made.batch(&format!("session-{number}")));
+    comparison_of(&batches.collect::<Vec<_>>(), &prices())
+}
+
+fn recorded(model: &str, output: u64, cache_read: u64, cache_write: u64) -> RecordedUsage {
+    RecordedUsage {
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
+        cache_write_5m_tokens: None,
+        cache_write_1h_tokens: None,
+        cost_nanodollars: None,
+        ..usage(model, 0, output)
+    }
+}
+
+fn cached(cache_read: u64, cache_write: u64) -> Tokens {
+    Tokens {
+        cache_read,
+        cache_write_5m: cache_write,
+        ..Tokens::default()
+    }
+}
+
+const NONE: [usize; 0] = [];
+
+/// The numbers of the broken limits.
+fn broken(comparison: &Comparison) -> Vec<usize> {
+    let text = describe(comparison, &Skipped::default());
+    let broken: Vec<_> = (1..=10)
+        .filter(|number| limit_in(&text, *number).contains("BROKEN"))
+        .collect();
+    assert_eq!(broken.is_empty(), is_met(comparison), "{text}");
+    broken
 }
 
 #[test]
-fn a_shortfall_counts_overall_and_not_in_one_session() {
-    let sessions = |missing: u64| {
-        let one = |session: &str, computed, recorded| {
-            let messages = vec![message(
-                session,
-                ThreadId::Main,
-                100,
-                vec![call("claude-a", tokens(0, computed))],
-            )];
-            Batch {
-                item: session.to_owned(),
-                ..batch(
-                    messages,
-                    vec![total(session, 100, vec![usage("claude-a", 0, recorded)])],
-                )
-            }
-        };
-        comparison_of(&[one("large", 900, 900), one("small", 100 - missing, 100)], &prices())
-    };
-    let [output, cache_read] = SHORTFALL_LIMITS;
+fn a_session_run_through_the_sdk_must_be_equal_on_every_measure() {
+    use StartedBy::{Person, Sdk, Task};
 
-    // 16 of 1,000 is 1.6%.
-    assert!(output.is_met(&sessions(16)) && are_met(&sessions(16), &Skipped::default()));
-    assert!(!output.is_met(&sessions(17)) && !are_met(&sessions(17), &Skipped::default()));
-    assert!(cache_read.is_met(&sessions(17)));
-    assert_eq!(all_faults(&sessions(17)), []);
-    let text = describe(&sessions(17), &Skipped::default());
+    let spent = Tokens {
+        input: 1_000,
+        output: 1_000,
+        cache_read: 1_000,
+        cache_write_5m: 1_000,
+        ..Tokens::default()
+    };
+    // 1,000 x (4,000 + 20,000 + 400 + 5,000), and 200 searches for 10,000,000 each
+    let cost = 29_400_000 + 2_000_000_000;
+    let equal = RecordedUsage {
+        input_tokens: 1_000,
+        web_searches: 200,
+        cost_nanodollars: Some(cost),
+        ..recorded("claude-a", 1_000, 1_000, 1_000)
+    };
+    let session = |started_by: &[StartedBy], recorded: &RecordedUsage| {
+        let call = ModelCall {
+            web_searches: 200,
+            ..call("claude-a", spent)
+        };
+        compared([Made {
+            started_by: started_by.to_vec(),
+            ..Made::new(vec![call], vec![recorded.clone()])
+        }])
+    };
+
+    assert_eq!(broken(&session(&[Sdk, Task], &equal)), NONE);
+    for measure in Measure::ALL {
+        for difference in [-1_i64, 1] {
+            let mut other = equal.clone();
+            let number = match measure {
+                Measure::Input => &mut other.input_tokens,
+                Measure::Output => &mut other.output_tokens,
+                Measure::CacheRead => &mut other.cache_read_tokens,
+                Measure::CacheWrite => &mut other.cache_write_tokens,
+                Measure::WebSearches => &mut other.web_searches,
+                Measure::Cost => other.cost_nanodollars.as_mut().unwrap(),
+            };
+            *number = number.checked_add_signed(difference).unwrap();
+
+            let of_sdk = session(&[Sdk, Task], &other);
+            assert_eq!(cases(&of_sdk), [(Limit::SdkSession, measure, Some(1))]);
+            assert_eq!(broken(&of_sdk), [3]);
+            for started_by in [[Sdk, Person].as_slice(), &[Task], &[]] {
+                assert_eq!(broken(&session(started_by, &other)), NONE, "{started_by:?} {measure:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn only_haiku_may_lack_something_in_a_session_run_through_the_sdk() {
+    let spent = Tokens {
+        output: 1_000,
+        ..cached(1_000, 1_000)
+    };
+    let session = |model: &str, recorded: RecordedUsage| {
+        compared([Made {
+            started_by: vec![StartedBy::Sdk],
+            ..Made::new(vec![call(model, spent)], vec![recorded])
+        }])
+    };
+    let haiku = "claude-haiku-5-5";
+    let lacking = |model| recorded(model, 2_000, 2_000, 1_010);
+
+    assert_eq!(broken(&session(haiku, lacking(haiku))), NONE);
+    assert_eq!(broken(&session("claude-a", lacking("claude-a"))), [3, 8]);
+    // Every other limit still holds for it: 1,000 is over 1% above 990, and 87 of 1,087 are over 8%.
+    assert_eq!(broken(&session(haiku, recorded(haiku, 990, 1_000, 1_000))), [1]);
+    assert_eq!(broken(&session(haiku, recorded(haiku, 1_000, 1_000, 1_087))), [5, 6]);
+}
+
+#[test]
+fn the_context_of_a_message_is_never_that_of_its_advisor() {
+    let advisor = ModelCall {
+        kind: ModelCallKind::Advisor,
+        ..call("claude-long", cached(5_000, 0))
+    };
+    let session = |missing: u64| {
+        compared([Made::new(
+            vec![call("claude-a", cached(100, 0)), advisor.clone()],
+            vec![
+                recorded("claude-a", 0, 100 + missing, 0),
+                recorded("claude-long", 0, 5_000, 0),
+            ],
+        )])
+    };
+
+    assert_eq!(broken(&session(100)), NONE);
+    assert_eq!(cases(&session(101)), [(Limit::CacheRead, Measure::CacheRead, Some(1))]);
+}
+
+#[test]
+fn cache_reads_may_lack_the_context_that_the_main_thread_finished_with() {
+    let last_step = Tokens {
+        input: 50,
+        cache_read: 100,
+        cache_write_5m: 20,
+        cache_write_1h: 3,
+        ..Tokens::default()
+    };
+    let session = |missing: u64| {
+        let session = Made {
+            main: vec![
+                ("tool_use", vec![call("claude-a", cached(5_000, 0))]),
+                (
+                    "end_turn",
+                    vec![call("claude-a", cached(7_000, 0)), call("claude-a", last_step)],
+                ),
+                ("end_turn", vec![call("claude-a", cached(200, 0))]),
+            ],
+            subagent: vec![call("claude-a", cached(9_000, 0))],
+            request: vec![call("claude-a", cached(9_000, 0))],
+            // 5,000 + 7,000 + 100 + 200 + 9,000 + 9,000 = 30,300 are read, and a suggestion had another model.
+            recorded: vec![
+                RecordedUsage {
+                    input_tokens: 50,
+                    ..recorded("claude-a", 0, 30_300 + missing - 120, 23)
+                },
+                recorded("claude-b", 0, 120, 0),
+            ],
+            ..Made::new(Vec::new(), Vec::new())
+        };
+        let other = Made::new(
+            vec![call("claude-a", tokens(0, 1))],
+            vec![recorded("claude-a", 1, 0, 0)],
+        );
+        compared([other, session])
+    };
+
+    // 100 + 20 + 3, and 200
+    assert_eq!(broken(&session(323)), NONE);
+    let beyond = session(324);
+    assert_eq!(cases(&beyond), [(Limit::CacheRead, Measure::CacheRead, Some(1))]);
+    assert_eq!(broken(&beyond), [4]);
+    let text = describe(&beyond, &Skipped::default());
     assert!(
-        text.contains("- BROKEN: Output short by at most 1.6% overall, and it is 1.700%."),
+        limit_in(&text, 4).contains("324 are missing where 323 may be"),
+        "{text}"
+    );
+    let case = text.trim_end().lines().last().unwrap();
+    let cells: Vec<_> = case.split('|').map(str::trim).collect();
+    assert_eq!(
+        cells,
+        ["", "1", "4", "2", "All", "Cache read", "30624", "30300", "1", ""],
+        "{text}"
+    );
+}
+
+#[test]
+fn cache_writes_may_lack_a_hundredth_overall_and_eight_in_one_session() {
+    let sessions = |missing: [(u64, u64); 2]| {
+        compared(missing.map(|(missing, written)| {
+            let calls = vec![call("claude-a", cached(0, written - missing))];
+            Made::new(calls, vec![recorded("claude-a", 0, 0, written)])
+        }))
+    };
+
+    // 100 of 10,000 overall, and 80 of 1,000 in one session.
+    assert_eq!(broken(&sessions([(20, 9_000), (80, 1_000)])), NONE);
+    let too_many_overall = sessions([(21, 9_000), (80, 1_000)]);
+    assert_eq!((broken(&too_many_overall), cases(&too_many_overall)), (vec![5], vec![]));
+    let too_many_in_one = sessions([(19, 9_000), (81, 1_000)]);
+    assert_eq!(broken(&too_many_in_one), [6]);
+    assert_eq!(
+        cases(&too_many_in_one),
+        [(Limit::CacheWrite, Measure::CacheWrite, Some(1))]
+    );
+}
+
+#[test]
+fn a_model_that_wrote_nothing_on_the_main_thread_may_lack_no_cache_writes() {
+    let session = |missing: u64, is_on_main_thread: bool| {
+        let nothing = || call("claude-long", cached(0, 0));
+        let mut main = vec![call("claude-a", tokens(0, 1))];
+        main.extend(is_on_main_thread.then(nothing));
+        compared([Made {
+            subagent: vec![call("claude-long", cached(0, 1_000 - missing))],
+            request: vec![nothing()],
+            ..Made::new(
+                main,
+                vec![recorded("claude-a", 1, 0, 0), recorded("claude-long", 0, 0, 1_000)],
+            )
+        }])
+    };
+
+    assert_eq!(broken(&session(0, false)), NONE);
+    assert_eq!(broken(&session(1, true)), NONE);
+    let lacking = session(1, false);
+    assert_eq!(broken(&lacking), [7]);
+    assert_eq!(
+        cases(&lacking),
+        [(Limit::CacheWriteOfSubagents, Measure::CacheWrite, Some(1))]
+    );
+}
+
+#[test]
+fn output_may_lack_a_hundredth_overall_and_that_of_haiku_is_only_shown() {
+    let sessions = |missing: u64| {
+        let session = |missing: u64, output: u64| {
+            let calls = vec![
+                call("claude-a", tokens(0, output - missing)),
+                call("claude-haiku-5-5", tokens(0, 500)),
+            ];
+            Made::new(
+                calls,
+                vec![
+                    recorded("claude-a", output, 0, 0),
+                    recorded("claude-haiku-5-5", 1_000, 0, 0),
+                ],
+            )
+        };
+        compared([session(0, 9_000), session(missing, 1_000)])
+    };
+
+    assert_eq!(broken(&sessions(100)), NONE);
+    let lacking = sessions(101);
+    assert_eq!((broken(&lacking), cases(&lacking)), (vec![8], vec![]));
+    let text = describe(&lacking, &Skipped::default());
+    let limit = limit_in(&text, 8);
+    assert!(
+        limit.contains("it is 1.010%. Haiku's is short by 50.000%, without a limit"),
         "{text}"
     );
 }
@@ -449,16 +754,16 @@ fn a_model_that_is_only_computed_or_only_recorded_is_compared_with_nothing() {
         vec![usage("claude-long", 500, 30)],
     );
 
-    let [computed, recorded] = &comparison.compared[..] else {
+    let [computed, recorded] = &comparison.compared[0].models[..] else {
         panic!("{comparison:?}");
     };
     assert_eq!(computed.subject, Subject::Model("claude-a".to_owned()));
     assert_eq!(
-        faults(computed).collect::<Vec<_>>(),
+        cases(&comparison),
         [
-            exceeds(Measure::Input, 10, 0),
-            exceeds(Measure::Output, 1, 0),
-            exceeds(Measure::Cost, 60_000, 0),
+            (Limit::Excess, Measure::Input, Some(10)),
+            (Limit::Excess, Measure::Output, Some(1)),
+            (Limit::Excess, Measure::Cost, Some(60_000)),
         ]
     );
     assert_eq!(recorded.subject, Subject::Model("claude-long".to_owned()));
@@ -493,7 +798,7 @@ fn a_total_without_a_model_is_compared_with_the_cost_of_the_whole_session() {
     assert_eq!(compared.numbers(Measure::Output), None);
     // 10 x 4,000 + 1 x 20,000, and 10 x 4,000 + 5 x 20,000
     assert_eq!(compared.numbers(Measure::Cost), Some((200_000, 200_000)));
-    assert_eq!(all_faults(&comparison), []);
+    assert_eq!(cases(&comparison), []);
 }
 
 #[test]
@@ -505,7 +810,7 @@ fn usage_without_a_model_is_compared_on_its_own() {
     for recorded in [vec![unnamed(10)], vec![unnamed(0), usage("claude-a", 10, 0)]] {
         let comparison = session_of(vec![call("claude-a", tokens(10, 0))], recorded);
 
-        let subjects: Vec<_> = comparison.compared.iter().map(|one| one.subject.clone()).collect();
+        let subjects: Vec<_> = comparison.models().map(|one| one.subject.clone()).collect();
         assert_eq!(subjects, [Subject::Model("claude-a".to_owned()), Subject::UnnamedModel]);
     }
 }
@@ -531,7 +836,7 @@ fn only_calls_with_a_long_context_are_priced_as_such() {
 
     let comparison = session_of(calls(), vec![recorded(cost)]);
     assert_eq!(only(&comparison).recorded_usage_cost, Some(10_412_000));
-    assert_eq!(all_faults(&comparison), []);
+    assert_eq!(cases(&comparison), []);
 
     // Half a percent of the recorded cost either way.
     for (recorded_cost, is_right) in [
@@ -540,11 +845,8 @@ fn only_calls_with_a_long_context_are_priced_as_such() {
         (10_464_321, true),
         (10_464_322, false),
     ] {
-        let faults = all_faults(&session_of(calls(), vec![recorded(recorded_cost)]));
-        let expected = Fault::Price {
-            ours: Some(10_412_000),
-            recorded: recorded_cost.into(),
-        };
+        let faults = cases(&session_of(calls(), vec![recorded(recorded_cost)]));
+        let expected = (Limit::Price, Measure::Cost, Some(1));
         assert_eq!(faults, if is_right { vec![] } else { vec![expected] });
     }
 }
@@ -607,13 +909,7 @@ fn a_recorded_cost_without_a_price_to_check_it_with_fails() {
     );
 
     assert_eq!(only(&comparison).computed.unpriced_calls, 1);
-    assert_eq!(
-        all_faults(&comparison),
-        [Fault::Price {
-            ours: None,
-            recorded: 24_000
-        }]
-    );
+    assert_eq!(cases(&comparison), [(Limit::Price, Measure::Cost, None)]);
 }
 
 #[test]
@@ -653,7 +949,7 @@ fn a_missing_rate_matters_only_for_usage_that_no_call_has() {
 fn nothing_to_compare_is_not_a_success() {
     let comparison = comparison_of(&[], &prices());
 
-    assert!(!are_met(&comparison, &Skipped::default()));
+    assert!(!is_met(&comparison));
     assert!(describe(&comparison, &Skipped::default()).ends_with("There is nothing to compare.\n"));
 }
 
@@ -687,15 +983,27 @@ fn failing_cases_are_numbered_and_only_plain_model_names_are_shown() {
         .skip_while(|line| *line != "## Failing cases")
         .skip(4)
         .map(|line| line.split('|').map(str::trim).collect())
-        .filter(|cells: &Vec<_>| cells.len() == 8)
+        .filter(|cells: &Vec<_>| cells.len() == 10)
         .collect();
+    // 100 beyond 1% of 200, and 400,000 beyond 1% of 800,000 nano-dollars.
     assert_eq!(
         cases,
         [
-            ["", "1", "another model", "Input", "200", "300", "50.000%", ""],
-            ["", "2", "another model", "Price", "$0.000800", "-", "-", ""],
-            ["", "3", "claude-a", "Input", "200", "300", "50.000%", ""],
-            ["", "4", "claude-a", "Cost", "$0.000800", "$0.001200", "50.000%", ""],
+            ["", "1", "1", "1", "another model", "Input", "200", "300", "98", ""],
+            ["", "2", "2", "1", "another model", "Cost", "$0.000800", "-", "-", ""],
+            ["", "3", "1", "1", "claude-a", "Input", "200", "300", "98", ""],
+            [
+                "",
+                "4",
+                "1",
+                "1",
+                "claude-a",
+                "Cost",
+                "$0.000800",
+                "$0.001200",
+                "$0.000392",
+                ""
+            ],
         ]
     );
 }
@@ -760,7 +1068,7 @@ fn a_claude_code_folder_is_compared_without_being_changed_or_quoted() {
             only(&comparison).numbers(Measure::Output),
             Some((computed_output, recorded_output.into()))
         );
-        assert_eq!(are_met(&comparison, &Skipped::default()), is_right);
+        assert_eq!(is_met(&comparison), is_right);
         let text = describe(&comparison, &skipped);
         for private in [MARKER, SESSION, "orchard", folder.path().to_str().unwrap()] {
             assert!(!text.contains(private), "{text}");
@@ -797,7 +1105,7 @@ fn what_an_import_could_not_use_is_counted() {
             ..Skipped::default()
         }
     );
-    assert!(are_met(&comparison, &Skipped::default()) && !are_met(&comparison, &skipped));
+    assert!(is_met(&comparison) && !are_met(&comparison, &skipped));
 }
 
 #[test]

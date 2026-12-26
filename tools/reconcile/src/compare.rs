@@ -1,9 +1,14 @@
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+};
 
-use lustrum_model::{Price, Timestamp};
+use lustrum_model::{Price, StartedBy, Timestamp};
 use lustrum_store::{ReadError, Snapshot, rows};
 
 const TOKENS_PER_RATE: i128 = 1_000_000;
+/// Why the model stopped if it had nothing more to do.
+const FINISHED: &str = "end_turn";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Measure {
@@ -66,11 +71,21 @@ pub enum Subject {
     WholeSession,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComparedSession {
+    /// Whether it was run through the SDK, and no turn of its main thread was started by a person.
+    pub is_sdk: bool,
+    /// What the context held each time that the main thread finished, all added up.
+    pub finished_context: i128,
+    pub models: Vec<Compared>,
+}
+
 /// One model of one session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Compared {
-    pub session: i64,
     pub subject: Subject,
+    /// Whether it wrote a message on the main thread.
+    pub is_on_main_thread: bool,
     pub computed: Computed,
     pub recorded: Recorded,
     /// What the recorded usage costs at Lustrum's prices, or `None` if a price that it needs is missing.
@@ -82,12 +97,17 @@ pub struct Comparison {
     pub sessions: usize,
     pub without_total: usize,
     pub outdated: usize,
-    pub compared: Vec<Compared>,
+    pub compared: Vec<ComparedSession>,
 }
 
 impl Comparison {
     pub fn with_total(&self) -> usize {
         self.sessions - self.without_total
+    }
+
+    /// Every model of every session.
+    pub fn models(&self) -> impl Iterator<Item = &Compared> {
+        self.compared.iter().flat_map(|session| &session.models)
     }
 }
 
@@ -102,6 +122,10 @@ struct Total {
 #[derive(Default)]
 struct Session {
     last_message_ended_at: Option<Timestamp>,
+    has_turn_of_sdk: bool,
+    has_turn_of_person: bool,
+    finished_context: i128,
+    on_main_thread: BTreeSet<Subject>,
     computed: BTreeMap<Subject, Computed>,
     total: Option<Total>,
 }
@@ -220,7 +244,7 @@ impl Total {
 
 pub fn compare(snapshot: &Snapshot<'_>, prices: &[Price]) -> Result<Comparison, ReadError> {
     let mut comparison = Comparison::default();
-    for (id, session) in read_sessions(snapshot)? {
+    for session in read_sessions(snapshot)?.into_values() {
         comparison.sessions += 1;
         let Some(total) = session.total else {
             comparison.without_total += 1;
@@ -231,18 +255,22 @@ pub fn compare(snapshot: &Snapshot<'_>, prices: &[Price]) -> Result<Comparison, 
             comparison.outdated += 1;
             continue;
         }
-        for (subject, (computed, recorded)) in side_by_side(session.computed, total) {
-            let at = latest_message_at.unwrap_or(Timestamp::MAX);
-            comparison.compared.push(Compared {
-                session: id,
-                recorded_usage_cost: recorded
-                    .usage
-                    .and_then(|usage| cost_of_recorded(&usage, &computed, price_of(&subject, prices, at))),
-                subject,
-                computed,
-                recorded,
-            });
-        }
+        let at = latest_message_at.unwrap_or(Timestamp::MAX);
+        let models = side_by_side(session.computed, total).into_iter();
+        let models = models.map(|(subject, (computed, recorded))| Compared {
+            recorded_usage_cost: recorded
+                .usage
+                .and_then(|usage| cost_of_recorded(&usage, &computed, price_of(&subject, prices, at))),
+            is_on_main_thread: session.on_main_thread.contains(&subject),
+            subject,
+            computed,
+            recorded,
+        });
+        comparison.compared.push(ComparedSession {
+            is_sdk: session.has_turn_of_sdk && !session.has_turn_of_person,
+            finished_context: session.finished_context,
+            models: models.collect(),
+        });
     }
     Ok(comparison)
 }
@@ -263,19 +291,64 @@ fn read_sessions(snapshot: &Snapshot<'_>) -> Result<BTreeMap<i64, Session>, Read
         sessions.entry(session.id).or_default();
         Ok::<_, ReadError>(())
     })?;
-    snapshot.all(|message: rows::Message| {
-        let session = sessions.entry(message.session_id).or_default();
-        session.last_message_ended_at = session.last_message_ended_at.max(Some(message.ended_at));
-        Ok::<_, ReadError>(())
-    })?;
-    snapshot.all(|call: rows::ModelCall| {
-        if !call.withdrawn {
-            let session = sessions.entry(call.session_id).or_default();
-            let computed = session.computed.entry(model(call.model_id)).or_default();
-            computed.add(&(&call).into());
+    let mut main_threads = HashSet::new();
+    snapshot.all(|thread: rows::Thread| {
+        if thread.is_main {
+            main_threads.insert(thread.id);
         }
         Ok::<_, ReadError>(())
     })?;
+    snapshot.all(|turn: rows::Turn| {
+        if main_threads.contains(&turn.thread_id) {
+            let session = sessions.entry(turn.session_id).or_default();
+            session.has_turn_of_sdk |= turn.started_by.as_deref() == Some(StartedBy::Sdk.name());
+            session.has_turn_of_person |= turn.started_by.as_deref() == Some(StartedBy::Person.name());
+        }
+        Ok::<_, ReadError>(())
+    })?;
+    let mut finished = HashSet::new();
+    snapshot.all(|message: rows::MessageStop| {
+        if message.stop_reason.as_deref() == Some(FINISHED) {
+            finished.insert(message.message_id);
+        }
+        Ok::<_, ReadError>(())
+    })?;
+    let mut on_main_threads = HashSet::new();
+    snapshot.all(|message: rows::Message| {
+        let session = sessions.entry(message.session_id).or_default();
+        session.last_message_ended_at = session.last_message_ended_at.max(Some(message.ended_at));
+        if main_threads.contains(&message.thread_id) {
+            on_main_threads.insert(message.id);
+        }
+        Ok::<_, ReadError>(())
+    })?;
+    let mut last_calls: HashMap<i64, rows::ModelCall> = HashMap::new();
+    snapshot.all(|call: rows::ModelCall| {
+        if call.withdrawn {
+            return Ok(());
+        }
+        let session = sessions.entry(call.session_id).or_default();
+        let subject = model(call.model_id);
+        session
+            .computed
+            .entry(subject.clone())
+            .or_default()
+            .add(&(&call).into());
+        if on_main_threads.contains(&call.message_id) {
+            session.on_main_thread.insert(subject);
+            let is_last = last_calls
+                .get(&call.message_id)
+                .is_none_or(|last| last.position < call.position);
+            if is_last && !call.is_advisor && finished.contains(&call.message_id) {
+                last_calls.insert(call.message_id, call);
+            }
+        }
+        Ok::<_, ReadError>(())
+    })?;
+    for call in last_calls.into_values() {
+        let context = call.cache_read_tokens + call.cache_write_5m_tokens + call.cache_write_1h_tokens;
+        sessions.entry(call.session_id).or_default().finished_context += i128::from(context);
+    }
     snapshot.all(|total: rows::RecordedTotal| {
         let session = sessions.entry(total.session_id).or_default();
         session.add_recorded(model(Some(total.model_id)), &total);

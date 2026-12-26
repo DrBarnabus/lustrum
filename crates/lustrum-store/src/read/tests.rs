@@ -391,6 +391,11 @@ fn every_number_of_a_recorded_total_and_a_call_is_read_from_its_own_column() {
     let mut work = batch();
     work.messages = vec![message("message-1", 1, &["call-1"])];
     work.messages[0].model_calls[0].web_searches = 3;
+    let advisor = ModelCall {
+        kind: ModelCallKind::Advisor,
+        ..work.messages[0].model_calls[0].clone()
+    };
+    work.messages[0].model_calls.push(advisor);
     work.recorded_totals = vec![RecordedTotal {
         session: "session-1".to_owned(),
         position: 7,
@@ -413,7 +418,9 @@ fn every_number_of_a_recorded_total_and_a_call_is_read_from_its_own_column() {
     let mut reader = database.reader();
     let snapshot = reader.snapshot().unwrap();
 
-    assert_eq!(all::<rows::ModelCall>(&snapshot)[0].web_searches, 3);
+    let calls = all::<rows::ModelCall>(&snapshot);
+    let calls: Vec<_> = calls.iter().map(|call| (call.web_searches, call.is_advisor)).collect();
+    assert_eq!(calls, [(3, false), (3, true)]);
     assert_eq!(
         all::<rows::RecordedTotal>(&snapshot),
         [rows::RecordedTotal {
