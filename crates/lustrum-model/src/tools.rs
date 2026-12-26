@@ -29,7 +29,7 @@ pub struct Tools {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolDetail {
     pub totals: ToolTotals,
-    /// How many descriptors the tool has. Only the most called ones have a row.
+    /// How many descriptors the tool has, counting the calls without one as one. Only the most called ones have a row.
     pub descriptors: u64,
     /// Always of the whole tool, and the most calls first.
     pub by_descriptor: Vec<DescriptorRow>,

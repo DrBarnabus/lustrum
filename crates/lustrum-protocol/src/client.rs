@@ -12,7 +12,10 @@ use std::{
     time::Duration,
 };
 
-use lustrum_model::{Overview, OverviewRequest, Report, ReportRequest};
+use lustrum_model::{
+    Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, SessionPage, SessionsRequest,
+    Tools, ToolsRequest,
+};
 
 use crate::{
     Answer, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, Request, RequestError, ServiceMessage,
@@ -142,6 +145,25 @@ impl Client {
         self.ask(Request::Report(request), slot)
     }
 
+    /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
+    pub fn sessions(&self, request: SessionsRequest, slot: Option<&str>) -> Result<Pending<SessionPage>, ClientError> {
+        self.ask(Request::Sessions(request), slot)
+    }
+
+    /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
+    pub fn tools(&self, request: ToolsRequest, slot: Option<&str>) -> Result<Pending<Tools>, ClientError> {
+        self.ask(Request::Tools(request), slot)
+    }
+
+    /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
+    pub fn efficiency(
+        &self,
+        request: EfficiencyRequest,
+        slot: Option<&str>,
+    ) -> Result<Pending<Efficiency>, ClientError> {
+        self.ask(Request::Efficiency(request), slot)
+    }
+
     /// Everything that is stored from now on is told of. A second subscription of the same client ends the first.
     pub fn subscribe_to_changes(&self) -> Result<Changes, ClientError> {
         let subscribed: Pending<Subscribed> = self.ask(Request::SubscribeToChanges, None)?;
@@ -267,6 +289,33 @@ impl FromAnswer for Report {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
             Answer::Report(report) => Some(report),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for SessionPage {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::Sessions(page) => Some(page),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for Tools {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::Tools(tools) => Some(*tools),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for Efficiency {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::Efficiency(efficiency) => Some(efficiency),
             _ => None,
         }
     }

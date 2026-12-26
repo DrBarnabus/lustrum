@@ -1,4 +1,7 @@
-use lustrum_model::{Overview, OverviewRequest, Report, ReportRequest, Timestamp};
+use lustrum_model::{
+    Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, SessionPage, SessionsRequest,
+    Timestamp, Tools, ToolsRequest,
+};
 use serde::{Deserialize, Serialize};
 
 /// Far lower than for answers, because the service holds the requests of all its clients at once.
@@ -20,6 +23,12 @@ pub enum Request {
     Overview(OverviewRequest),
     #[serde(rename = "report")]
     Report(ReportRequest),
+    #[serde(rename = "sessions")]
+    Sessions(SessionsRequest),
+    #[serde(rename = "tools")]
+    Tools(ToolsRequest),
+    #[serde(rename = "efficiency")]
+    Efficiency(EfficiencyRequest),
     /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed. A connection has
     /// one subscription, and a new one ends the last.
     #[serde(rename = "changes.subscribe")]
@@ -56,6 +65,9 @@ pub enum ServiceMessage {
 pub enum Answer {
     Overview(Box<Overview>),
     Report(Report),
+    Sessions(SessionPage),
+    Tools(Box<Tools>),
+    Efficiency(Efficiency),
     Subscribed,
 }
 
@@ -125,7 +137,7 @@ impl RequestError {
 
 #[cfg(test)]
 mod tests {
-    use lustrum_model::{BucketSize, Dimension, Group, StackBy, ToolKind};
+    use lustrum_model::{BucketSize, Dimension, Direction, Group, SessionColumn, StackBy, ThreadId, ToolKind};
 
     use super::*;
     use crate::PROTOCOL_VERSION;
@@ -150,7 +162,13 @@ mod tests {
     fn every_kind_of_message_has_an_example() {
         // None of these compiles with a new kind, which then needs an example.
         let _ = |request| match request {
-            Request::Overview(_) | Request::Report(_) | Request::SubscribeToChanges | Request::Stop => {}
+            Request::Overview(_)
+            | Request::Report(_)
+            | Request::Sessions(_)
+            | Request::Tools(_)
+            | Request::Efficiency(_)
+            | Request::SubscribeToChanges
+            | Request::Stop => {}
         };
         let _ = |message| match message {
             ServiceMessage::Answer { .. }
@@ -159,7 +177,12 @@ mod tests {
             | ServiceMessage::Stopping { .. } => {}
         };
         let _ = |answer| match answer {
-            Answer::Overview(_) | Answer::Report(Report::Usage(_) | Report::Tools(_)) | Answer::Subscribed => {}
+            Answer::Overview(_)
+            | Answer::Report(Report::Usage(_) | Report::Tools(_))
+            | Answer::Sessions(_)
+            | Answer::Tools(_)
+            | Answer::Efficiency(_)
+            | Answer::Subscribed => {}
         };
         let _ = |group| match group {
             Group::Day(_)
@@ -200,6 +223,13 @@ mod tests {
                 BucketSize::Hour | BucketSize::Day | BucketSize::Week | BucketSize::Month,
             ) => {}
         };
+        let _ = |direction, thread| match (direction, thread) {
+            (Direction::Ascending | Direction::Descending, ThreadId::Main | ThreadId::Subagent(_)) => {}
+        };
+        for column in SessionColumn::ALL {
+            let name = serde_json::to_string(column).unwrap();
+            assert!(EXAMPLES.contains(&format!(r#""sort_by":{name}"#)), "{column:?}");
+        }
         for kind in ToolKind::ALL {
             assert!(EXAMPLES.contains(&format!(r#""kind":"{}""#, kind.name())), "{kind:?}");
         }

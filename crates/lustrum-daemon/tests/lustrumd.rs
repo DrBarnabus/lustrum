@@ -22,14 +22,18 @@ use std::{
 };
 
 use fixtures::*;
-use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits};
-use lustrum_model::{DateRange, Dimension, Filter, OverviewRequest, Report, ReportRequest, StackBy};
+use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
+use lustrum_model::{
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, OverviewRequest, Report, ReportRequest, SelectedTool,
+    SessionColumn, SessionsRequest, StackBy, ToolsRequest,
+};
 use lustrum_protocol::{
     Client, ClientError, ClientMessage, Hello, Request,
     connection::Stream,
     frame::{self, Frame},
     stop_service,
 };
+use lustrum_query::worker;
 use rusqlite::{Connection, OpenFlags, types::FromSql};
 use support::{Claude, Home, WORKER_PROGRAM, claim, eventually, logged_by, logged_in, lustrumd};
 use unreadable::Unreadable;
@@ -799,11 +803,38 @@ fn report_by(by: Dimension) -> ReportRequest {
     ReportRequest { filter, by }
 }
 
+fn sessions_of(filter: Filter, sort_by: SessionColumn) -> SessionsRequest {
+    SessionsRequest {
+        filter,
+        sort_by,
+        direction: Direction::Descending,
+        offset: 0,
+        limit: 100,
+    }
+}
+
+fn tools_of(filter: Filter, name: &str, descriptor: Option<&str>) -> ToolsRequest {
+    let selected = SelectedTool {
+        name: name.to_owned(),
+        descriptor: descriptor.map(str::to_owned),
+    };
+    ToolsRequest {
+        filter,
+        selected: Some(selected),
+    }
+}
+
 /// At least one of each kind. The last one stops the service.
 fn every_request() -> Vec<Request> {
     // A new kind has to be added here and below.
     let _ = |request| match request {
-        Request::Overview(_) | Request::Report(_) | Request::SubscribeToChanges | Request::Stop => {}
+        Request::Overview(_)
+        | Request::Report(_)
+        | Request::Sessions(_)
+        | Request::Tools(_)
+        | Request::Efficiency(_)
+        | Request::SubscribeToChanges
+        | Request::Stop => {}
     };
     let mut requests = Vec::new();
     for time_zone in ["Europe/London", CONTENT] {
@@ -824,6 +855,20 @@ fn every_request() -> Vec<Request> {
     ] {
         requests.push(Request::Report(report_by(by)));
     }
+    let filter = || everything_in("Europe/London");
+    for sort_by in [SessionColumn::Title, SessionColumn::Branches] {
+        requests.push(Request::Sessions(sessions_of(filter(), sort_by)));
+    }
+    requests.extend([
+        Request::Tools(ToolsRequest {
+            filter: filter(),
+            selected: None,
+        }),
+        Request::Tools(tools_of(filter(), "Bash", None)),
+        Request::Tools(tools_of(filter(), "Bash", Some("git commit"))),
+        Request::Tools(tools_of(filter(), CONTENT, Some(CONTENT))),
+        Request::Efficiency(EfficiencyRequest { filter: filter() }),
+    ]);
     requests.extend([Request::SubscribeToChanges, Request::Stop]);
     requests
 }
@@ -911,6 +956,57 @@ fn clients_hear_of_what_is_collected_and_then_find_it_in_their_answers() {
             break;
         }
     }
+}
+
+#[test]
+fn clients_get_what_the_worker_answers_about_sessions_tools_and_efficiency() {
+    let home = Home::new();
+    let session = |second: u32, message: &str, call: &str| {
+        text_of(&[
+            Main.reply(second, message, &tool_use(call, "Bash", &shell_input())),
+            Main.shell_result(second + 1, "p1", call),
+            Main.reply(second + 2, &format!("{message}_done"), &text()),
+        ])
+    };
+    home.claude().write(MAIN, session(1, "msg_1", "toolu_1"));
+    let other = session(11, "msg_2", "toolu_2")
+        .replace(SESSION, "5e550000-0000-4000-8000-000000000002")
+        .replace("feature/pears", "main");
+    home.claude()
+        .write(&MAIN.replace("000001.jsonl", "000002.jsonl"), other);
+    let _running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1 msg_1_done msg_2 msg_2_done");
+    let mut filter = everything_in("Europe/London");
+    filter.branches = vec![Some("feature/pears".to_owned())];
+    let sessions = sessions_of(filter.clone(), SessionColumn::StartedAt);
+    let tools = tools_of(filter.clone(), "Bash", None);
+    let efficiency = EfficiencyRequest { filter };
+    let state = state_of(&home);
+    let client = Client::connect(&state).unwrap();
+
+    let page = client.sessions(sessions.clone(), Some("page")).unwrap().wait().unwrap();
+    let usage = client.tools(tools.clone(), None).unwrap().wait().unwrap();
+    let trends = client.efficiency(efficiency.clone(), None).unwrap().wait().unwrap();
+
+    stop_service(&state).unwrap();
+    let worker = Supervisor::start(WORKER_PROGRAM.into(), home.data(), Limits::default()).unwrap();
+    let answer = |request| worker.request(&request).unwrap();
+    assert_eq!((page.value.total, page.value.rows.len()), (1, 1));
+    assert_eq!(usage.value.report.total.calls, 1);
+    let calls = trends.value.buckets.iter().map(|bucket| bucket.succeeded_tool_calls);
+    assert_eq!(calls.sum::<u64>(), 1);
+    assert_eq!(
+        answer(worker::Request::Sessions(sessions)),
+        worker::Answer::Sessions(page.value)
+    );
+    assert_eq!(
+        answer(worker::Request::Tools(tools)),
+        worker::Answer::Tools(Box::new(usage.value))
+    );
+    assert_eq!(
+        answer(worker::Request::Efficiency(efficiency)),
+        worker::Answer::Efficiency(trends.value)
+    );
 }
 
 #[test]
@@ -1013,7 +1109,17 @@ fn no_content_reaches_a_file_or_the_log() {
 
         let sent = everything_sent_by(&home);
 
-        for expected in ["alder", "Bash", "unknown_time_zone", "subscribed"] {
+        for expected in [
+            "alder",
+            "Bash",
+            "unknown_time_zone",
+            "subscribed",
+            r#""title":"Pears""#,
+            r#""branches":["feature/pears"]"#,
+            r#""descriptor":"git commit""#,
+            r#""id":"toolu_1""#,
+            r#""efficiency":{"#,
+        ] {
             assert!(sent.contains(expected), "{expected}: {sent}");
         }
         assert!(!sent.contains(MARKER), "{sent}");

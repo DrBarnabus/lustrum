@@ -140,6 +140,9 @@ impl Connection {
         let request = match request {
             Request::Overview(request) => worker::Request::Overview(request),
             Request::Report(request) => worker::Request::Report(request),
+            Request::Sessions(request) => worker::Request::Sessions(request),
+            Request::Tools(request) => worker::Request::Tools(request),
+            Request::Efficiency(request) => worker::Request::Efficiency(request),
             Request::SubscribeToChanges => return services.changes.subscribe(self, id, slot),
             Request::Stop => {
                 self.lock().must_stop = true;
@@ -319,6 +322,9 @@ fn answer_of(answer: worker::Answer) -> Option<Answer> {
     match answer {
         worker::Answer::Overview(overview) => Some(Answer::Overview(overview)),
         worker::Answer::Report(report) => Some(Answer::Report(report)),
+        worker::Answer::Sessions(page) => Some(Answer::Sessions(page)),
+        worker::Answer::Tools(tools) => Some(Answer::Tools(tools)),
+        worker::Answer::Efficiency(efficiency) => Some(Answer::Efficiency(efficiency)),
         _ => None,
     }
 }
