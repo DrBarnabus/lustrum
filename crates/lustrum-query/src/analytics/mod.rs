@@ -255,11 +255,13 @@ fn usage_report(
     Ok((total, rows))
 }
 
+/// Counts client requests too, which this copy holds only as model calls.
 fn recorded(connection: &Connection, calendar: &Calendar) -> Result<Option<Period>, QueryError> {
     // A duration doesn't count before its turn's start, so only one without a known start can come before every turn.
     let (first, last): (Option<Timestamp>, Option<Timestamp>) = connection.query_row(
         "SELECT min(first), max(last) FROM (
              SELECT min(occurred_at) AS first, max(ended_at) AS last FROM message
+             UNION ALL SELECT min(occurred_at), max(occurred_at) FROM model_call
              UNION ALL SELECT min(started_at), greatest(max(started_at), max(ended_at)) FROM tool_call
              UNION ALL SELECT min(started_at), max(started_at) FROM turn
              UNION ALL SELECT NULL, max(ended_at) FROM turn_span

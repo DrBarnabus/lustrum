@@ -184,10 +184,6 @@ fn a_request_of_its_own_counts_for_its_day_and_model_and_never_as_activity() {
         ..batch("item-1")
     }]);
 
-    // What is recorded ends with the last message, whatever was requested later.
-    let recorded = overview(&replica, Filter::new(LONDON, DateRange::default()));
-    assert_eq!(recorded.period.unwrap().last, date("2026-10-20"));
-
     let both_days = Filter::new(LONDON, dates("2026-10-20", "2026-10-22"));
     let by_day = report(&replica, both_days.clone(), Dimension::Day);
     let facts = |totals: &Totals| (totals.usage.cost, totals.sessions, totals.active_ms);
@@ -201,6 +197,62 @@ fn a_request_of_its_own_counts_for_its_day_and_model_and_never_as_activity() {
         costs_and_sessions(&by_model),
         [(model("model-b"), priced(10), 1), (model("model-a"), priced(3), 1)]
     );
+}
+
+#[test]
+fn all_time_begins_and_ends_with_a_request_if_nothing_else_does() {
+    let reply = said(
+        "message-1",
+        main_thread("session-1"),
+        "2026-10-20T12:00Z",
+        "2026-10-20T12:02Z",
+        vec![call("model-a", 3, 0)],
+    );
+    for (requested_on, first, last) in [
+        ("2026-10-22", "2026-10-20", "2026-10-22"),
+        ("2026-10-17", "2026-10-17", "2026-10-20"),
+    ] {
+        let request = ClientRequest {
+            started_at: at(&format!("{requested_on}T09:00Z")),
+            ended_at: at("2026-10-29T09:00Z"),
+            model_calls: vec![call("model-a", 5, 0)],
+            ..client_request("request-1", 0)
+        };
+        let (_fixture, replica) = copy_of([Batch {
+            messages: vec![reply.clone()],
+            client_requests: vec![request],
+            ..batch("item-1")
+        }]);
+        let all_time = Filter::new(LONDON, DateRange::default());
+        let same_days = Filter::new(LONDON, dates(first, last));
+
+        let found = overview(&replica, all_time.clone());
+        assert_eq!(found.totals.usage.cost, priced(8));
+        assert_eq!((found.totals.sessions, found.totals.active_ms), (1, 120_000));
+        let expected = Overview {
+            previous: None,
+            ..overview(&replica, same_days.clone())
+        };
+        assert_eq!(
+            Overview {
+                previous: None,
+                ..found
+            },
+            expected
+        );
+        assert_eq!(
+            reports(&replica, &all_time, &DIMENSIONS),
+            reports(&replica, &same_days, &DIMENSIONS)
+        );
+        let page = sessions(&replica, all_time.clone());
+        assert_eq!(page.rows[0].usage.cost, priced(8));
+        assert_eq!(page, sessions(&replica, same_days.clone()));
+        assert_eq!(
+            tools(&replica, all_time.clone(), None),
+            tools(&replica, same_days.clone(), None)
+        );
+        assert_eq!(efficiency(&replica, all_time), efficiency(&replica, same_days));
+    }
 }
 
 #[test]
