@@ -14,7 +14,9 @@ CREATE TABLE write_run (
     id INTEGER PRIMARY KEY,
     random_id INTEGER NOT NULL UNIQUE DEFAULT (random()),
     -- The last one given out before this run, and so the last one of the run before.
-    previous_change_number INTEGER NOT NULL
+    previous_change_number INTEGER NOT NULL,
+    -- When the latest change of this run was stored.
+    changed_at INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE source (

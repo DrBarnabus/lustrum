@@ -1,8 +1,11 @@
-use std::cell::Cell;
+use std::{
+    cell::Cell,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::WriteError;
+use crate::{LastChange, WriteError};
 
 const KEY: &str = "change_number";
 
@@ -37,15 +40,20 @@ impl Changes {
         self.latest.get() != self.saved
     }
 
-    pub fn start_write_run(&self, connection: &Connection) -> Result<(), WriteError> {
-        connection
-            .prepare_cached("INSERT INTO write_run (previous_change_number) VALUES (?1)")?
-            .execute([self.saved])?;
-        Ok(())
-    }
-
-    pub fn save(&self, connection: &Connection) -> Result<(), WriteError> {
+    /// The first changes that are saved since the database was opened start a new run.
+    pub fn save(&self, connection: &Connection, has_write_run: bool) -> Result<(), WriteError> {
         if self.any() {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            let now = i64::try_from(now.as_millis()).map_err(|_| WriteError::NumberTooLarge)?;
+            if has_write_run {
+                connection
+                    .prepare_cached("UPDATE write_run SET changed_at = ?1 WHERE id = (SELECT max(id) FROM write_run)")?
+                    .execute([now])?;
+            } else {
+                connection
+                    .prepare_cached("INSERT INTO write_run (previous_change_number, changed_at) VALUES (?1, ?2)")?
+                    .execute([self.saved, now])?;
+            }
             connection
                 .prepare_cached(
                     "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT DO UPDATE SET value = excluded.value",
@@ -54,4 +62,19 @@ impl Changes {
         }
         Ok(())
     }
+}
+
+pub fn last(connection: &Connection) -> Result<Option<LastChange>, WriteError> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT meta.value, write_run.changed_at FROM meta, write_run
+             WHERE meta.key = ?1 AND write_run.id = (SELECT max(id) FROM write_run)",
+        )?
+        .query_row([KEY], |row| {
+            Ok(LastChange {
+                number: row.get(0)?,
+                stored_at: row.get(1)?,
+            })
+        })
+        .optional()?)
 }

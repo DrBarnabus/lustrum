@@ -130,7 +130,10 @@ fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -
         Request::Efficiency(request) => replica.efficiency(request).map(Answer::Efficiency),
     };
     Ok(match answer {
-        Ok(answer) => Reply::Answered(answer),
+        Ok(answer) => Reply::Answered {
+            answer,
+            changed_at: replica.changed_at(),
+        },
         Err(error) => Reply::Refused(refusal(error)?),
     })
 }

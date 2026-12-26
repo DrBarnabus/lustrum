@@ -37,6 +37,8 @@ fn catching_up_after_every_kind_of_change_gives_the_same_facts() {
     let mut check = |fixture: &Fixture| {
         replica.catch_up(&mut reader).unwrap();
         fixture.assert_same_facts(&replica);
+        let last_change = fixture.store.last_change().unwrap();
+        assert_eq!(replica.changed_at(), last_change.map(|change| change.stored_at));
     };
 
     fixture.store.apply(&busy_batch()).unwrap();

@@ -223,7 +223,7 @@ impl Supervision {
                 worker.rest(self.limits.idle);
                 return;
             }
-            (Stage::Answering(job), Ok(Reply::Answered(answer))) => {
+            (Stage::Answering(job), Ok(Reply::Answered { answer, .. })) => {
                 let job = job.take();
                 worker.rest(self.limits.idle);
                 return finish(job, Ok(answer));

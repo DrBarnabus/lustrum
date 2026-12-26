@@ -1,4 +1,5 @@
 use super::*;
+use crate::LastChange;
 
 const RUNS: &str = "SELECT previous_change_number FROM write_run ORDER BY id";
 
@@ -56,4 +57,28 @@ fn an_opening_starts_one_run_however_many_batches_fail() {
     }
 
     assert_eq!(column::<i64>(&store, RUNS).len(), 1);
+}
+
+#[test]
+fn the_time_of_the_latest_change_is_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(folder.path().join("store.db")).unwrap();
+    assert_eq!(store.last_change().unwrap(), None);
+    store.register_source(&source("home")).unwrap();
+
+    let first = store.last_change().unwrap().unwrap();
+    assert_eq!(first.number, change_number(&store));
+    assert!(first.stored_at > 1_766_700_000_000);
+
+    let long_ago = LastChange { stored_at: 5, ..first };
+    store
+        .connection
+        .execute("UPDATE write_run SET changed_at = 5", [])
+        .unwrap();
+    store.register_source(&source("home")).unwrap();
+    assert_eq!(store.last_change().unwrap(), Some(long_ago));
+
+    store.apply(&batch("item-1")).unwrap();
+    let last = store.last_change().unwrap().unwrap();
+    assert!(last.number > first.number && last.stored_at >= first.stored_at);
 }

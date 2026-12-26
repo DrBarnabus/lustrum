@@ -270,10 +270,17 @@ fn a_snapshot_does_not_see_later_commits() {
     let mut reader = database.reader();
     let snapshot = reader.snapshot().unwrap();
     let position = snapshot.position();
+    let changed_at = snapshot.changed_at();
+    assert_eq!(changed_at, store.last_change().unwrap().map(|change| change.stored_at));
 
     name_session(&mut store, "Mend the till");
+    store
+        .connection
+        .execute("UPDATE write_run SET changed_at = changed_at + 1000", [])
+        .unwrap();
 
     assert_eq!(snapshot.position(), position);
+    assert_eq!(snapshot.changed_at(), changed_at);
     assert_eq!(snapshot.schema_version(), 1);
     let sessions: Vec<rows::Session> = all(&snapshot);
     assert_eq!(sessions[0].title.as_deref(), Some("Fix the till"));

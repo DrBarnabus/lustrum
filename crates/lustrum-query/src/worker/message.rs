@@ -1,6 +1,6 @@
 use lustrum_model::{
     Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, SessionPage, SessionsRequest,
-    Tools, ToolsRequest,
+    Timestamp, Tools, ToolsRequest,
 };
 use lustrum_store::Position;
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,11 @@ impl From<Position> for CopyPosition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     Ready,
-    Answered(Answer),
+    Answered {
+        answer: Answer,
+        /// When the latest change that the answer includes was stored, or `None` if nothing ever was.
+        changed_at: Option<Timestamp>,
+    },
     Refused(Refusal),
     /// The last thing a worker says before it exits.
     Failed(Failure),

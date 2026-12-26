@@ -7,6 +7,7 @@ use std::{
 };
 
 use duckdb::{Config, Connection, Transaction, params};
+use lustrum_model::Timestamp;
 use lustrum_store::{Position, ReadOnlyStore, Snapshot};
 
 use crate::{DuckDbError, ReplicaError, table::TABLES};
@@ -31,6 +32,7 @@ const WINDOWS_SHARING_VIOLATION: i32 = 32;
 pub struct Replica {
     pub(crate) connection: Connection,
     position: Position,
+    changed_at: Option<Timestamp>,
     mark: PathBuf,
     // Released last, once the connection has closed its files.
     _lock: File,
@@ -96,6 +98,7 @@ impl Replica {
             replica: Self {
                 connection: kept,
                 position: snapshot.position(),
+                changed_at: snapshot.changed_at(),
                 mark,
                 _lock: lock,
             },
@@ -114,11 +117,17 @@ impl Replica {
         }
         self.using_copy(|copy| apply_changes(copy, &snapshot, self.position))?;
         self.position = snapshot.position();
+        self.changed_at = snapshot.changed_at();
         Ok(())
     }
 
     pub fn position(&self) -> Position {
         self.position
+    }
+
+    /// When the latest change that the copy has was stored, or `None` if nothing ever was.
+    pub fn changed_at(&self) -> Option<Timestamp> {
+        self.changed_at
     }
 
     /// Has DuckDB print a JSON profile of every later statement on standard error.

@@ -63,7 +63,11 @@ impl Worker {
 
     fn position(&mut self) -> CopyPosition {
         self.ask();
-        let Some(Reply::Answered(Answer::CaughtUp(position))) = self.next() else {
+        let Some(Reply::Answered {
+            answer: Answer::CaughtUp(position),
+            ..
+        }) = self.next()
+        else {
             panic!("the worker did not answer");
         };
         position
@@ -142,7 +146,12 @@ fn standard_output_carries_only_replies() {
 
     assert!(matches!(
         replies,
-        [Reply::Ready, Reply::Answered(_), Reply::Answered(_), Reply::Answered(_)]
+        [
+            Reply::Ready,
+            Reply::Answered { .. },
+            Reply::Answered { .. },
+            Reply::Answered { .. }
+        ]
     ));
     assert_eq!((code, rest), (Some(0), vec![]));
     assert!(log.contains("missing"), "{log}");

@@ -183,10 +183,17 @@ fn say(message: &impl serde::Serialize) {
 }
 
 fn answer() -> Reply {
-    Reply::Answered(Answer::CaughtUp(CopyPosition {
+    answered(Answer::CaughtUp(CopyPosition {
         write_run: None,
         change_number: 0,
     }))
+}
+
+fn answered(answer: Answer) -> Reply {
+    Reply::Answered {
+        answer,
+        changed_at: None,
+    }
 }
 
 fn wait_for_end_of_input() {
@@ -534,7 +541,8 @@ fn an_answer_can_be_as_large_as_a_frame_and_no_larger() {
     };
     let size = |answer| {
         let mut sent = Vec::new();
-        let frame = Frame::new(&Reply::Answered(answer)).unwrap();
+        let changed_at = Some(1_766_700_000_000);
+        let frame = Frame::new(&Reply::Answered { answer, changed_at }).unwrap();
         frame.write(&mut sent).unwrap();
         sent.len() - size_of::<u32>()
     };

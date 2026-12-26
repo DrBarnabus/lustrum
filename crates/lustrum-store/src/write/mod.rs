@@ -15,13 +15,20 @@ mod tool_call;
 
 use std::mem;
 
-use lustrum_model::{Batch, Price, PriceOrigin, Source, SourceItem};
+use lustrum_model::{Batch, Price, PriceOrigin, Source, SourceItem, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior};
 
 pub use cache::Caches;
 
 use crate::{Store, WriteError};
 use changes::Changes;
+
+/// The end of the latest commit that changed anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastChange {
+    pub number: i64,
+    pub stored_at: Timestamp,
+}
 
 impl Store {
     pub fn register_source(&mut self, source: &Source) -> Result<(), WriteError> {
@@ -76,6 +83,11 @@ impl Store {
         source::list(&self.connection, source)
     }
 
+    /// `None` if nothing has ever been stored.
+    pub fn last_change(&self) -> Result<Option<LastChange>, WriteError> {
+        changes::last(&self.connection)
+    }
+
     fn write(&mut self, work: impl FnOnce(&mut Writer<'_>) -> Result<(), WriteError>) -> Result<(), WriteError> {
         // Left empty unless the transaction commits, because the caches could name rows that were rolled back.
         let mut caches = mem::take(&mut self.caches);
@@ -89,10 +101,7 @@ impl Store {
         };
         work(&mut writer)?;
         let has_changes = writer.changes.any();
-        if has_changes && !self.has_write_run {
-            writer.changes.start_write_run(&transaction)?;
-        }
-        writer.changes.save(&transaction)?;
+        writer.changes.save(&transaction, self.has_write_run)?;
         transaction.commit()?;
         self.has_write_run |= has_changes;
         self.caches = caches;

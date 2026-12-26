@@ -87,10 +87,22 @@ fn each_request_has_its_own_answer() {
             replies.as_slice(),
             [
                 Reply::Ready,
-                Reply::Answered(Answer::Report(_)),
-                Reply::Answered(Answer::Sessions(_)),
-                Reply::Answered(Answer::Tools(_)),
-                Reply::Answered(Answer::Efficiency(_)),
+                Reply::Answered {
+                    answer: Answer::Report(_),
+                    ..
+                },
+                Reply::Answered {
+                    answer: Answer::Sessions(_),
+                    ..
+                },
+                Reply::Answered {
+                    answer: Answer::Tools(_),
+                    ..
+                },
+                Reply::Answered {
+                    answer: Answer::Efficiency(_),
+                    ..
+                },
             ]
         ),
         "{replies:?}"

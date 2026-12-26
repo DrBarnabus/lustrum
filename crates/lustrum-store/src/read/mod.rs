@@ -2,6 +2,7 @@ pub mod rows;
 #[cfg(test)]
 mod tests;
 
+use lustrum_model::Timestamp;
 use rusqlite::{OptionalExtension, Params, Transaction};
 
 use crate::{ReadError, ReadOnlyStore, schema};
@@ -20,6 +21,7 @@ pub struct Position {
 pub struct Snapshot<'a> {
     transaction: Transaction<'a>,
     position: Position,
+    changed_at: Option<Timestamp>,
     schema_version: u32,
 }
 
@@ -28,19 +30,22 @@ impl ReadOnlyStore {
         let transaction = self.connection.transaction()?;
         let schema_version = schema::version(&transaction)?;
         schema::refuse_unsupported(schema_version)?;
-        let position = transaction
+        let (position, changed_at) = transaction
             .prepare_cached(
                 "SELECT (SELECT random_id FROM write_run ORDER BY id DESC LIMIT 1),
-                        coalesce((SELECT value FROM meta WHERE key = 'change_number'), 0)",
+                        coalesce((SELECT value FROM meta WHERE key = 'change_number'), 0),
+                        (SELECT changed_at FROM write_run ORDER BY id DESC LIMIT 1)",
             )?
             .query_row([], |row| {
-                Ok(Position {
+                let position = Position {
                     write_run: row.get(0)?,
                     change_number: row.get(1)?,
-                })
+                };
+                Ok((position, row.get(2)?))
             })?;
         Ok(Snapshot {
             position,
+            changed_at,
             schema_version,
             transaction,
         })
@@ -50,6 +55,11 @@ impl ReadOnlyStore {
 impl Snapshot<'_> {
     pub fn position(&self) -> Position {
         self.position
+    }
+
+    /// When the latest change was stored, or `None` if nothing ever was.
+    pub fn changed_at(&self) -> Option<Timestamp> {
+        self.changed_at
     }
 
     pub fn schema_version(&self) -> u32 {
