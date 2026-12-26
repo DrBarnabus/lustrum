@@ -1,8 +1,8 @@
 use std::{fs, path::PathBuf};
 
 use lustrum_model::{
-    Batch, ClientRequest, Message, ModelCall, ModelCallKind, Positions, RequestPurpose, Session, Source, SourceMode,
-    SourceState, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolStart,
+    Batch, ClientRequest, Message, ModelCall, ModelCallKind, Positions, RecordedTotal, RecordedUsage, RequestPurpose,
+    Session, Source, SourceMode, SourceState, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolStart,
 };
 use rusqlite::{params_from_iter, types::Null};
 use tempfile::TempDir;
@@ -381,6 +381,55 @@ fn a_tool_call_that_was_only_mentioned_has_no_message() {
 
     assert_eq!(calls.len(), 1);
     assert_eq!((calls[0].message_id, calls[0].tool_id), (None, None));
+}
+
+#[test]
+fn every_number_of_a_recorded_total_and_a_call_is_read_from_its_own_column() {
+    let database = Database::new();
+    let mut store = Store::open(&database.path).unwrap();
+    let mut work = batch();
+    work.messages = vec![message("message-1", 1, &["call-1"])];
+    work.messages[0].model_calls[0].web_searches = 3;
+    work.recorded_totals = vec![RecordedTotal {
+        session: "session-1".to_owned(),
+        position: 7,
+        latest_message_at: Some(100),
+        usage: vec![RecordedUsage {
+            model: Some("model-a".to_owned()),
+            web_searches: 1,
+            input_tokens: 2,
+            output_tokens: 30,
+            thinking_tokens: Some(4),
+            cache_read_tokens: 5,
+            cache_write_tokens: 60,
+            cache_write_5m_tokens: Some(7),
+            cache_write_1h_tokens: Some(8),
+            cost_nanodollars: Some(9),
+        }],
+    }];
+    apply(&mut store, &work);
+
+    let mut reader = database.reader();
+    let snapshot = reader.snapshot().unwrap();
+
+    assert_eq!(all::<rows::ModelCall>(&snapshot)[0].web_searches, 3);
+    assert_eq!(
+        all::<rows::RecordedTotal>(&snapshot),
+        [rows::RecordedTotal {
+            session_id: 1,
+            source_item_id: 1,
+            source_position: 7,
+            model_id: 1,
+            latest_message_at: Some(100),
+            web_searches: 1,
+            input_tokens: 2,
+            output_tokens: 30,
+            cache_read_tokens: 5,
+            cache_write_tokens: 60,
+            cache_write_1h_tokens: Some(8),
+            cost_nanodollars: Some(9),
+        }]
+    );
 }
 
 #[test]

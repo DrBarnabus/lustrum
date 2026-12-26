@@ -175,6 +175,7 @@ rows! {
         cache_read_tokens: i64 = "model_call.cache_read_tokens",
         cache_write_5m_tokens: i64 = "model_call.cache_write_5m_tokens",
         cache_write_1h_tokens: i64 = "model_call.cache_write_1h_tokens",
+        web_searches: i64 = "model_call.web_searches",
         /// `None` if it can't be priced.
         cost_nanodollars: Option<i64> = "model_call.cost_nanodollars",
     }
@@ -221,6 +222,13 @@ rows! {
         source_position: i64 = "source_position",
         model_id: i64 = "model_id",
         latest_message_at: Option<Timestamp> = "latest_message_at",
+        web_searches: i64 = "web_searches",
+        input_tokens: i64 = "input_tokens",
+        output_tokens: i64 = "output_tokens",
+        cache_read_tokens: i64 = "cache_read_tokens",
+        cache_write_tokens: i64 = "cache_write_tokens",
+        /// Already counted in `cache_write_tokens`, and `None` if the record doesn't tell lifetimes apart.
+        cache_write_1h_tokens: Option<i64> = "cache_write_1h_tokens",
         cost_nanodollars: Option<i64> = "cost_nanodollars",
     }
 }
