@@ -363,6 +363,26 @@ fn a_folder_that_is_only_written_differently_is_not_another_one() {
 }
 
 #[test]
+fn files_that_nobody_reads_are_counted_and_named_only_at_debug_level() {
+    const WARNING: &str = "sessions have files that Lustrum doesn't know";
+    let unknown = |name: &str| MAIN.replace(".jsonl", &format!("/subagents/{name}.txt"));
+    for level in ["info", "debug"] {
+        let home = Home::new();
+        home.claude().write(MAIN, reply(1, "msg_1"));
+        home.claude().write(&unknown("pears"), "");
+
+        let running = Running::spawn(lustrumd().env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
+
+        running.wait_for_log(&format!(r#"{WARNING}, and doesn't read source="home" files=1"#));
+        if level == "debug" {
+            running.wait_for_log("nobody reads this");
+        }
+        assert_eq!(running.log().matches(WARNING).count(), 1);
+        assert_eq!(running.log().contains("pears"), level == "debug", "{}", running.log());
+    }
+}
+
+#[test]
 fn a_source_without_its_sessions_folder_is_warned_about_each_time_it_goes() {
     const WARNING: &str = "the source has no projects folder, so there is nothing to collect yet";
     let home = Home::new();

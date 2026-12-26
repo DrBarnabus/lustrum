@@ -49,6 +49,7 @@ fn online(following: Following) -> News {
     News::Status(Status::Online {
         following,
         failures: vec![],
+        unread_files: vec![],
         has_sessions_folder: true,
     })
 }
@@ -207,6 +208,7 @@ fn a_projects_folder_that_appears_or_is_replaced_is_watched() {
     let without_folder = News::Status(Status::Online {
         following: WATCHING,
         failures: vec![],
+        unread_files: vec![],
         has_sessions_folder: false,
     });
     assert_eq!(followed.next(), without_folder);

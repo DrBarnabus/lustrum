@@ -10,9 +10,9 @@ mod watched;
 
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{self, ErrorKind},
-    iter,
+    iter, mem,
     ops::{Bound, RangeBounds},
     path::PathBuf,
     sync::{
@@ -99,6 +99,7 @@ struct Plan {
     tasks: Vec<Task>,
     gone: Vec<String>,
     failures: Vec<Failure>,
+    unread: BTreeSet<String>,
     /// Those that failed before, and will only do so again if they still can't be read.
     retried: Vec<String>,
 }
@@ -117,6 +118,9 @@ pub struct Collector {
     lists_open_files_exactly: bool,
     /// What couldn't be read the last time it was looked at.
     failing: BTreeMap<String, ErrorKind>,
+    /// Files of sessions that nobody reads, unless they are known to be of no use. `None` before everything has been
+    /// looked at.
+    unread: Option<BTreeSet<String>>,
 }
 
 impl Collector {
@@ -140,6 +144,7 @@ impl Collector {
             resolver: None,
             lists_open_files_exactly: false,
             failing: BTreeMap::new(),
+            unread: None,
         }
     }
 
@@ -207,6 +212,12 @@ impl Collector {
         failures.map(|failure| self.disk.open_path(&failure.item())).collect()
     }
 
+    /// Files in the folders of sessions that nobody reads, without those that are known to be of no use. New ones outside
+    /// the folders of subagents are only found by the first look at everything.
+    pub fn unread_files(&self) -> impl Iterator<Item = &str> {
+        self.unread.iter().flatten().map(String::as_str)
+    }
+
     fn collect_and_store<E>(
         &mut self,
         scope: Scope<'_>,
@@ -221,8 +232,12 @@ impl Collector {
             tasks,
             gone,
             mut failures,
+            unread,
             retried,
         } = self.plan(scope);
+        if matches!(scope, Scope::Everything) || self.unread.is_some() {
+            self.unread = Some(unread);
+        }
         if !gone.is_empty() {
             hand_over(Collected::Gone(gone.clone())).map_err(CollectError::HandOver)?;
             for path in gone {
@@ -248,7 +263,12 @@ impl Collector {
         let mut scan = Scan::new(&self.disk);
         let mut exact_since = Timestamp::MIN;
         match scope {
-            Scope::Everything => scan.find_everything(),
+            Scope::Everything => {
+                scan.find_everything();
+                if self.unread.is_none() {
+                    scan.find_unread_outside_subagents();
+                }
+            }
             Scope::ChangedSince(since) => {
                 exact_since = since;
                 let changed = self.items.iter().filter(|(_, known)| {
@@ -269,6 +289,12 @@ impl Collector {
                 gone.push(path.clone());
             }
         }
+        let mut unread = mem::take(&mut scan.unread);
+        for path in self.unread.iter().flatten() {
+            if !matches!(scope, Scope::Everything) || !scan.has_gone(path) {
+                unread.insert(path.clone());
+            }
+        }
         let mut tasks = Vec::new();
         for (path, found) in &scan.transcripts {
             if let Some(transcript) = Transcript::at(path)
@@ -286,6 +312,7 @@ impl Collector {
         Plan {
             tasks,
             gone,
+            unread,
             retried: self
                 .failing
                 .keys()

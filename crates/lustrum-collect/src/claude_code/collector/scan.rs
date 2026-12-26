@@ -10,7 +10,9 @@ use lustrum_model::Timestamp;
 use super::{
     Failure,
     disk::{Disk, Entry, Listing, Stamp},
-    transcript::{PROJECTS, SUBAGENTS, Transcript, described_by, metadata_of, subagents_beside},
+    transcript::{
+        PROJECTS, SUBAGENTS, Transcript, described_by, is_unknown, main_thread_beside, metadata_of, subagents_beside,
+    },
 };
 
 const IGNORES_CASE: bool = cfg!(any(windows, target_os = "macos"));
@@ -28,6 +30,8 @@ pub struct Scan<'a> {
     searched: BTreeSet<String>,
     has_searched_main_threads: bool,
     pub transcripts: BTreeMap<String, Found>,
+    /// Files of sessions that nobody reads, unless they are known to be of no use.
+    pub unread: BTreeSet<String>,
     pub failures: Vec<Failure>,
 }
 
@@ -39,6 +43,7 @@ impl<'a> Scan<'a> {
             searched: BTreeSet::new(),
             has_searched_main_threads: false,
             transcripts: BTreeMap::new(),
+            unread: BTreeSet::new(),
             failures: Vec::new(),
         }
     }
@@ -49,6 +54,33 @@ impl<'a> Scan<'a> {
             self.find_all_in_project(&project);
         }
         self.searched.insert(PROJECTS.to_owned());
+    }
+
+    /// Finds the unread files outside the folders of subagents, which are listed for their transcripts anyway.
+    pub fn find_unread_outside_subagents(&mut self) {
+        for project in self.folders(PROJECTS) {
+            for session in self.folders(&project) {
+                let has_main_thread = self.transcripts.contains_key(&main_thread_beside(&session));
+                let listing = self.list(&session).unwrap_or_default();
+                if has_main_thread || listing.contains_key(SUBAGENTS) {
+                    self.find_unread_in(&session);
+                }
+            }
+        }
+    }
+
+    fn find_unread_in(&mut self, folder: &str) {
+        let listing = self.list(folder).unwrap_or_default();
+        for (name, entry) in listing.iter().filter(|(name, _)| *name != SUBAGENTS) {
+            let path = format!("{folder}/{name}");
+            match entry {
+                Entry::File(_) if is_unknown(&path) => {
+                    self.unread.insert(path);
+                }
+                Entry::Folder if is_unknown(&path) => self.find_unread_in(&path),
+                _ => {}
+            }
+        }
     }
 
     fn find_main_threads(&mut self) {
@@ -109,14 +141,17 @@ impl<'a> Scan<'a> {
         };
         for (name, entry) in listing.iter() {
             let path = format!("{folder}/{name}");
-            if let Entry::File(file) = *entry
-                && Transcript::at(&path).is_some()
-            {
+            let Entry::File(file) = *entry else {
+                continue;
+            };
+            if Transcript::at(&path).is_some() {
                 let metadata = match listing.get(&metadata_of(name)) {
                     Some(Entry::File(metadata)) => Some(*metadata),
                     _ => None,
                 };
                 self.transcripts.insert(path, Found { file, metadata });
+            } else if is_unknown(&path) {
+                self.unread.insert(path);
             }
         }
     }

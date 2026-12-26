@@ -201,6 +201,90 @@ fn a_look_that_lists_only_main_threads_expires_no_client_requests() {
 }
 
 #[test]
+fn folders_without_anything_to_read_are_not_searched() {
+    for folder in ["tool-results", "workflows"] {
+        assert!(
+            !transcript::is_unknown(&format!("{SESSION_FOLDER}/{folder}")),
+            "{folder}"
+        );
+    }
+    assert!(transcript::is_unknown(&format!("{SESSION_FOLDER}/pears")));
+}
+
+#[test]
+fn files_that_nobody_reads_are_noticed_unless_they_are_known() {
+    let home = Home::with(MAIN, &conversation());
+    let known = [
+        SUBAGENT_METADATA.to_owned(),
+        IN_RUN_METADATA.to_owned(),
+        IN_RUN.replace(&format!("agent-{AGENT}"), "journal"),
+        CLIENT_REQUESTS.to_owned(),
+        "projects/notes.md".to_owned(),
+        "projects/C--dev-orchard/notes.md".to_owned(),
+        "projects/C--dev-orchard/memory/pears.md".to_owned(),
+        format!("{SESSION_FOLDER}/custom-title.json"),
+        format!("{SESSION_FOLDER}/precompact.json"),
+        format!("{SESSION_FOLDER}/.DS_Store"),
+        format!("{SESSION_FOLDER}/subagents/agent-{AGENT}.forked-skill.json"),
+        format!("{SESSION_FOLDER}/subagents/agent-{AGENT}.forked-skill.marker.json"),
+        format!("{SESSION_FOLDER}/subagents/Thumbs.db"),
+        format!("{SESSION_FOLDER}/subagents/deeper/Desktop.ini"),
+        format!("{SESSION_FOLDER}/tool-results/deeper/pears.txt"),
+        format!("{SESSION_FOLDER}/workflows/{RUN}.json"),
+        format!("{SESSION_FOLDER}/workflows/scripts/pears.js"),
+    ];
+    for path in known {
+        home.write(&path, "");
+    }
+    let unread = |collector: &Collector| collector.unread_files().map(str::to_owned).collect::<Vec<_>>();
+    let mut database = home.database();
+    let mut collector = database.collector();
+    database.look(&mut collector, Scope::Everything);
+    assert!(unread(&collector).is_empty());
+
+    let beside_subagents = format!("{SESSION_FOLDER}/subagents/model-calls/more.jsonl");
+    let json_beside_subagents = format!("{SESSION_FOLDER}/subagents/agent-{AGENT}.forked-skill.usage.json");
+    let outside = format!("{SESSION_FOLDER}/pears/deep/basket.jsonl");
+    let json_outside = format!("{SESSION_FOLDER}/pears.json");
+    // Its main thread is gone, but it still has subagents.
+    let of_another = "projects/C--dev-hedge/5e55/pears.txt".to_owned();
+    home.write("projects/C--dev-hedge/5e55/subagents/agent-a1.jsonl", "");
+    for path in [
+        &beside_subagents,
+        &json_beside_subagents,
+        &outside,
+        &json_outside,
+        &of_another,
+    ] {
+        home.write(path, "");
+    }
+
+    database.look(&mut collector, Scope::Everything);
+    assert_eq!(unread(&collector), [json_beside_subagents.as_str(), &beside_subagents]);
+    let mut collector = database.collector();
+    database.look(&mut collector, Scope::Only(&[home.path(MAIN)]));
+    assert!(unread(&collector).is_empty());
+    database.look(&mut collector, Scope::Everything);
+    let mut expected = vec![
+        beside_subagents.clone(),
+        json_beside_subagents.clone(),
+        outside.clone(),
+        json_outside.clone(),
+        of_another.clone(),
+    ];
+    expected.sort_unstable();
+    assert_eq!(unread(&collector), expected);
+
+    for path in [&beside_subagents, &json_beside_subagents, &outside, &json_outside] {
+        home.remove(path);
+    }
+    database.look(&mut collector, Scope::Only(&[home.path(MAIN)]));
+    assert_eq!(unread(&collector), expected);
+    database.look(&mut collector, Scope::Everything);
+    assert_eq!(unread(&collector), [of_another]);
+}
+
+#[test]
 fn an_answer_that_comes_later_completes_its_request() {
     let lines = every_request_record();
     let home = Home::with(CLIENT_REQUESTS, &lines[..4]);

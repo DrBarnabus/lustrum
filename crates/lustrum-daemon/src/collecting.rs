@@ -116,6 +116,7 @@ struct Followed {
     /// `None` while it is offline.
     following: Option<Following>,
     failures: Vec<Failure>,
+    unread_files: Vec<String>,
     unknown_types: BTreeSet<UnknownType>,
     has_sessions_folder: bool,
 }
@@ -150,6 +151,7 @@ impl Collecting<'_> {
             _follower: follower,
             following: None,
             failures: Vec::new(),
+            unread_files: Vec::new(),
             unknown_types: BTreeSet::new(),
             has_sessions_folder: true,
         });
@@ -205,6 +207,7 @@ impl Followed {
             News::Status(Status::Online {
                 following,
                 failures,
+                unread_files,
                 has_sessions_folder,
             }) => {
                 if self.following.replace(following) != Some(following) {
@@ -222,6 +225,7 @@ impl Followed {
                     );
                 }
                 self.log_failures(failures, store);
+                self.log_unread(unread_files);
             }
             News::Collected(Collected::Read(items)) => {
                 for item in &items {
@@ -244,6 +248,21 @@ impl Followed {
             tracing::debug!(source, item, path = failure.path, "this can't be read");
         }
         self.failures = failures;
+    }
+
+    fn log_unread(&mut self, files: Vec<String>) {
+        let source = &self.source.name;
+        if files.len() > self.unread_files.len() {
+            tracing::warn!(
+                source,
+                files = files.len(),
+                "sessions have files that Lustrum doesn't know, and doesn't read"
+            );
+        }
+        for path in files.iter().filter(|path| !self.unread_files.contains(path)) {
+            tracing::debug!(source, path, "nobody reads this");
+        }
+        self.unread_files = files;
     }
 
     fn log_skipped(&mut self, Item { batch, report, .. }: &Item, store: &Store) {
