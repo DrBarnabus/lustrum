@@ -624,6 +624,33 @@ fn a_session_is_combined_from_every_item_that_describes_it() {
 }
 
 #[test]
+fn of_two_copies_of_a_session_the_longer_one_has_its_title() {
+    let copy = |item: &str, title: &str, last_position| {
+        let mut batch = batch(item);
+        batch.sessions.push(Session {
+            last_event_at: Some(500),
+            title: Some(title.to_owned()),
+            ..session("session-1", last_position)
+        });
+        batch
+    };
+    let (shorter, longer) = (copy("item-1", "Fix the till", 40), copy("item-2", "Mend the till", 50));
+    let only_begun = copy("item-2", "Mend the till", 30);
+
+    for batches in [
+        vec![&shorter, &longer],
+        vec![&longer, &shorter],
+        vec![&only_begun, &shorter, &longer],
+    ] {
+        let mut store = empty_store();
+        for batch in batches {
+            store.apply(batch).unwrap();
+        }
+        assert_eq!(value::<String>(&store, "SELECT title FROM session"), "Mend the till");
+    }
+}
+
+#[test]
 fn a_thread_can_name_a_parent_and_a_call_that_have_not_been_imported() {
     let mut store = empty_store();
     let mut child = batch("item-1");

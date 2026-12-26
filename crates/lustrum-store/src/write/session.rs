@@ -73,12 +73,14 @@ impl Part {
     }
 }
 
-/// The parts must be in the order of their items' names, which settles ties.
-fn combine(mut parts: Vec<Facts>) -> Facts {
+/// Each part comes with its last position. They must be in the order of their items' names, which settles ties.
+fn combine(mut parts: Vec<(i64, Facts)>) -> Facts {
+    // Two items can be copies of one file, and a title can follow the last event.
+    parts.sort_by_key(|(last_position, part)| Reverse((part.last_event_at, *last_position)));
+    let mut parts: Vec<_> = parts.into_iter().map(|(_, part)| part).collect();
+
     let first_event_at = parts.iter().filter_map(|part| part.first_event_at).min();
     let last_event_at = parts.iter().filter_map(|part| part.last_event_at).max();
-
-    parts.sort_by_key(|part| Reverse(part.last_event_at));
     let title = parts.iter_mut().find_map(|part| part.title.take());
     let client_version = parts.iter_mut().find_map(|part| part.client_version.take());
 
@@ -135,7 +137,7 @@ impl Writer<'_> {
             self.save_part(session_id, item.id, &part)?;
         }
         let guess = session.guessed_project.as_ref();
-        if guess.is_some() || stored.is_none_or(|stored| stored.facts != part.facts) {
+        if guess.is_some() || stored.as_ref() != Some(&part) {
             self.combine_session(item, session_id, guess)?;
         }
         Ok(())
@@ -178,7 +180,7 @@ impl Writer<'_> {
              JOIN source_item ON source_item.id = source_item_id JOIN source ON source.id = source_id
              WHERE session_id = ?1 ORDER BY source.name, source_item.name",
             [session_id],
-            read_facts,
+            |row| Ok((row.get("last_position")?, read_facts(row)?)),
         )?;
         let mut facts = combine(parts);
         let stored = self.find("SELECT * FROM session WHERE id = ?1", [session_id], read_facts)?;
