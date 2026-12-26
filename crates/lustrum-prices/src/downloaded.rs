@@ -11,6 +11,8 @@ const DAY_MILLISECONDS: i64 = 24 * 60 * 60 * 1_000;
 /// At least one in this many bundled models must have a usable price. LiteLLM drops retired ones.
 const BUNDLED_PER_LISTED: usize = 4;
 const LONGEST_NAME: usize = 100;
+/// A list with more names of Claude models can't be right.
+const MOST_MODELS: usize = 1_000;
 const LARGEST_CHANGE: u64 = 10;
 const LARGEST_DIFFERENCE_BETWEEN_MODELS: u64 = 100;
 const MULTIPLIER_MILLIONTHS: RangeInclusive<u64> = 1_000_000..=10_000_000;
@@ -53,6 +55,9 @@ impl PriceFile {
     /// Takes the downloaded prices stored so far and what LiteLLM lists now.
     pub fn update_downloaded(&self, stored: Vec<Price>, list: &[u8], now: Timestamp) -> Result<Update, ListError> {
         let list = litellm::read(list).ok_or(ListError::NotAList)?;
+        if list.keys().filter(|name| is_model_name(name)).count() > MOST_MODELS {
+            return Err(ListError::NotAList);
+        }
         let today = (now - now.rem_euclid(DAY_MILLISECONDS)).max(self.compared_at + DAY_MILLISECONDS);
         let bundled = self.model_names();
         let mut usable_bundled = 0;

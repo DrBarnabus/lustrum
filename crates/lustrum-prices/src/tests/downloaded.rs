@@ -945,6 +945,21 @@ fn what_is_not_a_price_list_is_refused() {
 }
 
 #[test]
+fn a_list_with_an_absurd_number_of_models_is_refused() {
+    let known = compared_list(&read(FILE).unwrap()).len();
+    let of_length = |length| {
+        let new = (known..length).map(|number| price(&format!("claude-medlar-{number}"), "2026-12-10", 3.0));
+        priced(&new.collect::<Vec<_>>())
+    };
+
+    assert_eq!(update(&[], &of_length(1_000), "2026-12-10").len(), 1_000 - known);
+    assert_eq!(
+        try_update(&[], &of_length(1_001), "2026-12-10"),
+        Err(ListError::NotAList)
+    );
+}
+
+#[test]
 fn a_list_without_most_of_its_models_is_refused() {
     let whole = compared_list(&read(FILE).unwrap());
     let first = |count| text(&whole.clone().into_iter().take(count).collect());
