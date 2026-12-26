@@ -85,6 +85,37 @@ fn any_other_word_after_a_program_is_left_out() {
 }
 
 #[test]
+fn quotes_escapes_and_expansions_hide_nothing_after_them() {
+    assert_descriptors(
+        Bash,
+        &[
+            (r"cd my\ orchard && ls", "ls"),
+            ("cd orch\\\nard && ls", "ls"),
+            (r#"cd "my \"old\" orchard" && ls"#, "ls"),
+            (r"cd 'orchard\' && ls", "ls"),
+            ("cd 'pears $ `plums`' && ls", "ls"),
+            ("PEARS=$? ls", "ls"),
+        ],
+    );
+    assert_descriptors(
+        PowerShell,
+        &[
+            ("cd \"my `\"old`\" orchard\"; ls", "ls"),
+            ("cd 'orchard`'; ls", "ls"),
+            ("cd 'pears $ plums'; ls", "ls"),
+            ("cd \"$(Get-Location)/pears\"; ls", "ls"),
+            ("Set-Location -Path orchard; ls", "ls"),
+        ],
+    );
+}
+
+#[test]
+fn a_word_that_starts_with_a_digit_is_a_program_in_bash_but_can_be_a_number_in_powershell() {
+    assert_descriptors(Bash, &[("7z x pears.7z", "7z")]);
+    assert_unclear(PowerShell, &["7kb"]);
+}
+
+#[test]
 fn bash_preparations_and_wrappers_are_skipped() {
     let commands = [
         ("cd orchard && cargo test", "cargo test"),
@@ -188,6 +219,9 @@ fn anything_but_a_simple_command_is_unclear() {
             "time (ls)",
             "timeout ls",
             "timeout --unknown 5 ls",
+            "timeout pears ls",
+            "timeout 5x ls",
+            "1PEARS=3 ls",
             "timeout 5 PEARS=3 ls",
             "env -S 'ls pears'",
             "sudo --unknown ls",
@@ -232,6 +266,7 @@ fn a_program_that_is_not_a_plain_word_is_unclear() {
         "\"$PEARS/cargo\" build",
         "https://ann:pears@example.com/orchard",
         "ann:pears",
+        "1:/tools/pick",
         "ann@pears",
         "--pears",
         ">pears cargo build",
@@ -275,6 +310,7 @@ fn a_program_that_looks_like_a_secret_is_unclear() {
         "4111111111111111",
         "pearspearspearspearspearspearspears",
         "ZEBRAZEBRA",
+        "k7Qx2Wm9Zp",
     ];
     assert_unclear(Bash, &secrets);
     assert_unclear(PowerShell, &secrets);
@@ -311,6 +347,7 @@ fn text_that_could_hide_a_command_is_unclear() {
             "cd <(pick); ls",
             "cd orchard\u{a0}; ls",
             "cd 'orchard\0'; ls",
+            "cd \"orchard\\\u{7}\"; ls",
         ],
     );
     assert_unclear(
@@ -323,6 +360,7 @@ fn text_that_could_hide_a_command_is_unclear() {
             "cd (pick); ls",
             "cd { pick }; ls",
             "cd orchard`\r\n pick; ls",
+            "cd \"orchard`\npick\"; ls",
             "$pears = \"$(pick 'a)')\"; ls",
             "cd --% orchard ; pick",
             "cd -Path`\"orchard; pick \ny`\"",
