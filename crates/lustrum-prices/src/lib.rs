@@ -1,5 +1,6 @@
-//! The prices that Lustrum ships with, each from the day it applied.
+//! The prices that Lustrum ships with, each from the day it applied, and newer ones from LiteLLM's list.
 
+mod downloaded;
 mod file;
 pub mod litellm;
 #[cfg(test)]
@@ -9,9 +10,13 @@ use std::collections::BTreeMap;
 
 use lustrum_model::{Price, Timestamp};
 
+pub use downloaded::{ListError, Update};
 pub use file::{PriceFileError, Ratio, nanodollars, start_of_day};
 
 const BUNDLED: &str = include_str!("../prices/claude.toml");
+/// The only speed and region that have a multiplier.
+const FAST: &str = "fast";
+const US: &str = "us";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PriceFile {

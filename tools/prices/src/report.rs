@@ -6,19 +6,21 @@ use std::{
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use lustrum_prices::{
     PriceFile, UnlikeLitellm,
-    litellm::{self, Entry, List},
+    litellm::{self, Entry},
 };
 
 use crate::history::Version;
 
+type Entries = BTreeMap<String, Entry>;
+
 /// What changed for each model from one version of the price list to the next.
 pub struct Report {
     /// Each model's latest price.
-    bundled: List,
+    bundled: Entries,
     unlike_litellm: BTreeMap<String, UnlikeLitellm>,
     compared: Date,
     mistakes: BTreeSet<String>,
-    known: Option<List>,
+    known: Option<Entries>,
     changes: BTreeMap<String, Vec<String>>,
     newer: usize,
     skipped: usize,
@@ -53,7 +55,11 @@ impl Report {
 
     /// The first version is the one that the bundled prices were compared with.
     pub fn add(&mut self, version: &Version, text: &[u8]) {
-        let entries = litellm::read(text);
+        let entries: Option<Entries> = litellm::read(text).map(|list| {
+            list.into_iter()
+                .map(|(name, entry)| (name, entry.unwrap_or_default()))
+                .collect()
+        });
         if self.known.is_none() && self.skipped == 0 {
             self.check_comparison(version, entries.as_ref());
         } else if version.date < self.compared {
@@ -81,7 +87,7 @@ impl Report {
         self.known = Some(entries);
     }
 
-    fn check_comparison(&mut self, version: &Version, entries: Option<&List>) {
+    fn check_comparison(&mut self, version: &Version, entries: Option<&Entries>) {
         if version.date > self.compared {
             self.mistakes
                 .insert("`compared` is before the day of `litellm_commit`".to_owned());

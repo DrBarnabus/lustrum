@@ -269,6 +269,23 @@ fn a_version_that_cannot_be_read_is_skipped() {
 }
 
 #[test]
+fn an_entry_that_cannot_be_read_does_not_hide_the_others() {
+    let broken = entry("").replace("1.5e-05", "1e400");
+    let versions = [
+        list(&[("claude-pear-1", entry("")), ("claude-quince-2", entry(""))]),
+        list(&[
+            ("claude-pear-1", entry("").replace("1.5e-05", "2e-05")),
+            ("claude-quince-2", broken),
+        ]),
+    ];
+
+    let report = report(&versions);
+
+    assert!(report.contains("changed: output 15 -> 20 "), "{report}");
+    assert!(report.contains("output 15 -> none"), "{report}");
+}
+
+#[test]
 fn text_from_the_list_cannot_control_the_terminal() {
     let versions = [
         list(&[]),

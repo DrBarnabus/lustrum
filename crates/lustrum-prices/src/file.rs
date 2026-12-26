@@ -8,7 +8,7 @@ use lustrum_model::{LongContext, Price, Timestamp, TokenRates};
 use serde::Deserialize;
 use toml::value::Datetime;
 
-use crate::{PriceFile, UnlikeLitellm, costs_the_same};
+use crate::{FAST, PriceFile, US, UnlikeLitellm, costs_the_same};
 
 const NANODOLLARS: f64 = 1_000_000_000.0;
 const MILLION: u64 = 1_000_000;
@@ -226,8 +226,8 @@ impl Model {
         if self.price.is_empty() {
             return Err(PriceFileError::NoPrice(name.clone()));
         }
-        let speed_multipliers = multipliers(name, "fast", self.speeds.fast)?;
-        let inference_region_multipliers = multipliers(name, "us", self.regions.us)?;
+        let speed_multipliers = multipliers(name, FAST, self.speeds.fast)?;
+        let inference_region_multipliers = multipliers(name, US, self.regions.us)?;
         let mut prices: Vec<Price> = Vec::with_capacity(self.price.len());
         for dated in &self.price {
             let from = dated.from.to_string();
@@ -292,8 +292,8 @@ impl Model {
                 Some(price) => Some(nanodollars(price).ok_or(PriceFileError::WebSearch)?),
                 None => Some(web_search),
             },
-            speed_multipliers: multipliers(model, "fast", theirs.speeds.fast)?,
-            inference_region_multipliers: multipliers(model, "us", theirs.regions.us)?,
+            speed_multipliers: multipliers(model, FAST, theirs.speeds.fast)?,
+            inference_region_multipliers: multipliers(model, US, theirs.regions.us)?,
         };
         if costs_the_same(&price, latest) {
             return Err(PriceFileError::LikeLitellm(model.clone()));
