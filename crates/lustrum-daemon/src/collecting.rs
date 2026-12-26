@@ -5,9 +5,10 @@ use std::{
     io,
     path::Path,
     sync::{
-        Arc,
-        mpsc::{self, Receiver, Sender},
+        Arc, Weak,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
+    time::Instant,
 };
 
 use jiff::Timestamp;
@@ -64,6 +65,42 @@ pub struct Stopper(Sender<Event>);
 #[derive(Debug, Clone)]
 pub struct Rereader(Sender<Event>);
 
+/// Has the sources read what is new in a session, for as long as [`Daemon::collect`] runs.
+#[derive(Debug, Clone)]
+pub struct Syncer(Sender<Event>);
+
+/// A sync that someone waits for. Once it is dropped, sources that haven't begun with it leave it out.
+#[derive(Debug)]
+pub struct Syncing {
+    heard: Receiver<SyncNews>,
+    _wanted: Arc<()>,
+}
+
+/// Ends the wait for a sync from another thread.
+#[derive(Debug)]
+pub struct Canceller(Weak<Sender<SyncNews>>);
+
+/// What is heard after a sync was asked for. Nothing more follows once no source is still at it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SyncNews {
+    /// These sources were asked, which are all that are followed.
+    Begun {
+        sources: BTreeSet<String>,
+    },
+    /// Everything that this source has of the session is stored.
+    Done {
+        source: String,
+    },
+    Cancelled,
+}
+
+/// Where the news of a sync goes.
+#[derive(Debug, Clone)]
+pub struct Waiter {
+    news: Arc<Sender<SyncNews>>,
+    wanted: Weak<()>,
+}
+
 #[derive(Debug)]
 enum Event {
     Told(Delivery),
@@ -71,6 +108,10 @@ enum Event {
         /// `None` for every source.
         source: Option<String>,
         during: During,
+    },
+    Sync {
+        session: String,
+        waiter: Waiter,
     },
     Stop,
 }
@@ -99,6 +140,10 @@ impl Inbox {
         Rereader(self.sender.clone())
     }
 
+    pub fn syncer(&self) -> Syncer {
+        Syncer(self.sender.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn is_told_to_stop_within(&self, limit: Duration) -> bool {
         matches!(self.events.recv_timeout(limit), Ok(Event::Stop))
@@ -115,6 +160,47 @@ impl Rereader {
     /// Returns `false` if nothing is collected any more.
     pub fn read_again(&self, source: Option<String>, during: During) -> bool {
         self.0.send(Event::ReadAgain { source, during }).is_ok()
+    }
+}
+
+impl Syncer {
+    pub fn sync(&self, session: &str) -> (Syncing, Canceller) {
+        let (news, heard) = mpsc::channel();
+        let (news, wanted) = (Arc::new(news), Arc::new(()));
+        let canceller = Canceller(Arc::downgrade(&news));
+        let _ = self.0.send(Event::Sync {
+            session: session.to_owned(),
+            waiter: Waiter {
+                news,
+                wanted: Arc::downgrade(&wanted),
+            },
+        });
+        (Syncing { heard, _wanted: wanted }, canceller)
+    }
+}
+
+impl Syncing {
+    pub fn next(&self, deadline: Instant) -> Result<SyncNews, RecvTimeoutError> {
+        self.heard
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    }
+}
+
+impl Canceller {
+    pub fn cancel(&self) {
+        if let Some(news) = self.0.upgrade() {
+            let _ = news.send(SyncNews::Cancelled);
+        }
+    }
+}
+
+impl Waiter {
+    pub fn tell(&self, news: SyncNews) {
+        let _ = self.news.send(news);
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.wanted.strong_count() > 0
     }
 }
 
@@ -212,6 +298,10 @@ impl Collecting<'_> {
                     self.read_again(source.as_deref(), during);
                     continue;
                 }
+                Ok(Event::Sync { session, waiter }) => {
+                    self.sync(&session, &waiter);
+                    continue;
+                }
                 Ok(Event::Stop) | Err(_) => return Ok(()),
             };
             let Some(followed) = self.sources.get_mut(source) else {
@@ -245,6 +335,25 @@ impl Collecting<'_> {
         let is_meant = |followed: &&Followed| source.is_none_or(|source| followed.source.name == source);
         for followed in self.sources.iter().filter(is_meant) {
             followed.follower.read_again(during);
+        }
+    }
+
+    fn sync(&self, session: &str, waiter: &Waiter) {
+        if !waiter.is_waiting() {
+            return;
+        }
+        let sources = self.sources.iter().map(|followed| followed.source.name.clone());
+        waiter.tell(SyncNews::Begun {
+            sources: sources.collect(),
+        });
+        for followed in &self.sources {
+            let source = followed.source.name.clone();
+            let (asking, telling) = (waiter.clone(), waiter.clone());
+            followed.follower.sync(
+                session,
+                move || asking.is_waiting(),
+                move || telling.tell(SyncNews::Done { source }),
+            );
         }
     }
 }
