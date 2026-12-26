@@ -3,7 +3,9 @@ use std::{
     sync::mpsc,
 };
 
-use lustrum_model::{DateRange, Dimension, Direction, Filter, ReportRequest, SessionColumn, SessionsRequest};
+use lustrum_model::{
+    DateRange, Dimension, Direction, Filter, ReportRequest, SelectedTool, SessionColumn, SessionsRequest, ToolsRequest,
+};
 use lustrum_store::Store;
 
 use super::{
@@ -116,6 +118,13 @@ fn each_request_has_its_own_answer() {
             offset: 0,
             limit: 50,
         }),
+        Request::Tools(ToolsRequest {
+            filter: filter.clone(),
+            selected: Some(SelectedTool {
+                name: "Shell".to_owned(),
+                descriptor: None,
+            }),
+        }),
     ] {
         Frame::new(&request).unwrap().write(&mut input).unwrap();
     }
@@ -131,6 +140,7 @@ fn each_request_has_its_own_answer() {
                 Reply::Ready,
                 Reply::Answered(Answer::Report(_)),
                 Reply::Answered(Answer::Sessions(_)),
+                Reply::Answered(Answer::Tools(_)),
             ]
         ),
         "{replies:?}"

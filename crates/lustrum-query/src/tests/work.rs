@@ -2,9 +2,9 @@
 
 use lustrum_model::{
     Batch, BreakdownRow, Cost, DateRange, Dimension, Direction, Filter, Group, Location, Message, ModelCall, Outcome,
-    Overview, OverviewRequest, Price, PriceOrigin, Project, Report, ReportRequest, Session, SessionColumn, SessionPage,
-    SessionsRequest, StackBy, Thread, ThreadId, ThreadKey, Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind,
-    ToolReport, ToolResult, ToolStart, Turn, TurnSpan, UsageReport,
+    Overview, OverviewRequest, Price, PriceOrigin, Project, Report, ReportRequest, SelectedTool, Session,
+    SessionColumn, SessionPage, SessionsRequest, StackBy, Thread, ThreadId, ThreadKey, Timestamp, TokenRates, Tokens,
+    Tool, ToolCall, ToolKind, ToolReport, ToolResult, ToolStart, Tools, ToolsRequest, Turn, TurnSpan, UsageReport,
 };
 
 use super::{
@@ -276,6 +276,14 @@ pub fn session_page(
 pub fn sessions(replica: &Replica, filter: Filter) -> SessionPage {
     let latest_first = (SessionColumn::Start, Direction::Descending);
     session_page(replica, filter, latest_first, 0, u32::MAX)
+}
+
+pub fn tools(replica: &Replica, filter: Filter, selected: Option<&str>) -> Tools {
+    let selected = selected.map(|name| SelectedTool {
+        name: name.to_owned(),
+        descriptor: None,
+    });
+    replica.tools(&ToolsRequest { filter, selected }).unwrap()
 }
 
 pub fn costs_and_sessions(rows: &[BreakdownRow]) -> Vec<(Group, Cost, u64)> {

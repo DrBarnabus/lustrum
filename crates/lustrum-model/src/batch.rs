@@ -283,6 +283,13 @@ pub enum ToolKind {
 }
 
 impl ToolKind {
+    pub fn waits_for_a_person(self) -> bool {
+        match self {
+            Self::Question => true,
+            Self::Shell | Self::File | Self::Search | Self::Web | Self::Mcp | Self::Subagent | Self::Other => false,
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         name.parse().ok()
     }

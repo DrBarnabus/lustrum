@@ -13,7 +13,7 @@ use jiff::ToSpan;
 use lustrum_model::{
     ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, Cost, CostBucket, CostSeries, CostStack, DateRange,
     Dimension, Filter, Group, Overview, OverviewRequest, Period, PreviousPeriod, Report, ReportRequest, SessionPage,
-    SessionPeak, SessionsRequest, StackBy, Timestamp, ToolReport, ToolTotals, Totals, UsageReport, UsageRow,
+    SessionPeak, SessionsRequest, StackBy, Timestamp, Tools, ToolsRequest, Totals, UsageReport, UsageRow,
 };
 
 use crate::{QueryError, Replica};
@@ -21,6 +21,8 @@ use activity::Activity;
 use calendar::Calendar;
 use grouping::{Grouping, sorted};
 use selection::Selection;
+#[cfg(test)]
+pub use tools::{MOST_DESCRIPTORS, MOST_SLOW_CALLS};
 use usage::{Cell, Usage};
 
 /// Some results have an entry for each day.
@@ -50,6 +52,13 @@ impl Replica {
         self.using_copy(|copy| {
             let transaction = copy.unchecked_transaction()?;
             sessions::sessions(&transaction, request)
+        })
+    }
+
+    pub fn tools(&self, request: &ToolsRequest) -> Result<Tools, QueryError> {
+        self.using_copy(|copy| {
+            let transaction = copy.unchecked_transaction()?;
+            tools::tools(&transaction, request)
         })
     }
 }
@@ -179,14 +188,13 @@ fn report(connection: &Connection, request: &ReportRequest) -> Result<Report, Qu
         Dimension::Skill => Some(Grouping::Skill),
         Dimension::Subagent => Some(Grouping::Subagent),
         Dimension::Tool => {
-            let (total, rows) = match period {
+            return Ok(Report::Tools(match period {
                 Some(period) => {
                     let selection = Selection::create(connection, filter)?;
-                    tools::tool_totals(connection, &selection, &calendar.range(period)?)?
+                    tools::report(connection, &selection, period, &calendar.range(period)?)?
                 }
-                None => (ToolTotals::ZERO, Vec::new()),
-            };
-            return Ok(Report::Tools(ToolReport { period, total, rows }));
+                None => tools::nothing_called(),
+            }));
         }
     };
     let (total, rows) = match period {

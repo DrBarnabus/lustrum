@@ -12,8 +12,14 @@ use crate::{
 
 fn waits_for_others(kind: ToolKind) -> bool {
     match kind {
-        ToolKind::Question | ToolKind::Subagent => true,
-        ToolKind::Shell | ToolKind::File | ToolKind::Search | ToolKind::Web | ToolKind::Mcp | ToolKind::Other => false,
+        ToolKind::Subagent => true,
+        ToolKind::Question
+        | ToolKind::Shell
+        | ToolKind::File
+        | ToolKind::Search
+        | ToolKind::Web
+        | ToolKind::Mcp
+        | ToolKind::Other => kind.waits_for_a_person(),
     }
 }
 

@@ -9,6 +9,7 @@ mod report;
 mod same_facts;
 mod sessions;
 mod sums;
+mod tools;
 mod work;
 
 use std::path::PathBuf;

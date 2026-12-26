@@ -6,6 +6,7 @@ mod price;
 mod report;
 mod sessions;
 mod source;
+mod tools;
 mod totals;
 
 pub use batch::{
@@ -24,6 +25,7 @@ pub use report::{
 };
 pub use sessions::{Direction, SessionColumn, SessionKey, SessionPage, SessionRow, SessionsRequest};
 pub use source::{Source, SourceItem, SourceMode, SourceState};
+pub use tools::{DescriptorRow, SelectedTool, SlowCall, ToolBucket, ToolDetail, ToolSeries, Tools, ToolsRequest};
 pub use totals::{Cost, Group, Totals, Usage};
 
 /// Milliseconds since the Unix epoch, in UTC.
