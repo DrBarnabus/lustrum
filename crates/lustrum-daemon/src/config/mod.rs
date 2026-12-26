@@ -13,6 +13,8 @@ use std::{
 use lustrum_model::{Price, Source};
 use lustrum_prices::{PriceFile, PriceFileError};
 
+pub(crate) use source::is_same_folder;
+
 /// What the user has set, or the default for whatever they haven't.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {

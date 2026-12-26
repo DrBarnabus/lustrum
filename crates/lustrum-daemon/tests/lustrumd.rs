@@ -317,6 +317,32 @@ fn a_source_that_is_pointed_at_another_folder_says_so_once() {
 }
 
 #[test]
+fn a_folder_that_is_only_written_differently_is_not_another_one() {
+    let home = Home::new();
+    let claude = home.claude();
+    claude.write(MAIN, reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1");
+    drop(running);
+    #[cfg(windows)]
+    let same = Claude::new(claude.root().to_str().unwrap().to_lowercase());
+    #[cfg(unix)]
+    let same = {
+        let link = home.path().join("link");
+        std::os::unix::fs::symlink(claude.root(), &link).unwrap();
+        Claude::new(link)
+    };
+    assert_ne!(same.root().to_str(), claude.root().to_str());
+    home.configure(&same.as_source("home"));
+
+    let running = Running::start(&home.path());
+
+    same.append(MAIN, reply(2, "msg_2"));
+    wait_for_messages(&home, "msg_1 msg_2");
+    assert!(!running.log().contains("another folder"), "{}", running.log());
+}
+
+#[test]
 fn a_source_without_its_sessions_folder_is_warned_about_each_time_it_goes() {
     const WARNING: &str = "the source has no projects folder, so there is nothing to collect yet";
     let home = Home::new();

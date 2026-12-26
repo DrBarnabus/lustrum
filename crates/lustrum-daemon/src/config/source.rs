@@ -72,7 +72,7 @@ fn source(name: &str, folder: &Path, mode: SourceMode) -> Result<Source, ConfigE
     })
 }
 
-fn is_same_folder(one: &Path, other: &Path) -> bool {
+pub fn is_same_folder(one: &Path, other: &Path) -> bool {
     if spelling(one) == spelling(other) {
         return true;
     }

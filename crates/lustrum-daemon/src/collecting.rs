@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeSet,
     io, mem,
+    path::Path,
     sync::mpsc::{self, Receiver, Sender},
 };
 
@@ -12,7 +13,7 @@ use lustrum_model::{PriceOrigin, Source, SourceState};
 use lustrum_prices::{PriceFile, PriceFileError};
 use lustrum_store::{Store, WriteError};
 
-use crate::{Config, Daemon};
+use crate::{Config, Daemon, config::is_same_folder};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -122,7 +123,8 @@ struct Followed {
 impl Collecting<'_> {
     fn follow(&mut self, source: &Source, events: Sender<Event>) -> Result<(), CollectError> {
         let (name, path) = (&source.name, &source.path);
-        if let Some(old_path) = self.store.source_path(name)?.filter(|old_path| old_path != path) {
+        let old_path = self.store.source_path(name)?;
+        if let Some(old_path) = old_path.filter(|old_path| !is_same_folder(Path::new(old_path), Path::new(path))) {
             tracing::warn!(
                 source = name,
                 "the source is another folder than before, so files that only the old one has are marked as gone. What \
