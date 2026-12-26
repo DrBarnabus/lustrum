@@ -67,7 +67,7 @@ impl Daemon {
     pub fn listen(&mut self, config: &Config, inbox: &Inbox) -> Result<(), StartError> {
         let followed: Vec<_> = config.sources.iter().map(|source| source.name.as_str()).collect();
         self.store.expire_other_sources(&followed)?;
-        self.status.list(&config.sources);
+        self.status.configure(config);
         self.changes.tell(self.store.last_change()?, &self.status);
         let services = Services {
             analytics: self.analytics.asker(),

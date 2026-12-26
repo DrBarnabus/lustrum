@@ -5,19 +5,20 @@ use std::{
     cmp::Reverse,
     collections::BTreeMap,
     io::ErrorKind,
+    mem,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use lustrum_collect::{Online, claude_code::Progress};
 use lustrum_model::{
-    Defect, FirstOf, MalformedLines, Remaining, ServiceFolders, ServiceStatus, SkipReason, SkippedCount, Source,
-    SourceState, SourceStatus, StoringFailure, StoringFailureReason, Timestamp, UnknownType, Unreadable,
-    UnreadableError,
+    ConfigurationProblem, ConfigurationStatus, ConfigurationWarning, Defect, FirstOf, MalformedLines, Remaining,
+    ServiceFolders, ServiceStatus, SkipReason, SkippedCount, Source, SourceState, SourceStatus, StoringFailure,
+    StoringFailureReason, Timestamp, UnknownType, Unreadable, UnreadableError, WaitingConfiguration, WaitingReason,
 };
 use lustrum_protocol::PROTOCOL_VERSION;
 
-use crate::Folders;
+use crate::{Config, ConfigError, Folders, Warning};
 
 /// What the service is doing. Whoever does something notes it here, so that a client can be told without waiting for
 /// anything.
@@ -25,9 +26,55 @@ use crate::Folders;
 pub struct StatusBoard {
     folders: ServiceFolders,
     database_version: u32,
+    configuration: Mutex<Configuration>,
     sources: Mutex<Vec<Entry>>,
     /// `None` until they have been looked for.
     defects: Mutex<Option<FirstOf<Defect>>>,
+}
+
+#[derive(Debug, Default)]
+struct Configuration {
+    problem: Option<ConfigurationProblem>,
+    /// Since when the file names no source any more, and when that takes effect.
+    without_source: Option<(Timestamp, Timestamp)>,
+    /// Since when there is a change that is to be taken up at once.
+    taking_up_since: Option<Timestamp>,
+    /// Of the one that is in use.
+    warnings: Vec<ConfigurationWarning>,
+    storing_failure: Option<StoringFailure>,
+}
+
+impl Configuration {
+    fn waiting(&self) -> Option<WaitingConfiguration> {
+        let (since, takes_effect_at, reason, message) = match (self.without_source, self.taking_up_since) {
+            (Some((since, at)), _) => (
+                since,
+                Some(at),
+                WaitingReason::NamesNoSource,
+                "config.toml names no source any more. The sources from before are followed for now, and then the user's \
+                 own Claude Code folder is collected instead",
+            ),
+            (None, Some(since)) if self.storing_failure.is_some() => (
+                since,
+                None,
+                WaitingReason::NotStored,
+                "the changed configuration could not be stored, which is tried again",
+            ),
+            (None, Some(since)) => (
+                since,
+                None,
+                WaitingReason::TakingUp,
+                "the changed configuration is being taken up",
+            ),
+            (None, None) => return None,
+        };
+        Some(WaitingConfiguration {
+            since,
+            reason,
+            takes_effect_at,
+            message: message.to_owned(),
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -42,6 +89,17 @@ struct Entry {
     /// By item. Items without any are left out.
     skipped: BTreeMap<String, Vec<SkippedCount>>,
     storing_failure: Option<StoringFailure>,
+}
+
+/// What the file says, compared with the configuration that is in use or already being taken up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Understood {
+    AsBefore,
+    /// It is going to be taken up at once.
+    Changed,
+    NamesNoSource {
+        takes_effect_at: Timestamp,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -62,27 +120,71 @@ impl StatusBoard {
                 default_source: text(&folders.default_source),
             },
             database_version,
+            configuration: Mutex::default(),
             sources: Mutex::default(),
             defects: Mutex::default(),
         }
     }
 
-    /// Lists sources that are going to be followed, unless they are listed already.
+    /// Takes the configuration as the one in use. What is known about a source is kept only if nothing about it is
+    /// different.
+    pub fn configure(&self, config: &Config) {
+        self.list(&config.sources);
+        self.lock_configuration().warnings = config.warnings.iter().map(Warning::describe).collect();
+    }
+
     pub fn list(&self, sources: &[Source]) {
         let mut entries = self.lock();
-        for source in sources {
-            if !entries.iter().any(|entry| entry.source.name == source.name) {
-                entries.push(Entry {
-                    source: source.clone(),
-                    state: None,
-                    online: None,
-                    up_to_date_since: None,
-                    reindex: None,
-                    progress: Progress::default(),
-                    skipped: BTreeMap::new(),
-                    storing_failure: None,
-                });
+        let mut known = mem::take(&mut *entries);
+        entries.extend(sources.iter().map(|source| {
+            let index = known.iter().position(|entry| entry.source == *source);
+            index.map_or_else(|| Entry::new(source), |index| known.swap_remove(index))
+        }));
+    }
+
+    pub fn note_configuration_problem(&self, error: &ConfigError, now: Timestamp) {
+        let mut configuration = self.lock_configuration();
+        let since = configuration.problem.as_ref().map_or(now, |problem| problem.since);
+        configuration.problem = Some(ConfigurationProblem {
+            since,
+            kind: error.kind(),
+            place: error.place(),
+            message: error.to_string(),
+        });
+        configuration.without_source = None;
+    }
+
+    /// Returns whether it had a problem until now.
+    pub fn note_configuration_understood(&self, understood: Understood, now: Timestamp) -> bool {
+        let mut configuration = self.lock_configuration();
+        configuration.without_source = match understood {
+            Understood::NamesNoSource { takes_effect_at } => {
+                Some(configuration.without_source.unwrap_or((now, takes_effect_at)))
             }
+            Understood::AsBefore | Understood::Changed => None,
+        };
+        if understood == Understood::Changed {
+            configuration.taking_up_since = Some(now);
+        }
+        configuration.problem.take().is_some()
+    }
+
+    pub fn note_configuration_begun(&self, now: Timestamp) {
+        self.lock_configuration().taking_up_since.get_or_insert(now);
+    }
+
+    pub fn note_configuration_not_stored(&self, reason: StoringFailureReason, now: Timestamp) {
+        let failure = &mut self.lock_configuration().storing_failure;
+        let since = failure.map_or(now, |failure| failure.since);
+        *failure = Some(StoringFailure { since, reason });
+    }
+
+    /// It is then in use, unless there is a newer one.
+    pub fn note_configuration_stored(&self, is_latest: bool) {
+        let mut configuration = self.lock_configuration();
+        configuration.storing_failure = None;
+        if is_latest {
+            configuration.taking_up_since = None;
         }
     }
 
@@ -177,14 +279,20 @@ impl StatusBoard {
 
     pub fn describe(&self) -> ServiceStatus {
         let entries = self.lock();
+        let configuration = self.lock_configuration();
         ServiceStatus {
             program_version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol_version: PROTOCOL_VERSION,
             database_version: self.database_version,
             folders: self.folders.clone(),
+            configuration: ConfigurationStatus {
+                problem: configuration.problem.clone(),
+                waiting: configuration.waiting(),
+                warnings: FirstOf::new(configuration.warnings.iter().cloned()),
+            },
             sources: entries.iter().map(Entry::describe).collect(),
             defects: self.lock_defects().clone(),
-            storing_failure: longest_failure(&entries),
+            storing_failure: longest_failure(&entries, &configuration),
         }
     }
 
@@ -203,6 +311,10 @@ impl StatusBoard {
         entry.map(change)
     }
 
+    fn lock_configuration(&self) -> MutexGuard<'_, Configuration> {
+        self.configuration.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn lock_defects(&self) -> MutexGuard<'_, Option<FirstOf<Defect>>> {
         self.defects.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -212,8 +324,9 @@ impl StatusBoard {
     }
 }
 
-fn longest_failure(entries: &[Entry]) -> Option<StoringFailure> {
+fn longest_failure(entries: &[Entry], configuration: &Configuration) -> Option<StoringFailure> {
     let failures = entries.iter().filter_map(|entry| entry.storing_failure);
+    let failures = failures.chain(configuration.storing_failure);
     failures.min_by_key(|failure| failure.since)
 }
 
@@ -227,6 +340,19 @@ fn name_of(error: ErrorKind) -> UnreadableError {
 }
 
 impl Entry {
+    fn new(source: &Source) -> Self {
+        Self {
+            source: source.clone(),
+            state: None,
+            online: None,
+            up_to_date_since: None,
+            reindex: None,
+            progress: Progress::default(),
+            skipped: BTreeMap::new(),
+            storing_failure: None,
+        }
+    }
+
     fn is_importing(&self) -> bool {
         self.state != Some(SourceState::Offline) && self.up_to_date_since.is_none()
     }

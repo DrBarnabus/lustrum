@@ -23,6 +23,7 @@ pub struct ServiceStatus {
     pub protocol_version: u32,
     pub database_version: u32,
     pub folders: ServiceFolders,
+    pub configuration: ConfigurationStatus,
     /// In the order of the configuration.
     pub sources: Vec<SourceStatus>,
     /// Only sessions whose recorded total is current can have one. `None` until they have been looked for, which waits
@@ -31,6 +32,101 @@ pub struct ServiceStatus {
     pub defects: Option<FirstOf<Defect>>,
     /// `None` unless something could not be stored and still has to be. It is tried again.
     pub storing_failure: Option<StoringFailure>,
+}
+
+/// Changes to `config.toml` take effect within seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigurationStatus {
+    /// `None` unless the file can't be understood. The last configuration that could be is in use until it can.
+    pub problem: Option<ConfigurationProblem>,
+    /// `None` unless a change is understood, but not in use yet. If there is no problem either, the file is in use as it
+    /// was a few seconds ago.
+    pub waiting: Option<WaitingConfiguration>,
+    /// What the user may not have meant in the configuration that is in use.
+    pub warnings: FirstOf<ConfigurationWarning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingConfiguration {
+    pub since: Timestamp,
+    pub reason: WaitingReason,
+    /// `None` if it takes effect as soon as it can.
+    pub takes_effect_at: Option<Timestamp>,
+    /// In English, but without that time.
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum WaitingReason {
+    /// The file no longer names a source, so the user's own Claude Code folder is about to be collected instead.
+    NamesNoSource,
+    /// It is being taken up. Pricing everything again can take several seconds.
+    TakingUp,
+    /// It couldn't be stored, which is tried again.
+    NotStored,
+}
+
+named!(WaitingReason);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigurationWarning {
+    pub kind: ConfigurationWarningKind,
+    /// `None` if the message says where it is.
+    pub place: Option<Place>,
+    /// In English, and complete without the rest.
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ConfigurationWarningKind {
+    /// A key that isn't known has no effect.
+    UnknownKey,
+    /// A price leaves out rates, so calls that need them have no cost.
+    UnknownRates,
+    /// A price hides something that Lustrum knows about the price of its model and that it can't say itself.
+    HiddenPrices,
+}
+
+named!(ConfigurationWarningKind);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigurationProblem {
+    /// When the file could first not be understood. Another problem may have been found meanwhile.
+    pub since: Timestamp,
+    pub kind: ConfigurationProblemKind,
+    /// `None` if the message says where the problem is, or if it concerns the whole file.
+    pub place: Option<Place>,
+    /// In English, and complete without the rest.
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ConfigurationProblemKind {
+    /// The file or its folder can't be read.
+    Unreadable,
+    /// It isn't TOML.
+    Syntax,
+    WrongType,
+    /// A key that isn't known could be a source that is misspelt.
+    UnknownKey,
+    InvalidSource,
+    InvalidPrice,
+    Other,
+}
+
+named!(ConfigurationProblemKind);
+
+/// In a text file, counted from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub line: u64,
+    pub column: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

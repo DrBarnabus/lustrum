@@ -97,9 +97,7 @@ fn run() -> Result<(), RunError> {
     let folders = &claim.folders;
     log_to_files(folders.data.logs(), LOG_NAME);
     let config = Config::read(&folders.config_file(), &folders.default_source)?;
-    for warning in &config.warnings {
-        tracing::warn!("{warning}");
-    }
+    config.log_warnings();
     let program = env::current_exe().map_err(RunError::Executable)?;
     let mut daemon = Daemon::start(claim, program, Limits::default())?;
     daemon.listen(&config, &inbox)?;

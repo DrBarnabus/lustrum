@@ -15,8 +15,8 @@ pub fn sources(entries: Option<&[SourceEntry]>, surroundings: &Surroundings) -> 
         return Ok(vec![source(DEFAULT_NAME, folder, SourceMode::Auto)?]);
     };
     let mut sources: Vec<Source> = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let source = entry.source(surroundings)?;
+    for (number, entry) in (1..).zip(entries) {
+        let source = entry.source(number, surroundings)?;
         for other in &sources {
             if other.name == source.name {
                 return Err(ConfigError::SameName(source.name));
@@ -35,9 +35,10 @@ pub fn sources(entries: Option<&[SourceEntry]>, surroundings: &Surroundings) -> 
 }
 
 impl SourceEntry {
-    fn source(&self, surroundings: &Surroundings) -> Result<Source, ConfigError> {
+    /// `number` counts the sources from 1.
+    fn source(&self, number: usize, surroundings: &Surroundings) -> Result<Source, ConfigError> {
         let name = self.name.as_deref().filter(|name| !name.trim().is_empty());
-        let name = name.ok_or(ConfigError::NoName)?;
+        let name = name.ok_or(ConfigError::NoName(number))?;
         let path = self.path.as_deref().filter(|path| !path.is_empty());
         let path = Path::new(path.ok_or_else(|| ConfigError::NoPath(name.to_owned()))?);
         let folder = match path.strip_prefix("~") {

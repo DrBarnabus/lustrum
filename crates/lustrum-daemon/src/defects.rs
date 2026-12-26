@@ -42,6 +42,7 @@ enum FindError {
 #[derive(Debug)]
 pub struct DefectFinder {
     wake: Option<SyncSender<()>>,
+    must_start_over: Arc<AtomicBool>,
     has_stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -51,10 +52,12 @@ impl DefectFinder {
     pub fn start(database: PathBuf, status: Arc<StatusBoard>, changes: Arc<ChangeFeed>) -> io::Result<Self> {
         let (wake, woken) = mpsc::sync_channel(1);
         let has_stopped = Arc::<AtomicBool>::default();
+        let must_start_over = Arc::<AtomicBool>::default();
         let search = Search {
             database,
             status,
             changes,
+            must_start_over: Arc::clone(&must_start_over),
             has_stopped: Arc::clone(&has_stopped),
             checked: None,
             defects: BTreeMap::new(),
@@ -64,9 +67,16 @@ impl DefectFinder {
             .spawn(move || search.run(&woken))?;
         Ok(Self {
             wake: Some(wake),
+            must_start_over,
             has_stopped,
             thread: Some(thread),
         })
+    }
+
+    /// Says that something has changed that can concern every session, such as which models have a price of the user's own.
+    pub fn start_over(&self) {
+        self.must_start_over.store(true, Relaxed);
+        self.wake();
     }
 
     /// Says that something was stored, or that an import has ended. It never waits.
@@ -91,6 +101,7 @@ struct Search {
     database: PathBuf,
     status: Arc<StatusBoard>,
     changes: Arc<ChangeFeed>,
+    must_start_over: Arc<AtomicBool>,
     has_stopped: Arc<AtomicBool>,
     /// The latest change that has been looked at.
     checked: Option<i64>,
@@ -105,6 +116,9 @@ impl Search {
             // Its end wakes this again.
             if self.status.is_reading_import() {
                 continue;
+            }
+            if self.must_start_over.swap(false, Relaxed) {
+                self.checked = None;
             }
             let result = self.look();
             if let Err(error) = &result
@@ -198,8 +212,8 @@ mod tests {
 
     use lustrum_collect::Online;
     use lustrum_model::{
-        Batch, Following, Measure, Message, ModelCall, ModelCallKind, Positions, RecordedTotal, RecordedUsage, Source,
-        SourceMode, SourceState, ThreadId, ThreadKey, Timestamp, Tokens,
+        Batch, Following, Measure, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, RecordedTotal,
+        RecordedUsage, Source, SourceMode, SourceState, ThreadId, ThreadKey, Timestamp, TokenRates, Tokens,
     };
     use lustrum_store::Store;
     use tempfile::TempDir;
@@ -243,19 +257,7 @@ mod tests {
         }
 
         fn store(&mut self, session: &str, ended_at: Timestamp, output: u64, recorded: Option<u64>) {
-            let batch = Batch {
-                source: "home".to_owned(),
-                item: format!("{session} {ended_at}"),
-                parser_version: 1,
-                reading: 1,
-                messages: vec![message(session, ended_at, output)],
-                recorded_totals: recorded
-                    .map(|output| total(session, ended_at, output))
-                    .into_iter()
-                    .collect(),
-                ..Batch::default()
-            };
-            self.store.apply(&batch).unwrap();
+            self.store.apply(&batch(session, ended_at, output, recorded)).unwrap();
         }
 
         fn is_complete(&self, is_complete: bool) {
@@ -282,6 +284,19 @@ mod tests {
                 assert!(started.elapsed() < PATIENCE, "{:?}", self.found());
                 thread::sleep(Duration::from_millis(1));
             }
+        }
+    }
+
+    fn batch(session: &str, ended_at: Timestamp, output: u64, recorded: Option<u64>) -> Batch {
+        let recorded = recorded.map(|output| total(session, ended_at, output));
+        Batch {
+            source: "home".to_owned(),
+            item: format!("{session} {ended_at}"),
+            parser_version: 1,
+            reading: 1,
+            messages: vec![message(session, ended_at, output)],
+            recorded_totals: recorded.into_iter().collect(),
+            ..Batch::default()
         }
     }
 
@@ -395,6 +410,40 @@ mod tests {
         finder.wake();
 
         home.wait_until_found(&["pear"]);
+    }
+
+    #[test]
+    fn an_override_that_changes_no_cost_ends_the_defects_in_it() {
+        let mut home = Home::new();
+        home.is_complete(true);
+        let price = Price {
+            model: "model-a".to_owned(),
+            starts_at: 0,
+            rates: TokenRates {
+                input: 0,
+                output: 1_000_000_000,
+                cache_read: None,
+                cache_write_5m: None,
+                cache_write_1h: None,
+            },
+            long_context: None,
+            web_search_nanodollars: None,
+            speed_multipliers: BTreeMap::new(),
+            inference_region_multipliers: BTreeMap::new(),
+        };
+        let prices = [price];
+        home.store.replace_prices(PriceOrigin::Bundled, &prices).unwrap();
+        let mut batch = batch("pear", 1, 100, Some(100));
+        batch.recorded_totals[0].usage[0].cost_nanodollars = Some(1);
+        home.store.apply(&batch).unwrap();
+        let finder = home.finder();
+        finder.wake();
+        home.wait_until_found(&["pear"]);
+
+        home.store.replace_prices(PriceOrigin::Override, &prices).unwrap();
+        finder.start_over();
+
+        home.wait_until_found(&[]);
     }
 
     #[test]

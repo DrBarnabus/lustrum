@@ -112,7 +112,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{DataFolder, Folders};
+    use crate::{ConfigError, DataFolder, Folders, status::Understood};
 
     fn online() -> Online {
         Online {
@@ -164,7 +164,7 @@ mod tests {
         let has_news = || feed.lock().has_news(&status);
         assert!(has_news());
 
-        let happenings: [(&str, &dyn Fn()); 13] = [
+        let happenings: [(&str, &dyn Fn()); 18] = [
             ("online", &|| told(online())),
             ("unreadable", &|| {
                 told(Online {
@@ -197,6 +197,18 @@ mod tests {
                 status.note_storing_failure("home", StoringFailureReason::DiskFull, 3);
             }),
             ("offline", &|| status.note_offline("home")),
+            ("a problem with the configuration", &|| {
+                status.note_configuration_problem(&ConfigError::NoName(1), 4);
+            }),
+            ("a file without a source", &|| {
+                let understood = Understood::NamesNoSource { takes_effect_at: 60 };
+                assert!(status.note_configuration_understood(understood, 5));
+            }),
+            ("a change", &|| {
+                assert!(!status.note_configuration_understood(Understood::Changed, 6));
+            }),
+            ("its end", &|| status.note_configuration_stored(true)),
+            ("another source", &|| status.list(&[])),
         ];
         for (what, happen) in happenings {
             assert!(!has_news(), "before {what}");

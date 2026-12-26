@@ -25,10 +25,10 @@ use std::{
 use fixtures::*;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
-    DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, Measure,
-    OverviewRequest, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn,
-    SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason,
-    ToolsRequest, UnreadableError,
+    ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following,
+    MalformedLines, Measure, OverviewRequest, Place, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool,
+    ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy,
+    StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Request, RequestError,
@@ -74,7 +74,7 @@ impl Running {
             }
         });
         let running = Self { process, log };
-        running.wait_for_log("ready");
+        running.wait_for_log("collecting: ready");
         running
     }
 
@@ -695,7 +695,7 @@ fn a_source_without_its_sessions_folder_is_warned_about_each_time_it_goes() {
 }
 
 #[test]
-fn a_changed_override_changes_stored_costs_at_the_next_start() {
+fn a_changed_override_changes_stored_costs_at_once_and_at_the_next_start() {
     let home = Home::new();
     home.claude().write(MAIN, reply(1, "msg_1"));
     let source = home.claude().as_source("home");
@@ -707,18 +707,157 @@ fn a_changed_override_changes_stored_costs_at_the_next_start() {
     };
     let cost = "SELECT coalesce(cost_nanodollars, 'none') || '' FROM model_call";
 
-    for (config, expected) in [
+    let steps = [
         (source.clone(), "none"),
         (price(5), "20847500"),
         (price(6), "20859500"),
         (source.clone(), "none"),
-    ] {
-        home.configure(&config);
+    ];
+    let is_warned = |running: &Running| running.log().contains("left unpriced: web_search");
+    for (config, expected) in &steps {
+        home.configure(config);
         let running = Running::start(&home.path());
-        wait_until(&home, cost, expected.to_owned());
-        let is_warned = running.log().contains("left unpriced: web_search");
-        assert_eq!(is_warned, config != source);
+        wait_until(&home, cost, (*expected).to_owned());
+        assert_eq!(is_warned(&running), *config != source);
     }
+
+    let running = Running::start(&home.path());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+    for (config, expected) in &steps[1..] {
+        home.configure(config);
+        // The worker's copy has to follow as well.
+        loop {
+            changes.next().unwrap();
+            let report = client
+                .report(report_by(Dimension::Model), None)
+                .unwrap()
+                .wait()
+                .unwrap();
+            let Report::Usage(usage) = report.value else {
+                panic!("{:?}", report.value);
+            };
+            let cost = usage.total.usage.cost.nanodollars;
+            if cost == expected.parse().ok() {
+                break;
+            }
+        }
+        assert_eq!(find(&home, cost), Some((*expected).to_owned()));
+        let warnings = status_of(&home).configuration.warnings;
+        assert_eq!(warnings.total, u64::from(*config != source));
+    }
+    assert!(is_warned(&running));
+}
+
+#[test]
+fn sources_can_be_added_moved_and_removed_while_it_runs() {
+    for level in ["info", "debug"] {
+        let home = Home::new();
+        let new = Claude::new(home.path().join("elsewhere"));
+        home.claude().write(MAIN, reply(1, "msg_1"));
+        new.write(&MAIN.replace("0001.jsonl", "0002.jsonl"), reply(2, "msg_2"));
+        let running = Running::spawn(lustrumd().env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
+        let kept = imported(&home);
+        let client = Client::connect(&state_of(&home)).unwrap();
+        let changes = client.subscribe_to_changes().unwrap();
+        let next_sources = |names: &[&str]| {
+            let status = next_status(&client, &changes, |status| {
+                let found = status.sources.iter().map(|source| source.name.as_str());
+                found.eq(names.iter().copied()) && status.sources.iter().all(|source| source.up_to_date_since.is_some())
+            });
+            status.sources
+        };
+        let entry = home.claude().as_source("home");
+
+        home.configure(&(new.as_source("new") + &entry));
+        assert_eq!(next_sources(&["new", "home"])[1], kept);
+        wait_for_messages(&home, "msg_1 msg_2");
+
+        home.configure(&new.as_source("home"));
+        next_sources(&["home"]);
+        running.wait_for_log(r#"the source is no longer followed. What was stored from it is kept source="new""#);
+        running.wait_for_log("the source is another folder than before. What was stored from the old one is kept");
+        new.append(&MAIN.replace("0001.jsonl", "0002.jsonl"), reply(3, "msg_3"));
+        wait_for_messages(&home, "msg_1 msg_2 msg_3");
+        assert_eq!(
+            running.log().contains("elsewhere"),
+            level == "debug",
+            "{}",
+            running.log()
+        );
+    }
+}
+
+#[test]
+fn a_source_that_is_added_out_of_reach_holds_up_no_other() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let _running = Running::start(&home.path());
+    imported(&home);
+    let [away, gone, new] = ["away", "gone", "new"].map(|name| Claude::new(home.path().join(name)));
+    new.write(&MAIN.replace("0001.jsonl", "0002.jsonl"), reply(2, "msg_2"));
+
+    home.configure(&(gone.as_source("home") + &away.as_source("away") + &new.as_source("new")));
+
+    wait_for_messages(&home, "msg_1 msg_2");
+    wait_until(&home, STATES, "away offline, home offline, new online".to_owned());
+}
+
+#[test]
+fn a_file_without_a_source_changes_nothing_at_first_and_the_status_says_when_it_will() {
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    let before = imported(&home);
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+    let entry = home.claude().as_source("home");
+
+    home.configure("");
+
+    let status = next_status(&client, &changes, |status| status.configuration.waiting.is_some());
+    let waiting = status.configuration.waiting.unwrap();
+    assert_eq!(waiting.reason, WaitingReason::NamesNoSource);
+    assert_eq!(waiting.takes_effect_at, Some(waiting.since + 60_000));
+    assert_eq!((status.sources, status.configuration.problem), (vec![before], None));
+    running.wait_for_log("config.toml names no source any more. If that is still so after 60 seconds");
+
+    home.configure(&entry);
+    next_status(&client, &changes, |status| status.configuration.waiting.is_none());
+    running.wait_for_log("config.toml names its sources again");
+    assert_eq!(
+        find(&home, "SELECT group_concat(name) FROM source"),
+        Some("home".to_owned())
+    );
+}
+
+#[test]
+fn a_configuration_that_cannot_be_understood_changes_nothing_while_it_runs() {
+    const AGAIN: &str = "config.toml can be understood again";
+    let home = Home::new();
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let running = Running::start(&home.path());
+    let before = imported(&home);
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+    let entry = home.claude().as_source("home");
+
+    home.configure(&format!("{entry}mode = secret\n"));
+
+    let status = next_status(&client, &changes, |status| status.configuration.problem.is_some());
+    let problem = status.configuration.problem.unwrap();
+    assert_eq!(problem.kind, ConfigurationProblemKind::Syntax);
+    assert_eq!(problem.place, Some(Place { line: 4, column: 8 }));
+    assert!(problem.since > before.up_to_date_since.unwrap());
+    assert_eq!(status.sources, [before]);
+    running.wait_for_log("the configuration from before stays in use: config.toml can't be understood at line 4");
+    home.claude().append(MAIN, reply(2, "msg_2"));
+    wait_for_messages(&home, "msg_1 msg_2");
+    assert!(!running.log().contains("secret"), "{}", running.log());
+
+    home.configure(&entry);
+    next_status(&client, &changes, |status| status.configuration.problem.is_none());
+    running.wait_for_log(AGAIN);
 }
 
 #[test]
@@ -1715,6 +1854,10 @@ fn no_content_reaches_a_file_or_the_log() {
             running.wait_for_log(skipped);
         }
 
+        // Neither the file nor the reader's own message is quoted.
+        home.configure(&format!("[[source]]\nname = 'home'\npath = \"C:\\{MARKER}\"\n"));
+        running.wait_for_log("the configuration from before stays in use");
+
         let sent = everything_sent_by(&home);
 
         for expected in [
@@ -1731,6 +1874,7 @@ fn no_content_reaches_a_file_or_the_log() {
             r#""efficiency":{"#,
             r#""status":{"program_version":"#,
             r#"{"of":"record","name":null,"#,
+            r#""kind":"syntax","place":{"line":3,"column":"#,
             r#"{"error":"invalid_json","lines":"#,
             r#""is_synced":true"#,
             r#""triggered_by":""#,

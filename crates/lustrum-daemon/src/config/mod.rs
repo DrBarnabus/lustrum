@@ -3,20 +3,29 @@ mod price;
 mod source;
 #[cfg(test)]
 mod tests;
+mod watcher;
 
 use std::{
-    env, fs,
-    io::{self, ErrorKind},
+    env,
+    fs::File,
+    io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
-use lustrum_model::{Price, Source};
+use lustrum_model::{ConfigurationProblemKind, ConfigurationWarning, ConfigurationWarningKind, Place, Price, Source};
 use lustrum_prices::{PriceFile, PriceFileError};
+
+pub(crate) use watcher::ConfigWatcher;
+
+/// Far more than anyone needs. A link can lead to something that never ends.
+const MOST_BYTES: u64 = 1024 * 1024;
 
 /// What the user has set, or the default for whatever they haven't.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub sources: Vec<Source>,
+    /// The file names none, so the only one is the user's own Claude Code folder.
+    pub uses_default_source: bool,
     /// They come before every other price of their models.
     pub price_overrides: Vec<Price>,
     pub warnings: Vec<Warning>,
@@ -69,8 +78,8 @@ pub enum ConfigError {
     WrongType { line: usize, column: usize },
     #[error("config.toml has no source, but a key that isn't known: {0}. A source starts with [[source]]")]
     UnknownKeyWithoutSource(String),
-    #[error("a source in config.toml has no name")]
-    NoName,
+    #[error("source {0} in config.toml has no name")]
+    NoName(usize),
     #[error("the source {0:?} in config.toml has no path")]
     NoPath(String),
     #[error("the mode of the source {0:?} in config.toml must be auto, watch or poll")]
@@ -99,6 +108,54 @@ pub enum ConfigError {
     BundledPrices(#[from] PriceFileError),
 }
 
+impl Warning {
+    pub(crate) fn describe(&self) -> ConfigurationWarning {
+        let kind = match self {
+            Self::UnknownKey(_) => ConfigurationWarningKind::UnknownKey,
+            Self::UnknownRates { .. } => ConfigurationWarningKind::UnknownRates,
+            Self::HiddenPrices { .. } => ConfigurationWarningKind::HiddenPrices,
+        };
+        ConfigurationWarning {
+            kind,
+            place: None,
+            message: self.to_string(),
+        }
+    }
+}
+
+impl ConfigError {
+    pub(crate) fn kind(&self) -> ConfigurationProblemKind {
+        match self {
+            Self::Unreadable(_) => ConfigurationProblemKind::Unreadable,
+            Self::Syntax { .. } => ConfigurationProblemKind::Syntax,
+            Self::WrongType { .. } => ConfigurationProblemKind::WrongType,
+            Self::UnknownKeyWithoutSource(_) => ConfigurationProblemKind::UnknownKey,
+            Self::NoName(_)
+            | Self::NoPath(_)
+            | Self::UnknownMode(_)
+            | Self::RelativePath(_)
+            | Self::PathNotUnicode(_)
+            | Self::HomeUnknown
+            | Self::SameName(_)
+            | Self::SameFolder(..) => ConfigurationProblemKind::InvalidSource,
+            Self::NoModel | Self::NoRate { .. } | Self::InvalidRate { .. } | Self::NotADate(_) | Self::SameStart(_) => {
+                ConfigurationProblemKind::InvalidPrice
+            }
+            Self::BundledPrices(_) => ConfigurationProblemKind::Other,
+        }
+    }
+
+    pub(crate) fn place(&self) -> Option<Place> {
+        match self {
+            Self::Syntax { line, column, .. } | Self::WrongType { line, column } => Some(Place {
+                line: *line as u64,
+                column: *column as u64,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// What a source's path can depend on.
 #[derive(Debug, Clone)]
 struct Surroundings {
@@ -109,15 +166,21 @@ struct Surroundings {
 impl Config {
     /// A missing file means the defaults. `default_source` is collected if no source is named.
     pub fn read(file: &Path, default_source: &Path) -> Result<Self, ConfigError> {
-        let text = match fs::read_to_string(file) {
-            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-            text => text.map_err(ConfigError::Unreadable)?,
-        };
+        Self::understand(&read_text(file).map_err(ConfigError::Unreadable)?, default_source)
+    }
+
+    fn understand(text: &str, default_source: &Path) -> Result<Self, ConfigError> {
         let surroundings = Surroundings {
             home: env::home_dir(),
             default_source: default_source.to_owned(),
         };
-        Self::parse(&text, &surroundings, &PriceFile::bundled()?.prices)
+        Self::parse(text, &surroundings, &PriceFile::bundled()?.prices)
+    }
+
+    pub fn log_warnings(&self) {
+        for warning in &self.warnings {
+            tracing::warn!("{warning}");
+        }
     }
 
     fn parse(text: &str, surroundings: &Surroundings, bundled: &[Price]) -> Result<Self, ConfigError> {
@@ -126,8 +189,23 @@ impl Config {
         let unknown_keys = unknown_keys.into_iter().map(Warning::UnknownKey);
         Ok(Self {
             sources: source::sources(file.source.as_deref(), surroundings)?,
+            uses_default_source: file.source.is_none(),
             price_overrides,
             warnings: unknown_keys.chain(price_warnings).collect(),
         })
     }
+}
+
+/// A missing file is as good as an empty one, unless it is a link to one that can't be reached.
+fn read_text(file: &Path) -> io::Result<String> {
+    let opened = match File::open(file) {
+        Err(error) if error.kind() == ErrorKind::NotFound && !file.is_symlink() => return Ok(String::new()),
+        opened => opened?,
+    };
+    let mut bytes = Vec::new();
+    opened.take(MOST_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MOST_BYTES {
+        return Err(io::Error::new(ErrorKind::FileTooLarge, "it is larger than 1MB"));
+    }
+    String::from_utf8(bytes).map_err(|_| io::Error::new(ErrorKind::InvalidData, "it isn't valid UTF-8"))
 }

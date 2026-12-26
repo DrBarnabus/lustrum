@@ -175,8 +175,9 @@ impl RequestError {
 #[cfg(test)]
 mod tests {
     use lustrum_model::{
-        BucketSize, Dimension, Direction, Following, Group, Measure, PollReason, SessionColumn, SourceMode,
-        SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind, UnreadableError,
+        BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, Dimension, Direction, Following, Group,
+        Measure, PollReason, SessionColumn, SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind,
+        UnreadableError, WaitingReason,
     };
 
     use super::*;
@@ -297,6 +298,18 @@ mod tests {
             assert!(EXAMPLES.contains(&format!(r#""mode":"{}""#, mode.name())), "{mode:?}");
         }
         for reason in StoringFailureReason::ALL {
+            assert!(
+                EXAMPLES.contains(&format!(r#""reason":"{}""#, reason.name())),
+                "{reason:?}"
+            );
+        }
+        for kind in ConfigurationProblemKind::ALL {
+            assert!(EXAMPLES.contains(&format!(r#""kind":"{}""#, kind.name())), "{kind:?}");
+        }
+        for kind in ConfigurationWarningKind::ALL {
+            assert!(EXAMPLES.contains(&format!(r#""kind":"{}""#, kind.name())), "{kind:?}");
+        }
+        for reason in WaitingReason::ALL {
             assert!(
                 EXAMPLES.contains(&format!(r#""reason":"{}""#, reason.name())),
                 "{reason:?}"

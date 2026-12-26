@@ -1,10 +1,10 @@
 use std::io::ErrorKind;
 
 use lustrum_collect::claude_code::Failure;
-use lustrum_model::{Following, PollReason, SourceMode};
+use lustrum_model::{ConfigurationProblemKind, ConfigurationWarningKind, Following, Place, PollReason, SourceMode};
 
 use super::*;
-use crate::DataFolder;
+use crate::{DataFolder, Warning};
 
 const HOME: &str = "home";
 
@@ -65,7 +65,6 @@ fn malformed(error: &str) -> SkipReason {
 #[test]
 fn versions_folders_and_sources_are_known_before_anything_is_collected() {
     let board = board(&["work", HOME]);
-    board.list(&[source(HOME)]);
 
     let status = board.describe();
 
@@ -290,6 +289,29 @@ fn what_was_skipped_is_added_up_over_the_files_of_a_source() {
 }
 
 #[test]
+fn only_a_source_that_stays_as_it_is_keeps_what_is_known_about_it() {
+    let board = board(&["work", HOME]);
+    for name in ["work", HOME] {
+        board.note_online(name, online(true), 1);
+        board.note_reindex(Some(name), 2);
+    }
+    let known = board.describe().sources;
+    let polled = Source {
+        mode: SourceMode::Poll,
+        ..source("work")
+    };
+
+    board.list(&[source(HOME), polled, source("new")]);
+
+    let sources = board.describe().sources;
+    assert_eq!(sources[0], known[1]);
+    for (source, name) in sources[1..].iter().zip(["work", "new"]) {
+        assert_eq!((source.name.as_str(), source.state), (name, None));
+        assert_eq!((source.up_to_date_since, source.reindexing_since), (None, None));
+    }
+}
+
+#[test]
 fn a_source_that_never_answers_counts_as_importing_but_not_as_being_read() {
     let board = board(&[HOME, "stuck"]);
     assert_eq!((board.is_importing(), board.is_reading_import()), (true, false));
@@ -298,4 +320,77 @@ fn a_source_that_never_answers_counts_as_importing_but_not_as_being_read() {
     assert!(board.is_reading_import());
     board.note_online(HOME, online(true), 2);
     assert_eq!((board.is_importing(), board.is_reading_import()), (true, false));
+}
+
+#[test]
+fn the_configuration_can_fail_to_be_understood_or_stored() {
+    let board = board(&[HOME]);
+    let configuration = || board.describe().configuration;
+    assert_eq!((configuration().problem, configuration().warnings.total), (None, 0));
+
+    board.configure(&Config {
+        sources: vec![source(HOME)],
+        uses_default_source: false,
+        price_overrides: Vec::new(),
+        warnings: vec![Warning::UnknownKey("colour".to_owned())],
+    });
+    let [warning] = configuration().warnings.first.try_into().unwrap();
+    assert_eq!(warning.kind, ConfigurationWarningKind::UnknownKey);
+    assert!(warning.message.ends_with(": colour"), "{}", warning.message);
+
+    board.note_configuration_problem(&ConfigError::NoName(1), 1);
+    board.note_configuration_problem(&ConfigError::WrongType { line: 2, column: 3 }, 2);
+    let problem = configuration().problem.unwrap();
+    assert_eq!((problem.since, problem.kind), (1, ConfigurationProblemKind::WrongType));
+    assert_eq!(problem.place, Some(Place { line: 2, column: 3 }));
+    assert_eq!(configuration().waiting, None);
+    assert!(board.note_configuration_understood(Understood::Changed, 3));
+    assert!(!board.note_configuration_understood(Understood::AsBefore, 3));
+    assert_eq!(configuration().problem, None);
+
+    board.note_configuration_not_stored(StoringFailureReason::DiskFull, 3);
+    board.note_configuration_not_stored(StoringFailureReason::DiskError, 4);
+    board.note_storing_failure(HOME, StoringFailureReason::Other, 5);
+    let failure = |since, reason| Some(StoringFailure { since, reason });
+    assert_eq!(
+        board.describe().storing_failure,
+        failure(3, StoringFailureReason::DiskError)
+    );
+    board.note_configuration_stored(true);
+    assert_eq!(
+        board.describe().storing_failure,
+        failure(5, StoringFailureReason::Other)
+    );
+}
+
+#[test]
+fn a_change_waits_until_it_is_in_use() {
+    use WaitingReason::*;
+
+    let board = board(&[HOME]);
+    let waiting = || {
+        let waiting = board.describe().configuration.waiting;
+        waiting.map(|waiting| (waiting.reason, waiting.since, waiting.takes_effect_at))
+    };
+    let without_source = |takes_effect_at| Understood::NamesNoSource { takes_effect_at };
+
+    board.note_configuration_understood(Understood::Changed, 1);
+    board.note_configuration_begun(2);
+    assert_eq!(waiting(), Some((TakingUp, 1, None)));
+    board.note_configuration_not_stored(StoringFailureReason::DiskFull, 3);
+    assert_eq!(waiting(), Some((NotStored, 1, None)));
+    board.note_configuration_understood(Understood::Changed, 4);
+    board.note_configuration_stored(false);
+    assert_eq!(waiting(), Some((TakingUp, 4, None)));
+
+    board.note_configuration_understood(without_source(65), 5);
+    board.note_configuration_understood(without_source(66), 6);
+    board.note_configuration_stored(true);
+    assert_eq!(waiting(), Some((NamesNoSource, 5, Some(65))));
+    board.note_configuration_understood(Understood::AsBefore, 7);
+    assert_eq!(waiting(), None);
+
+    board.note_configuration_understood(without_source(68), 8);
+    board.note_configuration_problem(&ConfigError::NoName(1), 9);
+    assert_eq!(waiting(), None);
 }

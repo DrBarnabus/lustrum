@@ -1,14 +1,16 @@
 #[cfg(test)]
-use std::time::Duration;
+mod tests;
+
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io,
     sync::{
-        Arc, Weak,
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use jiff::Timestamp;
@@ -16,18 +18,29 @@ use lustrum_collect::{
     Follower, News, Online, Status,
     claude_code::{Collected, Item, PARSER_VERSION, RecordError, Report},
 };
-use lustrum_model::{Following, PollReason, PriceOrigin, SkipReason, Source, SourceState};
+use lustrum_model::{
+    Following, PollReason, Price, PriceOrigin, SkipReason, SkippedCount, Source, SourceItem, SourceState,
+};
 use lustrum_prices::{PriceFile, PriceFileError};
 use lustrum_store::{Store, WriteError};
 
 use crate::{
     Config, Daemon,
+    config::ConfigWatcher,
     defects::DefectFinder,
     reindex::During,
     same_folder::{find_same, is_spelled_alike},
     server::ChangeFeed,
     status::StatusBoard,
 };
+
+/// Before trying again to store a changed configuration. It doubles each time, up to the longest.
+const SHORTEST_PAUSE: Duration = if cfg!(test) {
+    Duration::from_millis(20)
+} else {
+    Duration::from_secs(1)
+};
+const LONGEST_PAUSE: Duration = Duration::from_mins(1);
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -40,6 +53,8 @@ pub enum CollectError {
     Follower(#[source] io::Error),
     #[error("defects can't be looked for: {0}")]
     DefectFinder(#[source] io::Error),
+    #[error("changes to the configuration can't be looked for: {0}")]
+    ConfigWatcher(#[source] io::Error),
     #[error("the database is damaged. The file is kept, because its history can't be collected again: {0}")]
     Damaged(#[source] WriteError),
 }
@@ -59,11 +74,15 @@ impl From<WriteError> for CollectError {
 pub struct Inbox {
     sender: Sender<Event>,
     events: Receiver<Event>,
+    must_stop: Arc<AtomicBool>,
 }
 
 /// Ends [`Daemon::collect`] from another thread, even before it has begun.
 #[derive(Debug, Clone)]
-pub struct Stopper(Sender<Event>);
+pub struct Stopper {
+    events: Sender<Event>,
+    must_stop: Arc<AtomicBool>,
+}
 
 /// Has sources read again by [`Daemon::collect`], even before it has begun.
 #[derive(Debug, Clone)]
@@ -117,27 +136,61 @@ enum Event {
         session: String,
         waiter: Waiter,
     },
+    /// There is another [`NextConfig`].
+    Configured,
+    /// Only wakes, because a stop doesn't wait for what arrived before it.
     Stop,
 }
 
-/// News that a follower waits to have stored. It is told again later if `stored` is dropped instead of used.
+/// The latest configuration that is still to be taken up. An older one never is, because each can take long.
+#[derive(Debug, Clone, Default)]
+struct NextConfig(Arc<Mutex<Option<Config>>>);
+
+impl NextConfig {
+    fn replace(&self, config: Config) {
+        *self.lock() = Some(config);
+    }
+
+    fn take(&self) -> Option<Config> {
+        self.lock().take()
+    }
+
+    fn is_none(&self) -> bool {
+        self.lock().is_none()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Config>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Tells a source that is followed from one that was followed before, even if both have the same name.
+type FollowedId = u64;
+
+/// News that a follower waits to have stored.
 #[derive(Debug)]
 struct Delivery {
-    source: usize,
+    from: FollowedId,
     news: News,
-    stored: Sender<()>,
 }
 
 impl Default for Inbox {
     fn default() -> Self {
         let (sender, events) = mpsc::channel();
-        Self { sender, events }
+        Self {
+            sender,
+            events,
+            must_stop: Arc::default(),
+        }
     }
 }
 
 impl Inbox {
     pub fn stopper(&self) -> Stopper {
-        Stopper(self.sender.clone())
+        Stopper {
+            events: self.sender.clone(),
+            must_stop: Arc::clone(&self.must_stop),
+        }
     }
 
     pub(crate) fn rereader(&self) -> Rereader {
@@ -164,7 +217,8 @@ impl Inbox {
 
 impl Stopper {
     pub fn stop(&self) {
-        let _ = self.0.send(Event::Stop);
+        self.must_stop.store(true, SeqCst);
+        let _ = self.events.send(Event::Stop);
     }
 }
 
@@ -217,47 +271,84 @@ impl Waiter {
 }
 
 impl Daemon {
-    /// Prices what is stored, then collects from every source on this thread until it is told to stop.
+    /// Prices what is stored, then collects from every source on this thread until it is told to stop. From then on, it
+    /// takes up whatever changes in the configuration file, of which `config` is what it said before.
     pub fn collect(&mut self, config: &Config, inbox: Inbox) -> Result<(), CollectError> {
         self.store
             .replace_prices(PriceOrigin::Bundled, &PriceFile::bundled()?.prices)?;
-        self.store
-            .replace_prices(PriceOrigin::Override, &config.price_overrides)?;
-        self.status.list(&config.sources);
-        self.changes.tell(self.store.last_change()?, &self.status);
-        let database = self.claim.folders.data.database();
-        let defects = DefectFinder::start(database, Arc::clone(&self.status), Arc::clone(&self.changes))
-            .map_err(CollectError::DefectFinder)?;
-        // What an earlier start stored can have some even if there is nothing left to collect.
-        defects.wake();
+        let folders = &self.claim.folders;
+        let defects = DefectFinder::start(
+            folders.data.database(),
+            Arc::clone(&self.status),
+            Arc::clone(&self.changes),
+        )
+        .map_err(CollectError::DefectFinder)?;
+        let sender = inbox.sender.clone();
+        let next_config = NextConfig::default();
         let mut collecting = Collecting {
-            events: inbox.events,
+            inbox,
             sources: Vec::with_capacity(config.sources.len()),
+            followed_before: 0,
             store: &mut self.store,
             changes: Arc::clone(&self.changes),
             status: Arc::clone(&self.status),
             defects,
+            price_overrides: Vec::new(),
+            next_config: next_config.clone(),
+            unstored: None,
         };
-        for source in &config.sources {
-            collecting.follow(source, inbox.sender.clone())?;
-        }
+        collecting.take_up(config)?;
+        let _watcher = ConfigWatcher::start(
+            folders.config_file(),
+            folders.default_source.clone(),
+            config.clone(),
+            Arc::clone(&self.status),
+            Arc::clone(&self.changes),
+            move |config| {
+                next_config.replace(config);
+                let _ = sender.send(Event::Configured);
+            },
+        )
+        .map_err(CollectError::ConfigWatcher)?;
         tracing::info!("ready");
         collecting.run()
     }
 }
 
-// Fields are dropped in this order: dropping a follower waits for the news it is handing over, and news that nobody
-// will store any more is only given up once the events are gone.
 struct Collecting<'a> {
-    events: Receiver<Event>,
+    inbox: Inbox,
     sources: Vec<Followed>,
+    followed_before: FollowedId,
     store: &'a mut Store,
     changes: Arc<ChangeFeed>,
     status: Arc<StatusBoard>,
     defects: DefectFinder,
+    /// As they were last stored.
+    price_overrides: Vec<Price>,
+    next_config: NextConfig,
+    unstored: Option<Unstored>,
 }
 
+/// A configuration that is in use as far as possible, but couldn't be stored.
+struct Unstored {
+    config: Config,
+    try_at: Instant,
+    pause: Duration,
+}
+
+/// What a source is followed from.
+struct Known {
+    path: Option<String>,
+    items: Vec<SourceItem>,
+    skipped: BTreeMap<String, Vec<SkippedCount>>,
+}
+
+// Fields are dropped in this order: dropping a follower waits for the news it is handing over, and it only gives that up
+// once nobody can say any more whether it was stored.
 struct Followed {
+    id: FollowedId,
+    /// Says whether the news that was last delivered is stored. If it isn't, it is told again later.
+    is_stored: Sender<bool>,
     source: Source,
     follower: Follower,
     /// Every one that has been logged since they began to be stored.
@@ -265,31 +356,81 @@ struct Followed {
 }
 
 impl Collecting<'_> {
-    fn follow(&mut self, source: &Source, events: Sender<Event>) -> Result<(), CollectError> {
+    fn take_up(&mut self, config: &Config) -> Result<(), CollectError> {
+        self.follow(config)?;
+        self.store
+            .replace_prices(PriceOrigin::Override, &config.price_overrides)?;
+        self.changes.tell(self.store.last_change()?, &self.status);
+        // An override can end or begin a defect in the cost of any session, even if it changes no cost.
+        if self.price_overrides != config.price_overrides {
+            self.price_overrides.clone_from(&config.price_overrides);
+            self.defects.start_over();
+        } else {
+            // What an earlier start stored can have defects even if nothing is collected.
+            self.defects.wake();
+        }
+        Ok(())
+    }
+
+    /// Follows these sources and no others. One that is followed just like that already isn't disturbed.
+    fn follow(&mut self, config: &Config) -> Result<(), CollectError> {
+        let is_followed = |source: &&Source| self.sources.iter().any(|followed| followed.source == **source);
+        let mut added = Vec::new();
+        for source in config.sources.iter().filter(|source| !is_followed(source)) {
+            let name = &source.name;
+            let known = Known {
+                path: self.store.source_path(name)?,
+                items: self.store.source_items(name)?,
+                skipped: self.store.skipped(name, PARSER_VERSION)?,
+            };
+            added.push((source, known));
+        }
+        self.sources.retain(|followed| {
+            let name = &followed.source.name;
+            let is_kept = config.sources.contains(&followed.source);
+            if !config.sources.iter().any(|source| source.name == *name) {
+                tracing::info!(
+                    source = name,
+                    "the source is no longer followed. What was stored from it is kept"
+                );
+            } else if !is_kept {
+                tracing::info!(
+                    source = name,
+                    "the source is configured differently, and is followed anew"
+                );
+            }
+            is_kept
+        });
+        self.status.configure(config);
+        for (source, known) in added {
+            self.start_following(source, known)?;
+        }
+        self.changes.tell(self.store.last_change()?, &self.status);
+        Ok(())
+    }
+
+    fn start_following(&mut self, source: &Source, known: Known) -> Result<(), CollectError> {
         let name = &source.name;
-        if let Some(old_path) = self.store.source_path(name)? {
+        if let Some(old_path) = known.path {
             say_if_moved(source, old_path);
         }
-        let stored = self.store.source_items(name)?;
-        let skipped = self.store.skipped(name, PARSER_VERSION)?;
-        let reasons = skipped.values().flatten().map(|skipped| skipped.reason.clone());
+        let reasons = known.skipped.values().flatten().map(|skipped| skipped.reason.clone());
         let unknown_types = reasons.collect();
-        self.status.note_skipped(name, skipped);
-        let index = self.sources.len();
+        self.status.note_skipped(name, known.skipped);
+        self.followed_before += 1;
+        let id = self.followed_before;
+        let (is_stored, answers) = mpsc::channel();
+        let events = self.inbox.sender.clone();
         // A follower has at most one delivery waiting, so each source waits for at most one commit of every other.
         let hand_over = move |news| {
-            let (stored, is_stored) = mpsc::channel();
-            let delivery = Delivery {
-                source: index,
-                news,
-                stored,
-            };
-            let _ = events.send(Event::Told(delivery));
-            is_stored.recv()
+            let _ = events.send(Event::Told(Delivery { from: id, news }));
+            if answers.recv() == Ok(true) { Ok(()) } else { Err(()) }
         };
-        let follower = Follower::start(source, stored, hand_over).map_err(CollectError::Follower)?;
+        let follower = Follower::start(source, known.items, hand_over).map_err(CollectError::Follower)?;
         self.status.note_progress(name, follower.progress().clone());
         self.sources.push(Followed {
+            id,
+            is_stored,
             source: source.clone(),
             follower,
             unknown_types,
@@ -298,44 +439,93 @@ impl Collecting<'_> {
     }
 
     fn run(mut self) -> Result<(), CollectError> {
-        loop {
-            let Delivery { source, news, stored } = match self.events.recv() {
-                Ok(Event::Told(delivery)) => delivery,
-                Ok(Event::ReadAgain { source, during }) => {
-                    self.read_again(source.as_deref(), during);
-                    continue;
+        while !self.inbox.must_stop.load(SeqCst) {
+            match self.next_event() {
+                Some(Event::Told(delivery)) => self.store(delivery)?,
+                Some(Event::ReadAgain { source, during }) => self.read_again(source.as_deref(), during),
+                Some(Event::Sync { session, waiter }) => self.sync(&session, &waiter),
+                Some(Event::Configured) => {
+                    if let Some(config) = self.next_config.take() {
+                        self.reconfigure(config, SHORTEST_PAUSE)?;
+                    }
                 }
-                Ok(Event::Sync { session, waiter }) => {
-                    self.sync(&session, &waiter);
-                    continue;
-                }
-                Ok(Event::Stop) | Err(_) => return Ok(()),
-            };
-            let Some(followed) = self.sources.get_mut(source) else {
-                continue;
-            };
-            let result = followed
-                .store(&news, self.store, &self.status)
-                .and_then(|()| self.store.last_change());
-            match result {
-                Ok(last_change) => {
-                    let _ = stored.send(());
-                    followed.note(news, self.store, &self.status);
-                    self.changes.tell(last_change, &self.status);
-                    self.defects.wake();
-                }
-                Err(error) if error.is_corruption() => return Err(error.into()),
-                Err(error) => {
-                    let (source, now) = (&followed.source.name, Timestamp::now().as_millisecond());
-                    tracing::error!(
-                        source,
-                        "what was collected could not be stored, and is collected again later: {error}"
-                    );
-                    self.status.note_storing_failure(source, error.reason(), now);
-                    self.changes.tell_of_failure(&self.status);
+                Some(Event::Stop) => break,
+                None => {
+                    if let Some(Unstored { config, pause, .. }) = self.unstored.take() {
+                        self.reconfigure(config, (pause * 2).min(LONGEST_PAUSE))?;
+                    }
                 }
             }
         }
+        Ok(())
+    }
+
+    /// `None` when it is time to try again to store the configuration.
+    fn next_event(&self) -> Option<Event> {
+        let Some(unstored) = &self.unstored else {
+            return Some(self.inbox.events.recv().unwrap_or(Event::Stop));
+        };
+        let wait = unstored.try_at.checked_duration_since(Instant::now())?;
+        match self.inbox.events.recv_timeout(wait) {
+            Err(RecvTimeoutError::Timeout) => None,
+            event => Some(event.unwrap_or(Event::Stop)),
+        }
+    }
+
+    /// As [`Self::take_up`], but if it can't be stored, that is tried again after the pause.
+    fn reconfigure(&mut self, config: Config, pause: Duration) -> Result<(), CollectError> {
+        let now = Timestamp::now().as_millisecond();
+        self.status.note_configuration_begun(now);
+        match self.take_up(&config) {
+            Ok(()) => {
+                self.unstored = None;
+                self.status.note_configuration_stored(self.next_config.is_none());
+                tracing::info!("the changed configuration is in use");
+                self.changes.tell_of_status(&self.status);
+                Ok(())
+            }
+            Err(CollectError::Store(error)) => {
+                tracing::error!("the changed configuration could not be stored, which is tried again later: {error}");
+                self.status.note_configuration_not_stored(error.reason(), now);
+                self.changes.tell_of_failure(&self.status);
+                self.unstored = Some(Unstored {
+                    config,
+                    try_at: Instant::now() + pause,
+                    pause,
+                });
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn store(&mut self, Delivery { from, news }: Delivery) -> Result<(), CollectError> {
+        let Some(followed) = self.sources.iter_mut().find(|followed| followed.id == from) else {
+            return Ok(());
+        };
+        let result = followed
+            .store(&news, self.store, &self.status)
+            .and_then(|()| self.store.last_change());
+        match result {
+            Ok(last_change) => {
+                let _ = followed.is_stored.send(true);
+                followed.note(news, self.store, &self.status);
+                self.changes.tell(last_change, &self.status);
+                self.defects.wake();
+            }
+            Err(error) if error.is_corruption() => return Err(error.into()),
+            Err(error) => {
+                let (source, now) = (&followed.source.name, Timestamp::now().as_millisecond());
+                tracing::error!(
+                    source,
+                    "what was collected could not be stored, and is collected again later: {error}"
+                );
+                self.status.note_storing_failure(source, error.reason(), now);
+                self.changes.tell_of_failure(&self.status);
+                let _ = followed.is_stored.send(false);
+            }
+        }
+        Ok(())
     }
 
     fn read_again(&self, source: Option<&str>, during: During) {

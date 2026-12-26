@@ -131,6 +131,15 @@ fn a_missing_file_means_the_defaults_and_an_unreadable_one_does_not() {
         Config::read(&file, Path::new(HOME)),
         Err(ConfigError::Unreadable(_))
     ));
+    // A comment of just the most that a file can have, and then one byte more.
+    let largest = "#".repeat(1024 * 1024);
+    fs::write(&file, &largest).unwrap();
+    assert!(Config::read(&file, Path::new(HOME)).is_ok());
+    fs::write(&file, largest + "#").unwrap();
+    assert_eq!(
+        Config::read(&file, Path::new(HOME)).unwrap_err().to_string(),
+        "config.toml can't be read: it is larger than 1MB"
+    );
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     assert!(matches!(
@@ -271,10 +280,10 @@ fn what_cannot_be_understood_is_refused_with_its_place_and_without_being_quoted(
 #[test]
 fn a_source_without_a_usable_name_path_or_mode_is_refused() {
     for (text, message) in [
-        ("[[source]]\npath = '~/a'", "a source in config.toml has no name"),
+        ("[[source]]\npath = '~/a'", "source 1 in config.toml has no name"),
         (
-            "[[source]]\nname = ' '\npath = '~/a'",
-            "a source in config.toml has no name",
+            "[[source]]\nname = 'home'\npath = '~/a'\n[[source]]\nname = ' '\npath = '~/b'",
+            "source 2 in config.toml has no name",
         ),
         (
             "[[source]]\nname = 'home'",
@@ -491,5 +500,22 @@ fn an_unknown_key_beside_no_source_is_refused() {
         "[prices]\nauto_update = false",
     ] {
         assert_eq!(parse(text).unwrap().warnings.len(), 1, "{text}");
+    }
+}
+
+#[test]
+fn every_refusal_has_a_kind_and_those_of_the_toml_reader_a_place() {
+    use ConfigurationProblemKind::*;
+
+    let place = |line, column| Some(Place { line, column });
+    for (text, kind, expected) in [
+        ("[[source]\n", Syntax, place(1, 10)),
+        ("\nsource = 1", WrongType, place(2, 10)),
+        ("sources = 1", UnknownKey, None),
+        ("[[source]]", InvalidSource, None),
+        ("[prices.models.pear]\ninput = 1", InvalidPrice, None),
+    ] {
+        let error = parse(text).unwrap_err();
+        assert_eq!((error.kind(), error.place()), (kind, expected), "{text}");
     }
 }

@@ -37,8 +37,10 @@ pub use session::{
 pub use sessions::{Direction, SessionColumn, SessionKey, SessionPage, SessionRow, SessionsRequest};
 pub use source::{Following, PollReason, Remaining, Source, SourceItem, SourceMode, SourceState};
 pub use status::{
-    FirstOf, MalformedLines, ReindexRequest, ServiceFolders, ServiceStatus, SourceStatus, StoringFailure,
-    StoringFailureReason, UnknownType, Unreadable, UnreadableError,
+    ConfigurationProblem, ConfigurationProblemKind, ConfigurationStatus, ConfigurationWarning,
+    ConfigurationWarningKind, FirstOf, MalformedLines, Place, ReindexRequest, ServiceFolders, ServiceStatus,
+    SourceStatus, StoringFailure, StoringFailureReason, UnknownType, Unreadable, UnreadableError, WaitingConfiguration,
+    WaitingReason,
 };
 pub use tools::{DescriptorRow, SelectedTool, SlowCall, ToolBucket, ToolDetail, ToolSeries, Tools, ToolsRequest};
 pub use totals::{Cost, Group, Totals, Usage, UsageSum};

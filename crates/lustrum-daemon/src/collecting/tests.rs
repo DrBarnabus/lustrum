@@ -1,0 +1,497 @@
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::PathBuf,
+    thread::{self, JoinHandle},
+};
+
+use fixtures::*;
+use lustrum_model::{
+    DateRange, ReindexRequest, ServiceStatus, SourceMode, SourceStatus, StoringFailureReason, WaitingReason,
+};
+use lustrum_protocol::Home;
+use rusqlite::{Connection, types::FromSql};
+use tempfile::TempDir;
+
+use super::*;
+use crate::{Claim, Environment, Limits, Warning, reindex, same_folder::tests::HANGING};
+
+#[allow(dead_code)]
+#[path = "../../../lustrum-collect/src/claude_code/tests/fixtures.rs"]
+mod fixtures;
+
+/// Only a broken test waits for this long.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+const MAIN: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001.jsonl";
+const OTHER_MAIN: &str = "projects/C--dev-hedge/5e550000-0000-4000-8000-000000000002.jsonl";
+const MESSAGES: &str = "SELECT coalesce(group_concat(external_id, ' '), '')
+                        FROM (SELECT external_id FROM message ORDER BY external_id)";
+const READ_IN: &str = "SELECT coalesce(group_concat(place, ' '), '') FROM (
+                           SELECT source.name || ':' || substr(source_item.name, 17, 5) AS place
+                           FROM source_item JOIN source ON source.id = source_id WHERE NOT expired ORDER BY place)";
+const COSTS: &str = "SELECT coalesce(group_concat(cost, ' '), '') FROM (
+                         SELECT coalesce(cost_nanodollars, 'none') AS cost
+                         FROM model_call JOIN message ON message.id = message_id ORDER BY external_id)";
+
+/// Everything that `lustrumd` does, but in this process, and quicker to notice changes to its configuration.
+struct Service {
+    folder: TempDir,
+    status: Arc<StatusBoard>,
+    changes: Arc<ChangeFeed>,
+    rereader: Rereader,
+    stopper: Stopper,
+    collecting: Option<JoinHandle<Result<(), CollectError>>>,
+}
+
+fn new_folder(config: &str) -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("config.toml"), config).unwrap();
+    folder
+}
+
+impl Service {
+    fn start(folder: TempDir) -> Self {
+        let environment = Environment {
+            home: Home {
+                lustrum: Some(folder.path().to_owned()),
+                user: None,
+            },
+            claude_config_dir: Some(folder.path().join("nowhere")),
+            ..Environment::default()
+        };
+        let claim = Claim::take(&environment).unwrap();
+        let config = Config::read(&claim.folders.config_file(), &claim.folders.default_source).unwrap();
+        let mut daemon = Daemon::start(claim, "nowhere".into(), Limits::default()).unwrap();
+        let inbox = Inbox::default();
+        Self {
+            folder,
+            status: Arc::clone(&daemon.status),
+            changes: Arc::clone(&daemon.changes),
+            rereader: inbox.rereader(),
+            stopper: inbox.stopper(),
+            collecting: Some(thread::spawn(move || daemon.collect(&config, inbox))),
+        }
+    }
+
+    /// With one message in each of these sources, which are all configured.
+    fn with(names: &[&str]) -> Self {
+        let service = Self::start(new_folder("source = []"));
+        for name in names {
+            service.write(name, MAIN, &reply(1, &format!("msg_{name}")));
+        }
+        service.configure(&names.iter().map(|name| service.entry(name, name)).collect::<String>());
+        service.wait_until("they are followed", |status| {
+            status.sources.len() == names.len() && status.sources.iter().all(is_complete)
+        });
+        service
+    }
+
+    fn path(&self, source: &str, path: &str) -> PathBuf {
+        let mut full = self.folder.path().join(source);
+        full.extend(path.split('/'));
+        full
+    }
+
+    fn write(&self, source: &str, path: &str, content: &str) {
+        let path = self.path(source, path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn append(&self, source: &str, path: &str, content: &str) {
+        let file = OpenOptions::new().append(true).open(self.path(source, path));
+        file.unwrap().write_all(content.as_bytes()).unwrap();
+    }
+
+    fn entry(&self, name: &str, folder: &str) -> String {
+        let path = self.folder.path().join(folder);
+        format!("[[source]]\nname = '{name}'\npath = '{}'\n", path.display())
+    }
+
+    fn configure(&self, config: &str) {
+        fs::write(self.folder.path().join("config.toml"), config).unwrap();
+    }
+
+    fn database(&self) -> Connection {
+        Connection::open(self.folder.path().join("data").join("lustrum.db")).unwrap()
+    }
+
+    fn find<T: FromSql>(&self, query: &str) -> T {
+        self.database().query_row(query, [], |row| row.get(0)).unwrap()
+    }
+
+    #[track_caller]
+    fn wait_for<T: FromSql + PartialEq + std::fmt::Debug>(&self, query: &str, expected: &T) {
+        let started = Instant::now();
+        loop {
+            let found: T = self.find(query);
+            if found == *expected {
+                return;
+            }
+            assert!(started.elapsed() < PATIENCE, "{found:?} isn't {expected:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[track_caller]
+    fn wait_until(&self, what: &str, is_awaited: impl Fn(&ServiceStatus) -> bool) -> ServiceStatus {
+        let started = Instant::now();
+        loop {
+            let status = self.status.describe();
+            if is_awaited(&status) {
+                return status;
+            }
+            assert!(started.elapsed() < PATIENCE, "still waiting: {what}: {status:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn reindex(&self, source: Option<&str>) {
+        let request = ReindexRequest {
+            source: source.map(str::to_owned),
+            dates: DateRange::default(),
+            time_zone: "UTC".to_owned(),
+        };
+        reindex::begin(request, &self.status, &self.changes, &self.rereader).unwrap();
+    }
+
+    /// Fails if it doesn't stop soon, or leaves the database in any other state than a stop should.
+    #[track_caller]
+    fn stop(mut self) -> TempDir {
+        self.stopper.stop();
+        let collecting = self.collecting.take().unwrap();
+        let started = Instant::now();
+        while !collecting.is_finished() {
+            assert!(started.elapsed() < PATIENCE, "it should stop");
+            thread::sleep(Duration::from_millis(1));
+        }
+        collecting.join().unwrap().unwrap();
+        let folder = std::mem::replace(&mut self.folder, tempfile::tempdir().unwrap());
+        assert!(!folder.path().join("data").join("lustrum.db-wal").exists());
+        folder
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.stopper.stop();
+        if let Some(collecting) = self.collecting.take()
+            && !thread::panicking()
+        {
+            collecting.join().unwrap().unwrap();
+        }
+    }
+}
+
+fn is_complete(source: &SourceStatus) -> bool {
+    source.up_to_date_since.is_some()
+}
+
+fn names(status: &ServiceStatus) -> Vec<&str> {
+    status.sources.iter().map(|source| source.name.as_str()).collect()
+}
+
+fn reply(second: u32, message: &str) -> String {
+    Main.reply(second, message, &text()) + "\n"
+}
+
+fn override_with(input: u32) -> String {
+    format!(
+        "[prices.models.claude-alder-9]\ninput = {input}\noutput = 25\ncache_read = 0.5\ncache_write_5m = 6.25\n\
+         cache_write_1h = 10\nweb_search = 0.01\n"
+    )
+}
+
+#[test]
+fn sources_come_and_go_without_disturbing_the_others() {
+    let service = Service::with(&["home", "away"]);
+    let home = service.status.describe().sources[0].clone();
+
+    service.configure(&service.entry("home", "home"));
+    let status = service.wait_until("one is gone", |status| status.sources.len() == 1);
+    assert_eq!(status.sources, std::slice::from_ref(&home));
+    service.write("away", OTHER_MAIN, &reply(2, "msg_unseen"));
+    service.append("home", MAIN, &reply(2, "msg_later"));
+    service.wait_for(MESSAGES, &"msg_away msg_home msg_later".to_owned());
+
+    service.configure(&(service.entry("away", "away") + &service.entry("home", "home")));
+    service.wait_for(MESSAGES, &"msg_away msg_home msg_later msg_unseen".to_owned());
+    let status = service.wait_until("both are followed", |status| status.sources.iter().all(is_complete));
+    assert_eq!(names(&status), ["away", "home"]);
+    assert_eq!(status.sources[1].up_to_date_since, home.up_to_date_since);
+
+    service.configure("source = []");
+    service.wait_until("none is left", |status| status.sources.is_empty());
+    assert!(!service.status.is_importing());
+    service.stop();
+}
+
+#[test]
+fn a_source_with_another_mode_or_folder_is_followed_anew() {
+    let service = Service::with(&["home"]);
+    let entry = service.entry("home", "home");
+
+    service.configure(&format!("{entry}mode = 'poll'\n"));
+    service.wait_until("it is polled", |status| {
+        let [source] = &status.sources[..] else { return false };
+        source.mode == SourceMode::Poll
+            && is_complete(source)
+            && source.following == Some(Following::Polling(PollReason::Configured))
+    });
+    assert_eq!(service.find::<i64>("SELECT max(reading) FROM source_item"), 1);
+
+    service.write("elsewhere", OTHER_MAIN, &reply(2, "msg_elsewhere"));
+    service.configure(&service.entry("home", "elsewhere"));
+    service.wait_for(MESSAGES, &"msg_elsewhere msg_home".to_owned());
+    service.wait_for(READ_IN, &"home:hedge".to_owned());
+    service.stop();
+}
+
+#[test]
+fn a_source_that_is_renamed_keeps_what_was_stored_and_counts_nothing_twice() {
+    let service = Service::with(&["home"]);
+
+    service.configure(&service.entry("work", "home"));
+
+    let renamed = |status: &ServiceStatus| names(status) == ["work"] && status.sources.iter().all(is_complete);
+    service.wait_until("it is followed by its new name", renamed);
+    service.append("home", MAIN, &reply(2, "msg_later"));
+    service.wait_for(MESSAGES, &"msg_home msg_later".to_owned());
+    service.stop();
+}
+
+#[test]
+fn two_sources_can_swap_their_folders() {
+    let service = Service::with(&["home", "away"]);
+    fs::remove_dir_all(service.path("away", "projects")).unwrap();
+    service.write("away", OTHER_MAIN, &reply(2, "msg_away_again"));
+    service.wait_for(READ_IN, &"away:hedge home:orcha".to_owned());
+
+    service.configure(&(service.entry("home", "away") + &service.entry("away", "home")));
+
+    service.wait_for(READ_IN, &"away:orcha home:hedge".to_owned());
+    service.append("home", MAIN, &reply(3, "msg_later"));
+    service.wait_for(MESSAGES, &"msg_away msg_away_again msg_home msg_later".to_owned());
+    service.stop();
+}
+
+#[test]
+fn changed_overrides_give_the_same_costs_as_a_restart() {
+    let service = Service::with(&["home"]);
+    let entry = service.entry("home", "home");
+    let mut costs = Vec::new();
+
+    for (config, expected) in [
+        (override_with(5), "20847500"),
+        (override_with(6), "20859500"),
+        (override_with(6) + "from = 2030-01-01\n", "20859500"),
+        (String::new(), "none"),
+    ] {
+        service.configure(&format!("{entry}{config}"));
+        service.wait_for(COSTS, &expected.to_owned());
+        costs.push((config, expected));
+    }
+
+    service.stop();
+    for (config, expected) in costs {
+        let folder = new_folder("source = []");
+        let service = Service::start(folder);
+        service.write("home", MAIN, &reply(1, "msg_home"));
+        let folder = service.stop();
+        let entry = format!(
+            "[[source]]\nname = 'home'\npath = '{}'\n",
+            folder.path().join("home").display()
+        );
+        fs::write(folder.path().join("config.toml"), entry + &config).unwrap();
+        let service = Service::start(folder);
+        service.wait_until("it is imported", |status| {
+            names(status) == ["home"] && status.sources.iter().all(is_complete)
+        });
+        assert_eq!(service.find::<String>(COSTS), expected, "{config}");
+    }
+}
+
+#[test]
+fn a_configuration_that_cannot_be_stored_is_tried_again_until_it_can() {
+    let service = Service::with(&["home", "away"]);
+    let other = service.database();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    service.configure(&(service.entry("home", "home") + &override_with(5)));
+
+    let status = service.wait_until("storing fails", |status| status.storing_failure.is_some());
+    assert_eq!(
+        status.storing_failure.unwrap().reason,
+        StoringFailureReason::DatabaseLocked
+    );
+    assert_eq!(
+        status.configuration.waiting.as_ref().unwrap().reason,
+        WaitingReason::NotStored
+    );
+    assert_eq!(names(&status), ["home"]);
+    other.execute_batch("ROLLBACK").unwrap();
+    service.wait_for(COSTS, &"20847500 20847500".to_owned());
+    service.wait_until("nothing fails", |status| {
+        status.storing_failure.is_none() && status.configuration.waiting.is_none()
+    });
+    drop(other);
+    service.stop();
+}
+
+#[test]
+fn a_stop_waits_for_the_change_that_has_begun_and_no_other() {
+    let service = Service::with(&["home"]);
+    let entry = service.entry("home", "home");
+    let other = service.database();
+    // The first change waits for this to end, for as long as SQLite does.
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let mut handed_over_at = 0;
+    for input in [5, 6, 7] {
+        service.configure(&format!("{entry}{}", override_with(input)));
+        let status = service.wait_until("it is handed over", |status| {
+            let waiting = status.configuration.waiting.as_ref();
+            waiting.is_some_and(|waiting| waiting.since > handed_over_at)
+        });
+        handed_over_at = status.configuration.waiting.unwrap().since;
+    }
+    service.stopper.stop();
+    other.execute_batch("ROLLBACK").unwrap();
+    drop(other);
+
+    let folder = service.stop();
+    let database = Connection::open(folder.path().join("data").join("lustrum.db")).unwrap();
+    let cost: String = database.query_row(COSTS, [], |row| row.get(0)).unwrap();
+    assert_eq!(cost, "20847500");
+}
+
+#[test]
+fn only_the_latest_change_is_carried_out() {
+    let next = NextConfig::default();
+    let configs = ["one", "two"].map(|name| Config {
+        sources: Vec::new(),
+        uses_default_source: false,
+        price_overrides: Vec::new(),
+        warnings: vec![Warning::UnknownKey(name.to_owned())],
+    });
+    let [_, latest] = configs.clone();
+
+    configs.into_iter().for_each(|config| next.replace(config));
+
+    assert!(!next.is_none());
+    assert_eq!(next.take(), Some(latest));
+    assert_eq!((next.take(), next.is_none()), (None, true));
+}
+
+#[test]
+fn a_source_is_collected_although_its_old_folder_never_answers() {
+    let folder = new_folder("source = []");
+    let entry = |path: &str| {
+        let path = folder.path().join(path);
+        format!("[[source]]\nname = 'home'\npath = '{}'\n", path.display())
+    };
+    let (hanging, healthy) = (entry(HANGING), entry("healthy"));
+    fs::create_dir_all(folder.path().join(HANGING).join("projects")).unwrap();
+    let service = Service::start(folder);
+    service.write("healthy", MAIN, &reply(1, "msg_healthy"));
+    let is_followed = |status: &ServiceStatus| status.sources.len() == 1 && is_complete(&status.sources[0]);
+
+    service.configure(&hanging);
+    service.wait_until("the old folder is followed", is_followed);
+    service.configure(&healthy);
+
+    service.wait_for(MESSAGES, &"msg_healthy".to_owned());
+    service.wait_until("nothing is left to import", |status| {
+        is_followed(status) && status.sources[0].path.ends_with("healthy")
+    });
+    let stored: String = service.find("SELECT path FROM source");
+    assert!(stored.ends_with("healthy"), "{stored}");
+    let service = Service::start(service.stop());
+    service.append("healthy", MAIN, &reply(2, "msg_later"));
+    service.wait_for(MESSAGES, &"msg_healthy msg_later".to_owned());
+    service.stop();
+}
+
+/// Enough to keep a source busy for a while.
+fn write_many(service: &Service, source: &str) {
+    for file in 0..60 {
+        let lines: String = (0..60)
+            .map(|second| reply(second, &format!("msg_{source}_{file:02}_{second:02}")))
+            .collect();
+        let path = MAIN.replace("000001.jsonl", &format!("{file:06}.jsonl"));
+        service.write(source, &path, &lines);
+    }
+}
+
+#[test]
+fn a_source_can_go_while_it_is_imported() {
+    let service = Service::with(&["home"]);
+    write_many(&service, "large");
+    let home = service.entry("home", "home");
+
+    service.configure(&(home.clone() + &service.entry("large", "large")));
+    service.wait_for("SELECT count(*) > 1 FROM message", &true);
+    service.configure(&home);
+
+    service.wait_until("it is gone", |status| status.sources.len() == 1);
+    assert!(!service.status.is_importing());
+    service.wait_until("defects are looked for", |status| status.defects.is_some());
+    service.append("home", MAIN, &reply(2, "msg_later"));
+    service.wait_for("SELECT count(*) FROM message WHERE external_id = 'msg_later'", &1);
+
+    service.configure(&(home + &service.entry("large", "large")));
+    service.wait_for("SELECT count(*) FROM message", &(60 * 60 + 2));
+    service.stop();
+}
+
+#[test]
+fn a_source_that_is_followed_anew_is_not_left_waiting_for_a_reindex() {
+    let service = Service::with(&["home", "large"]);
+    write_many(&service, "large");
+    service.wait_for("SELECT count(*) FROM message", &(60 * 60 + 2));
+    let entries = service.entry("home", "home") + &service.entry("large", "large");
+
+    for mode in ["poll", "auto", "watch"] {
+        service.reindex(None);
+        service.configure(&format!("{entries}mode = '{mode}'\n"));
+        service.reindex(Some("large"));
+        service.wait_until("it is followed in another mode", |status| {
+            let large = &status.sources[1];
+            large.mode.name() == mode
+                && status
+                    .sources
+                    .iter()
+                    .all(|source| is_complete(source) && source.reindexing_since.is_none())
+        });
+    }
+    assert_eq!(service.find::<i64>("SELECT count(*) FROM message"), 60 * 60 + 2);
+    service.stop();
+}
+
+#[test]
+fn it_stops_at_any_moment_of_a_change() {
+    let mut folder = Service::with(&["home"]).stop();
+    for round in 0..15 {
+        let service = Service::start(folder);
+        write_many(&service, "large");
+        let (home, large) = (service.entry("home", "home"), service.entry("large", "large"));
+        let configs = [
+            format!("{home}{large}"),
+            format!("{home}{}", override_with(5 + round)),
+            service.entry("large", "home") + &service.entry("home", "large"),
+            home,
+        ];
+        for config in configs.iter().cycle().skip(round as usize).take(2) {
+            service.configure(config);
+            // From before the change is noticed until after it has taken effect.
+            thread::sleep(Duration::from_millis(u64::from(round) * 30));
+        }
+        folder = service.stop();
+    }
+
+    let service = Service::start(folder);
+    service.configure(&(service.entry("home", "home") + &service.entry("large", "large")));
+    service.wait_for("SELECT count(*) FROM message", &(60 * 60 + 1));
+    service.stop();
+}

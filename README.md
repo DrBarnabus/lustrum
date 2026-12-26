@@ -31,7 +31,7 @@ LUSTRUM_HOME=/path/to/a/folder cargo run --release --bin lustrumd
 
 In PowerShell, set the variable first: `$env:LUSTRUM_HOME = "C:\path\to\a\folder"`. A development build, without `--release`, doesn't start without it.
 
-It reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. It is read at the start.
+It reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. `lustrumd` takes up changes to it within a few seconds, without a restart. If it can't understand the file, it doesn't start, or goes on with what the file said before if it is already running, and logs what is wrong. If the file is deleted or emptied, or names no source any more, `lustrumd` goes back to the default folder after a minute.
 
 ```toml
 [[source]]
@@ -53,6 +53,8 @@ from = 2026-12-01    # optional; without it, applies to all dates
 ```
 
 A price here replaces everything that Lustrum knows about the price of that model from then on: calls in fast mode or limited to one region get no cost, and calls with a long context cost the normal rates.
+
+What was collected from a source stays when you remove it, or point it at another folder.
 
 ### Controlling the service
 
