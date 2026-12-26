@@ -1,4 +1,8 @@
-use lustrum_model::PriceOrigin::{self, Bundled, Downloaded, Override};
+use lustrum_model::{
+    LongContext,
+    PriceOrigin::{self, Bundled, Downloaded, Override},
+    TokenRates,
+};
 
 use super::*;
 
@@ -90,6 +94,42 @@ fn prices_from_before_a_restart_count_for_calls_after_it() {
     store.apply(&calls_at(&[100])).unwrap();
 
     assert_eq!(costs(&store), [Some(3)]);
+}
+
+#[test]
+fn prices_are_read_back_as_they_were_stored() {
+    let mut full = priced(200, 5);
+    full.long_context = Some(LongContext {
+        threshold_tokens: 200_000,
+        rates: TokenRates {
+            cache_write_1h: None,
+            ..priced(0, 7).rates
+        },
+    });
+    full.speed_multipliers.insert("fast".to_owned(), 2_000_000);
+    full.inference_region_multipliers.insert("us".to_owned(), 1_100_000);
+    let mut bare = price("model-b", 100);
+    bare.rates.cache_read = None;
+    bare.rates.cache_write_5m = None;
+    bare.rates.cache_write_1h = None;
+    bare.web_search_nanodollars = None;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store.db");
+    let mut store = Store::open(&path).unwrap();
+    store.replace_prices(Bundled, &[priced(0, 3)]).unwrap();
+    store
+        .replace_prices(Downloaded, &[bare.clone(), full.clone(), priced(100, 4)])
+        .unwrap();
+    drop(store);
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.prices(Override).unwrap(), []);
+    assert_eq!(store.prices(Bundled).unwrap(), [priced(0, 3)]);
+    assert_eq!(store.prices(Downloaded).unwrap(), [priced(100, 4), full.clone(), bare]);
+
+    full.speed_multipliers.clear();
+    store.replace_prices(Downloaded, std::slice::from_ref(&full)).unwrap();
+    assert_eq!(store.prices(Downloaded).unwrap(), [full]);
 }
 
 #[test]

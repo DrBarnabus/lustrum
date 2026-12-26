@@ -41,6 +41,11 @@ impl Store {
         self.write(|writer| writer.replace_prices(origin, prices))
     }
 
+    /// Every price of the origin that hasn't been withdrawn, by model and start.
+    pub fn prices(&self, origin: PriceOrigin) -> Result<Vec<Price>, WriteError> {
+        price::list(&self.connection, origin)
+    }
+
     /// Stores everything in the batch together with its checkpoint, or nothing at all.
     pub fn apply(&mut self, batch: &Batch) -> Result<(), WriteError> {
         self.apply_all([batch])

@@ -1,7 +1,7 @@
 use std::{cmp::Reverse, collections::BTreeMap};
 
-use lustrum_model::{Price, PriceOrigin, Timestamp, TokenRates};
-use rusqlite::{Row, params};
+use lustrum_model::{LongContext, Price, PriceOrigin, Timestamp, TokenRates};
+use rusqlite::{Connection, Row, params};
 
 use super::{Writer, integer, optional_integer};
 use crate::WriteError;
@@ -156,6 +156,20 @@ impl Rates {
             cache_write_1h: optional_integer(rates.cache_write_1h)?,
         })
     }
+
+    /// `None` without an input and output rate.
+    fn token_rates(&self) -> Result<Option<TokenRates>, WriteError> {
+        let (Some(input), Some(output)) = (self.input, self.output) else {
+            return Ok(None);
+        };
+        Ok(Some(TokenRates {
+            input: unsigned(input)?,
+            output: unsigned(output)?,
+            cache_read: self.cache_read.map(unsigned).transpose()?,
+            cache_write_5m: self.cache_write_5m.map(unsigned).transpose()?,
+            cache_write_1h: self.cache_write_1h.map(unsigned).transpose()?,
+        }))
+    }
 }
 
 impl Terms {
@@ -172,6 +186,26 @@ impl Terms {
                 Some(long) => Rates::new(&long.rates)?,
                 None => Rates::UNKNOWN,
             },
+        })
+    }
+
+    /// Without its multipliers.
+    fn price(&self, model: String) -> Result<Price, WriteError> {
+        let long_context = match (self.long_context_threshold, self.long_context_rates.token_rates()?) {
+            (Some(threshold), Some(rates)) => Some(LongContext {
+                threshold_tokens: unsigned(threshold)?,
+                rates,
+            }),
+            _ => None,
+        };
+        Ok(Price {
+            model,
+            starts_at: self.starts_at,
+            rates: self.rates.token_rates()?.ok_or(WriteError::UnexpectedValue)?,
+            long_context,
+            web_search_nanodollars: self.web_search.map(unsigned).transpose()?,
+            speed_multipliers: BTreeMap::new(),
+            inference_region_multipliers: BTreeMap::new(),
         })
     }
 
@@ -200,6 +234,50 @@ impl Terms {
     }
 }
 
+pub fn list(connection: &Connection, origin: PriceOrigin) -> Result<Vec<Price>, WriteError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT price.*, model.name FROM price JOIN model ON model.id = model_id
+         WHERE origin = ?1 AND NOT withdrawn ORDER BY model.name, starts_at",
+    )?;
+    let rows = statement.query_map([origin.name()], |row| {
+        Ok((row.get("id")?, row.get("name")?, Terms::read(row)?))
+    })?;
+    let mut prices = Vec::new();
+    for row in rows {
+        let (id, model, terms) = row?;
+        let mut price = terms.price(model)?;
+        for multiplier in load_multipliers(connection, id)? {
+            let multipliers = match multiplier.applies_to.as_str() {
+                SPEED => &mut price.speed_multipliers,
+                INFERENCE_REGION => &mut price.inference_region_multipliers,
+                _ => return Err(WriteError::UnexpectedValue),
+            };
+            if !multiplier.withdrawn {
+                multipliers.insert(multiplier.value, unsigned(multiplier.millionths)?);
+            }
+        }
+        prices.push(price);
+    }
+    Ok(prices)
+}
+
+fn load_multipliers(connection: &Connection, price_id: i64) -> Result<Vec<Multiplier>, WriteError> {
+    let mut statement = connection.prepare_cached("SELECT * FROM price_multiplier WHERE price_id = ?1")?;
+    let rows = statement.query_map([price_id], |row| {
+        Ok(Multiplier {
+            applies_to: row.get("applies_to")?,
+            value: row.get("value")?,
+            millionths: row.get("multiplier_millionths")?,
+            withdrawn: row.get("withdrawn")?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn unsigned(value: i64) -> Result<u64, WriteError> {
+    u64::try_from(value).map_err(|_| WriteError::UnexpectedValue)
+}
+
 impl Writer<'_> {
     pub fn price(&mut self, model_id: i64, at: i64, usage: &Usage) -> Result<Option<Cost>, WriteError> {
         if !self.caches.prices.contains_key(&model_id) {
@@ -224,24 +302,9 @@ impl Writer<'_> {
             })
         })?;
         for price in &mut prices {
-            price.multipliers = self.load_multipliers(price.id)?;
+            price.multipliers = load_multipliers(self.connection, price.id)?;
         }
         Ok(prices)
-    }
-
-    fn load_multipliers(&self, price_id: i64) -> Result<Vec<Multiplier>, WriteError> {
-        self.list(
-            "SELECT * FROM price_multiplier WHERE price_id = ?1",
-            [price_id],
-            |row| {
-                Ok(Multiplier {
-                    applies_to: row.get("applies_to")?,
-                    value: row.get("value")?,
-                    millionths: row.get("multiplier_millionths")?,
-                    withdrawn: row.get("withdrawn")?,
-                })
-            },
-        )
     }
 
     pub fn replace_prices(&mut self, origin: PriceOrigin, prices: &[Price]) -> Result<(), WriteError> {
