@@ -23,7 +23,7 @@ const PAUSE: Duration = if cfg!(test) {
     Duration::from_secs(2)
 };
 
-/// From a search that failed until the next one, unless something changes sooner.
+/// Until a search that failed, or that waits for the end of an import, is tried again, unless something changes sooner.
 const TIME_TO_RETRY: Duration = if cfg!(test) {
     Duration::from_millis(20)
 } else {
@@ -111,9 +111,10 @@ struct Search {
 
 impl Search {
     fn run(mut self, woken: &Receiver<()>) {
-        let mut has_failed = false;
-        while wait(woken, has_failed) && rest(woken) {
-            // Its end wakes this again.
+        let (mut has_failed, mut is_due) = (false, false);
+        while wait(woken, is_due) && rest(woken) {
+            is_due = true;
+            // Its end wakes this again, but it may never come.
             if self.status.is_reading_import() {
                 continue;
             }
@@ -129,6 +130,7 @@ impl Search {
                 );
             }
             has_failed = result.is_err();
+            is_due = has_failed;
         }
     }
 
@@ -186,8 +188,8 @@ fn largest_first(defects: &BTreeMap<i64, Defect>) -> Vec<Defect> {
 }
 
 /// Returns `false` if there is nothing more to look for.
-fn wait(woken: &Receiver<()>, has_failed: bool) -> bool {
-    if has_failed {
+fn wait(woken: &Receiver<()>, is_due: bool) -> bool {
+    if is_due {
         woken.recv_timeout(TIME_TO_RETRY) != Err(RecvTimeoutError::Disconnected)
     } else {
         woken.recv().is_ok()
@@ -409,6 +411,19 @@ mod tests {
 
         finder.wake();
 
+        home.wait_until_found(&["pear"]);
+    }
+
+    #[test]
+    fn a_source_that_hangs_in_its_import_does_not_keep_defects_from_being_found_for_ever() {
+        let mut home = Home::new();
+        home.is_complete(false);
+        home.store("pear", 1, 200, Some(100));
+        let finder = home.finder();
+
+        finder.wake();
+
+        // Nothing wakes it again.
         home.wait_until_found(&["pear"]);
     }
 

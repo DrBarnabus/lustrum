@@ -8,6 +8,7 @@ use std::{
     mem,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use lustrum_collect::{Online, claude_code::Progress};
@@ -19,6 +20,13 @@ use lustrum_model::{
 use lustrum_protocol::PROTOCOL_VERSION;
 
 use crate::{Config, ConfigError, Folders, Warning};
+
+/// For how long a source can say nothing in the middle of its import before nobody waits for its end any more.
+const LONGEST_SILENCE: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(60)
+};
 
 /// What the service is doing. Whoever does something notes it here, so that a client can be told without waiting for
 /// anything.
@@ -80,6 +88,8 @@ impl Configuration {
 #[derive(Debug)]
 struct Entry {
     source: Source,
+    /// When anything was last heard from it.
+    heard_at: Instant,
     state: Option<SourceState>,
     /// What was told when it was last online.
     online: Option<Online>,
@@ -270,11 +280,12 @@ impl StatusBoard {
         self.lock().iter().any(Entry::is_importing)
     }
 
-    /// Whether something is being imported right now. A source that has never answered may never do so.
+    /// Whether something is being imported right now. A source that has never answered, or no longer does, may never go
+    /// on.
     pub fn is_reading_import(&self) -> bool {
         let entries = self.lock();
-        let mut answering = entries.iter().filter(|entry| entry.state.is_some());
-        answering.any(Entry::is_importing)
+        let is_answering = |entry: &&Entry| entry.state.is_some() && entry.heard_at.elapsed() < LONGEST_SILENCE;
+        entries.iter().filter(is_answering).any(Entry::is_importing)
     }
 
     pub fn describe(&self) -> ServiceStatus {
@@ -308,7 +319,10 @@ impl StatusBoard {
     fn change<T>(&self, source: &str, change: impl FnOnce(&mut Entry) -> T) -> Option<T> {
         let mut entries = self.lock();
         let entry = entries.iter_mut().find(|entry| entry.source.name == source);
-        entry.map(change)
+        entry.map(|entry| {
+            entry.heard_at = Instant::now();
+            change(entry)
+        })
     }
 
     fn lock_configuration(&self) -> MutexGuard<'_, Configuration> {
@@ -343,6 +357,7 @@ impl Entry {
     fn new(source: &Source) -> Self {
         Self {
             source: source.clone(),
+            heard_at: Instant::now(),
             state: None,
             online: None,
             up_to_date_since: None,
