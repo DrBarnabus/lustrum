@@ -8,9 +8,9 @@ mod source;
 mod totals;
 
 pub use batch::{
-    Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Project, RecordedTotal,
-    RecordedUsage, Session, StartedBy, Thread, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolResult,
-    ToolStart, Turn, TurnSpan,
+    Batch, ClientRequest, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Project,
+    RecordedTotal, RecordedUsage, RequestPurpose, Session, StartedBy, Thread, ThreadId, ThreadKey, Tokens, Tool,
+    ToolCall, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
 pub use filter::{DateRange, Filter, Period, ProjectKey};
 pub use overview::{

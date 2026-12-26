@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use lustrum_model::{
-    Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, Project, RecordedTotal,
-    RecordedUsage, Session, StartedBy, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
-    ToolResult, ToolStart, Turn, TurnSpan,
+    Batch, ClientRequest, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, Project,
+    RecordedTotal, RecordedUsage, RequestPurpose, Session, StartedBy, Thread, ThreadId, ThreadKey, TokenRates, Tokens,
+    Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
 
 pub const AGENT: &str = "agent-a";
@@ -79,6 +79,21 @@ pub fn message(id: &str, position: u64) -> Message {
         context_tokens: None,
         model_calls: Vec::new(),
         tool_calls: Vec::new(),
+    }
+}
+
+pub fn client_request(id: &str, position: u64) -> ClientRequest {
+    ClientRequest {
+        id: id.to_owned(),
+        thread: main_thread("session-1"),
+        purpose: RequestPurpose::Compaction,
+        position,
+        started_at: 100,
+        ended_at: 200,
+        turn: None,
+        location: None,
+        effort: None,
+        model_calls: Vec::new(),
     }
 }
 
@@ -166,6 +181,11 @@ pub fn busy_batch() -> Batch {
                 ..message("message-2", 1)
             },
         ],
+        client_requests: vec![ClientRequest {
+            turn: Some("turn-1".to_owned()),
+            model_calls: vec![model_call(40)],
+            ..client_request("request-1", 1)
+        }],
         tool_starts: vec![ToolStart {
             tool_call: "call-1".to_owned(),
             started_at: 150,

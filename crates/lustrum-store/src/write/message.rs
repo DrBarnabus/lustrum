@@ -1,7 +1,13 @@
-use lustrum_model::Message;
+use lustrum_model::{ClientRequest, Message, ModelCall};
 use rusqlite::{Row, params};
 
-use super::{Writer, integer, model_call::Calls, optional_integer, prefer, source::Item};
+use super::{
+    Writer, integer,
+    model_call::{self, Calls},
+    optional_integer, prefer,
+    source::Item,
+    tool_call::Call,
+};
 use crate::WriteError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +23,9 @@ struct Facts {
     context_tokens: Option<i64>,
     source_item_id: i64,
     source_position: i64,
+    /// Only a client request has one.
+    purpose: Option<String>,
+    request_turn: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +61,8 @@ impl StoredMessage {
                     context_tokens: row.get("context_tokens")?,
                     source_item_id: row.get("source_item_id")?,
                     source_position: row.get("source_position")?,
+                    purpose: row.get("purpose")?,
+                    request_turn: row.get("request_turn")?,
                 },
             },
         })
@@ -80,33 +91,48 @@ impl Described {
                 context_tokens: prefer(is_later, new.context_tokens, old.context_tokens),
                 source_item_id: old.source_item_id,
                 source_position: old.source_position,
+                purpose: prefer(is_later, new.purpose, old.purpose),
+                request_turn: prefer(is_later, new.request_turn, old.request_turn),
             },
         }
     }
 }
 
 impl Writer<'_> {
-    /// A message belongs wholly to one item's copy: the earliest, or on a tie the one whose source name and then
-    /// item name sorts first.
     pub fn store_message(&mut self, item: &Item<'_>, message: &Message) -> Result<(), WriteError> {
         // Everything named is looked up even if this copy loses, so the same rows exist whichever copy arrives first.
         let read_now = self.describe_message(item, message)?;
-        let mut calls = Vec::with_capacity(message.model_calls.len());
-        for call in &message.model_calls {
-            calls.push(self.describe_model_call(call)?);
-        }
+        let calls = self.describe_model_calls(&message.model_calls)?;
         let mut tool_calls = Vec::with_capacity(message.tool_calls.len());
         for call in &message.tool_calls {
             tool_calls.push((call.id.as_str(), self.describe_tool_call(item, call)?));
         }
+        self.store_copy(item, &message.id, read_now, calls, tool_calls)
+    }
 
+    pub fn store_client_request(&mut self, item: &Item<'_>, request: &ClientRequest) -> Result<(), WriteError> {
+        let read_now = self.describe_client_request(item, request)?;
+        let calls = self.describe_model_calls(&request.model_calls)?;
+        self.store_copy(item, &request.id, read_now, calls, Vec::new())
+    }
+
+    /// A message belongs wholly to one item's copy: the earliest, or on a tie the one whose source name and then
+    /// item name sorts first.
+    fn store_copy(
+        &mut self,
+        item: &Item<'_>,
+        external_id: &str,
+        read_now: Described,
+        calls: Vec<model_call::Facts>,
+        tool_calls: Vec<(&str, Call)>,
+    ) -> Result<(), WriteError> {
         let stored = self.find(
             "SELECT * FROM message WHERE external_id = ?1",
-            [&message.id],
+            [external_id],
             StoredMessage::read,
         )?;
         let Some(stored) = stored else {
-            let id = self.insert_message(&message.id, &read_now)?;
+            let id = self.insert_message(external_id, &read_now)?;
             self.store_model_calls(id, Calls::Replaced(calls), read_now.facts.occurred_at)?;
             return self.store_message_tool_calls(id, true, tool_calls);
         };
@@ -114,8 +140,8 @@ impl Writer<'_> {
         let known = &stored.described;
         let is_same_item = known.facts.source_item_id == item.id;
         if !is_same_item && !self.is_earlier(item, read_now.facts.occurred_at, &known.facts)? {
-            for call in &message.tool_calls {
-                self.tool_call(&call.id)?;
+            for (call, _) in tool_calls {
+                self.tool_call(call)?;
             }
             return Ok(());
         }
@@ -136,7 +162,7 @@ impl Writer<'_> {
         if described != stored.described {
             let changed = described.facts != stored.described.facts;
             let change_number = self.changes.next_if(changed, stored.change_number);
-            self.save_message(change_number, &message.id, &described)?;
+            self.save_message(change_number, external_id, &described)?;
         }
         let occurred_at = described.facts.occurred_at;
         self.store_model_calls(stored.id, calls, occurred_at)?;
@@ -172,8 +198,40 @@ impl Writer<'_> {
                 context_tokens: optional_integer(message.context_tokens)?,
                 source_item_id: item.id,
                 source_position: integer(message.positions.first)?,
+                purpose: None,
+                request_turn: None,
             },
         })
+    }
+
+    fn describe_client_request(&mut self, item: &Item<'_>, request: &ClientRequest) -> Result<Described, WriteError> {
+        let position = integer(request.position)?;
+        Ok(Described {
+            reading: item.reading,
+            last_position: position,
+            facts: Facts {
+                thread_id: self.thread(item, &request.thread)?,
+                turn_id: None,
+                location_id: match &request.location {
+                    Some(location) => Some(self.location(item, location)?),
+                    None => None,
+                },
+                occurred_at: request.started_at,
+                ended_at: request.ended_at.max(request.started_at),
+                stop_reason: None,
+                skill_id: None,
+                effort: request.effort.clone(),
+                context_tokens: None,
+                source_item_id: item.id,
+                source_position: position,
+                purpose: Some(request.purpose.name().to_owned()),
+                request_turn: request.turn.clone(),
+            },
+        })
+    }
+
+    fn describe_model_calls(&mut self, calls: &[ModelCall]) -> Result<Vec<model_call::Facts>, WriteError> {
+        calls.iter().map(|call| self.describe_model_call(call)).collect()
     }
 
     fn is_earlier(&self, item: &Item<'_>, occurred_at: i64, known: &Facts) -> Result<bool, WriteError> {
@@ -199,15 +257,16 @@ impl Writer<'_> {
         self.execute(
             "INSERT INTO message (change_number, external_id, thread_id, turn_id, location_id, occurred_at, ended_at,
                                   stop_reason, skill_id, effort, context_tokens, source_item_id, source_position,
-                                  last_source_position, reading)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                                  last_source_position, reading, purpose, request_turn)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT (external_id) DO UPDATE SET
                  change_number = excluded.change_number, thread_id = excluded.thread_id, turn_id = excluded.turn_id,
                  location_id = excluded.location_id, occurred_at = excluded.occurred_at,
                  ended_at = excluded.ended_at, stop_reason = excluded.stop_reason, skill_id = excluded.skill_id,
                  effort = excluded.effort, context_tokens = excluded.context_tokens,
                  source_item_id = excluded.source_item_id, source_position = excluded.source_position,
-                 last_source_position = excluded.last_source_position, reading = excluded.reading",
+                 last_source_position = excluded.last_source_position, reading = excluded.reading,
+                 purpose = excluded.purpose, request_turn = excluded.request_turn",
             params![
                 change_number,
                 external_id,
@@ -223,7 +282,9 @@ impl Writer<'_> {
                 facts.source_item_id,
                 facts.source_position,
                 described.last_position,
-                described.reading
+                described.reading,
+                facts.purpose,
+                facts.request_turn
             ],
         )
     }

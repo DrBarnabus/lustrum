@@ -7,7 +7,8 @@ use crate::{Timestamp, named::named, share};
 ///
 /// `None` always means "not seen in this batch". Anything may be described again, in the same batch or a later one,
 /// and what is known about it is combined. Describing each thing once per batch saves work for the store and its readers.
-/// A collector must make message and tool call IDs unique across all sessions and agents, even if an agent's own aren't.
+/// A collector must make the IDs of messages, client requests and tool calls unique across all sessions and agents, even
+/// if an agent's own aren't.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Batch {
     pub source: String,
@@ -24,6 +25,7 @@ pub struct Batch {
     pub turns: Vec<Turn>,
     pub turn_spans: Vec<TurnSpan>,
     pub messages: Vec<Message>,
+    pub client_requests: Vec<ClientRequest>,
     pub tool_starts: Vec<ToolStart>,
     pub tool_results: Vec<ToolResult>,
     pub compactions: Vec<Compaction>,
@@ -150,6 +152,37 @@ pub struct Message {
     /// Each call once, as the first record that holds it describes it. When a call is described again in the same
     /// reading, only a missing descriptor or input size is filled in, whatever the message's positions.
     pub tool_calls: Vec<ToolCall>,
+}
+
+/// A request that an agent's client made for itself. It counts as usage of its thread and as nothing else: it is no
+/// message, and shows no activity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientRequest {
+    /// Never that of a message.
+    pub id: String,
+    pub thread: ThreadKey,
+    pub purpose: RequestPurpose,
+    /// Follows the same rule as [`Positions`].
+    pub position: u64,
+    pub started_at: Timestamp,
+    pub ended_at: Timestamp,
+    /// The turn of the session's main thread that it was made in, whatever its own thread is. Unlike the turn of a
+    /// message, it may not exist.
+    pub turn: Option<String>,
+    pub location: Option<Location>,
+    pub effort: Option<String>,
+    /// Every step, in order.
+    pub model_calls: Vec<ModelCall>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum RequestPurpose {
+    Compaction,
+    WebFetch,
+    WebSearch,
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -314,7 +347,7 @@ pub struct RecordedUsage {
     pub cost_nanodollars: Option<u64>,
 }
 
-named!(ModelCallKind, Outcome, StartedBy, ToolKind);
+named!(ModelCallKind, Outcome, RequestPurpose, StartedBy, ToolKind);
 
 #[cfg(test)]
 mod tests {

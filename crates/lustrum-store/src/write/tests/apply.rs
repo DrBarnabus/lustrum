@@ -1,8 +1,8 @@
 use std::fs;
 
 use lustrum_model::{
-    Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, SourceItem, StartedBy, ToolResult,
-    ToolStart, Turn, TurnSpan,
+    Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, RequestPurpose, SourceItem, StartedBy,
+    ToolResult, ToolStart, Turn, TurnSpan,
 };
 use rusqlite::ErrorCode;
 
@@ -1128,6 +1128,60 @@ fn every_kind_of_model_call_can_be_stored() {
     let stored = column::<String>(&store, "SELECT kind FROM model_call ORDER BY position");
     let names: Vec<_> = ModelCallKind::ALL.iter().map(|kind| kind.name()).collect();
     assert_eq!(stored, names);
+}
+
+#[test]
+fn a_client_request_can_have_every_purpose() {
+    let mut store = empty_store();
+    let mut batch = batch("item-1");
+    batch.client_requests = (0..)
+        .zip(RequestPurpose::ALL)
+        .map(|(position, &purpose)| ClientRequest {
+            purpose,
+            ..client_request(&format!("request-{position}"), position, 100)
+        })
+        .collect();
+
+    store.apply(&batch).unwrap();
+
+    let stored = column::<String>(&store, "SELECT purpose FROM message ORDER BY external_id");
+    let names: Vec<_> = RequestPurpose::ALL.iter().map(|purpose| purpose.name()).collect();
+    assert_eq!(stored, names);
+}
+
+#[test]
+fn a_client_request_is_priced_on_its_own_thread_and_makes_no_turn() {
+    let mut store = empty_store();
+    store
+        .replace_prices(PriceOrigin::Bundled, &[price("model-a", 0)])
+        .unwrap();
+    let mut batch = batch("item-1");
+    let subagent = ThreadKey {
+        thread: ThreadId::Subagent("agent-1".to_owned()),
+        ..main_thread("session-1")
+    };
+    for (id, thread, input) in [
+        ("request-1", main_thread("session-1"), 1_000_000),
+        ("request-2", subagent, 2_000_000),
+    ] {
+        batch.client_requests.push(ClientRequest {
+            thread,
+            turn: Some("turn-1".to_owned()),
+            model_calls: vec![model_call("model-a", input, 0)],
+            ..client_request(id, 5, 100)
+        });
+    }
+
+    store.apply(&batch).unwrap();
+
+    let costs = "SELECT thread.external_id || ' ' || cost_nanodollars FROM model_call
+                 JOIN message ON message.id = message_id JOIN thread ON thread.id = thread_id
+                 WHERE request_turn = 'turn-1' ORDER BY 1";
+    assert_eq!(column::<String>(&store, costs), [" 3000000000", "agent-1 6000000000"]);
+    assert_eq!(value::<i64>(&store, "SELECT count(*) FROM turn"), 0);
+    let twice = with_input(price("model-a", 0), 6);
+    store.replace_prices(PriceOrigin::Bundled, &[twice]).unwrap();
+    assert_eq!(column::<String>(&store, costs), [" 6000000000", "agent-1 12000000000"]);
 }
 
 #[test]

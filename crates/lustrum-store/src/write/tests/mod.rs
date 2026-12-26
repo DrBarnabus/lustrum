@@ -7,8 +7,8 @@ mod runs;
 use std::collections::BTreeMap;
 
 use lustrum_model::{
-    Batch, Location, Message, ModelCall, ModelCallKind, Positions, Price, Session, Source, SourceMode, SourceState,
-    Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
+    Batch, ClientRequest, Location, Message, ModelCall, ModelCallKind, Positions, Price, RequestPurpose, Session,
+    Source, SourceMode, SourceState, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind,
 };
 use rusqlite::{
     Connection,
@@ -64,7 +64,7 @@ const CONTENTS: &[(&str, &str)] = &[
         "message",
         "SELECT message.change_number, message.external_id, session.external_id, thread.external_id, turn.external_id,
                 location.directory, location.branch, occurred_at, ended_at, stop_reason, descriptor.value,
-                message.effort, context_tokens, source.name, source_item.name, source_position
+                message.effort, context_tokens, source.name, source_item.name, source_position, purpose, request_turn
          FROM message JOIN thread ON thread.id = message.thread_id JOIN session ON session.id = session_id
          LEFT JOIN turn ON turn.id = turn_id LEFT JOIN location ON location.id = location_id
          LEFT JOIN descriptor ON descriptor.id = skill_id JOIN source_item ON source_item.id = source_item_id
@@ -262,6 +262,21 @@ fn message(id: &str, position: u64, occurred_at: i64) -> Message {
         context_tokens: None,
         model_calls: Vec::new(),
         tool_calls: Vec::new(),
+    }
+}
+
+fn client_request(id: &str, position: u64, started_at: i64) -> ClientRequest {
+    ClientRequest {
+        id: id.to_owned(),
+        thread: main_thread("session-1"),
+        purpose: RequestPurpose::Compaction,
+        position,
+        started_at,
+        ended_at: started_at,
+        turn: None,
+        location: None,
+        effort: None,
+        model_calls: Vec::new(),
     }
 }
 

@@ -123,8 +123,10 @@ fn wait_until_stored(
     Ok(stored_at)
 }
 
-/// A tool call has no message until the call itself has been read, and may only be known from its result.
+/// Client requests are no messages. A tool call has no message until the call itself has been read, and may only be known
+/// from its result.
 fn count_events(database: &Connection) -> Result<u32, Error> {
-    let query = "SELECT (SELECT count(*) FROM message) + (SELECT count(message_id) FROM tool_call)";
+    let query = "SELECT (SELECT count(*) FROM message WHERE purpose IS NULL)
+                 + (SELECT count(message_id) FROM tool_call)";
     Ok(database.query_row(query, [], |row| row.get(0))?)
 }

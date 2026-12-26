@@ -109,7 +109,7 @@ mod tests {
         INSERT INTO thread (id, change_number, session_id, external_id) VALUES (1, 1, 1, '');
         INSERT INTO turn VALUES (1, 1, 1, 'turn-1', 1000, 'person', 1);
         INSERT INTO turn_span VALUES (1, 'span-1', 1, 9000, 8000, 1);
-        INSERT INTO message VALUES (1, 1, 'message-1', 1, 1, 1, 2000, 2500, 'tool_use', NULL, NULL, 1200, 1, 0, 0, 1);
+        INSERT INTO message VALUES (1, 1, 'message-1', 1, 1, 1, 2000, 2500, 'tool_use', NULL, NULL, 1200, 1, 0, 0, 1, NULL, NULL);
         INSERT INTO model_call VALUES (1, 0, 1, 'message', 1, NULL, NULL, 0, 200, 50, 10, 1000, 0, 0, 1350000, 1, 0);
         INSERT INTO tool_call VALUES
             (1, 1, 'call-1', 1, 1, 1, 2000, 2000, 5000, 'derived', 'succeeded', 40, 900, 1, 512, 1, 1);
@@ -279,6 +279,9 @@ mod tests {
             "UPDATE source SET state = 'other'",
             "UPDATE tool SET kind = 'guessed'",
             "UPDATE turn SET started_by = 'other'",
+            "UPDATE message SET purpose = 'guessed', turn_id = NULL",
+            "UPDATE message SET purpose = 'compaction'",
+            "UPDATE message SET request_turn = 'turn-1'",
         ] {
             assert_rejected(&connection, statement);
         }
@@ -300,6 +303,9 @@ mod tests {
                  INSERT INTO thread (change_number, session_id, external_id) VALUES (2, 1, 'no-known-parent');
                  INSERT INTO thread (change_number, session_id, external_id, spawning_tool_call_id)
                      VALUES (2, 1, 'call-not-seen-yet', 4);
+                 INSERT INTO message (change_number, external_id, thread_id, occurred_at, ended_at, source_item_id,
+                                      source_position, last_source_position, reading, purpose, request_turn)
+                     VALUES (2, 'request-1', 1, 2000, 2500, 1, 0, 0, 1, 'other', 'turn-not-seen-yet');
                  INSERT INTO session (change_number, agent_type, external_id) VALUES (2, 'agent-a', 'only-an-id');",
             )
             .unwrap();

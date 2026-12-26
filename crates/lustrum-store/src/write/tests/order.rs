@@ -31,6 +31,7 @@ enum Record {
     Turn(Turn),
     TurnSpan(TurnSpan),
     Message(Message),
+    ClientRequest(ClientRequest),
     ToolStart(ToolStart),
     ToolResult(ToolResult),
     Compaction(Compaction),
@@ -151,8 +152,8 @@ fn any_tool_call() -> impl Strategy<Value = ToolCall> {
         })
 }
 
-fn any_message() -> impl Strategy<Value = Message> {
-    let place = (text("/dir"), known("branch"), known("worktree"), known("/guess")).prop_map(
+fn any_location() -> impl Strategy<Value = Location> {
+    (text("/dir"), known("branch"), known("worktree"), known("/guess")).prop_map(
         |(directory, branch, worktree, guessed_worktree)| Location {
             host: None,
             directory,
@@ -160,10 +161,34 @@ fn any_message() -> impl Strategy<Value = Message> {
             worktree,
             guessed_worktree,
         },
-    );
+    )
+}
+
+fn any_client_request() -> impl Strategy<Value = ClientRequest> {
+    (
+        (text("request"), thread_key(), select(RequestPurpose::ALL)),
+        (time(), 0..3_i64),
+        (known("turn"), option::of(any_location()), known("effort")),
+        vec(any_model_call(), 0..3),
+    )
+        .prop_map(
+            |((id, thread, purpose), (started_at, duration), (turn, location, effort), model_calls)| ClientRequest {
+                thread,
+                purpose,
+                ended_at: started_at + duration,
+                turn,
+                location,
+                effort,
+                model_calls,
+                ..client_request(&id, 0, started_at)
+            },
+        )
+}
+
+fn any_message() -> impl Strategy<Value = Message> {
     (
         (text("message"), thread_key(), time(), 0..3_i64),
-        (known("turn"), option::of(place), known("stop"), known("skill")),
+        (known("turn"), option::of(any_location()), known("stop"), known("skill")),
         (known("effort"), option::of(0..3_u64)),
         vec(any_model_call(), 0..3),
         vec(any_tool_call(), 0..3),
@@ -275,6 +300,7 @@ fn any_record() -> impl Strategy<Value = Record> {
         1 => turn.prop_map(Record::Turn),
         1 => span.prop_map(Record::TurnSpan),
         6 => any_message().prop_map(Record::Message),
+        2 => any_client_request().prop_map(Record::ClientRequest),
         1 => start.prop_map(Record::ToolStart),
         2 => any_result().prop_map(Record::ToolResult),
         1 => compaction.prop_map(Record::Compaction),
@@ -282,7 +308,8 @@ fn any_record() -> impl Strategy<Value = Record> {
     ]
 }
 
-/// What a newer parser makes of the same line. It may understand anything differently but the ID and time of a message.
+/// What a newer parser makes of the same line. It may understand anything differently but the ID and time of a message or
+/// client request.
 fn read_again(old: &Record, new: Record) -> Record {
     match (old, new) {
         (Record::Message(old), Record::Message(mut new)) => {
@@ -299,7 +326,15 @@ fn read_again(old: &Record, new: Record) -> Record {
                 ..new
             })
         }
-        (Record::Message(_), _) | (_, Record::Message(_)) => old.clone(),
+        (Record::ClientRequest(old), Record::ClientRequest(new)) => Record::ClientRequest(ClientRequest {
+            id: old.id.clone(),
+            started_at: old.started_at,
+            ended_at: old.started_at + new.ended_at - new.started_at,
+            ..new
+        }),
+        (Record::Message(_) | Record::ClientRequest(_), _) | (_, Record::Message(_) | Record::ClientRequest(_)) => {
+            old.clone()
+        }
         (_, new) => new,
     }
 }
@@ -392,6 +427,16 @@ fn settled(mut files: Vec<File>) -> Vec<File> {
                         }
                     }
                 }
+                if let Record::ClientRequest(request) = record {
+                    let duration = request.ended_at - request.started_at;
+                    let start = *starts.entry(request.id.clone()).or_insert(request.started_at);
+                    request.started_at = if seen.insert(request.id.clone()) {
+                        start
+                    } else {
+                        request.started_at.max(start)
+                    };
+                    request.ended_at = request.started_at + duration;
+                }
                 let key = match record {
                     Record::Turn(turn) => format!("{:?} {}", turn.thread, turn.id),
                     Record::Compaction(compaction) => format!("{:?} {}", compaction.thread, compaction.id),
@@ -449,6 +494,7 @@ fn read(item: usize, reading: &Reading, from: usize, to: usize, merges: bool) ->
                     None => batch.messages.push(message),
                 }
             }
+            Record::ClientRequest(request) => batch.client_requests.push(ClientRequest { position, ..request }),
             Record::ToolStart(start) => batch.tool_starts.push(start),
             Record::ToolResult(result) => batch.tool_results.push(result),
             Record::Compaction(compaction) => batch.compactions.push(compaction),
@@ -634,7 +680,9 @@ fn unknown_places(batches: &[Batch]) -> BTreeMap<String, Option<String>> {
             let guess = session.guessed_project.as_ref().map(|project| &project.root_path);
             add(session.id.clone(), session.project.is_some(), guess);
         }
-        for location in batch.messages.iter().filter_map(|message| message.location.as_ref()) {
+        let of_messages = batch.messages.iter().map(|message| &message.location);
+        let of_requests = batch.client_requests.iter().map(|request| &request.location);
+        for location in of_messages.chain(of_requests).flatten() {
             let place = format!(
                 "{} {}",
                 location.directory,

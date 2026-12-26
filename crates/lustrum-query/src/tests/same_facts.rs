@@ -3,15 +3,15 @@
 use std::fs;
 
 use lustrum_model::{
-    Batch, Compaction, Location, Message, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, Session, Thread,
-    ThreadId, ThreadKey, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
+    Batch, ClientRequest, Compaction, Location, Message, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage,
+    Session, Thread, ThreadId, ThreadKey, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
 use lustrum_store::Store;
 use proptest::{collection::vec, option, prelude::*};
 
 use super::{
     Fixture,
-    facts::{SOURCES, batch, message, model_call, price, tool_call},
+    facts::{SOURCES, batch, client_request, message, model_call, price, tool_call},
 };
 use crate::RebuildReason;
 
@@ -134,6 +134,25 @@ prop_compose! {
     }
 }
 
+fn any_client_request() -> impl Strategy<Value = ClientRequest> {
+    let calls = vec((known("model"), 0..3_u64), 0..3);
+    ((0..3_u8, thread_key()), 0..6_u64, (time(), 0..3_i64), calls).prop_map(
+        |((id, thread), position, (started_at, duration), calls)| ClientRequest {
+            thread,
+            started_at,
+            ended_at: started_at + duration,
+            model_calls: calls
+                .into_iter()
+                .map(|(model, input)| lustrum_model::ModelCall {
+                    model,
+                    ..model_call(input)
+                })
+                .collect(),
+            ..client_request(&format!("request-{id}"), position)
+        },
+    )
+}
+
 fn any_result() -> impl Strategy<Value = ToolResult> {
     let outcome = prop_oneof![Just(Outcome::Succeeded), Just(Outcome::Failed), Just(Outcome::Denied)];
     (tool_call_id(), time(), outcome, option::of(0..3_u64)).prop_map(|(tool_call, ended_at, outcome, result_bytes)| {
@@ -223,7 +242,7 @@ prop_compose! {
         threads in vec(any_thread(), 0..3),
         turns in vec(any_turn(), 0..3),
         turn_spans in vec(any_turn_span(), 0..3),
-        messages in vec(any_message(), 0..5),
+        said in (vec(any_message(), 0..5), vec(any_client_request(), 0..3)),
         tool_starts in vec((tool_call_id(), time()), 0..3),
         tool_results in vec(any_result(), 0..4),
         more in (vec(any_compaction(), 0..3), vec(any_recorded_total(), 0..3)),
@@ -236,7 +255,8 @@ prop_compose! {
             threads,
             turns,
             turn_spans,
-            messages,
+            messages: said.0,
+            client_requests: said.1,
             tool_starts: tool_starts
                 .into_iter()
                 .map(|(tool_call, started_at)| ToolStart { tool_call, started_at })

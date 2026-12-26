@@ -473,12 +473,12 @@ fn an_overview_and_a_report_include_the_latest_commits() {
     let report = report_by_day(&supervisor, filter()).unwrap();
 
     assert_eq!((empty.period, empty.totals), (None, Totals::ZERO));
-    // Three calls, with 10, 20 and 30 tokens of input.
-    assert_eq!((busy.totals.sessions, busy.totals.usage.tokens.input), (1, 60));
+    // Three calls, with 10, 20 and 30 tokens of input, and a client request with 40.
+    assert_eq!((busy.totals.sessions, busy.totals.usage.tokens.input), (1, 100));
     let Report::Usage(report) = report else {
         panic!("{report:?}");
     };
-    assert_eq!((report.total.sessions, report.total.usage.tokens.input), (2, 60));
+    assert_eq!((report.total.sessions, report.total.usage.tokens.input), (2, 100));
     assert_eq!(supervisor.worker_id(), worker);
 }
 

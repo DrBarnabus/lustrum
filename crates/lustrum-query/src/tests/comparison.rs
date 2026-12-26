@@ -33,7 +33,7 @@ pub const FACTS: &[(&str, &str)] = &[
         "SELECT id, thread_id, turn_id, location_id, skill_id, occurred_at, ended_at,
                 (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id,
                 (SELECT source_id FROM source_item WHERE source_item.id = source_item_id) AS source_id
-         FROM message",
+         FROM message WHERE purpose IS NULL",
     ),
     (
         "model_call",

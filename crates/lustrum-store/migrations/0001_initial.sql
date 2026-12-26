@@ -196,6 +196,7 @@ CREATE TABLE turn_span (
     PRIMARY KEY (turn_id, external_id)
 ) STRICT, WITHOUT ROWID;
 
+-- Also holds client requests, which are the rows with a purpose. They are no messages, and count only as usage.
 CREATE TABLE message (
     id INTEGER PRIMARY KEY,
     change_number INTEGER NOT NULL,
@@ -212,7 +213,13 @@ CREATE TABLE message (
     source_item_id INTEGER NOT NULL REFERENCES source_item (id),
     source_position INTEGER NOT NULL,
     last_source_position INTEGER NOT NULL,
-    reading INTEGER NOT NULL
+    reading INTEGER NOT NULL,
+    purpose TEXT CHECK (purpose IN ('compaction', 'web_fetch', 'web_search', 'other')),
+    -- What the turn of a client request is called on the main thread of its session, whatever its own thread is. It has
+    -- no turn_id, because there may be no such turn.
+    request_turn TEXT,
+    CHECK (purpose IS NOT NULL OR request_turn IS NULL),
+    CHECK (purpose IS NULL OR turn_id IS NULL)
 ) STRICT;
 
 -- One row per internal step, so that each step can be priced again from its own input size.
@@ -314,5 +321,6 @@ CREATE INDEX tool_call_by_change ON tool_call (change_number);
 CREATE INDEX compaction_by_change ON compaction (change_number);
 CREATE INDEX recorded_total_by_change ON recorded_total (change_number);
 
+CREATE INDEX client_request ON message (id) WHERE purpose IS NOT NULL;
 CREATE INDEX message_by_thread ON message (thread_id, occurred_at);
 CREATE INDEX tool_call_by_message ON tool_call (message_id);

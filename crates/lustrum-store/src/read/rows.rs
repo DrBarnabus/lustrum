@@ -13,6 +13,8 @@ mod private {
         /// A joined table whose values in the row can change. Those from any other joined table never do.
         const INCLUDES: Option<&'static str>;
         const SELECT: &'static str;
+        /// Which of the table's rows are of this kind, unless all are. It must never change for a row.
+        const ONLY: Option<&'static str>;
         const COUNT: Option<&'static str>;
 
         fn read(row: &Row<'_>) -> rusqlite::Result<Self>;
@@ -23,7 +25,7 @@ use private::Query;
 macro_rules! rows {
     ($(
         $(#[$about:meta])*
-        $name:ident from $table:literal $(joined with $joins:literal)? $(including changes of $includes:literal)?
+        $name:ident from $table:literal $(only $only:literal)? $(joined with $joins:literal)? $(including changes of $includes:literal)?
         $(counted by $count:literal)? {
             $($(#[$about_field:meta])* $field:ident: $type:ty = $column:literal,)*
         }
@@ -40,6 +42,7 @@ macro_rules! rows {
             const TABLE: &'static str = $table;
             const INCLUDES: Option<&'static str> = [$(Some($includes),)? None][0];
             const COUNT: Option<&'static str> = [$(Some($count),)? None][0];
+            const ONLY: Option<&'static str> = [$(Some($only),)? None][0];
             const SELECT: &'static str =
                 concat!("SELECT 0", $(", ", $column,)* " FROM ", $table, $(" ", $joins)?);
 
@@ -132,10 +135,11 @@ rows! {
         duration_ms: i64 = "turn_span.duration_ms",
     }
 
-    Message from "message"
+    /// Client requests are left out, because they are no messages.
+    Message from "message" only "message.purpose IS NULL"
         joined with "JOIN thread ON thread.id = message.thread_id
                      JOIN source_item ON source_item.id = message.source_item_id"
-        counted by "SELECT max(id) FROM message" {
+        counted by "SELECT max(id) - (SELECT count(*) FROM message WHERE purpose IS NOT NULL) FROM message" {
         id: i64 = "message.id",
         session_id: i64 = "thread.session_id",
         thread_id: i64 = "message.thread_id",
@@ -152,6 +156,7 @@ rows! {
                      JOIN thread ON thread.id = message.thread_id
                      JOIN source_item ON source_item.id = message.source_item_id"
         including changes of "message" {
+        /// No [`Message`] has this ID if a client request made the call.
         message_id: i64 = "model_call.message_id",
         position: i64 = "model_call.position",
         /// The message turned out not to have this call, so it must not be counted.

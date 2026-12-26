@@ -124,6 +124,9 @@ impl Writer<'_> {
         for message in &batch.messages {
             self.store_message(item, message)?;
         }
+        for request in &batch.client_requests {
+            self.store_client_request(item, request)?;
+        }
         for start in &batch.tool_starts {
             self.store_tool_start(item, start)?;
         }

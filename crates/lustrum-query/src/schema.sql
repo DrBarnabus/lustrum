@@ -55,6 +55,7 @@ CREATE TABLE turn_span (
     duration_ms BIGINT NOT NULL
 );
 
+-- Client requests are left out.
 CREATE TABLE message (
     id BIGINT NOT NULL,
     session_id BIGINT NOT NULL,
@@ -67,7 +68,7 @@ CREATE TABLE message (
     ended_at BIGINT NOT NULL
 );
 
--- Withdrawn calls are left out.
+-- Withdrawn calls are left out. The message of a call that a client request made isn't in this copy.
 CREATE TABLE model_call (
     message_id BIGINT NOT NULL,
     position BIGINT NOT NULL,

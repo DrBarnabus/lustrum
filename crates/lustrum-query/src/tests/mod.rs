@@ -1,5 +1,6 @@
 mod activity;
 mod changes;
+mod client_requests;
 mod comparison;
 mod facts;
 mod overview;

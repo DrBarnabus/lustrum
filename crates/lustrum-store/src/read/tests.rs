@@ -1,8 +1,8 @@
 use std::{fs, path::PathBuf};
 
 use lustrum_model::{
-    Batch, Message, ModelCall, ModelCallKind, Positions, Session, Source, SourceMode, SourceState, ThreadId, ThreadKey,
-    Tokens, Tool, ToolCall, ToolKind, ToolStart,
+    Batch, ClientRequest, Message, ModelCall, ModelCallKind, Positions, RequestPurpose, Session, Source, SourceMode,
+    SourceState, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolStart,
 };
 use rusqlite::{params_from_iter, types::Null};
 use tempfile::TempDir;
@@ -381,6 +381,47 @@ fn a_tool_call_that_was_only_mentioned_has_no_message() {
 
     assert_eq!(calls.len(), 1);
     assert_eq!((calls[0].message_id, calls[0].tool_id), (None, None));
+}
+
+#[test]
+fn a_client_request_is_no_message_but_its_calls_are_read() {
+    let database = Database::new();
+    let mut store = Store::open(&database.path).unwrap();
+    let request = ClientRequest {
+        id: "request-1".to_owned(),
+        thread: message("message-1", 1, &[]).thread,
+        purpose: RequestPurpose::WebFetch,
+        position: 1,
+        started_at: 100,
+        ended_at: 200,
+        turn: None,
+        location: None,
+        effort: None,
+        model_calls: message("message-1", 1, &["call-1"]).model_calls,
+    };
+    let requests = Batch {
+        client_requests: vec![request],
+        ..batch()
+    };
+    let messages = Batch {
+        messages: vec![message("message-1", 2, &["call-1"])],
+        ..batch()
+    };
+    let mut reader = database.reader();
+
+    apply(&mut store, &requests);
+    let snapshot = reader.snapshot().unwrap();
+    assert!(all::<rows::Message>(&snapshot).is_empty() && changed::<rows::Message>(&snapshot, 0).is_empty());
+    assert_eq!(snapshot.count::<rows::Message>().unwrap(), Some(0));
+    assert_eq!(all::<rows::ModelCall>(&snapshot).len(), 1);
+    drop(snapshot);
+
+    apply(&mut store, &messages);
+    let snapshot = reader.snapshot().unwrap();
+    assert_eq!(all::<rows::Message>(&snapshot).len(), 1);
+    assert_eq!(all::<rows::Message>(&snapshot), changed::<rows::Message>(&snapshot, 0));
+    assert_eq!(snapshot.count::<rows::Message>().unwrap(), Some(1));
+    assert_eq!(all::<rows::ModelCall>(&snapshot).len(), 2);
 }
 
 fn plan(database: &Database, query: &str) -> Vec<String> {

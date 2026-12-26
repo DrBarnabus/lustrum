@@ -23,11 +23,12 @@ const PROJECTS: [Option<&str>; 3] = [None, Some("shop"), Some("site")];
 const BRANCHES: [Option<&str>; 3] = [None, Some("main"), Some("till")];
 const WORKTREES: [Option<&str>; 2] = [None, Some("/home/sam/shop-till")];
 const MODELS: [Option<&str>; 4] = [None, Some("model-a"), Some("model-b"), Some("model-c")];
-const DIMENSIONS: [Dimension; 6] = [
+pub const DIMENSIONS: [Dimension; 7] = [
     Dimension::Day,
     Dimension::Project,
     Dimension::Branch,
     Dimension::Model,
+    Dimension::Tool,
     Dimension::Skill,
     Dimension::Subagent,
 ];
@@ -87,7 +88,7 @@ struct Scene {
 }
 
 #[derive(Debug, Clone)]
-struct Work {
+pub struct Work {
     day: usize,
     projects: Vec<Option<&'static str>>,
     scenes: Vec<Scene>,
@@ -187,7 +188,7 @@ fn scene() -> impl Strategy<Value = Scene> {
     })
 }
 
-fn work() -> impl Strategy<Value = Work> {
+pub fn work() -> impl Strategy<Value = Work> {
     let projects = vec(select(PROJECTS.to_vec()), SESSIONS);
     (0..DAYS.len(), projects, vec(scene(), 0..9)).prop_map(|(day, projects, scenes)| Work { day, projects, scenes })
 }
@@ -206,7 +207,7 @@ fn thread_key(session: usize, strand: Strand) -> ThreadKey {
 }
 
 impl Work {
-    fn time(&self, minute: i64) -> i64 {
+    pub fn time(&self, minute: i64) -> i64 {
         at(&format!("{}T00:00Z", DAYS[self.day])) + minute * MINUTE
     }
 
@@ -215,7 +216,7 @@ impl Work {
         TimeZone::get(LONDON).unwrap().to_datetime(moment)
     }
 
-    fn batches(&self) -> Vec<Batch> {
+    pub fn batches(&self) -> Vec<Batch> {
         let mut batches: Vec<Batch> = SOURCES
             .iter()
             .map(|source| Batch {
@@ -309,11 +310,11 @@ impl Work {
 }
 
 #[derive(Debug, Clone)]
-struct Choice {
+pub struct Choice {
     first: i64,
     days: i64,
-    now: i64,
-    by: Dimension,
+    pub now: i64,
+    pub by: Dimension,
     projects: Vec<Option<&'static str>>,
     models: Vec<Option<&'static str>>,
     sources: Vec<&'static str>,
@@ -326,12 +327,12 @@ fn some_of<T: Clone + std::fmt::Debug + 'static>(values: &[T]) -> impl Strategy<
 }
 
 prop_compose! {
-    fn choice()(
+    pub fn choice()(
         first in 0..4_i64,
         days in 1..4_i64,
         days_to_now in -1..4_i64,
         time_of_day in prop_oneof![0..4 * 60_i64, 0..24 * 60_i64],
-        by in select(DIMENSIONS.to_vec()),
+        by in select(DIMENSIONS.to_vec()).prop_filter("has no usage", |by| *by != Dimension::Tool),
         projects in some_of(&PROJECTS),
         models in some_of(&MODELS),
         sources in some_of(&SOURCES),
@@ -361,7 +362,7 @@ impl Choice {
         (first, days_after(first, self.days - 1))
     }
 
-    fn filter(&self, work: &Work) -> Filter {
+    pub fn filter(&self, work: &Work) -> Filter {
         let (first, last) = self.dates(work);
         let key = |name: &Option<&str>| {
             name.map(|name| ProjectKey {

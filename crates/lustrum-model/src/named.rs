@@ -17,7 +17,7 @@ pub(crate) use named;
 mod tests {
     use serde::Serialize;
 
-    use crate::{ModelCallKind, Outcome, PriceOrigin, SourceMode, SourceState, StartedBy, ToolKind};
+    use crate::{ModelCallKind, Outcome, PriceOrigin, RequestPurpose, SourceMode, SourceState, StartedBy, ToolKind};
 
     fn assert_serialised_by_name<T: Copy + Serialize>(all: &[T], name: fn(T) -> &'static str) {
         for &value in all {
@@ -30,6 +30,7 @@ mod tests {
         assert_serialised_by_name(ModelCallKind::ALL, ModelCallKind::name);
         assert_serialised_by_name(Outcome::ALL, Outcome::name);
         assert_serialised_by_name(PriceOrigin::ALL, PriceOrigin::name);
+        assert_serialised_by_name(RequestPurpose::ALL, RequestPurpose::name);
         assert_serialised_by_name(SourceMode::ALL, SourceMode::name);
         assert_serialised_by_name(SourceState::ALL, SourceState::name);
         assert_serialised_by_name(StartedBy::ALL, StartedBy::name);

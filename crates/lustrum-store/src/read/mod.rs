@@ -119,17 +119,19 @@ impl Snapshot<'_> {
 
 /// Every row starts with its key, after a filler column.
 fn all_query<T: StoredRow>() -> String {
-    format!("{} ORDER BY 2", T::SELECT)
+    let only = T::ONLY.map(|only| format!("WHERE {only} ")).unwrap_or_default();
+    format!("{} {only}ORDER BY 2", T::SELECT)
 }
 
 fn changed_query<T: StoredRow>() -> String {
     let (select, table) = (T::SELECT, T::TABLE);
     let is_changed = |table: &str| format!("{table}.change_number > ?1");
     let own = is_changed(table);
+    let only = T::ONLY.map(|only| format!(" AND {only}")).unwrap_or_default();
     match T::INCLUDES {
-        None => format!("{select} WHERE {own}"),
+        None => format!("{select} WHERE {own}{only}"),
         Some(other) => format!(
-            "{select} WHERE {own} UNION ALL {select} WHERE {} AND NOT ({own})",
+            "{select} WHERE {own}{only} UNION ALL {select} WHERE {} AND NOT ({own}){only}",
             is_changed(other)
         ),
     }
