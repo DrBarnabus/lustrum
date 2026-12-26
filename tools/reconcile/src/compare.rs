@@ -85,6 +85,12 @@ pub struct Comparison {
     pub compared: Vec<Compared>,
 }
 
+impl Comparison {
+    pub fn with_total(&self) -> usize {
+        self.sessions - self.without_total
+    }
+}
+
 /// Orders the records of a session. The last part only picks one copy of a record that is stored under two sources.
 type RecordKey = (Option<Timestamp>, i64, Reverse<i64>);
 

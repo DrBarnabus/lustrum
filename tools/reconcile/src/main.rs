@@ -22,7 +22,7 @@ use lustrum_store::{OpenError, ReadError, ReadOnlyStore, WriteError};
 use compare::Comparison;
 use import::Skipped;
 
-/// Compares computed with recorded totals, and fails if they differ by more than they may.
+/// Compares computed with recorded totals, and fails if they differ by more than they may, or if too much is left out.
 #[derive(Parser)]
 struct Arguments {
     /// The Claude Code folder, which is only read. It is CLAUDE_CONFIG_DIR or ~/.claude if not given.
@@ -53,7 +53,7 @@ fn main() -> ExitCode {
     match claude_folder(Arguments::parse().folder).and_then(|folder| reconcile(&folder)) {
         Ok((comparison, skipped)) => {
             print!("{}", report::describe(&comparison, &skipped));
-            if limits::are_met(&comparison) {
+            if limits::are_met(&comparison, &skipped) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE

@@ -139,6 +139,16 @@ fn write_all(text: &mut String, comparison: &Comparison, skipped: &Skipped) -> f
         );
         write_limit(text, &rule, limit.is_met(comparison))?;
     }
+    write_limit(
+        text,
+        "At most one in ten of the sessions with a recorded total left out because a message ended after it",
+        limits::are_enough_current(comparison),
+    )?;
+    write_limit(
+        text,
+        "Every file can be read, and no line is malformed",
+        limits::is_everything_read(skipped),
+    )?;
     if !faults.is_empty() {
         writeln!(text, "\n## Failing cases\n")?;
         write_table(

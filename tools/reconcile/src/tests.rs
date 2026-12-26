@@ -212,7 +212,46 @@ fn only_a_total_that_nothing_ended_after_is_compared() {
         (4, 2, 1)
     );
     assert_eq!(only(&comparison).numbers(Measure::Input), Some((20, 20)));
-    assert!(are_met(&comparison));
+}
+
+#[test]
+fn too_many_sessions_whose_total_is_not_current_prove_nothing() {
+    let sessions = |outdated: usize, without_total: usize| {
+        let mut messages = Vec::new();
+        let mut totals = Vec::new();
+        for number in 0..20 + without_total {
+            let session = format!("session-{number}");
+            let ended_at = if number < outdated { 101 } else { 100 };
+            let calls = vec![call("claude-a", tokens(10, 1))];
+            messages.push(message(&session, ThreadId::Main, ended_at, calls));
+            if number < 20 {
+                totals.push(total(&session, 100, vec![usage("claude-a", 10, 1)]));
+            }
+        }
+        comparison_of(&[batch(messages, totals)], &prices())
+    };
+
+    assert!(are_met(&sessions(2, 0), &Skipped::default()));
+    // Sessions without a total are no reason to accept more.
+    for comparison in [sessions(3, 0), sessions(3, 20)] {
+        assert!(!are_met(&comparison, &Skipped::default()));
+        let text = describe(&comparison, &Skipped::default());
+        assert!(text.contains("- BROKEN: At most one in ten of the sessions"), "{text}");
+    }
+}
+
+#[test]
+fn what_cannot_be_read_fails() {
+    let comparison = session_of(vec![call("claude-a", tokens(10, 1))], vec![usage("claude-a", 10, 1)]);
+    let nothing = Skipped::default;
+    for (skipped, is_met) in [
+        (nothing(), true),
+        (Skipped { files: 1, ..nothing() }, false),
+        (Skipped { lines: 1, ..nothing() }, false),
+    ] {
+        assert_eq!(are_met(&comparison, &skipped), is_met, "{skipped:?}");
+        assert_eq!(!describe(&comparison, &skipped).contains("BROKEN"), is_met);
+    }
 }
 
 #[test]
@@ -310,7 +349,7 @@ fn a_total_is_exceeded_by_more_than_a_hundredth_of_it_however_small() {
         ]
     );
     assert_eq!(all_faults(&computed(3, 2)).len(), 2);
-    assert!(!are_met(&computed(3, 2)));
+    assert!(!are_met(&computed(3, 2), &Skipped::default()));
 }
 
 #[test]
@@ -336,8 +375,8 @@ fn a_shortfall_counts_overall_and_not_in_one_session() {
     let [output, cache_read] = SHORTFALL_LIMITS;
 
     // 16 of 1,000 is 1.6%.
-    assert!(output.is_met(&sessions(16)) && are_met(&sessions(16)));
-    assert!(!output.is_met(&sessions(17)) && !are_met(&sessions(17)));
+    assert!(output.is_met(&sessions(16)) && are_met(&sessions(16), &Skipped::default()));
+    assert!(!output.is_met(&sessions(17)) && !are_met(&sessions(17), &Skipped::default()));
     assert!(cache_read.is_met(&sessions(17)));
     assert_eq!(all_faults(&sessions(17)), []);
     let text = describe(&sessions(17), &Skipped::default());
@@ -511,7 +550,7 @@ fn a_recorded_cost_without_a_price_to_check_it_with_fails() {
 fn nothing_to_compare_is_not_a_success() {
     let comparison = comparison_of(&[], &prices());
 
-    assert!(!are_met(&comparison));
+    assert!(!are_met(&comparison, &Skipped::default()));
     assert!(describe(&comparison, &Skipped::default()).ends_with("There is nothing to compare.\n"));
 }
 
@@ -598,7 +637,7 @@ fn a_claude_code_folder_is_compared_without_being_changed_or_quoted() {
             only(&comparison).numbers(Measure::Output),
             Some((computed_output, recorded_output.into()))
         );
-        assert_eq!(are_met(&comparison), is_right);
+        assert_eq!(are_met(&comparison, &Skipped::default()), is_right);
         let text = describe(&comparison, &skipped);
         for private in [MARKER, SESSION, "orchard", folder.path().to_str().unwrap()] {
             assert!(!text.contains(private), "{text}");

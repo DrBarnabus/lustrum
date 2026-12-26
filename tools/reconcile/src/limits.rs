@@ -1,4 +1,7 @@
-use crate::compare::{Compared, Comparison, Measure};
+use crate::{
+    compare::{Compared, Comparison, Measure},
+    import::Skipped,
+};
 
 /// Why one model of one session fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,9 +72,20 @@ pub fn faults(compared: &Compared) -> impl Iterator<Item = Fault> {
     exceeding.chain(price)
 }
 
+/// Whether at most one in ten of the sessions with a recorded total are left out because it isn't current.
+pub fn are_enough_current(comparison: &Comparison) -> bool {
+    comparison.outdated * 10 <= comparison.with_total()
+}
+
+pub fn is_everything_read(skipped: &Skipped) -> bool {
+    (skipped.files, skipped.lines) == (0, 0)
+}
+
 /// Nothing to compare proves nothing, so it doesn't count as meeting them.
-pub fn are_met(comparison: &Comparison) -> bool {
-    !comparison.compared.is_empty()
+pub fn are_met(comparison: &Comparison, skipped: &Skipped) -> bool {
+    are_enough_current(comparison)
+        && is_everything_read(skipped)
+        && !comparison.compared.is_empty()
         && comparison
             .compared
             .iter()
