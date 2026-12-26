@@ -131,7 +131,7 @@ impl Search {
             }
         }
         self.checked = Some(latest);
-        if self.status.note_defects(self.defects.values().cloned()) {
+        if self.status.note_defects(largest_first(&self.defects).into_iter()) {
             self.changes.tell_of_status();
         }
         let milliseconds = started.elapsed().as_millis();
@@ -148,6 +148,13 @@ impl Search {
         }
         Ok(())
     }
+}
+
+fn largest_first(defects: &BTreeMap<i64, Defect>) -> Vec<Defect> {
+    let share = |defect: &Defect| defect.computed as f64 / defect.recorded as f64;
+    let mut defects: Vec<_> = defects.values().cloned().collect();
+    defects.sort_by(|one, other| share(other).total_cmp(&share(one)));
+    defects
 }
 
 /// Returns `false` if there is nothing more to look for.
@@ -329,9 +336,10 @@ mod tests {
             (Some("model-a"), Measure::Output, 200, 100)
         );
 
+        // The largest excess comes first, however late its session was stored.
         home.store("fig", 1, 300, Some(100));
         finder.wake();
-        home.wait_until_found(&["pear", "fig"]);
+        home.wait_until_found(&["fig", "pear"]);
 
         // The total of a session that goes on isn't current any more.
         home.store("pear", 2, 1, None);
