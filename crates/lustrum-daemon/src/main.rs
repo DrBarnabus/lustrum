@@ -81,7 +81,7 @@ fn run() -> Result<(), RunError> {
     }
     let program = env::current_exe().map_err(RunError::Executable)?;
     let mut daemon = Daemon::start(claim, program, Limits::default())?;
-    daemon.listen(inbox.stopper())?;
+    daemon.listen(&config, &inbox)?;
     let result = daemon.collect(&config, inbox);
     drop(daemon);
     result?;

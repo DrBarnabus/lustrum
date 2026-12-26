@@ -42,17 +42,20 @@ pub enum News {
 pub enum Status {
     /// It can't be reached, and is tried again from time to time.
     Offline,
-    Online {
-        following: Following,
-        /// Everything that couldn't be read the last time it was looked at.
-        failures: Vec<Failure>,
-        /// As in [`Collector::unread_files`].
-        unread_files: Vec<String>,
-        /// Whether it has the folder that its sessions are kept in. A new one only gets it with its first session.
-        has_sessions_folder: bool,
-        /// Whether everything that it had when it came online has been stored, apart from the failures.
-        is_complete: bool,
-    },
+    Online(Online),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Online {
+    pub following: Following,
+    /// Everything that couldn't be read the last time it was looked at.
+    pub failures: Vec<Failure>,
+    /// As in [`Collector::unread_files`].
+    pub unread_files: Vec<String>,
+    /// Whether it has the folder that its sessions are kept in. A new one only gets it with its first session.
+    pub has_sessions_folder: bool,
+    /// Whether everything that it had when it came online has been stored, apart from the failures.
+    pub is_complete: bool,
 }
 
 fn choose_following(
@@ -268,13 +271,13 @@ impl Worker {
         let mut is_outdated = false;
         let mut schedule = Schedule::new(self.intervals, watcher.is_some(), Instant::now());
         loop {
-            self.tell(Status::Online {
+            self.tell(Status::Online(Online {
                 following,
                 failures: self.collector.failures(),
                 unread_files: self.collector.unread_files().map(str::to_owned).collect(),
                 has_sessions_folder: self.watched.has_projects()?,
                 is_complete: self.is_complete,
-            })?;
+            }))?;
             let reports = self.receive(schedule.wait(Instant::now()))?;
             let now = Now::read();
             let mut fallback = None;

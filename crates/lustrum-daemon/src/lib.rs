@@ -11,6 +11,7 @@ mod platform;
 mod process;
 mod server;
 mod setup;
+mod status;
 mod supervisor;
 mod worker;
 

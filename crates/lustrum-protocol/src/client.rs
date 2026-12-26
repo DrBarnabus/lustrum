@@ -13,8 +13,8 @@ use std::{
 };
 
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, SessionPage, SessionsRequest,
-    Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, ServiceStatus, SessionPage,
+    SessionsRequest, Tools, ToolsRequest,
 };
 
 use crate::{
@@ -170,6 +170,10 @@ impl Client {
         &self.service
     }
 
+    pub fn status(&self) -> Result<Pending<ServiceStatus>, ClientError> {
+        self.ask(Request::Status, None)
+    }
+
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn overview(&self, request: OverviewRequest, slot: Option<&str>) -> Result<Pending<Overview>, ClientError> {
         self.ask(Request::Overview(request), slot)
@@ -311,6 +315,15 @@ pub trait FromAnswer: Sized {
     fn from_answer(answer: Answer) -> Option<Self>;
 }
 
+impl FromAnswer for ServiceStatus {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::Status(status) => Some(*status),
+            _ => None,
+        }
+    }
+}
+
 impl FromAnswer for Overview {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
@@ -364,7 +377,7 @@ impl FromAnswer for Subscribed {
     }
 }
 
-/// Notices of stored changes, at most two a second. Changes that come sooner share one.
+/// Notices of stored changes, and of the start and end of an import, at most two a second. Changes that come sooner share one.
 #[derive(Debug)]
 pub struct Changes {
     /// How fresh the data was at the start of the subscription.

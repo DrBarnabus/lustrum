@@ -67,13 +67,13 @@ fn complete(following: Following) -> News {
 }
 
 fn with_everything_stored(following: Following, is_complete: bool) -> News {
-    News::Status(Status::Online {
+    News::Status(Status::Online(Online {
         following,
         failures: vec![],
         unread_files: vec![],
         has_sessions_folder: true,
         is_complete,
-    })
+    }))
 }
 
 struct Followed {
@@ -104,7 +104,7 @@ impl Followed {
     #[track_caller]
     fn next(&mut self) -> News {
         let news = self.news.recv_timeout(LIMIT).expect("there should be news");
-        if let News::Status(Status::Online { following, .. }) = news {
+        if let News::Status(Status::Online(Online { following, .. })) = news {
             self.following = Some(following);
         }
         news
@@ -249,13 +249,13 @@ fn a_projects_folder_that_appears_or_is_replaced_is_watched() {
     };
     let mut followed = Followed::start(&home, SourceMode::Watch, options);
     let without_folder = |is_complete| {
-        News::Status(Status::Online {
+        News::Status(Status::Online(Online {
             following: WATCHING,
             failures: vec![],
             unread_files: vec![],
             has_sessions_folder: false,
             is_complete,
-        })
+        }))
     };
     assert_eq!(followed.next(), without_folder(false));
     assert_eq!(followed.next(), without_folder(true));
@@ -647,11 +647,11 @@ fn a_file_that_cannot_be_read_is_told_and_tried_again() {
     let mut followed = Followed::start(&home, SourceMode::Watch, watched_by(without_sweeps(), || Ok(())));
 
     let status = followed.until(|news| *news != online(WATCHING));
-    let News::Status(Status::Online {
+    let News::Status(Status::Online(Online {
         failures,
         is_complete: true,
         ..
-    }) = status
+    })) = status
     else {
         panic!("{status:?}");
     };

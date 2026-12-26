@@ -138,6 +138,11 @@ impl Connection {
             services.analytics.cancel(job);
         }
         let request = match request {
+            Request::Status => {
+                let freshness = services.changes.freshness();
+                let answer = Answer::Status(Box::new(services.status.describe()));
+                return self.send(ServiceMessage::Answer { id, freshness, answer });
+            }
             Request::Overview(request) => worker::Request::Overview(request),
             Request::Report(request) => worker::Request::Report(request),
             Request::Sessions(request) => worker::Request::Sessions(request),
@@ -152,11 +157,15 @@ impl Connection {
         let job = JobId::new();
         self.lock().waiting.push(Waiting { job, id, slot });
         let connection = Arc::downgrade(self);
+        let changes = Arc::clone(&services.changes);
+        // An import that began or ended meanwhile may have been under way when the data was read.
+        let was_importing = changes.freshness().is_importing;
         services
             .analytics
             .ask(job, Some(self.number), &request, move |outcome| {
                 if let Some(connection) = connection.upgrade() {
-                    connection.finish(job, outcome);
+                    let is_importing = was_importing || changes.freshness().is_importing;
+                    connection.finish(job, outcome, is_importing);
                 }
             });
     }
@@ -173,7 +182,7 @@ impl Connection {
         Some(old.job)
     }
 
-    fn finish(&self, job: JobId, outcome: Outcome) {
+    fn finish(&self, job: JobId, outcome: Outcome, is_importing: bool) {
         let mut state = self.lock();
         let Some(index) = state.waiting.iter().position(|waiting| waiting.job == job) else {
             return;
@@ -185,6 +194,7 @@ impl Connection {
                     id,
                     freshness: Freshness {
                         changed_at: answered.changed_at,
+                        is_importing,
                     },
                     answer,
                 },
@@ -376,7 +386,10 @@ mod tests {
         };
         let mut notice = |news: Option<i64>, now| {
             if news.is_some() {
-                subscription.news = Some(Freshness { changed_at: news });
+                subscription.news = Some(Freshness {
+                    changed_at: news,
+                    is_importing: false,
+                });
             }
             match subscription.notice(now) {
                 Some(Notice::Due(ServiceMessage::Changed { id: 3, freshness })) => Ok(freshness.changed_at),

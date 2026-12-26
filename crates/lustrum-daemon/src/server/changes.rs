@@ -8,24 +8,25 @@ use lustrum_store::LastChange;
 
 use super::connection::Connection;
 
-/// Tells subscribed clients that stored data has changed.
+/// Tells subscribed clients that stored data has changed, or that an import has begun or ended.
 #[derive(Default)]
 pub struct ChangeFeed(Mutex<Feed>);
 
 #[derive(Default)]
 struct Feed {
     last_change: Option<LastChange>,
+    is_importing: bool,
     subscribers: Vec<Weak<Connection>>,
 }
 
 impl ChangeFeed {
     /// Never waits for a client. The same change can be told of any number of times.
-    pub fn tell(&self, last_change: Option<LastChange>) {
+    pub fn tell(&self, last_change: Option<LastChange>, is_importing: bool) {
         let mut feed = self.lock();
-        if feed.last_change == last_change {
+        if (feed.last_change, feed.is_importing) == (last_change, is_importing) {
             return;
         }
-        feed.last_change = last_change;
+        (feed.last_change, feed.is_importing) = (last_change, is_importing);
         let freshness = feed.freshness();
         feed.subscribers.retain(|subscriber| match subscriber.upgrade() {
             Some(connection) => {
@@ -34,6 +35,10 @@ impl ChangeFeed {
             }
             None => false,
         });
+    }
+
+    pub fn freshness(&self) -> Freshness {
+        self.lock().freshness()
     }
 
     /// Everything that is told of later than this reaches the connection.
@@ -55,6 +60,7 @@ impl Feed {
     fn freshness(&self) -> Freshness {
         Freshness {
             changed_at: self.last_change.map(|change| change.stored_at),
+            is_importing: self.is_importing,
         }
     }
 }

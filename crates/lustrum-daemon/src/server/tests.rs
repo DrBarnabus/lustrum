@@ -19,7 +19,7 @@ use tempfile::TempDir;
 
 use super::{connection::*, *};
 use crate::{
-    Inbox,
+    DataFolder, Folders, Inbox,
     supervisor::{self, Answered, Event, Job, JobId, Outcome},
 };
 
@@ -46,12 +46,19 @@ impl Service {
         let (events, analytics) = mpsc::channel();
         let inbox = Inbox::default();
         let changes = Arc::<ChangeFeed>::default();
+        let folders = Folders {
+            config: "/config".into(),
+            data: DataFolder::new("/data"),
+            default_source: "/claude".into(),
+        };
+        let status = Arc::new(StatusBoard::new(folder.path(), &folders, 1));
         let services = Services {
             analytics: Asker {
                 events,
                 answer_limit: PATIENCE,
             },
             changes: Arc::clone(&changes),
+            status: Arc::clone(&status),
             stopper: inbox.stopper(),
         };
         let connections = Connections::default();
@@ -98,7 +105,7 @@ impl Service {
 
     fn change(&self, number: i64) {
         let stored_at = 1_000 + number;
-        self.changes.tell(Some(LastChange { number, stored_at }));
+        self.changes.tell(Some(LastChange { number, stored_at }), false);
     }
 }
 
@@ -122,6 +129,13 @@ impl RawClient {
     /// `None` once the connection has closed.
     fn next(&self) -> Option<ServiceMessage> {
         frame::read(&mut &self.0).unwrap()
+    }
+}
+
+fn fresh(changed_at: Option<i64>) -> Freshness {
+    Freshness {
+        changed_at,
+        is_importing: false,
     }
 }
 
@@ -165,7 +179,7 @@ fn answered(calls: u64, changed_at: Option<i64>) -> Outcome {
 fn answer(id: u64, calls: u64) -> Option<ServiceMessage> {
     Some(ServiceMessage::Answer {
         id,
-        freshness: Freshness { changed_at: None },
+        freshness: fresh(None),
         answer: Answer::Report(report_of(calls)),
     })
 }
@@ -177,7 +191,7 @@ fn error(id: impl Into<Option<u64>>, error: RequestError) -> Option<ServiceMessa
 fn subscribed(id: u64, changed_at: Option<i64>) -> Option<ServiceMessage> {
     Some(ServiceMessage::Answer {
         id,
-        freshness: Freshness { changed_at },
+        freshness: fresh(changed_at),
         answer: Answer::Subscribed,
     })
 }
@@ -185,9 +199,7 @@ fn subscribed(id: u64, changed_at: Option<i64>) -> Option<ServiceMessage> {
 fn changed(id: u64, changed_at: i64) -> Option<ServiceMessage> {
     Some(ServiceMessage::Changed {
         id,
-        freshness: Freshness {
-            changed_at: Some(changed_at),
-        },
+        freshness: fresh(Some(changed_at)),
     })
 }
 
@@ -207,7 +219,7 @@ fn an_answer_says_how_fresh_it_is() {
 
         let answer = pending.wait().unwrap();
         assert_eq!(answer.value, report_of(7));
-        assert_eq!(answer.freshness, Freshness { changed_at });
+        assert_eq!(answer.freshness, fresh(changed_at));
     }
 }
 
@@ -626,16 +638,11 @@ fn the_client_hears_of_changes_beside_its_answers() {
     let service = Service::start();
     let client = service.client();
     let changes = client.subscribe_to_changes().unwrap();
-    assert_eq!(changes.freshness, Freshness { changed_at: None });
+    assert_eq!(changes.freshness, fresh(None));
 
     let pending = client.report(report_request("UTC"), None).unwrap();
     service.change(5);
-    assert_eq!(
-        changes.next().unwrap(),
-        Freshness {
-            changed_at: Some(1_005)
-        }
-    );
+    assert_eq!(changes.next().unwrap(), fresh(Some(1_005)));
     service.next_job().finish(answered(1, Some(1_005)));
     assert_eq!(pending.wait().unwrap().freshness.changed_at, Some(1_005));
 
@@ -643,6 +650,56 @@ fn the_client_hears_of_changes_beside_its_answers() {
     assert!(is_refused(changes.next(), RequestError::Superseded));
     drop(client);
     assert!(matches!(newer.next(), Err(ClientError::Disconnected)));
+}
+
+#[test]
+fn a_subscriber_hears_when_an_import_begins_and_ends() {
+    let service = Service::start();
+    let client = service.client();
+    let changes = client.subscribe_to_changes().unwrap();
+
+    for is_importing in [true, false] {
+        service.changes.tell(None, is_importing);
+        let changed_at = None;
+        assert_eq!(
+            changes.next().unwrap(),
+            Freshness {
+                changed_at,
+                is_importing
+            }
+        );
+    }
+}
+
+#[test]
+fn an_answer_is_incomplete_if_an_import_was_under_way_at_any_time() {
+    let service = Service::start();
+    let client = service.client();
+    for (before, after) in [(false, false), (true, false), (false, true), (true, true)] {
+        service.changes.tell(None, before);
+        let pending = client.report(report_request("UTC"), None).unwrap();
+        let job = service.next_job();
+        service.changes.tell(None, after);
+        job.finish(answered(1, None));
+
+        let freshness = pending.wait().unwrap().freshness;
+        assert_eq!(freshness.is_importing, before || after, "{before} {after}");
+    }
+}
+
+#[test]
+fn the_status_is_answered_without_the_analytics() {
+    let service = Service::start();
+    service.changes.tell(None, true);
+    let client = service.client();
+    let _waiting = client.report(report_request("UTC"), None).unwrap();
+
+    let status = client.status().unwrap().wait().unwrap();
+
+    assert_eq!(status.value.folders.state, service.folder.path().display().to_string());
+    assert!(status.freshness.is_importing);
+    drop(service.next_job());
+    assert!(service.analytics.try_recv().is_err());
 }
 
 #[test]

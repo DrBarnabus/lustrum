@@ -1,0 +1,201 @@
+#[cfg(test)]
+mod tests;
+
+use std::{
+    cmp::Reverse,
+    collections::BTreeMap,
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use lustrum_collect::{Online, claude_code::Progress};
+use lustrum_model::{
+    FirstOf, MalformedLines, Remaining, ServiceFolders, ServiceStatus, SkipReason, SkippedCount, Source, SourceState,
+    SourceStatus, Timestamp, UnknownType, Unreadable,
+};
+use lustrum_protocol::PROTOCOL_VERSION;
+
+use crate::Folders;
+
+/// What the service is doing. Whoever does something notes it here, so that a client can be told without waiting for
+/// anything.
+#[derive(Debug)]
+pub struct StatusBoard {
+    folders: ServiceFolders,
+    database_version: u32,
+    sources: Mutex<Vec<Entry>>,
+}
+
+#[derive(Debug)]
+struct Entry {
+    source: Source,
+    state: Option<SourceState>,
+    /// What was told when it was last online.
+    online: Option<Online>,
+    up_to_date_since: Option<Timestamp>,
+    progress: Progress,
+    /// By item. Items without any are left out.
+    skipped: BTreeMap<String, Vec<SkippedCount>>,
+}
+
+impl StatusBoard {
+    pub fn new(state_folder: &Path, folders: &Folders, database_version: u32) -> Self {
+        let text = |path: &Path| path.display().to_string();
+        Self {
+            folders: ServiceFolders {
+                state: text(state_folder),
+                config: text(&folders.config),
+                data: text(folders.data.path()),
+                default_source: text(&folders.default_source),
+            },
+            database_version,
+            sources: Mutex::default(),
+        }
+    }
+
+    /// Lists sources that are going to be followed, unless they are listed already.
+    pub fn list(&self, sources: &[Source]) {
+        let mut entries = self.lock();
+        for source in sources {
+            if !entries.iter().any(|entry| entry.source.name == source.name) {
+                entries.push(Entry {
+                    source: source.clone(),
+                    state: None,
+                    online: None,
+                    up_to_date_since: None,
+                    progress: Progress::default(),
+                    skipped: BTreeMap::new(),
+                });
+            }
+        }
+    }
+
+    pub fn note_progress(&self, source: &str, progress: Progress) {
+        self.change(source, |entry| entry.progress = progress);
+    }
+
+    pub fn note_skipped(&self, source: &str, skipped: BTreeMap<String, Vec<SkippedCount>>) {
+        self.change(source, |entry| {
+            for (item, counts) in skipped {
+                if counts.is_empty() {
+                    entry.skipped.remove(&item);
+                } else {
+                    entry.skipped.insert(item, counts);
+                }
+            }
+        });
+    }
+
+    pub fn has_skipped(&self, source: &str, item: &str) -> bool {
+        let has_skipped = self.change(source, |entry| entry.skipped.contains_key(item));
+        has_skipped.unwrap_or(false)
+    }
+
+    pub fn note_offline(&self, source: &str) {
+        self.change(source, |entry| {
+            entry.state = Some(SourceState::Offline);
+            entry.up_to_date_since = None;
+        });
+    }
+
+    /// Returns what was told when it was last online, and whether it still was.
+    pub fn note_online(&self, source: &str, online: Online, now: Timestamp) -> Option<(Online, bool)> {
+        self.change(source, |entry| {
+            let was_online = entry.state.replace(SourceState::Online) == Some(SourceState::Online);
+            entry.up_to_date_since = online.is_complete.then(|| entry.up_to_date_since.unwrap_or(now));
+            let previously = entry.online.replace(online)?;
+            Some((previously, was_online))
+        })?
+    }
+
+    pub fn is_importing(&self) -> bool {
+        self.lock().iter().any(Entry::is_importing)
+    }
+
+    pub fn describe(&self) -> ServiceStatus {
+        ServiceStatus {
+            program_version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol_version: PROTOCOL_VERSION,
+            database_version: self.database_version,
+            folders: self.folders.clone(),
+            sources: self.lock().iter().map(Entry::describe).collect(),
+        }
+    }
+
+    fn change<T>(&self, source: &str, change: impl FnOnce(&mut Entry) -> T) -> Option<T> {
+        let mut entries = self.lock();
+        let entry = entries.iter_mut().find(|entry| entry.source.name == source);
+        entry.map(change)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Entry>> {
+        self.sources.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Entry {
+    fn is_importing(&self) -> bool {
+        self.state != Some(SourceState::Offline) && self.up_to_date_since.is_none()
+    }
+
+    fn remaining(&self) -> Option<Remaining> {
+        match self.state {
+            Some(SourceState::Online) if self.is_importing() => self.progress.remaining(),
+            Some(SourceState::Online) => Some(self.progress.remaining().unwrap_or_default()),
+            _ => None,
+        }
+    }
+
+    fn describe(&self) -> SourceStatus {
+        let is_online = self.state == Some(SourceState::Online);
+        let online = self.online.as_ref();
+        let (failures, unread_files) = online.map_or((&[][..], &[][..]), |online| {
+            (online.failures.as_slice(), online.unread_files.as_slice())
+        });
+        let (malformed_lines, unknown_types) = self.describe_skipped();
+        SourceStatus {
+            name: self.source.name.clone(),
+            path: self.source.path.clone(),
+            mode: self.source.mode,
+            state: self.state,
+            following: online.filter(|_| is_online).map(|online| online.following),
+            has_sessions_folder: online.filter(|_| is_online).map(|online| online.has_sessions_folder),
+            up_to_date_since: self.up_to_date_since,
+            remaining: self.remaining(),
+            unreadable: FirstOf::new(failures.iter().map(|failure| Unreadable {
+                path: failure.path.clone(),
+                error: failure.error.to_string(),
+            })),
+            unrecognised_files: FirstOf::new(unread_files.iter().cloned()),
+            malformed_lines,
+            unknown_types: FirstOf::new(unknown_types.into_iter()),
+        }
+    }
+
+    fn describe_skipped(&self) -> (Vec<MalformedLines>, Vec<UnknownType>) {
+        let mut sums: BTreeMap<&SkipReason, (u64, u64)> = BTreeMap::new();
+        for SkippedCount { reason, times } in self.skipped.values().flatten() {
+            let (sum, files) = sums.entry(reason).or_default();
+            *sum += times;
+            *files += 1;
+        }
+        let (mut malformed, mut unknown) = (Vec::new(), Vec::new());
+        for (reason, (times, files)) in sums {
+            match reason {
+                SkipReason::Malformed { error } => malformed.push(MalformedLines {
+                    error: error.clone(),
+                    lines: times,
+                    files,
+                }),
+                SkipReason::UnknownType { of, name } => unknown.push(UnknownType {
+                    of: of.clone(),
+                    name: name.clone(),
+                    times,
+                    files,
+                }),
+            }
+        }
+        unknown.sort_by_key(|unknown| Reverse(unknown.times));
+        (malformed, unknown)
+    }
+}

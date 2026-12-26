@@ -1,0 +1,97 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{Following, Remaining, SourceMode, SourceState, Timestamp};
+
+/// What the service is doing, and what is wrong.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceStatus {
+    pub program_version: String,
+    pub protocol_version: u32,
+    pub database_version: u32,
+    pub folders: ServiceFolders,
+    /// In the order of the configuration.
+    pub sources: Vec<SourceStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceFolders {
+    pub state: String,
+    pub config: String,
+    pub data: String,
+    /// The one that is collected if the configuration names no source.
+    pub default_source: String,
+}
+
+/// The lists say what was found the last time that each part of the source was looked at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceStatus {
+    pub name: String,
+    pub path: String,
+    pub mode: SourceMode,
+    /// `None` until it has been reached or found to be out of reach.
+    pub state: Option<SourceState>,
+    /// `None` unless it is online.
+    pub following: Option<Following>,
+    /// Whether it has the folder that its sessions are kept in, which a new one only gets with its first session. `None`
+    /// unless it is online.
+    pub has_sessions_folder: Option<bool>,
+    /// Since when everything that it had when it came online is stored. Later changes are stored as they are noticed.
+    /// `None` until then, and while it is offline.
+    pub up_to_date_since: Option<Timestamp>,
+    /// `None` as long as it isn't known, because it hasn't been listed or is offline.
+    pub remaining: Option<Remaining>,
+    /// Files and folders that can't be read. They are tried again.
+    pub unreadable: FirstOf<Unreadable>,
+    /// The paths of files in the folders of sessions that Lustrum doesn't know, and doesn't read.
+    pub unrecognised_files: FirstOf<String>,
+    pub malformed_lines: Vec<MalformedLines>,
+    /// Records, or parts of them, of a type that this version of Lustrum has never heard of. The most frequent come first.
+    pub unknown_types: FirstOf<UnknownType>,
+}
+
+/// The start of a list that can have any length.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstOf<T> {
+    /// How many there are, including those that are left out.
+    pub total: u64,
+    pub first: Vec<T>,
+}
+
+impl<T> FirstOf<T> {
+    pub const MOST: usize = 100;
+
+    pub fn new(all: impl ExactSizeIterator<Item = T>) -> Self {
+        Self {
+            total: all.len() as u64,
+            first: all.take(Self::MOST).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unreadable {
+    /// Relative to the source, with `/` between names.
+    pub path: String,
+    /// In words, for a person to read.
+    pub error: String,
+}
+
+/// Lines that are malformed in the same way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MalformedLines {
+    pub error: String,
+    pub lines: u64,
+    /// How many files they are in.
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnknownType {
+    /// What kind of thing has the type, such as `record`.
+    pub of: String,
+    /// `None` if it has none, or one that may be content.
+    pub name: Option<String>,
+    pub times: u64,
+    /// How many files they are in.
+    pub files: u64,
+}

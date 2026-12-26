@@ -17,7 +17,7 @@ use std::{
 
 use lustrum_protocol::connection::{ListenError, Listener, Stream};
 
-use crate::{Stopper, supervisor::Asker};
+use crate::{Stopper, status::StatusBoard, supervisor::Asker};
 pub use changes::ChangeFeed;
 use connection::Connection;
 
@@ -29,6 +29,7 @@ const TIME_AFTER_AN_ERROR: Duration = Duration::from_millis(100);
 pub struct Services {
     pub analytics: Asker,
     pub changes: Arc<ChangeFeed>,
+    pub status: Arc<StatusBoard>,
     pub stopper: Stopper,
 }
 

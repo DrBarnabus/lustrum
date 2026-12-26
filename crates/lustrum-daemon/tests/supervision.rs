@@ -21,7 +21,7 @@ use std::{
 
 use clap::Parser;
 use libtest_mimic::{Arguments, Trial};
-use lustrum_daemon::{Daemon, DataFolder, Inbox, Limits, RequestError, Supervisor, WorkerMode};
+use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, RequestError, Supervisor, WorkerMode};
 use lustrum_model::{
     DateRange, Dimension, Filter, Location, Message, Overview, OverviewRequest, Report, ReportRequest, StackBy,
     ToolReport, ToolTotals, Totals,
@@ -465,7 +465,8 @@ fn a_refused_request_does_not_cost_the_worker() {
 fn listening_daemon(home: &Home, unwanted: Duration) -> (Daemon, Client) {
     let limits = Limits { unwanted, ..patient() };
     let mut daemon = Daemon::start(claim(&home.path()), this_program(), limits).unwrap();
-    daemon.listen(Inbox::default().stopper()).unwrap();
+    let config = Config::read(&home.path().join("config.toml"), Path::new("nowhere")).unwrap();
+    daemon.listen(&config, &Inbox::default()).unwrap();
     let client = Client::connect(&home.path().join("state")).unwrap();
     (daemon, client)
 }

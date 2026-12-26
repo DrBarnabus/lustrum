@@ -24,8 +24,9 @@ use std::{
 use fixtures::*;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, OverviewRequest, Report, ReportRequest, SelectedTool,
-    SessionColumn, SessionsRequest, StackBy, ToolsRequest,
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following, MalformedLines, OverviewRequest,
+    Remaining, Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn, SessionsRequest, SourceState,
+    SourceStatus, StackBy, ToolsRequest,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Client, ClientError, ClientMessage, Hello, Request,
@@ -800,6 +801,27 @@ fn malformed_lines_are_logged_together_with_their_item() {
     assert!(!log.contains("unknown requests"), "{log}");
 }
 
+fn config_of(home: &Home) -> Config {
+    Config::read(&home.path().join("config.toml"), Path::new("nowhere")).unwrap()
+}
+
+fn status_of(home: &Home) -> ServiceStatus {
+    let client = Client::connect(&state_of(home)).unwrap();
+    client.status().unwrap().wait().unwrap().value
+}
+
+/// Its status once everything that it has is stored.
+fn imported(home: &Home) -> SourceStatus {
+    let mut found = None;
+    eventually("everything is stored", || {
+        let [source] = status_of(home).sources.try_into().unwrap();
+        let is_complete = source.up_to_date_since.is_some();
+        found = is_complete.then_some(source);
+        is_complete
+    });
+    found.unwrap()
+}
+
 fn state_of(home: &Home) -> PathBuf {
     home.path().join("state")
 }
@@ -838,7 +860,8 @@ fn tools_of(filter: Filter, name: &str, descriptor: Option<&str>) -> ToolsReques
 fn every_request() -> Vec<Request> {
     // A new kind has to be added here and below.
     let _ = |request| match request {
-        Request::Overview(_)
+        Request::Status
+        | Request::Overview(_)
         | Request::Report(_)
         | Request::Sessions(_)
         | Request::Tools(_)
@@ -846,7 +869,7 @@ fn every_request() -> Vec<Request> {
         | Request::SubscribeToChanges
         | Request::Stop => {}
     };
-    let mut requests = Vec::new();
+    let mut requests = vec![Request::Status];
     for time_zone in ["Europe/London", CONTENT] {
         for stack_by in [StackBy::Model, StackBy::Project] {
             let filter = everything_in(time_zone);
@@ -918,9 +941,15 @@ fn what_is_stored_can_be_asked_for_before_anything_is_collected() {
     drop(home.collected());
     let mut daemon = Daemon::start(claim(&home.path()), WORKER_PROGRAM.into(), Limits::default()).unwrap();
 
-    daemon.listen(Inbox::default().stopper()).unwrap();
+    daemon.listen(&config_of(&home), &Inbox::default()).unwrap();
 
     let client = Client::connect(&state_of(&home)).unwrap();
+    let status = client.status().unwrap().wait().unwrap();
+    assert_eq!(
+        (status.value.sources[0].state, status.freshness.is_importing),
+        (None, true)
+    );
+    assert_eq!(status.value.folders.data, home.data().path().display().to_string());
     let answer = client
         .report(report_by(Dimension::Model), None)
         .unwrap()
@@ -947,6 +976,102 @@ fn sessions_in(report: &Report) -> u64 {
         Report::Usage(usage) => usage.total.sessions,
         Report::Tools(_) => panic!("{report:?}"),
     }
+}
+
+#[test]
+fn the_status_says_how_a_source_is_doing() {
+    let home = Home::new();
+    let unknown = r#"{"type":"fruit-basket"}"#;
+    let lines = format!("{}no JSON\n{unknown}\n{unknown}\n", reply(1, "msg_1"));
+    home.claude().write(MAIN, &lines);
+    home.claude().write(&MAIN.replace(".jsonl", "/pears.bin"), "");
+    let _unreadable = {
+        home.claude().write(SUBAGENT, reply(2, "msg_2"));
+        Unreadable::make(&home.claude().path(SUBAGENT))
+    };
+    let _running = Running::start(&home.path());
+
+    let source = imported(&home);
+
+    assert_eq!(
+        (source.name.as_str(), source.state),
+        ("home", Some(SourceState::Online))
+    );
+    assert_eq!(source.path, home.claude().root().display().to_string());
+    assert_eq!(source.following, Some(Following::Watching));
+    assert_eq!(source.has_sessions_folder, Some(true));
+    assert_eq!(source.remaining, Some(Remaining::default()));
+    let unreadable: Vec<_> = source.unreadable.first.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(unreadable, [SUBAGENT]);
+    let files = vec![MAIN.replace(".jsonl", "/pears.bin")];
+    assert_eq!(source.unrecognised_files, FirstOf { total: 1, first: files });
+    let lines = MalformedLines {
+        error: "invalid_json".to_owned(),
+        lines: 1,
+        files: 1,
+    };
+    assert_eq!(source.malformed_lines, [lines]);
+    let types: Vec<_> = source.unknown_types.first.iter().collect();
+    assert_eq!((types[0].name.as_deref(), types[0].times), (Some("fruit-basket"), 2));
+    assert!(!home.data().copy().exists());
+}
+
+#[test]
+fn a_restart_does_not_forget_what_was_skipped_or_count_it_twice() {
+    const NEVER_SEEN: &str = "a type that was never seen before";
+    let home = Home::new();
+    let unknown = "{\"type\":\"fruit-basket\"}\n";
+    home.claude()
+        .write(MAIN, format!("{}no JSON\n{unknown}", reply(1, "msg_1")));
+    let running = Running::start(&home.path());
+    let before = imported(&home);
+    running.wait_for_log(NEVER_SEEN);
+    drop(running);
+
+    let running = Running::start(&home.path());
+
+    let after = imported(&home);
+    assert_eq!(after.unknown_types.first[0].times, 1);
+    assert_eq!(
+        (&after.unknown_types, &after.malformed_lines),
+        (&before.unknown_types, &before.malformed_lines)
+    );
+    home.claude().append(MAIN, unknown);
+    eventually("it is seen again", || imported(&home).unknown_types.first[0].times == 2);
+    assert!(!running.log().contains(NEVER_SEEN), "{}", running.log());
+}
+
+#[test]
+fn clients_hear_when_an_import_ends() {
+    let home = Home::new();
+    for file in 0..40 {
+        let lines: Vec<_> = (0..60)
+            .map(|second| Main.reply(second, &format!("msg_{file:02}_{second:02}"), &text()))
+            .collect();
+        let path = MAIN.replace("0001.jsonl", &format!("{file:04}.jsonl"));
+        home.claude().write(&path, text_of(&lines));
+    }
+    let claim = claim(&home.path());
+    let mut daemon = Daemon::start(claim, WORKER_PROGRAM.into(), Limits::default()).unwrap();
+    let (config, inbox) = (config_of(&home), Inbox::default());
+    let stopper = inbox.stopper();
+    daemon.listen(&config, &inbox).unwrap();
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+    assert!(changes.freshness.is_importing);
+
+    thread::scope(|scope| {
+        let collecting = scope.spawn(|| daemon.collect(&config, inbox));
+        while changes.next().unwrap().is_importing {}
+        let messages: Option<i64> = find(&home, "SELECT count(*) FROM message");
+        let status = client.status().unwrap().wait().unwrap();
+        stopper.stop();
+        collecting.join().unwrap().unwrap();
+
+        assert_eq!(messages, Some(40 * 60));
+        assert!(!status.freshness.is_importing);
+        assert!(status.value.sources[0].up_to_date_since.is_some());
+    });
 }
 
 #[test]
@@ -1129,6 +1254,9 @@ fn no_content_reaches_a_file_or_the_log() {
             r#""descriptor":"git commit""#,
             r#""id":"toolu_1""#,
             r#""efficiency":{"#,
+            r#""status":{"program_version":"#,
+            r#"{"of":"record","name":null,"#,
+            r#"{"error":"invalid_json","lines":"#,
         ] {
             assert!(sent.contains(expected), "{expected}: {sent}");
         }

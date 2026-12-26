@@ -2,7 +2,7 @@
 use std::time::Duration;
 use std::{
     collections::BTreeSet,
-    io, mem,
+    io,
     path::Path,
     sync::{
         Arc,
@@ -10,15 +10,16 @@ use std::{
     },
 };
 
+use jiff::Timestamp;
 use lustrum_collect::{
-    Follower, News, Status,
-    claude_code::{Collected, Failure, Item, RecordError, Report, TypeOf, UnknownType},
+    Follower, News, Online, Status,
+    claude_code::{Collected, Item, PARSER_VERSION, RecordError, Report},
 };
-use lustrum_model::{Following, PollReason, PriceOrigin, Source, SourceState};
+use lustrum_model::{Following, PollReason, PriceOrigin, SkipReason, Source, SourceState};
 use lustrum_prices::{PriceFile, PriceFileError};
 use lustrum_store::{Store, WriteError};
 
-use crate::{Config, Daemon, config::is_same_folder, server::ChangeFeed};
+use crate::{Config, Daemon, config::is_same_folder, server::ChangeFeed, status::StatusBoard};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -99,12 +100,14 @@ impl Daemon {
             .replace_prices(PriceOrigin::Bundled, &PriceFile::bundled()?.prices)?;
         self.store
             .replace_prices(PriceOrigin::Override, &config.price_overrides)?;
-        self.changes.tell(self.store.last_change()?);
+        self.status.list(&config.sources);
+        self.changes.tell(self.store.last_change()?, self.status.is_importing());
         let mut collecting = Collecting {
             events: inbox.events,
             sources: Vec::with_capacity(config.sources.len()),
             store: &mut self.store,
             changes: Arc::clone(&self.changes),
+            status: Arc::clone(&self.status),
         };
         for source in &config.sources {
             collecting.follow(source, inbox.sender.clone())?;
@@ -121,18 +124,14 @@ struct Collecting<'a> {
     sources: Vec<Followed>,
     store: &'a mut Store,
     changes: Arc<ChangeFeed>,
+    status: Arc<StatusBoard>,
 }
 
 struct Followed {
     source: Source,
     _follower: Follower,
-    /// `None` while it is offline.
-    following: Option<Following>,
-    failures: Vec<Failure>,
-    unread_files: Vec<String>,
-    unknown_types: BTreeSet<UnknownType>,
-    has_sessions_folder: bool,
-    is_complete: bool,
+    /// Every one that has been logged since they began to be stored.
+    unknown_types: BTreeSet<SkipReason>,
 }
 
 impl Collecting<'_> {
@@ -147,6 +146,10 @@ impl Collecting<'_> {
             tracing::debug!(source = name, old_path, path, "the source was moved");
         }
         let stored = self.store.source_items(name)?;
+        let skipped = self.store.skipped(name, PARSER_VERSION)?;
+        let reasons = skipped.values().flatten().map(|skipped| skipped.reason.clone());
+        let unknown_types = reasons.collect();
+        self.status.note_skipped(name, skipped);
         let index = self.sources.len();
         // A follower has at most one delivery waiting, so each source waits for at most one commit of every other.
         let hand_over = move |news| {
@@ -160,15 +163,11 @@ impl Collecting<'_> {
             is_stored.recv()
         };
         let follower = Follower::start(source, stored, hand_over).map_err(CollectError::Follower)?;
+        self.status.note_progress(name, follower.progress().clone());
         self.sources.push(Followed {
             source: source.clone(),
             _follower: follower,
-            following: None,
-            failures: Vec::new(),
-            unread_files: Vec::new(),
-            unknown_types: BTreeSet::new(),
-            has_sessions_folder: true,
-            is_complete: false,
+            unknown_types,
         });
         Ok(())
     }
@@ -179,13 +178,13 @@ impl Collecting<'_> {
                 continue;
             };
             let result = followed
-                .store(&news, self.store)
+                .store(&news, self.store, &self.status)
                 .and_then(|()| self.store.last_change());
             match result {
                 Ok(last_change) => {
                     let _ = stored.send(());
-                    self.changes.tell(last_change);
-                    followed.log(news, self.store);
+                    followed.note(news, self.store, &self.status);
+                    self.changes.tell(last_change, self.status.is_importing());
                 }
                 Err(error) if error.is_corruption() => return Err(error.into()),
                 Err(error) => tracing::error!(
@@ -199,98 +198,95 @@ impl Collecting<'_> {
 }
 
 impl Followed {
-    fn store(&self, news: &News, store: &mut Store) -> Result<(), WriteError> {
+    fn store(&self, news: &News, store: &mut Store, status: &StatusBoard) -> Result<(), WriteError> {
+        let source = &self.source.name;
         match news {
             // Always told before anything is collected, so this is also what registers the source.
-            News::Status(status) => store.register_source(&Source {
-                state: match status {
+            News::Status(told) => store.register_source(&Source {
+                state: match told {
                     Status::Offline => SourceState::Offline,
-                    Status::Online { .. } => SourceState::Online,
+                    Status::Online(_) => SourceState::Online,
                 },
                 ..self.source.clone()
             }),
-            News::Collected(Collected::Read(items)) => store.apply_all(items.iter().map(|item| &item.batch)),
-            News::Collected(Collected::Gone(items)) => store.mark_expired(&self.source.name, items),
+            News::Collected(Collected::Read(items)) => {
+                store.apply_all(items.iter().map(|item| &item.batch))?;
+                let batches = items.iter().map(|item| &item.batch);
+                let affected =
+                    batches.filter(|batch| !batch.skipped.is_empty() || status.has_skipped(source, &batch.item));
+                let counts = affected.map(|batch| Ok((batch.item.clone(), store.skipped_in(source, &batch.item)?)));
+                status.note_skipped(source, counts.collect::<Result<_, WriteError>>()?);
+                Ok(())
+            }
+            News::Collected(Collected::Gone(items)) => store.mark_expired(source, items),
             News::HasReadAgain { .. } => Ok(()),
         }
     }
 
-    fn log(&mut self, news: News, store: &Store) {
+    fn note(&mut self, news: News, store: &Store, status: &StatusBoard) {
+        let source = &self.source.name;
         match news {
             News::Status(Status::Offline) => {
-                self.following = None;
-                self.is_complete = false;
-                tracing::warn!(
-                    source = self.source.name,
-                    "the source is offline, and is tried again from time to time"
-                );
+                status.note_offline(source);
+                tracing::warn!(source, "the source is offline, and is tried again from time to time");
             }
-            News::Status(Status::Online {
-                following,
-                failures,
-                unread_files,
-                has_sessions_folder,
-                is_complete,
-            }) => {
-                if self.following.replace(following) != Some(following) {
-                    tracing::info!(
-                        source = self.source.name,
-                        following = name_of(following),
-                        "the source is online"
-                    );
-                }
-                if mem::replace(&mut self.has_sessions_folder, has_sessions_folder) && !has_sessions_folder {
-                    tracing::warn!(
-                        source = self.source.name,
-                        "the source has no projects folder, so there is nothing to collect yet. That is normal for a \
-                         new Claude Code folder, but its path may also be wrong"
-                    );
-                }
-                self.log_failures(failures, store);
-                self.log_unread(unread_files);
-                if !mem::replace(&mut self.is_complete, is_complete) && is_complete {
-                    tracing::info!(source = self.source.name, "everything that the source has is stored");
-                }
+            News::Status(Status::Online(online)) => {
+                let now = Timestamp::now().as_millisecond();
+                let previously = status.note_online(source, online.clone(), now);
+                self.log_online(&online, previously.as_ref(), store);
             }
-            News::HasReadAgain { .. } => {
-                tracing::info!(source = self.source.name, "what the source still has was read again");
-            }
+            News::HasReadAgain { .. } => tracing::info!(source, "what the source still has was read again"),
             News::Collected(Collected::Read(items)) => {
                 for item in &items {
                     self.log_skipped(item, store);
                 }
             }
             News::Collected(Collected::Gone(items)) => tracing::info!(
-                source = self.source.name,
+                source,
                 files = items.len(),
                 "files that are gone from the source were marked as such. What was stored from them is kept"
             ),
         }
     }
 
-    fn log_failures(&mut self, failures: Vec<Failure>, store: &Store) {
+    fn log_online(&self, online: &Online, previously: Option<&(Online, bool)>, store: &Store) {
         let source = &self.source.name;
-        for failure in failures.iter().filter(|failure| !self.failures.contains(failure)) {
+        let following = online.following;
+        if previously.is_none_or(|(known, was_online)| !was_online || known.following != following) {
+            tracing::info!(source, following = name_of(following), "the source is online");
+        }
+        let known = previously.map(|(known, _)| known);
+        if !online.has_sessions_folder && known.is_none_or(|known| known.has_sessions_folder) {
+            tracing::warn!(
+                source,
+                "the source has no projects folder, so there is nothing to collect yet. That is normal for a new \
+                 Claude Code folder, but its path may also be wrong"
+            );
+        }
+        let known_failures = known.map_or(&[][..], |known| &known.failures);
+        for failure in online
+            .failures
+            .iter()
+            .filter(|failure| !known_failures.contains(failure))
+        {
             let (item, error) = (id_of(store, source, &failure.item()), failure.error);
             tracing::warn!(source, item, %error, "part of the source can't be read, and is tried again");
             tracing::debug!(source, item, path = failure.path, "this can't be read");
         }
-        self.failures = failures;
-    }
-
-    fn log_unread(&mut self, files: Vec<String>) {
-        let source = &self.source.name;
-        if files.len() > self.unread_files.len() {
+        let known_files = known.map_or(&[][..], |known| &known.unread_files);
+        if online.unread_files.len() > known_files.len() {
             tracing::warn!(
                 source,
-                files = files.len(),
+                files = online.unread_files.len(),
                 "sessions have files that Lustrum doesn't know, and doesn't read"
             );
         }
-        for path in files.iter().filter(|path| !self.unread_files.contains(path)) {
+        for path in online.unread_files.iter().filter(|path| !known_files.contains(path)) {
             tracing::debug!(source, path, "nobody reads this");
         }
-        self.unread_files = files;
+        if online.is_complete && known.is_none_or(|known| !known.is_complete) {
+            tracing::info!(source, "everything that the source has is stored");
+        }
     }
 
     fn log_skipped(&mut self, Item { batch, report, .. }: &Item, store: &Store) {
@@ -324,15 +320,8 @@ impl Followed {
             );
         }
         for (unknown, times) in &report.unknown_types {
-            let of = match unknown.of {
-                TypeOf::Record => "record",
-                TypeOf::SystemRecord => "system record",
-                TypeOf::UsageEntry => "usage entry",
-                TypeOf::ClientRequest => "client request",
-                TypeOf::CompactedThread => "compacted thread",
-            };
-            let name = unknown.name.as_deref();
-            if self.unknown_types.insert(unknown.clone()) {
+            let (of, name) = (unknown.of.name(), unknown.name.as_deref());
+            if self.unknown_types.insert(unknown.into()) {
                 tracing::warn!(source, item, of, name, times, "a type that was never seen before");
             } else {
                 tracing::debug!(source, item, of, name, times, "an unknown type was seen again");

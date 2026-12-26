@@ -1,6 +1,6 @@
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, SessionPage, SessionsRequest,
-    Timestamp, Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, ServiceStatus, SessionPage,
+    SessionsRequest, Timestamp, Tools, ToolsRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,9 @@ pub struct ClientMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
+    /// Answered at once, whatever else the service is doing.
+    #[serde(rename = "status")]
+    Status,
     #[serde(rename = "overview")]
     Overview(OverviewRequest),
     #[serde(rename = "report")]
@@ -29,8 +32,8 @@ pub enum Request {
     Tools(ToolsRequest),
     #[serde(rename = "efficiency")]
     Efficiency(EfficiencyRequest),
-    /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed. A connection has
-    /// one subscription, and a new one ends the last.
+    /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed, or an import begins or
+    /// ends. A connection has one subscription, and a new one ends the last.
     #[serde(rename = "changes.subscribe")]
     SubscribeToChanges,
     /// Answered with [`ServiceMessage::Stopping`]. The connection ends once the service has released its locks.
@@ -63,6 +66,7 @@ pub enum ServiceMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    Status(Box<ServiceStatus>),
     Overview(Box<Overview>),
     Report(Report),
     Sessions(SessionPage),
@@ -77,6 +81,9 @@ pub struct Freshness {
     /// When the latest change that is included was stored, or `None` if nothing ever was. The clock can be set back, so
     /// another time means other data, but not that it is newer.
     pub changed_at: Option<Timestamp>,
+    /// Whether some of what the sources had when the service reached them was still to be stored, so that numbers can be
+    /// too low. A subscriber to changes is told when that ends.
+    pub is_importing: bool,
 }
 
 /// Why a request wasn't answered. None of these quote anything.
@@ -137,7 +144,10 @@ impl RequestError {
 
 #[cfg(test)]
 mod tests {
-    use lustrum_model::{BucketSize, Dimension, Direction, Group, SessionColumn, StackBy, ThreadId, ToolKind};
+    use lustrum_model::{
+        BucketSize, Dimension, Direction, Following, Group, PollReason, SessionColumn, SourceMode, SourceState,
+        StackBy, ThreadId, ToolKind,
+    };
 
     use super::*;
     use crate::PROTOCOL_VERSION;
@@ -162,7 +172,8 @@ mod tests {
     fn every_kind_of_message_has_an_example() {
         // None of these compiles with a new kind, which then needs an example.
         let _ = |request| match request {
-            Request::Overview(_)
+            Request::Status
+            | Request::Overview(_)
             | Request::Report(_)
             | Request::Sessions(_)
             | Request::Tools(_)
@@ -177,7 +188,8 @@ mod tests {
             | ServiceMessage::Stopping { .. } => {}
         };
         let _ = |answer| match answer {
-            Answer::Overview(_)
+            Answer::Status(_)
+            | Answer::Overview(_)
             | Answer::Report(Report::Usage(_) | Report::Tools(_))
             | Answer::Sessions(_)
             | Answer::Tools(_)
@@ -226,12 +238,30 @@ mod tests {
         let _ = |direction, thread| match (direction, thread) {
             (Direction::Ascending | Direction::Descending, ThreadId::Main | ThreadId::Subagent(_)) => {}
         };
+        let _ = |following| match following {
+            Following::Watching
+            | Following::Polling(
+                PollReason::Configured
+                | PollReason::RemoteFileSystem
+                | PollReason::CannotWatch
+                | PollReason::MissedChange,
+            ) => {}
+        };
         for column in SessionColumn::ALL {
             let name = serde_json::to_string(column).unwrap();
             assert!(EXAMPLES.contains(&format!(r#""sort_by":{name}"#)), "{column:?}");
         }
         for kind in ToolKind::ALL {
             assert!(EXAMPLES.contains(&format!(r#""kind":"{}""#, kind.name())), "{kind:?}");
+        }
+        for mode in SourceMode::ALL {
+            assert!(EXAMPLES.contains(&format!(r#""mode":"{}""#, mode.name())), "{mode:?}");
+        }
+        for state in SourceState::ALL {
+            assert!(
+                EXAMPLES.contains(&format!(r#""state":"{}""#, state.name())),
+                "{state:?}"
+            );
         }
     }
 }

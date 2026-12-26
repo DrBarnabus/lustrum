@@ -4,8 +4,9 @@ use lustrum_protocol::connection::ListenError;
 use lustrum_store::{OpenError, Store, WriteError};
 
 use crate::{
-    Claim, Limits, Stopper, Supervisor,
+    Claim, Config, Inbox, Limits, Supervisor,
     server::{ChangeFeed, Connections, Listening, Services},
+    status::StatusBoard,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +33,7 @@ pub struct Daemon {
     claim: Claim,
     connections: Connections,
     pub(crate) changes: Arc<ChangeFeed>,
+    pub(crate) status: Arc<StatusBoard>,
 }
 
 impl Daemon {
@@ -45,6 +47,7 @@ impl Daemon {
         }
         let store = Store::open(folder.database())?;
         let analytics = Supervisor::start(worker_program, folder.clone(), limits).map_err(StartError::Supervisor)?;
+        let status = Arc::new(StatusBoard::new(&claim.state, &claim.folders, store.schema_version()?));
         Ok(Self {
             listening: None,
             analytics,
@@ -52,16 +55,20 @@ impl Daemon {
             claim,
             connections: Connections::default(),
             changes: Arc::default(),
+            status,
         })
     }
 
-    /// `stopper` is used when a client asks the service to stop.
-    pub fn listen(&mut self, stopper: Stopper) -> Result<(), StartError> {
-        self.changes.tell(self.store.last_change()?);
+    /// Whatever clients ask for that isn't answered at once goes to the inbox, which [`Self::collect`] must then be given
+    /// together with the same configuration.
+    pub fn listen(&mut self, config: &Config, inbox: &Inbox) -> Result<(), StartError> {
+        self.status.list(&config.sources);
+        self.changes.tell(self.store.last_change()?, self.status.is_importing());
         let services = Services {
             analytics: self.analytics.asker(),
             changes: Arc::clone(&self.changes),
-            stopper,
+            status: Arc::clone(&self.status),
+            stopper: inbox.stopper(),
         };
         self.listening = Some(Listening::start(&self.claim.state, &self.connections, services)?);
         Ok(())
