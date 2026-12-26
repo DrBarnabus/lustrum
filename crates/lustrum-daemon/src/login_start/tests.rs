@@ -346,6 +346,7 @@ mod windows {
         let text = |text: &str| RegValue {
             bytes: text
                 .encode_utf16()
+                .chain([0])
                 .flat_map(u16::to_le_bytes)
                 .collect::<Vec<_>>()
                 .into(),
