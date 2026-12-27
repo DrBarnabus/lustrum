@@ -330,7 +330,11 @@ fn only_its_own_log_files_of_the_last_week_are_kept() {
     }
 
     for _ in 0..2 {
-        drop(Running::start(&home.path()));
+        let running = Running::start(&home.path());
+        eventually("it has begun today's file", || {
+            logged_by("lustrumd", &home.data()).contains("ready")
+        });
+        drop(running);
 
         let files = logs.read_dir().unwrap().map(|file| file.unwrap().file_name());
         let mut left: Vec<_> = files.map(|name| name.into_string().unwrap()).collect();
