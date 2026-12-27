@@ -185,6 +185,9 @@ impl Writer<'_> {
         for session in &batch.sessions {
             self.store_session(item, session)?;
         }
+        if item.is_upgraded {
+            self.combine_sessions_of(item)?;
+        }
         for thread in &batch.threads {
             self.store_thread(item, thread)?;
         }

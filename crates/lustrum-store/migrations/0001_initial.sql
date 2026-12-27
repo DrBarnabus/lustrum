@@ -364,3 +364,4 @@ CREATE INDEX recorded_total_by_change ON recorded_total (change_number);
 CREATE INDEX client_request ON message (id) WHERE purpose IS NOT NULL;
 CREATE INDEX message_by_thread ON message (thread_id, occurred_at);
 CREATE INDEX tool_call_by_message ON tool_call (message_id);
+CREATE INDEX session_part_by_item ON session_part (source_item_id);

@@ -6,6 +6,8 @@ use rusqlite::{Row, params};
 use super::{Writer, integer, prefer, shared::newest, source::Item};
 use crate::WriteError;
 
+pub const SESSIONS_OF_ITEM: &str = "SELECT session_id FROM session_part WHERE source_item_id = ?1";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Facts {
     first_event_at: Option<i64>,
@@ -73,7 +75,8 @@ impl Part {
     }
 }
 
-/// Each part comes with its last position. They must be in the order of their items' names, which settles ties.
+/// Each part comes with its last position. They must be in the order that settles ties: the newest parser of their items
+/// first, then by the items' names.
 fn combine(mut parts: Vec<(i64, Facts)>) -> Facts {
     // Two items can be copies of one file, and a title can follow the last event.
     parts.sort_by_key(|(last_position, part)| Reverse((part.last_event_at, *last_position)));
@@ -143,6 +146,14 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// The parser version of an item settles ties between parts, also in sessions that the newer parser doesn't mention.
+    pub fn combine_sessions_of(&mut self, item: &Item<'_>) -> Result<(), WriteError> {
+        let sessions = self.list(SESSIONS_OF_ITEM, [item.id], |row| row.get(0))?;
+        sessions
+            .into_iter()
+            .try_for_each(|session_id| self.combine_session(item, session_id, None))
+    }
+
     fn save_part(&self, session_id: i64, item_id: i64, part: &Part) -> Result<(), WriteError> {
         let facts = &part.facts;
         self.execute(
@@ -178,7 +189,7 @@ impl Writer<'_> {
         let parts = self.list(
             "SELECT session_part.* FROM session_part
              JOIN source_item ON source_item.id = source_item_id JOIN source ON source.id = source_id
-             WHERE session_id = ?1 ORDER BY source.name, source_item.name",
+             WHERE session_id = ?1 ORDER BY source_item.parser_version DESC, source.name, source_item.name",
             [session_id],
             |row| Ok((row.get("last_position")?, read_facts(row)?)),
         )?;

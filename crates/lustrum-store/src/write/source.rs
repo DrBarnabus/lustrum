@@ -13,6 +13,8 @@ pub struct Item<'a> {
     pub parser_version: u32,
     pub has_newer_parser: bool,
     pub was_expired: bool,
+    /// Whether an older parser had read it until now.
+    pub is_upgraded: bool,
 }
 
 const FIND: &str = "
@@ -102,6 +104,7 @@ impl Writer<'_> {
         let stored = self.find(FIND, [&batch.source, &batch.item], read)?;
         let newest_parser = stored.as_ref().map_or(0, |(_, _, stored)| stored.parser_version);
         let was_expired = stored.as_ref().is_some_and(|(_, _, stored)| stored.expired);
+        let is_upgraded = stored.is_some() && newest_parser < batch.parser_version;
         let read_now = SourceItem {
             name: batch.item.clone(),
             checkpoint: batch.checkpoint.clone(),
@@ -134,6 +137,7 @@ impl Writer<'_> {
             parser_version: batch.parser_version,
             has_newer_parser: newest_parser > batch.parser_version,
             was_expired,
+            is_upgraded,
         })
     }
 

@@ -7,7 +7,7 @@ use lustrum_model::{
 use rusqlite::ErrorCode;
 
 use super::*;
-use crate::WriteError;
+use crate::{WriteError, write::session::SESSIONS_OF_ITEM};
 
 fn tool_result(id: &str, ended_at: i64) -> ToolResult {
     ToolResult {
@@ -816,6 +816,80 @@ fn of_two_copies_of_a_session_the_longer_one_has_its_title() {
         }
         assert_eq!(value::<String>(&store, "SELECT title FROM session"), "Mend the till");
     }
+}
+
+#[test]
+fn of_two_copies_of_a_session_the_one_by_the_newer_parser_counts() {
+    let copy = |source: &str, parser_version, title: &str, root_path| {
+        let mut batch = batch("item-1");
+        batch.source = source.to_owned();
+        batch.parser_version = parser_version;
+        batch.reading = parser_version;
+        batch.sessions.push(Session {
+            first_event_at: Some(100),
+            last_event_at: Some(500),
+            project: project(root_path),
+            title: Some(title.to_owned()),
+            ..session("session-1", 40)
+        });
+        batch
+    };
+    for (former, present) in [("home", "work"), ("work", "home")] {
+        let mut store = empty_store();
+        store.apply(&copy(former, 1, "Fix the till", "/home/sam")).unwrap();
+        store.mark_expired(former, ["item-1"]).unwrap();
+        store.apply(&copy(present, 1, "Fix the till", "/home/sam")).unwrap();
+        store
+            .apply(&copy(present, 2, "Mend the till", "/home/sam/shop"))
+            .unwrap();
+        let is_corrected = "SELECT (title, root_path) = ('Mend the till', '/home/sam/shop')
+                            FROM session JOIN project ON project.id = project_id";
+        assert!(value::<bool>(&store, is_corrected), "{former}");
+
+        store.apply(&copy(present, 1, "Fix the till", "/home/sam")).unwrap();
+        assert!(value::<bool>(&store, is_corrected), "{former}");
+    }
+}
+
+#[test]
+fn a_session_that_a_newer_parser_no_longer_mentions_is_the_same_in_any_order() {
+    let mut old = batch("item-1");
+    old.sessions.push(Session {
+        title: Some("Fix the till".to_owned()),
+        ..session("session-1", 40)
+    });
+    let mut other = batch("item-2");
+    other.sessions.push(Session {
+        title: Some("Mend the till".to_owned()),
+        ..session("session-1", 40)
+    });
+    let silent = Batch {
+        parser_version: 2,
+        reading: 2,
+        ..batch("item-2")
+    };
+    for batches in [
+        [&old, &other, &silent],
+        [&other, &silent, &old],
+        [&other, &old, &silent],
+    ] {
+        let mut store = empty_store();
+        for batch in batches {
+            store.apply(batch).unwrap();
+        }
+        assert_eq!(value::<String>(&store, "SELECT title FROM session"), "Mend the till");
+    }
+}
+
+#[test]
+fn the_sessions_of_an_item_are_found_by_index() {
+    let plan: String = empty_store()
+        .connection
+        .query_row(&format!("EXPLAIN QUERY PLAN {SESSIONS_OF_ITEM}"), [1], |row| {
+            row.get("detail")
+        })
+        .unwrap();
+    assert!(plan.starts_with("SEARCH"), "{plan}");
 }
 
 #[test]
