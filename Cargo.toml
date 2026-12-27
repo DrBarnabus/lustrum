@@ -72,6 +72,9 @@ unwrap_used = "deny"
 [profile.dev.build-override]
 debug = false
 
+[profile.dev.package."*"]
+debug = false
+
 [profile.dev.package.libduckdb-sys]
 debug = false
 opt-level = 2
