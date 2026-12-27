@@ -12,10 +12,10 @@ pub const FIND: &str = "
     ORDER BY last_event_at DESC, id LIMIT 1";
 
 pub const SOURCES: &str = "
-    SELECT DISTINCT source.name
+    SELECT source.name, max(NOT source_item.expired)
     FROM session_part JOIN source_item ON source_item.id = session_part.source_item_id
                       JOIN source ON source.id = source_item.source_id
-    WHERE session_part.session_id = ?1 AND NOT source_item.expired";
+    WHERE session_part.session_id = ?1 GROUP BY source.name";
 
 pub const SESSION: &str = "
     SELECT agent_type, external_id, title, client_version, first_event_at, last_event_at, root_path, host, display_name

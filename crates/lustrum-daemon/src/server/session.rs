@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
@@ -101,15 +101,22 @@ impl SessionDesk {
     fn wait_for(&self, syncing: &Syncing, request: &SessionRequest) -> Result<bool, RequestError> {
         let deadline = Instant::now() + SYNC_LIMIT;
         let mut followed = None;
+        let mut unsettled = BTreeSet::new();
         let mut done = BTreeSet::new();
         loop {
             match syncing.next(deadline) {
-                Ok(SyncNews::Begun { sources }) => followed = Some(sources),
+                Ok(SyncNews::Begun {
+                    sources,
+                    unsettled: some,
+                }) => (followed, unsettled) = (Some(sources), some),
                 Ok(SyncNews::Done { source }) => {
                     done.insert(source);
                     let mut holders = self.sources_of(request)?;
-                    holders.retain(|holder| followed.as_ref().is_some_and(|followed| followed.contains(holder)));
-                    if !holders.is_empty() && holders.is_subset(&done) {
+                    holders.retain(|holder, has_it| {
+                        let is_followed = followed.as_ref().is_some_and(|followed| followed.contains(holder));
+                        is_followed && (*has_it || unsettled.contains(holder))
+                    });
+                    if !holders.is_empty() && holders.keys().all(|holder| done.contains(holder)) {
                         return Ok(true);
                     }
                 }
@@ -120,12 +127,12 @@ impl SessionDesk {
         }
     }
 
-    fn sources_of(&self, request: &SessionRequest) -> Result<BTreeSet<String>, RequestError> {
+    fn sources_of(&self, request: &SessionRequest) -> Result<BTreeMap<String, bool>, RequestError> {
         self.read(|store| {
             let snapshot = store.snapshot()?;
             match snapshot.find_session(&request.id, request.agent_type.as_deref())? {
                 Some(id) => snapshot.sources_of_session(id),
-                None => Ok(BTreeSet::new()),
+                None => Ok(BTreeMap::new()),
             }
         })
     }

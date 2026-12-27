@@ -34,10 +34,10 @@ impl Snapshot<'_> {
         Ok(found.optional()?)
     }
 
-    /// The names of the sources that still have a transcript of the session.
-    pub fn sources_of_session(&self, session_id: i64) -> Result<BTreeSet<String>, ReadError> {
+    /// The names of the sources that ever had a transcript of the session, and whether they still have one.
+    pub fn sources_of_session(&self, session_id: i64) -> Result<BTreeMap<String, bool>, ReadError> {
         let mut statement = self.transaction.prepare_cached(rows::SOURCES)?;
-        let names = statement.query_map([session_id], |row| row.get(0))?;
+        let names = statement.query_map([session_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(names.collect::<rusqlite::Result<_>>()?)
     }
 

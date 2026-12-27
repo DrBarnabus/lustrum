@@ -125,6 +125,9 @@ pub enum SyncNews {
     /// These sources were asked, which are all that are followed.
     Begun {
         sources: BTreeSet<String>,
+        /// Those of them that may still have what the database says is gone from them, because not everything in them has
+        /// been looked at since they got another folder.
+        unsettled: BTreeSet<String>,
     },
     /// Everything that this source has of the session is stored.
     Done {
@@ -434,6 +437,7 @@ struct Known {
     path: Option<String>,
     items: Vec<SourceItem>,
     skipped: BTreeMap<String, Vec<SkippedCount>>,
+    is_settled: bool,
 }
 
 // Fields are dropped in this order: dropping a follower waits for the news it is handing over, and it only gives that up
@@ -445,6 +449,8 @@ struct Followed {
     source: Source,
     follower: Follower,
     _live: LiveSource,
+    /// Whether everything in it was looked at since it got another folder, if it ever did.
+    is_settled: bool,
     /// Every one that has been logged since they began to be stored.
     unknown_types: BTreeSet<SkipReason>,
 }
@@ -482,11 +488,25 @@ impl Collecting<'_> {
                 path: self.store.source_path(name)?,
                 items: self.store.source_items(name)?,
                 skipped: self.store.skipped(name, PARSER_VERSION)?,
+                is_settled: self
+                    .sources
+                    .iter()
+                    .all(|followed| followed.source.name != *name || followed.is_settled),
             };
             added.push((source, known));
         }
-        // Nothing has changed yet if this fails, so what is said about the sources always agrees with what is stored.
-        self.store.expire_other_sources(&config.source_names())?;
+        let mut in_place = config.source_names();
+        for (source, known) in &mut added {
+            let is_moved = |old_path: &String| !is_spelled_alike(old_path, &source.path);
+            if known.path.as_ref().is_some_and(is_moved) {
+                in_place.retain(|name| *name != source.name);
+                known.items.iter_mut().for_each(|item| item.expired = true);
+                known.is_settled = false;
+            }
+        }
+        // Before anything is read from another source, which only completes what has expired. Nothing has changed yet if
+        // this fails, so what is said about the sources always agrees with what is stored.
+        self.store.expire_other_sources(&in_place)?;
         self.sources.retain(|followed| {
             let name = &followed.source.name;
             let is_kept = config.sources.contains(&followed.source);
@@ -536,6 +556,7 @@ impl Collecting<'_> {
             source: source.clone(),
             follower,
             _live: self.live.follow(source).map_err(CollectError::Live)?,
+            is_settled: known.is_settled,
             unknown_types,
         });
         Ok(())
@@ -739,9 +760,15 @@ impl Collecting<'_> {
         if !waiter.is_waiting() {
             return;
         }
-        let sources = self.sources.iter().map(|followed| followed.source.name.clone());
+        let names = |followed: &Followed| followed.source.name.clone();
         waiter.tell(SyncNews::Begun {
-            sources: sources.collect(),
+            sources: self.sources.iter().map(names).collect(),
+            unsettled: self
+                .sources
+                .iter()
+                .filter(|followed| !followed.is_settled)
+                .map(names)
+                .collect(),
         });
         for followed in &self.sources {
             let source = followed.source.name.clone();
@@ -789,6 +816,7 @@ impl Followed {
                 tracing::warn!(source, "the source is offline, and is tried again from time to time");
             }
             News::Status(Status::Online(online)) => {
+                self.is_settled |= online.is_complete;
                 let now = Timestamp::now().as_millisecond();
                 let previously = status.note_online(source, online.clone(), now);
                 self.log_online(&online, previously.as_ref(), store);

@@ -3,7 +3,7 @@ mod prices;
 use std::{
     fs::{self, OpenOptions},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread::{self, JoinHandle},
 };
 
@@ -398,6 +398,55 @@ fn a_message_that_was_being_written_when_its_source_was_renamed_is_completed() {
     }
 }
 
+fn link_folder(link: &Path, target: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "mklink", "/J"]).arg(link).arg(target);
+        assert!(command.output().unwrap().status.success());
+    }
+}
+
+#[test]
+fn a_source_whose_folder_has_another_spelling_and_is_out_of_reach_carries_on_later() {
+    let service = Service::with(&["home"]);
+    let folder = |name: &str| service.folder.path().join(name);
+    link_folder(&folder("link"), &folder("home"));
+    service.configure("source = []");
+    service.wait_until("none is left", |status| status.sources.is_empty());
+    fs::rename(folder("home"), folder("aside")).unwrap();
+
+    service.configure(&service.entry("home", "link"));
+    service.wait_until("it is out of reach", |status| {
+        let [source] = &status.sources[..] else { return false };
+        source.state == Some(SourceState::Offline)
+    });
+    service.wait_for(READ_IN, &String::new());
+    fs::rename(folder("aside"), folder("home")).unwrap();
+    service.wait_for(READ_IN, &"home:orcha".to_owned());
+
+    service.append("home", MAIN, &reply(2, "msg_later"));
+    service.wait_for(MESSAGES, &"msg_home msg_later".to_owned());
+    assert_eq!(service.find::<i64>("SELECT max(reading) FROM source_item"), 1);
+    service.stop();
+}
+
+#[test]
+fn files_expire_when_their_source_gets_another_folder_even_if_that_is_out_of_reach() {
+    let service = Service::with(&["home"]);
+    service.configure(&service.entry("home", "nowhere"));
+    service.wait_for(READ_IN, &String::new());
+
+    service.configure(&service.entry("home", "home"));
+    service.wait_for(READ_IN, &"home:orcha".to_owned());
+    service.append("home", MAIN, &reply(2, "msg_later"));
+    service.wait_for(MESSAGES, &"msg_home msg_later".to_owned());
+    assert_eq!(service.find::<i64>("SELECT max(reading) FROM source_item"), 1);
+    service.stop();
+}
+
 fn shell_call(second: u32, id: &str) -> String {
     Main.reply(second, "msg_cut", &tool_use(id, "Bash", &shell_input())) + "\n"
 }
@@ -405,6 +454,33 @@ fn shell_call(second: u32, id: &str) -> String {
 const CALLS: &str = "SELECT coalesce(group_concat(id, ' '), '') FROM (
                          SELECT tool_call.external_id AS id FROM tool_call JOIN message ON message.id = message_id
                          WHERE message.external_id = 'msg_cut' ORDER BY id)";
+
+#[test]
+fn a_message_is_completed_from_its_folder_although_the_former_name_has_another_one() {
+    for name in ["away", "work"] {
+        let service = Service::with(&["home"]);
+        service.append("home", MAIN, &shell_call(2, "toolu_1"));
+        service.wait_for(CALLS, &"toolu_1".to_owned());
+        let config = service.entry(name, "home") + &service.entry("home", "nowhere");
+        let folder = service.stop();
+        let mut path = folder.path().join("home");
+        path.extend(MAIN.split('/'));
+        let mut file = OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(shell_call(3, "toolu_2").as_bytes()).unwrap();
+        fs::write(folder.path().join("config.toml"), config).unwrap();
+
+        let service = Service::start(folder);
+        service.wait_until("it is followed by its new name", |status| {
+            status
+                .sources
+                .iter()
+                .any(|source| source.name == name && is_complete(source))
+        });
+
+        assert_eq!(service.find::<String>(CALLS), "toolu_1 toolu_2", "{name}");
+        service.stop();
+    }
+}
 
 #[test]
 fn an_older_backup_under_a_former_name_takes_nothing_from_a_message() {

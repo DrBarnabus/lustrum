@@ -56,7 +56,10 @@ impl Database {
     fn sources(&mut self) -> Vec<String> {
         let snapshot = self.reader.snapshot().unwrap();
         let id = snapshot.find_session(SESSION, None).unwrap().unwrap();
-        snapshot.sources_of_session(id).unwrap().into_iter().collect()
+        let sources = snapshot.sources_of_session(id).unwrap().into_iter();
+        sources
+            .filter_map(|(name, is_present)| is_present.then_some(name))
+            .collect()
     }
 }
 

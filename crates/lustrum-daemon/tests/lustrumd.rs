@@ -597,8 +597,8 @@ fn a_source_that_is_pointed_at_another_folder_says_so_once() {
         let running = start();
 
         running.wait_for_log("the source is another folder than before. What was stored from the old one is kept");
-        running.wait_for_log(r#"What was stored from them is kept source="home" files=2"#);
         wait_for_messages(&home, "msg_1 msg_2 msg_3");
+        assert_eq!(find(&home, "SELECT sum(expired) FROM source_item"), Some(2));
         assert_eq!(
             running.log().contains("elsewhere"),
             level == "debug",
@@ -613,7 +613,7 @@ fn a_source_that_is_pointed_at_another_folder_says_so_once() {
 }
 
 #[test]
-fn another_folder_without_sessions_marks_nothing_as_gone_and_does_not_say_so() {
+fn what_the_old_folder_had_expires_even_if_the_new_one_has_no_sessions() {
     let home = Home::new();
     home.claude().write(MAIN, reply(1, "msg_1"));
     let running = Running::start(&home.path());
@@ -627,9 +627,7 @@ fn another_folder_without_sessions_marks_nothing_as_gone_and_does_not_say_so() {
 
     running.wait_for_log("the source has no projects folder");
     running.wait_for_log("the source is another folder than before");
-    let log = running.log();
-    assert!(!log.contains("gone"), "{log}");
-    assert_eq!(find(&home, "SELECT max(expired) FROM source_item"), Some(0));
+    assert_eq!(find(&home, "SELECT min(expired) FROM source_item"), Some(1));
 }
 
 #[test]
@@ -2034,6 +2032,49 @@ fn a_source_out_of_reach_only_matters_to_a_session_that_is_not_found() {
         unknown,
         Err(ClientError::Refused(RequestError::SessionNotReadYet))
     ));
+}
+
+#[test]
+fn a_source_out_of_reach_does_not_matter_to_a_session_that_was_deleted_from_it() {
+    let home = Home::new();
+    let away = Claude::new(home.path().join("away"));
+    home.configure(&(away.as_source("away") + &home.claude().as_source("home")));
+    for copy in [&away, &home.claude()] {
+        copy.write(MAIN, reply(1, "msg_1"));
+    }
+    let running = home.collected();
+    wait_until(&home, "SELECT count(*) FROM source_item", 2);
+    away.remove(MAIN);
+    wait_until(&home, "SELECT sum(expired) FROM source_item", 1);
+    drop(running);
+    fs::rename(away.root(), home.path().join("aside")).unwrap();
+
+    let _running = Running::start(&home.path());
+    wait_until(&home, STATES, "away offline, home online".to_owned());
+    let client = Client::connect(&state_of(&home)).unwrap();
+
+    assert_eq!(synced(&client, SESSION).unwrap().is_synced, Some(true));
+}
+
+#[test]
+fn a_sync_does_not_vouch_for_a_source_whose_new_folder_is_out_of_reach() {
+    let home = Home::new();
+    let away = Claude::new(home.path().join("away"));
+    home.configure(&(away.as_source("away") + &home.claude().as_source("home")));
+    for copy in [&away, &home.claude()] {
+        copy.write(MAIN, reply(1, "msg_1"));
+    }
+    let running = home.collected();
+    wait_until(&home, "SELECT count(*) FROM source_item", 2);
+    drop(running);
+    let nowhere = Claude::new(home.path().join("nowhere"));
+    home.configure(&(nowhere.as_source("away") + &home.claude().as_source("home")));
+
+    let _running = Running::start(&home.path());
+    wait_until(&home, STATES, "away offline, home online".to_owned());
+    let client = Client::connect(&state_of(&home)).unwrap();
+
+    assert_eq!(synced(&client, SESSION).unwrap().is_synced, Some(false));
 }
 
 #[test]

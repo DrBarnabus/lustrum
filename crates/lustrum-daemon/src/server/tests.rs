@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io::{Read, Write},
     sync::mpsc::{self, Receiver},
     time::Instant,
@@ -1008,6 +1008,7 @@ fn a_session_says_whether_something_is_being_imported_and_none_is_unknown_until_
 fn begun(sources: &[&str]) -> SyncNews {
     SyncNews::Begun {
         sources: sources.iter().map(|source| (*source).to_owned()).collect(),
+        unsettled: BTreeSet::new(),
     }
 }
 
@@ -1040,6 +1041,32 @@ fn a_sync_waits_for_every_followed_source_that_has_the_session_and_no_other() {
 
     assert_eq!((first, unsynced.is_synced), (2, None));
     assert_eq!((second, synced.is_synced), (1, Some(true)));
+}
+
+#[test]
+fn a_sync_waits_for_a_source_that_may_have_the_session_again() {
+    let service = Service::start();
+    for source in ["away", "home"] {
+        service.store_message(source, "session-1");
+    }
+    let mut store = open_store(&service.folder);
+    let items = store.source_items("home").unwrap().into_iter().map(|item| item.name);
+    store.mark_expired("home", items).unwrap();
+    drop(store);
+    let client = service.client();
+
+    for (unsettled, is_synced) in [(vec!["home"], false), (vec![], true)] {
+        let request = session_request("session-1", true);
+        let pending = client.session(request, None).unwrap();
+        let waiter = service.next_sync("session-1");
+        waiter.tell(SyncNews::Begun {
+            sources: ["away", "home"].map(str::to_owned).into(),
+            unsettled: unsettled.into_iter().map(str::to_owned).collect(),
+        });
+        waiter.tell(done("away"));
+        drop(waiter);
+        assert_eq!(pending.wait().unwrap().value.is_synced, Some(is_synced));
+    }
 }
 
 #[test]
