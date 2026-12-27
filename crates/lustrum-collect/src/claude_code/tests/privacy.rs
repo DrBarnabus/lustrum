@@ -41,12 +41,16 @@ fn read_after(state: &State, writer: Writer, line: &[u8]) -> Parsed {
     parser.finish()
 }
 
-/// Reads one line of the log of client requests while the one it belongs to waits for its answer.
-fn read_request_record(line: &[u8]) -> Parsed {
-    let mut parser = request_parser(State::default());
-    for second in 1..13 {
-        parser.read_line(0, request_sent(second, "compact").as_bytes());
-    }
+/// The state while the request that any record belongs to waits for its answer.
+fn after_requests() -> State {
+    let requests: Vec<_> = (1..13).map(|second| request_sent(second, "compact")).collect();
+    let parsed = parse_requests(&requests);
+    assert_eq!(parsed.state.sent.len(), requests.len());
+    parsed.state
+}
+
+fn read_request_record(state: &State, line: &[u8]) -> Parsed {
+    let mut parser = request_parser(state.clone());
     parser.read_line(0, line);
     parser.finish()
 }
@@ -140,18 +144,19 @@ fn client_requests_give_nothing_away() {
 
     let unknown = request_answer(5, 2, CONTENT, "req_1", &usage(1, 1, 0, 0, 0, 0));
     let untold = compaction_sent(5, &[None, Some(AGENT)]);
+    let state = after_requests();
     for line in lines.iter().chain([&unknown, &untold]) {
-        assert_free_of_content(&read_request_record(line.as_bytes()), line);
+        assert_free_of_content(&read_request_record(&state, line.as_bytes()), line);
         for cut in 0..line.len() {
             let (start, end) = line.as_bytes().split_at(cut);
-            assert_free_of_content(&read_request_record(start), line);
-            assert_free_of_content(&read_request_record(end), line);
+            assert_free_of_content(&read_request_record(&state, start), line);
+            assert_free_of_content(&read_request_record(&state, end), line);
         }
         let record: Value = serde_json::from_str(line).unwrap();
         for replacement in wrongly_typed() {
             for record in with_one_replaced(&record, &replacement) {
                 let line = record.to_string();
-                assert_free_of_content(&read_request_record(line.as_bytes()), &line);
+                assert_free_of_content(&read_request_record(&state, line.as_bytes()), &line);
             }
         }
     }
