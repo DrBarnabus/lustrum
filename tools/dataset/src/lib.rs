@@ -30,6 +30,7 @@ use crate::{plan::Plan, project::LOCAL_SOURCE, project::SECOND_SOURCE, session::
 const DAY_MS: i64 = 86_400_000;
 /// Longer than any session lasts.
 const WINDOW_MS: i64 = 7 * DAY_MS;
+const BATCHES_IN_A_COMMIT: usize = 100;
 
 pub const DEFAULT_EVENTS: u64 = 2_000_000;
 /// The start of 2027, in UTC.
@@ -145,9 +146,14 @@ pub fn load(store: &mut Store, spec: Spec) -> Result<Summary, Error> {
         store.register_source(&source)?;
     }
     let mut tally = Tally::default();
-    for batch in batches(spec) {
-        store.apply(&batch)?;
-        tally.add(&batch);
+    let mut batches = batches(spec);
+    loop {
+        let commit: Vec<_> = batches.by_ref().take(BATCHES_IN_A_COMMIT).collect();
+        if commit.is_empty() {
+            break;
+        }
+        store.apply_all(&commit)?;
+        commit.iter().for_each(|batch| tally.add(batch));
     }
     Ok(tally.summary())
 }
