@@ -145,6 +145,14 @@ impl Store {
     }
 
     fn write<T>(&mut self, work: impl FnOnce(&mut Writer<'_>) -> Result<T, WriteError>) -> Result<T, WriteError> {
+        self.write_by(changes::read_clock, work)
+    }
+
+    fn write_by<T>(
+        &mut self,
+        clock: impl FnOnce() -> Result<Timestamp, WriteError>,
+        work: impl FnOnce(&mut Writer<'_>) -> Result<T, WriteError>,
+    ) -> Result<T, WriteError> {
         // Left empty unless the transaction commits, because the caches could name rows that were rolled back.
         let mut caches = mem::take(&mut self.caches);
         let transaction = self
@@ -157,7 +165,7 @@ impl Store {
         };
         let result = work(&mut writer)?;
         let has_changes = writer.changes.any();
-        writer.changes.save(&transaction, self.has_write_run)?;
+        writer.changes.save(&transaction, self.has_write_run, clock)?;
         transaction.commit()?;
         self.has_write_run |= has_changes;
         self.caches = caches;

@@ -107,7 +107,7 @@ pub enum Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Freshness {
     /// When the latest change that is included was stored, or `None` if nothing ever was. The clock can be set back, so
-    /// another time means other data, but not that it is newer.
+    /// another time means other data, but not that it is newer. The same time means the same data.
     pub changed_at: Option<Timestamp>,
     /// Whether some of what the sources had when the service reached them was still to be stored, so that numbers can be
     /// too low. What can't be read doesn't count, and only the status shows it. A subscriber to changes is told when that

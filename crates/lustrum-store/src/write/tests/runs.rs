@@ -82,3 +82,33 @@ fn the_time_of_the_latest_change_is_kept() {
     let last = store.last_change().unwrap().unwrap();
     assert!(last.number > first.number && last.stored_at >= first.stored_at);
 }
+
+#[test]
+fn every_change_is_stored_at_another_time_than_the_one_before() {
+    const NOW: i64 = 1_766_700_000_000;
+    const HOUR: i64 = 60 * 60 * 1_000;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store.db");
+    let mut store = Store::open(&path).unwrap();
+    let mut item = 0;
+    let mut change_at = |store: &mut Store, clock: i64| {
+        item += 1;
+        let batch = batch(&format!("item-{item}"));
+        store.write_by(|| Ok(clock), |writer| writer.apply(&batch)).unwrap();
+        store.last_change().unwrap().unwrap().stored_at - NOW
+    };
+    store
+        .write_by(|| Ok(NOW - 1), |writer| writer.register_source(&source("home")))
+        .unwrap();
+
+    let burst = [0; 5].map(|_| change_at(&mut store, NOW));
+    assert_eq!(burst, [0, 1, 2, 3, 4]);
+    assert_eq!(change_at(&mut store, NOW + 2), 5, "still behind the last one");
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(change_at(&mut store, NOW + 5), 6, "in a new run");
+    assert_eq!(change_at(&mut store, NOW + 500), 500);
+    assert_eq!(change_at(&mut store, NOW - 500), 501);
+    assert_eq!(change_at(&mut store, NOW - HOUR), -HOUR, "the clock was set back");
+    assert_eq!(change_at(&mut store, NOW - HOUR), 1 - HOUR);
+}

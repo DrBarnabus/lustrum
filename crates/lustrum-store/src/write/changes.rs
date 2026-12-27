@@ -3,26 +3,28 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use lustrum_model::Timestamp;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::{LastChange, WriteError};
 
 const KEY: &str = "change_number";
+/// How far many commits in a short time can have got ahead of the clock. If it is further back, it was set back.
+const LONGEST_LEAD_MS: Timestamp = 1_000;
 
 pub struct Changes {
     saved: i64,
+    saved_at: Option<Timestamp>,
     latest: Cell<i64>,
 }
 
 impl Changes {
     pub fn load(connection: &Connection) -> Result<Self, WriteError> {
-        let saved = connection
-            .prepare_cached("SELECT value FROM meta WHERE key = ?1")?
-            .query_row([KEY], |row| row.get(0))
-            .optional()?
-            .unwrap_or(0);
+        let last = last(connection)?;
+        let saved = last.map_or(0, |last| last.number);
         Ok(Self {
             saved,
+            saved_at: last.map(|last| last.stored_at),
             latest: Cell::new(saved),
         })
     }
@@ -41,10 +43,14 @@ impl Changes {
     }
 
     /// The first changes that are saved since the database was opened start a new run.
-    pub fn save(&self, connection: &Connection, has_write_run: bool) -> Result<(), WriteError> {
+    pub fn save(
+        &self,
+        connection: &Connection,
+        has_write_run: bool,
+        clock: impl FnOnce() -> Result<Timestamp, WriteError>,
+    ) -> Result<(), WriteError> {
         if self.any() {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-            let now = i64::try_from(now.as_millis()).map_err(|_| WriteError::NumberTooLarge)?;
+            let now = time_after(self.saved_at, clock()?);
             if has_write_run {
                 connection
                     .prepare_cached("UPDATE write_run SET changed_at = ?1 WHERE id = (SELECT max(id) FROM write_run)")?
@@ -61,6 +67,19 @@ impl Changes {
                 .execute((KEY, self.latest.get()))?;
         }
         Ok(())
+    }
+}
+
+pub fn read_clock() -> Result<Timestamp, WriteError> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(now.as_millis()).map_err(|_| WriteError::NumberTooLarge)
+}
+
+/// Never the time of the commit before, by which clients tell whether they have the latest data.
+fn time_after(last: Option<Timestamp>, clock: Timestamp) -> Timestamp {
+    match last {
+        Some(last) if (0..=LONGEST_LEAD_MS).contains(&last.saturating_sub(clock)) => last + 1,
+        _ => clock,
     }
 }
 
