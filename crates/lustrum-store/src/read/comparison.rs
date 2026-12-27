@@ -161,7 +161,7 @@ pub fn excess(computed: i128, recorded: i128) -> Option<i128> {
 }
 
 /// Orders the records of a session. The last part only picks one copy of a record that is stored under two sources.
-type RecordKey = (Option<Timestamp>, i64, Reverse<i64>);
+type RecordKey = (Option<Timestamp>, i64, u32, Reverse<i64>);
 
 struct Total {
     key: RecordKey,
@@ -337,7 +337,14 @@ impl Snapshot<'_> {
             &of_session_query::<rows::RecordedTotal>(),
             [session_id],
             |row: rows::RecordedTotal| {
-                let key = (row.latest_message_at, row.source_position, Reverse(row.source_item_id));
+                let item = row.source_item_id;
+                let parser_version = self.parser_version(item)?;
+                let key = (
+                    row.latest_message_at,
+                    row.source_position,
+                    parser_version,
+                    Reverse(item),
+                );
                 let total = current.get_or_insert_with(|| Total {
                     key,
                     by_model: BTreeMap::new(),
@@ -353,6 +360,13 @@ impl Snapshot<'_> {
             },
         )?;
         Ok(current)
+    }
+
+    fn parser_version(&self, item: i64) -> Result<u32, ReadError> {
+        let mut statement = self
+            .transaction
+            .prepare_cached("SELECT parser_version FROM source_item WHERE id = ?1")?;
+        Ok(statement.query_row([item], |row| row.get(0))?)
     }
 
     fn models_with_override(&self) -> Result<Vec<i64>, ReadError> {

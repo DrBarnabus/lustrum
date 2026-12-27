@@ -246,6 +246,26 @@ fn only_a_total_that_is_current_can_show_a_defect() {
 }
 
 #[test]
+fn of_two_copies_of_a_total_the_one_by_the_newer_parser_counts() {
+    let copy = |item: &str, parser_version, recorded| Batch {
+        item: item.to_owned(),
+        parser_version,
+        ..batch(
+            vec![message("pear", 100, vec![call("model-a", 2_000, 0)])],
+            vec![total("pear", 100, vec![usage(Some("model-a"), recorded, 0)])],
+        )
+    };
+    let (older, newer) = (copy("item-1", 1, 1_000), copy("item-2", 2, 2_000));
+    for batches in [[&older, &newer], [&newer, &older]] {
+        let mut database = Database::new();
+        for batch in batches {
+            database.store.apply(batch).unwrap();
+        }
+        assert_eq!(database.defect("pear"), None);
+    }
+}
+
+#[test]
 fn a_call_without_a_model_is_only_compared_with_a_total_without_one() {
     let unnamed = || ModelCall {
         model: None,
