@@ -12,6 +12,9 @@ targets = [
 [advisories]
 yanked = "deny"
 unmaintained = "workspace"
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "only the desktop app on Linux uses zbus 5, through GPUI, and only zbus 6 has a fix" },
+]
 
 [licenses]
 allow = [
