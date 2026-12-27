@@ -329,21 +329,28 @@ fn only_its_own_log_files_of_the_last_week_are_kept() {
         fs::write(logs.join(name("worker", day)), "").unwrap();
     }
 
-    for _ in 0..2 {
+    let is_todays = |file: &str| file.starts_with("lustrumd.") && *file > *name("lustrumd", 19);
+    let files = || {
+        let files = logs.read_dir().unwrap().map(|file| file.unwrap().file_name());
+        let mut files: Vec<_> = files.map(|name| name.into_string().unwrap()).collect();
+        files.sort_unstable();
+        files
+    };
+    let todays_log = || {
+        let file = files().into_iter().find(|file| is_todays(file))?;
+        Some(fs::read_to_string(logs.join(file)).unwrap())
+    };
+
+    for run in 1..=2 {
         let running = Running::start(&home.path());
-        eventually("it has begun today's file", || {
-            logged_by("lustrumd", &home.data()).contains("ready")
+        eventually("it has logged to today's file", || {
+            todays_log().is_some_and(|log| log.matches("ready").count() == run)
         });
         drop(running);
 
-        let files = logs.read_dir().unwrap().map(|file| file.unwrap().file_name());
-        let mut left: Vec<_> = files.map(|name| name.into_string().unwrap()).collect();
-        left.sort_unstable();
+        let mut left = files();
         let todays = left.remove(6);
-        assert!(
-            todays.starts_with("lustrumd.") && todays > name("lustrumd", 19),
-            "{todays}"
-        );
+        assert!(is_todays(&todays), "{todays}");
         let mut expected: Vec<_> = (14..20).map(|day| name("lustrumd", day)).collect();
         expected.extend((10..20).map(|day| name("worker", day)));
         assert_eq!(left, expected);
