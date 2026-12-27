@@ -1,7 +1,7 @@
 use std::{
     env,
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
+    io::{self, Read, Write},
+    net::{Shutdown, TcpListener, TcpStream},
     process::Command,
     sync::mpsc::{self, Receiver},
     thread,
@@ -30,6 +30,9 @@ fn serve(answer: impl Into<Vec<u8>>) -> (String, Receiver<String>) {
             if sender.send(read_request(&mut stream)).is_err() || stream.write_all(&answer).is_err() {
                 return;
             }
+            // Windows takes an answer back if its connection is closed before everything received has been read.
+            let _ = stream.shutdown(Shutdown::Write);
+            let _ = io::copy(&mut stream, &mut io::sink());
         }
     });
     (address, requests)
