@@ -9,8 +9,8 @@ use std::{
 
 use fixtures::*;
 use lustrum_model::{
-    DateRange, ReindexRequest, ServiceStatus, SessionRequest, SourceMode, SourceStatus, StoringFailureReason,
-    WaitingReason,
+    DateRange, LiveUpdate, ReindexRequest, ServiceStatus, SessionRequest, SourceMode, SourceStatus,
+    StoringFailureReason, WaitingReason,
 };
 use lustrum_prices::DownloadError;
 use lustrum_protocol::{Client, Home};
@@ -429,6 +429,43 @@ fn changed_overrides_give_the_same_costs_as_a_restart() {
         });
         assert_eq!(service.find::<String>(COSTS), expected, "{config}");
     }
+}
+
+#[test]
+fn a_start_without_the_override_of_the_last_one_changes_what_a_running_session_costs() {
+    let service = Service::start(new_folder("source = []"));
+    write_many(&service, "home");
+    // This very process, which is sure to be running.
+    let open = OpenSession {
+        process: std::process::id(),
+        session: SESSION,
+        status: "busy",
+        started_at: Timestamp::now().as_millisecond(),
+        domain: "",
+    };
+    service.write("home", &open.path(), &open.json());
+    let entry = service.entry("home", "home");
+    service.configure(&(entry.clone() + &override_with(5)));
+    service.wait_until("everything is priced", |status| {
+        names(status) == ["home"] && status.sources.iter().all(is_complete)
+    });
+    let folder = service.stop();
+    fs::write(folder.path().join("config.toml"), entry).unwrap();
+
+    let service = Service::start(folder);
+
+    let client = service.client();
+    let is_unpriced = |running: LiveUpdate| {
+        let mut costs = running.sessions.into_iter().filter_map(|session| session.summary.cost);
+        costs.any(|cost| cost.nanodollars.is_none() && cost.unpriced_tokens > 0)
+    };
+    let started = Instant::now();
+    // The first message always comes, so this can't wait for ever.
+    while !is_unpriced(client.subscribe_to_live().unwrap().next().unwrap()) {
+        assert!(started.elapsed() < PATIENCE, "the session still has its old cost");
+        thread::sleep(Duration::from_millis(5));
+    }
+    service.stop();
 }
 
 #[test]

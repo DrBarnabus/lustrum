@@ -349,6 +349,7 @@ impl Daemon {
             (PriceOrigin::Bundled, &bundled.prices),
             (PriceOrigin::Downloaded, &downloaded),
         ])?;
+        let price_overrides = self.store.prices(PriceOrigin::Override)?;
         let folders = &self.claim.folders;
         let live = LiveTracker::start(folders.data.database(), Arc::clone(&self.live)).map_err(CollectError::Live)?;
         let defects = DefectFinder::start(
@@ -368,7 +369,7 @@ impl Daemon {
             status: Arc::clone(&self.status),
             defects,
             live,
-            price_overrides: Vec::new(),
+            price_overrides,
             price_list,
             next_config: next_config.clone(),
             unstored: None,
