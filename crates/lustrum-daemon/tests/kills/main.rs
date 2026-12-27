@@ -33,6 +33,7 @@ mod programs;
 mod random;
 mod reference;
 mod report;
+mod running;
 mod service;
 mod sessions;
 mod settings;
@@ -47,12 +48,13 @@ use libtest_mimic::{Arguments, Trial};
 
 use campaign::Campaign;
 
-/// This program is also the `lustrumd` that it kills, and the clients that start one.
+/// This program is also the `lustrumd` that it kills, the clients that start one, and whoever has a session open.
 fn main() {
     // No test filter starts with a dash.
     match env::args().nth(1).as_deref() {
         Some("--resume-after") => service::run(&service::Arguments::parse()),
         Some(clients::MODE) => clients::run(env::args().nth(2).unwrap().parse().unwrap()),
+        Some(running::MODE) => running::keep_a_session_open(),
         Some("--rounds") => {
             let campaign = Campaign::parse();
             campaign.run();

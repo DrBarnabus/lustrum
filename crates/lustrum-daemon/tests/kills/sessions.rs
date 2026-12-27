@@ -13,6 +13,8 @@ use crate::{
 
 /// The fixtures play within one hour.
 const MOST_TURNS: u32 = 700;
+/// With more events than are told of a running session.
+const TURNS_OF_THE_FIRST: u32 = 110;
 const SECONDS_IN_A_TURN: u32 = 5;
 /// What every mark starts with, and nothing else in the fixtures.
 pub const MARK_START: &str = "ab0";
@@ -72,7 +74,7 @@ impl Sessions {
             changes: 0,
         };
         for number in 0..count {
-            sessions.add_session(turns);
+            sessions.add_session(if number == 0 { TURNS_OF_THE_FIRST } else { turns });
             if number % 3 == 0 {
                 sessions.add_subagent(number as usize, turns);
             }
@@ -91,6 +93,25 @@ impl Sessions {
     pub fn files(&self) -> usize {
         let files = |session: &Session| 1 + session.client_requests.iter().len() + session.subagents.len();
         self.sessions.iter().map(files).sum()
+    }
+
+    pub fn first(&self) -> String {
+        self.sessions[0].main.session.clone()
+    }
+
+    pub fn any(&mut self) -> String {
+        let session = self.random.below(self.sessions.len() as u64) as usize;
+        self.sessions[session].main.session.clone()
+    }
+
+    /// Does nothing if the session was deleted.
+    pub fn go_on(&mut self, session: &str, turns: u32) {
+        let mut sessions = self.sessions.iter_mut().map(|session| &mut session.main);
+        if let Some(main) = sessions.find(|main| main.session == session && main.turns < MOST_TURNS) {
+            let new = mem::take(&mut main.rest) + &main.next_turns(turns);
+            self.claude.append(&main.path, new);
+            self.changes += 1;
+        }
     }
 
     pub fn change(&mut self) {

@@ -27,6 +27,8 @@ use crate::{
     programs::{Programs, Upgrade},
     random::Random,
     report::{add_all, count},
+    running,
+    running::Running,
     sessions::Sessions,
     settings::{Edit, Settings},
     support::{Claude, Home, eventually, lustrumd},
@@ -120,6 +122,7 @@ pub struct Tally {
     left_behind: usize,
     skipped_records: usize,
     clients: answers::Tally,
+    running: running::Tally,
 }
 
 impl Tally {
@@ -137,6 +140,7 @@ impl Tally {
         self.left_behind += of_database.left_behind;
         self.skipped_records += of_database.skipped_records;
         self.clients.add(of_database.clients);
+        self.running.add(of_database.running);
     }
 
     /// Without this, a run in which something never happened would look like a success.
@@ -148,6 +152,7 @@ impl Tally {
             && self.left_behind > 0
             && self.skipped_records > 0
             && self.clients.has_everything()
+            && self.running.has_everything()
     }
 }
 
@@ -188,7 +193,7 @@ impl Display for Tally {
         ] {
             writeln!(formatter, "  {name:<38} {times:>6}")?;
         }
-        write!(formatter, "{}", self.clients)
+        write!(formatter, "{}\n{}", self.clients, self.running)
     }
 }
 
@@ -244,6 +249,7 @@ struct Collection<'a> {
     random: Random,
     folder: TempDir,
     sessions: Vec<Sessions>,
+    running: Running,
     settings: Settings,
     // Whoever can start a `lustrumd` goes before the folder that it uses.
     clients: Option<Clients>,
@@ -274,7 +280,8 @@ impl<'a> Collection<'a> {
             let random = Random::new(!seed.wrapping_add(u64::from(number) << 32));
             Sessions::new(claude.clone(), number, random, campaign.sessions / FOLDERS, 25)
         });
-        let sessions = sessions.collect();
+        let mut sessions: Vec<_> = sessions.collect();
+        let running = Running::new(&mut sessions, Random::new(seed.rotate_left(32)));
         let settings = Settings::new(folders);
         let home = home_for(&settings);
         Self {
@@ -284,6 +291,7 @@ impl<'a> Collection<'a> {
             plan: Random::new(seed),
             random: Random::new(!seed),
             sessions,
+            running,
             settings,
             clients: Some(Clients::start(programs.client_of(&home), seed)),
             programs,
@@ -316,6 +324,7 @@ impl<'a> Collection<'a> {
         self.follow(true);
         self.assert_nothing_lost_or_repeated();
         self.tally.clients = mem::take(&mut self.answers.tally);
+        self.tally.running = mem::take(&mut self.running.tally);
         tally.add(mem::take(&mut self.tally));
     }
 
@@ -350,12 +359,53 @@ impl<'a> Collection<'a> {
         });
         self.answers.ends.push((began, now()));
         self.answers.hear(last_words.into_iter().flatten());
+        self.hear_of_running();
     }
 
     fn hear_clients(&mut self) {
         if let Some(clients) = &self.clients {
             self.answers.hear(clients.said_so_far());
         }
+        self.hear_of_running();
+    }
+
+    fn hear_of_running(&mut self) {
+        let told = mem::take(&mut self.answers.told_of_running);
+        self.running.hear(told, &self.answers.ends);
+    }
+
+    fn change_running(&mut self, lustrumd_gone_since: Option<Timestamp>) {
+        let followed: Vec<_> = self.settings.followed().collect();
+        self.running.change(&mut self.sessions, &followed, lustrumd_gone_since);
+    }
+
+    /// Nothing changes until the client that follows the running sessions has them right, and the others get answers. The
+    /// configuration must be in use since the start.
+    fn check_running(&mut self) {
+        let client = self.connect();
+        let (began, started) = (now(), Instant::now());
+        loop {
+            self.hear_clients();
+            let last_end = self.answers.ends.last().map_or(0, |(_, ended)| *ended);
+            let settings = &self.settings;
+            let answered = self.answers.have_come_since(began);
+            let compared = answered.and_then(|()| {
+                let source_of = |folder| settings.source_of(folder);
+                self.running.compare(&client, last_end, source_of)
+            });
+            let Err(difference) = compared else { break };
+            assert!(started.elapsed() < PATIENCE, "{difference}");
+            thread::sleep(QUIET);
+        }
+        self.running.note_wait(started.elapsed());
+    }
+
+    fn check_running_while_they_change(&mut self, time: Duration) {
+        self.check_running();
+        self.change_running(None);
+        self.running.go_on(&mut self.sessions);
+        self.change_for(time);
+        self.check_running();
     }
 
     fn cut_first_import_short(&mut self, latest: &mut Duration) -> bool {
@@ -379,15 +429,19 @@ impl<'a> Collection<'a> {
         is_cut_short
     }
 
-    /// An unfinished file is found by the next start, until it is finished.
-    fn follow(&mut self, leaves_unfinished_file: bool) {
+    /// The last time, an unfinished file is left for the next start to find, until it is finished.
+    fn follow(&mut self, is_last_time: bool) {
         self.connect();
         let life = LONGEST_LIFE.mul_f64(self.plan.fraction());
         let before_edit = life.mul_f64(self.plan.fraction());
-        self.change_for(before_edit);
+        if is_last_time {
+            self.check_running_while_they_change(before_edit);
+        } else {
+            self.change_for(before_edit);
+        }
         self.edit_sources();
         self.change_for(life - before_edit);
-        if leaves_unfinished_file {
+        if is_last_time {
             self.stop();
         } else {
             self.kill_without_a_look();
@@ -398,13 +452,13 @@ impl<'a> Collection<'a> {
         if self.plan.below(2) == 0 {
             thread::sleep(QUIET);
         }
-        if leaves_unfinished_file {
+        if is_last_time {
             self.answers.unfinished_files.push((now(), i64::MAX));
             self.settings.save_unfinished(&self.home);
         }
         self.kill_and_check();
         self.count_kill(Doing::Following);
-        if leaves_unfinished_file {
+        if is_last_time {
             self.finish_file_after_a_failed_start();
         }
     }
@@ -443,6 +497,7 @@ impl<'a> Collection<'a> {
             eventually("everything is stored before the reindex", || {
                 status().sources.iter().all(|source| source.up_to_date_since.is_some())
             });
+            self.check_running();
         }
         // More than have changed since the last time, so whoever reads as many reads everything again.
         let files = self.sessions.iter().map(Sessions::files).min().unwrap();
@@ -500,6 +555,7 @@ impl<'a> Collection<'a> {
 
     fn take_up_configuration(&mut self, latest: &mut Duration, saves_unfinished_file: bool) {
         self.connect();
+        self.check_running();
         if saves_unfinished_file {
             let began = now();
             self.settings.save_unfinished(&self.home);
@@ -618,6 +674,8 @@ impl<'a> Collection<'a> {
                 self.may_meet_old_worker = true;
             }
         }
+        let gone_since = self.answers.ends.last().map(|(began, _)| *began);
+        self.change_running(gone_since);
         (lock, upgrade)
     }
 
@@ -712,6 +770,7 @@ impl<'a> Collection<'a> {
             thread::sleep(Duration::from_millis(50));
         }
         self.assert_configuration_in_use();
+        self.check_running();
         thread::sleep(QUIET);
         self.finish_clients();
         self.check();

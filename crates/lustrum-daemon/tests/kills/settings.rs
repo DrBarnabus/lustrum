@@ -90,6 +90,12 @@ impl Settings {
         self.sources.iter().map(|source| source.folder)
     }
 
+    /// The name of the source that a folder is collected as.
+    pub fn source_of(&self, folder: usize) -> Option<&'static str> {
+        let source = self.sources.iter().find(|source| source.folder == folder);
+        source.map(|source| source.name)
+    }
+
     /// In nano-dollars.
     pub fn cost_of_a_call(&self) -> Option<u64> {
         self.input_price.map(|price| OTHER_COST + INPUT_TOKENS * price * 1_000)

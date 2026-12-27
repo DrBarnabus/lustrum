@@ -15,7 +15,7 @@ use lustrum_store::ReadOnlyStore;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::{
-    clients::{Answered, Call, Problem, Said, TIME_ZONE, UNKNOWN_SESSION, UNKNOWN_SESSION_NAME},
+    clients::{ASKERS, Answered, Call, Problem, Said, TIME_ZONE, ToldOfRunning, UNKNOWN_SESSION, UNKNOWN_SESSION_NAME},
     comparison::assert_same_facts,
     copy,
     report::add_all,
@@ -138,12 +138,16 @@ impl State {
 }
 
 /// Something that lasted from one moment to another.
-type Period = (Timestamp, Timestamp);
+pub type Period = (Timestamp, Timestamp);
 
 #[derive(Default)]
 pub struct Answers {
     states: VecDeque<State>,
     waiting: Vec<Answered>,
+    /// When each client asked what it last had an answer to.
+    last_asked: [Timestamp; ASKERS],
+    /// What wasn't looked at yet.
+    pub told_of_running: Vec<ToldOfRunning>,
     /// When a `lustrumd` was killed or stopped.
     pub ends: Vec<Period>,
     /// What a call can cost in nano-dollars, by every configuration so far.
@@ -235,8 +239,10 @@ impl Answers {
             match said {
                 Said::Connected(_) => self.tally.connections += 1,
                 Said::ToldOfChange => self.tally.notices += 1,
+                Said::ToldOfRunning(told) => self.told_of_running.push(told),
                 Said::Stopped => self.tally.stops += 1,
                 Said::Answered(answered) => {
+                    self.last_asked[answered.asker] = answered.call.began;
                     *self.tally.answers.entry(answered.call.what.clone()).or_default() += 1;
                     self.waiting.push(*answered);
                 }
@@ -246,6 +252,14 @@ impl Answers {
                     problem,
                 } => self.check_problem(&call, last_success, &problem),
             }
+        }
+    }
+
+    /// Whether every client has had an answer to something that it asked later than that.
+    pub fn have_come_since(&self, time: Timestamp) -> Result<(), String> {
+        match self.last_asked.iter().position(|asked| *asked <= time) {
+            Some(asker) => Err(format!("client {asker} has had no answer to anything since {time}")),
+            None => Ok(()),
         }
     }
 

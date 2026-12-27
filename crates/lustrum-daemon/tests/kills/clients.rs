@@ -8,13 +8,13 @@ use std::{
         atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
-    thread,
+    thread::{self, ScopedJoinHandle},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, OverviewRequest, ReportRequest, SelectedTool,
-    SessionColumn, SessionRequest, SessionsRequest, StackBy, Timestamp, ToolsRequest,
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, LiveUpdate, OverviewRequest, ReportRequest,
+    SelectedTool, SessionColumn, SessionRequest, SessionsRequest, StackBy, Timestamp, ToolsRequest,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, Freshness, Request, RequestError, Service, ServiceError, connection::ConnectError,
@@ -32,7 +32,7 @@ pub const UNKNOWN_SESSION: &str = "5e55dead-0000-4000-8000-000000000001";
 /// What a request for it is called.
 pub const UNKNOWN_SESSION_NAME: &str = "unknown session";
 
-const ASKERS: usize = 3;
+pub const ASKERS: usize = 3;
 const MOST_TIME_BETWEEN_REQUESTS: Duration = Duration::from_millis(20);
 const TIME_AFTER_A_FAILURE: Duration = Duration::from_millis(20);
 /// The fixtures play on this day.
@@ -51,6 +51,7 @@ pub enum Said {
     Answered(Box<Answered>),
     /// It was told that something has changed, and then found it.
     ToldOfChange,
+    ToldOfRunning(ToldOfRunning),
     Failed {
         call: Call,
         /// When the last call on the same connection began that went well. The connection was still there then.
@@ -63,10 +64,18 @@ pub enum Said {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Answered {
+    pub asker: usize,
     pub call: Call,
     pub request: Request,
     pub answer: Answer,
     pub freshness: Freshness,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToldOfRunning {
+    pub subscribed_at: Timestamp,
+    pub is_first: bool,
+    pub update: LiveUpdate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,21 +136,25 @@ pub fn run(seed: u64) {
                 let random = Random::new(seed.wrapping_mul(ASKERS as u64).wrapping_add(number as u64));
                 let asker = Asker {
                     voice,
+                    number,
                     random,
                     sessions: Vec::new(),
                 };
                 scope.spawn(move || asker.run(service))
             })
             .collect();
-        let listener = scope.spawn(|| listen_for_changes(service, voice));
+        let told = [
+            scope.spawn(|| listen_for_changes(service, voice)),
+            scope.spawn(|| follow_running_sessions(service, voice)),
+        ];
         let _ = io::copy(&mut io::stdin(), &mut io::sink());
         voice.is_over.store(true, SeqCst);
         // Before the service is stopped, because that would also end the wait for an answer that never comes.
         for asker in askers {
             asker.join().unwrap();
         }
-        // Nothing else ends the wait for the next change, and a client may just have started another service.
-        while !listener.is_finished() {
+        // Nothing else ends the waits for the next change, and a client may just have started another service.
+        while !told.iter().all(ScopedJoinHandle::is_finished) {
             let _ = voice.stop(service);
             thread::sleep(TIME_AFTER_A_FAILURE);
         }
@@ -249,10 +262,49 @@ fn listen_for_changes(service: &Service, voice: &Voice) {
     }
 }
 
+fn follow_running_sessions(service: &Service, voice: &Voice) {
+    while let Some((client, connected_at)) = voice.connect(service) {
+        let subscribed_at = now();
+        let (first, mut call) = timed("live", || {
+            let live = client.subscribe_to_live()?;
+            let update = live.next()?;
+            Ok::<_, ClientError>((live, update))
+        });
+        let (error, last_success) = match first {
+            Ok((live, mut update)) => {
+                let mut is_first = true;
+                let error = loop {
+                    voice.say(&Said::ToldOfRunning(ToldOfRunning {
+                        subscribed_at,
+                        is_first,
+                        update,
+                    }));
+                    is_first = false;
+                    call.began = now();
+                    update = match live.next() {
+                        Ok(update) => update,
+                        Err(error) => break error,
+                    };
+                };
+                // An update can have come long before it is looked at, so it doesn't tell that the service still ran.
+                (error, subscribed_at)
+            }
+            Err(error) => (error, connected_at),
+        };
+        call.ended = now();
+        voice.say(&Said::Failed {
+            call,
+            last_success,
+            problem: error.into(),
+        });
+    }
+}
+
 type Outcome = Result<(Freshness, Answer), ClientError>;
 
 struct Asker<'a> {
     voice: &'a Voice,
+    number: usize,
     random: Random,
     /// Some that the service has told of.
     sessions: Vec<String>,
@@ -291,6 +343,7 @@ impl Asker<'_> {
                 Ok((freshness, answer)) => {
                     self.remember_sessions(&answer);
                     voice.say(&Said::Answered(Box::new(Answered {
+                        asker: self.number,
                         call,
                         request,
                         answer,
