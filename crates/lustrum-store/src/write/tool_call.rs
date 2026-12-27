@@ -17,8 +17,18 @@ pub struct Call {
     descriptor_id: Option<i64>,
     called_at: i64,
     input_bytes: Option<i64>,
-    source_item_id: i64,
+    pub source_item_id: i64,
     source_position: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Precedence {
+    /// The new one, which has every call of the message.
+    Whole,
+    /// The new one. The stored one fills gaps.
+    New,
+    /// The stored one. The new one fills gaps.
+    Stored,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,23 +119,27 @@ impl Writer<'_> {
     pub fn store_message_tool_calls(
         &mut self,
         message_id: i64,
-        replaces: bool,
+        precedence: Precedence,
         calls: Vec<(&str, Call)>,
     ) -> Result<(), WriteError> {
-        if replaces {
+        if precedence == Precedence::Whole {
             self.detach_other_tool_calls(message_id, &calls)?;
         }
         for (id, call) in calls {
             let stored = self.load_tool_call(id)?;
             let mut described = stored.described.clone();
             described.facts.call = match described.facts.call {
-                Some((owner, known)) if owner == message_id && !replaces => {
-                    let known = Call {
-                        descriptor_id: known.descriptor_id.or(call.descriptor_id),
-                        input_bytes: known.input_bytes.or(call.input_bytes),
-                        ..known
+                Some((owner, known)) if owner == message_id && precedence != Precedence::Whole => {
+                    let (first, other) = match precedence {
+                        Precedence::Stored => (known, call),
+                        _ => (call, known),
                     };
-                    Some((message_id, known))
+                    let combined = Call {
+                        descriptor_id: first.descriptor_id.or(other.descriptor_id),
+                        input_bytes: first.input_bytes.or(other.input_bytes),
+                        ..first
+                    };
+                    Some((message_id, combined))
                 }
                 _ => Some((message_id, call)),
             };

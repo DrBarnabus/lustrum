@@ -17,7 +17,8 @@ pub struct Batch {
     pub parser_version: u32,
     /// Raised each time the item is read from the start because its content was replaced or the parser is newer, and
     /// kept when it is read again for any other reason. What an earlier reading said about sessions and messages is
-    /// replaced, so the first batch of a new reading must cover the whole item as it is then.
+    /// replaced, so the first batch of a new reading must cover the whole item as it is then. So must the first batch of
+    /// a new item, with each message described once, because a newer parser then corrects what an expired copy had.
     pub reading: u32,
     pub checkpoint: Vec<u8>,
     pub sessions: Vec<Session>,

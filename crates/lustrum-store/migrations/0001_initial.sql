@@ -236,6 +236,7 @@ CREATE TABLE message (
     source_item_id INTEGER NOT NULL REFERENCES source_item (id),
     source_position INTEGER NOT NULL,
     last_source_position INTEGER NOT NULL,
+    -- Negative once the item expired and came back with other content.
     reading INTEGER NOT NULL,
     purpose TEXT CHECK (purpose IN ('compaction', 'web_fetch', 'web_search', 'other')),
     -- What the turn of a client request is called on the main thread of its session, whatever its own thread is. It has

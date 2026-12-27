@@ -6,7 +6,7 @@ use super::{
     model_call::{self, Calls},
     optional_integer, prefer,
     source::Item,
-    tool_call::Call,
+    tool_call::{Call, Precedence},
 };
 use crate::WriteError;
 
@@ -28,9 +28,13 @@ struct Facts {
     request_turn: Option<String>,
 }
 
+/// In place of the reading of a message whose item expired and came back with other content. What the item says from then
+/// on can be less than what it said before, so it only completes the message, like any other copy.
+const KEPT: i64 = -1;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Described {
-    reading: u32,
+    reading: i64,
     last_position: i64,
     facts: Facts,
 }
@@ -39,6 +43,25 @@ struct StoredMessage {
     id: i64,
     change_number: i64,
     described: Described,
+}
+
+enum Effect {
+    Replaces,
+    Extends {
+        is_later: bool,
+    },
+    /// As [`Self::Extends`], but its positions can't be compared with the stored ones.
+    Completes {
+        is_later: bool,
+    },
+    Nothing,
+}
+
+struct Owner {
+    source: String,
+    name: String,
+    parser_version: u32,
+    expired: bool,
 }
 
 impl StoredMessage {
@@ -116,15 +139,16 @@ impl Writer<'_> {
         self.store_copy(item, &request.id, read_now, calls, Vec::new())
     }
 
-    /// A message belongs wholly to one item's copy: the earliest, or on a tie the one whose source name and then
-    /// item name sorts first.
+    /// A message belongs to one item: the one that has it earliest, or on a tie one that has expired, or else the one
+    /// whose source name and then item name sorts first. What an item had when it expired may be nowhere else, so other
+    /// copies of the same transcript only complete it, also what the item itself says once it is back.
     fn store_copy(
         &mut self,
         item: &Item<'_>,
         external_id: &str,
         read_now: Described,
         calls: Vec<model_call::Facts>,
-        tool_calls: Vec<(&str, Call)>,
+        mut tool_calls: Vec<(&str, Call)>,
     ) -> Result<(), WriteError> {
         let stored = self.find(
             "SELECT * FROM message WHERE external_id = ?1",
@@ -134,30 +158,37 @@ impl Writer<'_> {
         let Some(stored) = stored else {
             let id = self.insert_message(external_id, &read_now)?;
             self.store_model_calls(id, Calls::Replaced(calls), read_now.facts.occurred_at)?;
-            return self.store_message_tool_calls(id, true, tool_calls);
+            return self.store_message_tool_calls(id, Precedence::Whole, tool_calls);
         };
 
         let known = &stored.described;
-        let is_same_item = known.facts.source_item_id == item.id;
-        if !is_same_item && !self.is_earlier(item, read_now.facts.occurred_at, &known.facts)? {
-            for (call, _) in tool_calls {
-                self.tool_call(call)?;
+        let (described, precedence, is_later) = match self.effect(item, &read_now, known)? {
+            Effect::Replaces => (read_now, Precedence::Whole, true),
+            Effect::Extends { is_later } => (known.extended_by(read_now, is_later), Precedence::Stored, is_later),
+            Effect::Completes { is_later } => {
+                let is_back = known.facts.source_item_id == item.id;
+                for (_, call) in &mut tool_calls {
+                    call.source_item_id = known.facts.source_item_id;
+                }
+                let described = Described {
+                    reading: if is_back { KEPT } else { known.reading },
+                    last_position: known.last_position,
+                    ..known.extended_by(read_now, is_later)
+                };
+                let precedence = if is_later { Precedence::New } else { Precedence::Stored };
+                (described, precedence, is_later)
             }
-            return Ok(());
-        }
-
-        let is_same_reading = is_same_item && known.reading == item.reading;
-        let replaces = !is_same_item || (!is_same_reading && !item.has_newer_parser);
-        let is_later = is_same_reading && read_now.last_position > known.last_position;
-        let calls = if replaces || (is_later && !calls.is_empty()) {
+            Effect::Nothing => {
+                for (call, _) in tool_calls {
+                    self.tool_call(call)?;
+                }
+                return Ok(());
+            }
+        };
+        let calls = if precedence == Precedence::Whole || (is_later && !calls.is_empty()) {
             Calls::Replaced(calls)
         } else {
             Calls::Fallback(calls)
-        };
-        let described = if replaces {
-            read_now
-        } else {
-            known.extended_by(read_now, is_later)
         };
         if described != stored.described {
             let changed = described.facts != stored.described.facts;
@@ -166,7 +197,40 @@ impl Writer<'_> {
         }
         let occurred_at = described.facts.occurred_at;
         self.store_model_calls(stored.id, calls, occurred_at)?;
-        self.store_message_tool_calls(stored.id, replaces, tool_calls)
+        self.store_message_tool_calls(stored.id, precedence, tool_calls)
+    }
+
+    fn effect(&self, item: &Item<'_>, read_now: &Described, known: &Described) -> Result<Effect, WriteError> {
+        let (new, old) = (&read_now.facts, &known.facts);
+        let is_same_item = old.source_item_id == item.id;
+        let is_same_reading = is_same_item && known.reading == read_now.reading;
+        let comes_back = is_same_item && !is_same_reading && item.was_expired;
+        let is_kept = comes_back || known.reading == KEPT;
+        if is_same_item && !is_kept {
+            return Ok(if is_same_reading || item.has_newer_parser {
+                Effect::Extends {
+                    is_later: is_same_reading && read_now.last_position > known.last_position,
+                }
+            } else {
+                Effect::Replaces
+            });
+        }
+        let owner = self.owner(old.source_item_id)?;
+        let is_kept = is_kept || owner.expired;
+        // A newer parser can find that a message belongs to another thread.
+        let is_same_transcript = new.thread_id == old.thread_id || owner.name == item.name;
+        if is_kept && is_same_transcript {
+            // Positions in two items can't be compared.
+            return Ok(Effect::Completes {
+                is_later: (new.ended_at, item.parser_version) >= (old.ended_at, owner.parser_version),
+            });
+        }
+        let copy = (new.occurred_at, true, item.source, item.name);
+        Ok(if copy < (old.occurred_at, !is_kept, &owner.source, &owner.name) {
+            Effect::Replaces
+        } else {
+            Effect::Nothing
+        })
     }
 
     fn describe_message(&mut self, item: &Item<'_>, message: &Message) -> Result<Described, WriteError> {
@@ -184,7 +248,7 @@ impl Writer<'_> {
             None => None,
         };
         Ok(Described {
-            reading: item.reading,
+            reading: item.reading.into(),
             last_position: integer(message.positions.last)?,
             facts: Facts {
                 thread_id,
@@ -207,7 +271,7 @@ impl Writer<'_> {
     fn describe_client_request(&mut self, item: &Item<'_>, request: &ClientRequest) -> Result<Described, WriteError> {
         let position = integer(request.position)?;
         Ok(Described {
-            reading: item.reading,
+            reading: item.reading.into(),
             last_position: position,
             facts: Facts {
                 thread_id: self.thread(item, &request.thread)?,
@@ -234,17 +298,21 @@ impl Writer<'_> {
         calls.iter().map(|call| self.describe_model_call(call)).collect()
     }
 
-    fn is_earlier(&self, item: &Item<'_>, occurred_at: i64, known: &Facts) -> Result<bool, WriteError> {
-        if occurred_at != known.occurred_at {
-            return Ok(occurred_at < known.occurred_at);
-        }
+    fn owner(&self, item_id: i64) -> Result<Owner, WriteError> {
         let owner = self.find(
-            "SELECT source.name, source_item.name FROM source_item JOIN source ON source.id = source_id
-             WHERE source_item.id = ?1",
-            [known.source_item_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            "SELECT source.name, source_item.name, parser_version, expired
+             FROM source_item JOIN source ON source.id = source_id WHERE source_item.id = ?1",
+            [item_id],
+            |row| {
+                Ok(Owner {
+                    source: row.get(0)?,
+                    name: row.get(1)?,
+                    parser_version: row.get(2)?,
+                    expired: row.get(3)?,
+                })
+            },
         )?;
-        Ok(owner.is_none_or(|(source, name)| (item.source, item.name) < (source.as_str(), name.as_str())))
+        owner.ok_or(WriteError::UnknownSourceItem)
     }
 
     fn insert_message(&self, external_id: &str, described: &Described) -> Result<i64, WriteError> {

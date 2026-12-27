@@ -11,17 +11,30 @@ use proptest::{
     collection::vec,
     option,
     prelude::*,
-    sample::{Index, select},
+    sample::{Index, select, subsequence},
 };
 
 use super::*;
 
-const ITEMS: [(&str, &str); 4] = [
+type Place = (&'static str, &'static str);
+
+const ITEMS: [Place; 4] = [
     ("home", "item-1"),
     ("home", "item-2"),
     ("work", "item-1"),
     ("work", "item-2"),
 ];
+
+/// Where the files of a [`History`] are. Two transcripts never have the same name.
+const TRANSCRIPTS: [Place; 4] = [
+    ("home", "item-1"),
+    ("work", "item-2"),
+    ("home", "item-3"),
+    ("work", "item-4"),
+];
+
+/// The sources of copies, whose names sort before, between and after those of the others.
+const SOURCES_OF_COPIES: [&str; 3] = ["away", "office", "yard"];
 
 /// One line of a made-up source file. Positions are filled in from where it stands in the file.
 #[derive(Debug, Clone)]
@@ -344,6 +357,8 @@ fn read_again(old: &Record, new: Record) -> Record {
 struct Reading {
     number: u32,
     parser_version: u32,
+    /// How much of it was read before.
+    start: usize,
     /// Where the item ended when this reading of a known item began, which its first batch has to reach.
     known_end: Option<usize>,
     records: Vec<Record>,
@@ -354,6 +369,7 @@ impl Reading {
         Self {
             number: u32::try_from(earlier.len()).unwrap(),
             parser_version,
+            start: 0,
             known_end: (!earlier.is_empty()).then(|| records.len().min(end.index(records.len().max(1)) + 1)),
             records,
         }
@@ -362,12 +378,14 @@ impl Reading {
 
 #[derive(Debug, Clone)]
 struct File {
+    place: Place,
     readings: Vec<Reading>,
 }
 
 impl File {
     fn last_reading(&self) -> Self {
         Self {
+            place: self.place,
             readings: self.readings.last().cloned().into_iter().collect(),
         }
     }
@@ -388,17 +406,23 @@ fn any_file(contents: RangeInclusive<usize>) -> impl Strategy<Value = File> {
                 readings.push(Reading::new(&readings, 2, &end, records));
             }
         }
-        File { readings }
+        File {
+            place: ITEMS[0],
+            readings,
+        }
     })
 }
 
 fn any_files() -> impl Strategy<Value = Vec<File>> {
-    vec(any_file(1..=2), 1..=ITEMS.len()).prop_map(settled)
+    vec(any_file(1..=2), 1..=ITEMS.len()).prop_map(|files| settled(files, ITEMS))
 }
 
 /// Keeps to what the store relies on: a copy of a message always starts at the same time and with its earliest record,
 /// and once two parser versions are involved, each reads the same from every record of the same thing.
-fn settled(mut files: Vec<File>) -> Vec<File> {
+fn settled(mut files: Vec<File>, places: [Place; 4]) -> Vec<File> {
+    for (file, place) in files.iter_mut().zip(places) {
+        file.place = place;
+    }
     let has_two_versions = files
         .iter()
         .flat_map(|file| &file.readings)
@@ -453,12 +477,280 @@ fn settled(mut files: Vec<File>) -> Vec<File> {
     files
 }
 
+/// Keeps to what else is true of the files that a collector reads. Each belongs to one session. Its messages are all in
+/// one thread, go forward in time and have each call once. A client request can be about any thread, and is described
+/// once.
+fn as_transcripts(files: Vec<File>) -> Vec<File> {
+    let mut files = settled(files, TRANSCRIPTS);
+    for (number, file) in files.iter_mut().enumerate() {
+        let session = format!("session-of-{number}");
+        for reading in &mut file.readings {
+            let mut requests = HashSet::new();
+            reading.records.retain(|record| match record {
+                Record::ClientRequest(request) => requests.insert(request.id.clone()),
+                _ => true,
+            });
+            reading.known_end = reading.known_end.map(|end| end.min(reading.records.len()));
+            let mut next_starts: HashMap<String, i64> = HashMap::new();
+            let mut calls = HashSet::new();
+            for record in &mut reading.records {
+                match record {
+                    Record::Message(message) => {
+                        let start = next_starts.entry(message.id.clone()).or_insert(message.occurred_at);
+                        let duration = message.ended_at - message.occurred_at;
+                        message.thread = ThreadKey {
+                            session: session.clone(),
+                            thread: ThreadId::Subagent("agent-0".to_owned()),
+                        };
+                        message.occurred_at = *start;
+                        message.ended_at = *start + duration;
+                        *start += 10;
+                        message.tool_calls.retain(|call| calls.insert(call.id.clone()));
+                        for call in &mut message.tool_calls {
+                            call.called_at = message.occurred_at;
+                        }
+                    }
+                    Record::ClientRequest(request) => request.thread.session.clone_from(&session),
+                    _ => {}
+                }
+            }
+        }
+    }
+    files
+}
+
+#[derive(Debug, Clone)]
+struct History {
+    before: Vec<File>,
+    expired: Place,
+    after: Vec<File>,
+    /// Whether a newer parser reads what an older one had read, and then has to describe each message once and as far as
+    /// it is written.
+    must_merge: bool,
+}
+
+impl History {
+    fn apply(&self, store: &mut Store, order: impl Fn(&[File]) -> Vec<Batch>) {
+        for name in SOURCES_OF_COPIES {
+            store.register_source(&source(name)).unwrap();
+        }
+        for batch in order(&self.before) {
+            store.apply(&batch).unwrap();
+        }
+        let (source, item) = self.expired;
+        store.mark_expired(source, [item]).unwrap();
+        for batch in order(&self.after) {
+            store.apply(&batch).unwrap();
+        }
+    }
+}
+
+fn beginning_of(reading: &Reading, end: usize) -> Reading {
+    Reading {
+        known_end: reading.known_end.map(|known_end| known_end.min(end)),
+        records: reading.records[..end].to_vec(),
+        ..reading.clone()
+    }
+}
+
+/// A copy of a file that expires.
+#[derive(Debug, Clone)]
+struct Copied {
+    source: &'static str,
+    keeps_name: bool,
+    length: Index,
+    /// How much of it was read before the file expired, if it was known by then, and whether that is read again.
+    known: Option<(Index, bool)>,
+}
+
+fn any_copies() -> impl Strategy<Value = Vec<Copied>> {
+    let known = option::weighted(0.3, any::<(Index, bool)>());
+    subsequence(SOURCES_OF_COPIES.to_vec(), 0..=SOURCES_OF_COPIES.len()).prop_flat_map(move |sources| {
+        let facts = vec((any::<bool>(), any::<Index>(), known.clone()), sources.len());
+        facts.prop_map(move |facts| {
+            let copies = sources.iter().zip(facts);
+            copies
+                .map(|(source, (keeps_name, length, known))| Copied {
+                    source,
+                    keeps_name,
+                    length,
+                    known,
+                })
+                .collect()
+        })
+    })
+}
+
+impl Copied {
+    /// What is read of it before the file expires, which had been read up to `end`, and after that.
+    fn read(&self, file: Place, before: &Reading, after: &Reading, end: usize, corrects: bool) -> (Option<File>, File) {
+        let any_length = |index: &Index| index.index(after.records.len() + 1);
+        let place = (self.source, if self.keeps_name { file.1 } else { "item-0" });
+        let at_place = |reading| File {
+            place,
+            readings: vec![reading],
+        };
+        let mut length = any_length(&self.length);
+        let known = self
+            .known
+            .as_ref()
+            .map(|(known, is_read_again)| (any_length(known), *is_read_again));
+        let mut start = 0;
+        let mut number = 1;
+        if let Some((known, is_read_again)) = known {
+            length = length.max(known);
+            if before.parser_version < after.parser_version {
+                number = 2;
+            } else if known <= end && !is_read_again && !corrects {
+                // What it had beyond the file isn't stored, so it only carries on if there is no such gap.
+                start = known;
+            }
+        }
+        let known = known.map(|(known, _)| {
+            at_place(Reading {
+                number: 1,
+                known_end: None,
+                ..beginning_of(before, known)
+            })
+        });
+        let read = at_place(Reading {
+            number,
+            start,
+            known_end: (corrects && length > 0).then_some(length),
+            ..beginning_of(after, length)
+        });
+        (known, read)
+    }
+}
+
+/// How much of a file mentions every message and client request that was known.
+fn mentions_all(known: &[Reading], records: &[Record]) -> usize {
+    let mut ids: HashSet<_> = known
+        .iter()
+        .flat_map(|reading| &reading.records)
+        .filter_map(id_of)
+        .collect();
+    let is_last = |record| {
+        let is_known = id_of(record).is_some_and(|id| ids.remove(id));
+        is_known && ids.is_empty()
+    };
+    records.iter().position(is_last).map_or(0, |index| index + 1)
+}
+
+fn id_of(record: &Record) -> Option<&String> {
+    match record {
+        Record::Message(message) => Some(&message.id),
+        Record::ClientRequest(request) => Some(&request.id),
+        _ => None,
+    }
+}
+
+/// One of the files is read up to some point, and then expires. Copies of it, which may be shorter or longer, are read
+/// afterwards, and some of them before that as well. It may come back itself with less than it had, and grow again. A
+/// newer parser may be used from then on. The other files are read either before that or after it.
+///
+/// Two histories are left out, because their results depend on the order. In one, a copy had more than the file before
+/// that expired, and only carries on. In the other, the file comes back without a message that it had, or just as it
+/// was, while a copy with that message hasn't been read since: it is an ordinary file again, which wins or loses by name.
+fn any_history() -> impl Strategy<Value = History> {
+    (
+        (vec(any_file(1..=2), 0..ITEMS.len()), any_file(1..=1)),
+        (any::<Index>(), any::<Index>(), any::<Index>()),
+        any_copies(),
+        option::of(any::<(Index, Index)>()),
+        vec(any::<bool>(), ITEMS.len()),
+    )
+        .prop_map(
+            |((mut files, copied), (moved, last, end), copies, back, are_read_before)| {
+                let moved = moved.index(files.len() + 1);
+                files.insert(moved, copied);
+                let mut files = as_transcripts(files);
+                let File { place, readings } = files.remove(moved);
+                let (mut before, mut after) = (Vec::new(), Vec::new());
+                for (file, is_read_before) in files.into_iter().zip(are_read_before) {
+                    if is_read_before { &mut before } else { &mut after }.push(file);
+                }
+
+                let last = last.index(readings.len());
+                let read_before = &readings[last];
+                let end = end.index(read_before.records.len() + 1);
+                let mut known = readings[..last].to_vec();
+                known.push(beginning_of(read_before, end));
+                // A newer parser first reads the same content again.
+                let newer = readings.get(last + 1);
+                let newer = newer.filter(|newer| newer.parser_version > read_before.parser_version);
+                let read_after = newer.unwrap_or(read_before);
+                let corrects = known
+                    .iter()
+                    .any(|reading| reading.parser_version < read_after.parser_version);
+
+                for copy in copies {
+                    let (known, read) = copy.read(place, read_before, read_after, end, corrects);
+                    before.extend(known);
+                    after.push(read);
+                }
+                if let Some((length, growth)) = back {
+                    let least = mentions_all(&known, &read_after.records);
+                    let length = least + length.index(read_after.records.len() - least + 1);
+                    let growth = growth.index(read_after.records.len() - length + 1);
+                    if length > 0 {
+                        let come_back = Reading {
+                            number: u32::try_from(known.len()).unwrap(),
+                            known_end: Some(length),
+                            ..beginning_of(read_after, length + growth)
+                        };
+                        after.push(File {
+                            place,
+                            readings: vec![come_back],
+                        });
+                    }
+                }
+                before.push(File { place, readings: known });
+                History {
+                    before,
+                    expired: place,
+                    after,
+                    must_merge: corrects,
+                }
+            },
+        )
+}
+
+/// What happens to the file itself after its copies were read.
+#[derive(Debug, Clone)]
+enum Ending {
+    StaysAway,
+    CarriesOn,
+    /// Twice with other content, which can be less than it had.
+    ComesBack(Index, Index),
+}
+
+fn any_ending() -> impl Strategy<Value = Ending> {
+    prop_oneof![
+        Just(Ending::StaysAway),
+        Just(Ending::CarriesOn),
+        any::<(Index, Index)>().prop_map(|(first, second)| Ending::ComesBack(first, second)),
+    ]
+}
+
+fn known_of(records: &[Record], store: &Store) -> Contents {
+    let ids: HashSet<_> = records.iter().filter_map(id_of).collect();
+    let mut contents = contents(store);
+    contents.retain(|(table, values)| {
+        let mut texts = values.iter().filter_map(|value| match value {
+            Value::Text(text) => Some(text),
+            _ => None,
+        });
+        matches!(*table, "message" | "model_call" | "tool_call") && texts.any(|text| ids.contains(text))
+    });
+    contents
+}
+
 fn position(index: usize) -> u64 {
     u64::try_from(index).unwrap() * 10
 }
 
-fn read(item: usize, reading: &Reading, from: usize, to: usize, merges: bool) -> Batch {
-    let (source, name) = ITEMS[item];
+fn read((source, name): Place, reading: &Reading, from: usize, to: usize, merges: bool) -> Batch {
     let mut batch = Batch {
         source: source.to_owned(),
         parser_version: reading.parser_version,
@@ -611,16 +903,16 @@ fn costs(store: &Store) -> Contents {
 fn mixed(files: &[File], picks: &[(Index, usize)], merges: bool) -> Vec<Batch> {
     let mut waiting: Vec<VecDeque<Batch>> = Vec::new();
     let mut sizes = picks.iter().map(|(_, size)| *size).cycle();
-    for (item, file) in files.iter().enumerate() {
+    for file in files {
         let mut batches = VecDeque::new();
         for reading in &file.readings {
-            let mut from = 0;
+            let mut from = reading.start;
             loop {
                 let to = match reading.known_end {
-                    Some(end) if from == 0 => end,
+                    Some(end) if from == reading.start => end,
                     _ => reading.records.len().min(from + sizes.next().unwrap()),
                 };
-                batches.push_back(read(item, reading, from, to, merges));
+                batches.push_back(read(file.place, reading, from, to, merges));
                 from = to;
                 if from == reading.records.len() {
                     break;
@@ -641,13 +933,13 @@ fn mixed(files: &[File], picks: &[(Index, usize)], merges: bool) -> Vec<Batch> {
 
 fn whole(files: &[File]) -> Vec<Batch> {
     let mut batches = Vec::new();
-    for (item, file) in files.iter().enumerate() {
+    for file in files {
         for reading in &file.readings {
-            let known_end = reading.known_end.unwrap_or(0);
-            if known_end > 0 {
-                batches.push(read(item, reading, 0, known_end, true));
+            let known_end = reading.known_end.unwrap_or(reading.start);
+            if known_end > reading.start {
+                batches.push(read(file.place, reading, reading.start, known_end, true));
             }
-            batches.push(read(item, reading, known_end, reading.records.len(), true));
+            batches.push(read(file.place, reading, known_end, reading.records.len(), true));
         }
     }
     batches
@@ -793,6 +1085,72 @@ proptest! {
             store.apply(&batch).unwrap();
         }
         prop_assert_eq!(certain_contents(&store), certain_contents(&expected));
+    }
+
+    #[test]
+    fn the_result_does_not_depend_on_batches_or_their_order_after_an_item_expired(
+        history in any_history(),
+        picks in vec((any::<Index>(), 1..5_usize), 1..40),
+        merges: bool,
+    ) {
+        let mut expected = priced_store();
+        history.apply(&mut expected, whole);
+        let mut store = priced_store();
+        history.apply(&mut store, |files| mixed(files, &picks, merges || history.must_merge));
+        prop_assert_eq!(certain_contents(&store), certain_contents(&expected));
+    }
+
+    /// A copy that was known before and sorts first is left out, because a file that is still read wins by its name.
+    #[test]
+    fn an_expired_item_and_its_copies_know_as_much_as_the_longest_of_them(
+        files in vec(any_file(1..=1), 1).prop_map(as_transcripts),
+        end: Index,
+        mut copies in any_copies(),
+        ending in any_ending(),
+        picks in vec((any::<Index>(), 1..5_usize), 1..40),
+        merges: bool,
+    ) {
+        let place = files[0].place;
+        let whole = Reading { number: 1, known_end: None, ..files[0].readings.last().unwrap().clone() };
+        let any_length = |index: &Index| index.index(whole.records.len() + 1);
+        let end = any_length(&end);
+        copies.retain(|copy| copy.known.is_none() || copy.source > place.0);
+        let known = beginning_of(&whole, end);
+        let mut history = History {
+            before: vec![File { place, readings: vec![known.clone()] }],
+            expired: place,
+            after: Vec::new(),
+            must_merge: false,
+        };
+        for copy in &copies {
+            let (known, read) = copy.read(place, &whole, &whole, end, false);
+            history.before.extend(known);
+            history.after.push(read);
+        }
+        let mut store = priced_store();
+        history.apply(&mut store, |files| mixed(files, &picks, merges));
+        let lengths = history.after.iter().map(|file| file.readings[0].records.len());
+        let mut longest = lengths.fold(end, usize::max);
+        match ending {
+            Ending::StaysAway => {}
+            Ending::CarriesOn => {
+                longest = whole.records.len();
+                store.apply(&read(place, &whole, end, longest, merges)).unwrap();
+            }
+            Ending::ComesBack(first, second) => {
+                let first = any_length(&first).max(mentions_all(&[known], &whole.records));
+                for (number, length) in (2..).zip([first, any_length(&second)]) {
+                    let reading = Reading { number, ..whole.clone() };
+                    store.apply(&read(place, &reading, 0, length, merges)).unwrap();
+                    longest = longest.max(length);
+                }
+            }
+        }
+
+        let mut expected = priced_store();
+        expected.apply(&read(place, &whole, 0, longest, true)).unwrap();
+        let known = &whole.records[..end];
+        prop_assert_eq!(known_of(known, &store), known_of(known, &expected));
     }
 
     #[test]

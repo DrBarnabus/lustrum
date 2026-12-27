@@ -381,6 +381,70 @@ fn a_source_that_is_renamed_keeps_what_was_stored_and_counts_nothing_twice() {
 }
 
 #[test]
+fn a_message_that_was_being_written_when_its_source_was_renamed_is_completed() {
+    for name in ["away", "work"] {
+        let service = Service::with(&["home"]);
+        service.append("home", MAIN, &shell_call(2, "toolu_1"));
+        service.wait_for(CALLS, &"toolu_1".to_owned());
+
+        service.configure(&service.entry(name, "home"));
+        service.wait_until("it is followed by its new name", |status| {
+            names(status) == [name] && status.sources.iter().all(is_complete)
+        });
+        service.append("home", MAIN, &shell_call(3, "toolu_2"));
+
+        service.wait_for(CALLS, &"toolu_1 toolu_2".to_owned());
+        service.stop();
+    }
+}
+
+fn shell_call(second: u32, id: &str) -> String {
+    Main.reply(second, "msg_cut", &tool_use(id, "Bash", &shell_input())) + "\n"
+}
+
+const CALLS: &str = "SELECT coalesce(group_concat(id, ' '), '') FROM (
+                         SELECT tool_call.external_id AS id FROM tool_call JOIN message ON message.id = message_id
+                         WHERE message.external_id = 'msg_cut' ORDER BY id)";
+
+#[test]
+fn an_older_backup_under_a_former_name_takes_nothing_from_a_message() {
+    let backup = reply(1, "msg_home") + &shell_call(2, "toolu_1");
+    for name in ["away", "work"] {
+        let service = Service::with(&["home"]);
+        service.append("home", MAIN, &(shell_call(2, "toolu_1") + &shell_call(3, "toolu_2")));
+        service.wait_for(CALLS, &"toolu_1 toolu_2".to_owned());
+        service.configure(&service.entry(name, "home"));
+        service.wait_until("it is followed by its new name", |status| {
+            names(status) == [name] && status.sources.iter().all(is_complete)
+        });
+
+        service.write("backup", MAIN, &backup);
+        service.configure(&(service.entry(name, "home") + &service.entry("home", "backup")));
+        service.wait_for("SELECT max(reading) FROM source_item WHERE NOT expired", &2);
+
+        assert_eq!(service.find::<String>(CALLS), "toolu_1 toolu_2", "{name}");
+        service.stop();
+    }
+}
+
+#[test]
+fn a_deleted_transcript_that_is_put_back_from_an_older_backup_takes_nothing_from_a_message() {
+    let backup = reply(1, "msg_home") + &shell_call(2, "toolu_1");
+    let service = Service::with(&["home"]);
+    service.append("home", MAIN, &(shell_call(2, "toolu_1") + &shell_call(3, "toolu_2")));
+    service.wait_for(CALLS, &"toolu_1 toolu_2".to_owned());
+    fs::remove_file(service.path("home", MAIN)).unwrap();
+    service.wait_for(READ_IN, &String::new());
+
+    service.write("home", MAIN, &backup);
+    service.wait_for(READ_IN, &"home:orcha".to_owned());
+
+    assert_eq!(service.find::<i64>("SELECT reading FROM source_item"), 2);
+    assert_eq!(service.find::<String>(CALLS), "toolu_1 toolu_2");
+    service.stop();
+}
+
+#[test]
 fn two_sources_can_swap_their_folders() {
     let service = Service::with(&["home", "away"]);
     fs::remove_dir_all(service.path("away", "projects")).unwrap();

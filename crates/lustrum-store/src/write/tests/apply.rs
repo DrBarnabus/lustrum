@@ -1,4 +1,4 @@
-use std::{fs, time::Duration};
+use std::{fs, ops::RangeInclusive, time::Duration};
 
 use lustrum_model::{
     Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, RequestPurpose, SourceItem, StartedBy,
@@ -462,6 +462,174 @@ fn copies_that_tie_are_settled_by_source_name_then_item_name() {
     assert_belongs_to(1, &[&third, &second, &first]);
     assert_belongs_to(3, &[&second, &third]);
     assert_belongs_to(3, &[&third, &second]);
+}
+
+/// What was read of a message that calls a tool with each of its three records.
+fn records_of_a_message(source: &str, records: RangeInclusive<u32>) -> Batch {
+    let (first, last) = (*records.start(), *records.end());
+    let time = |record: u32| 200 + i64::from(record);
+    let position = |record: u32| u64::from(record) * 10;
+    let mut batch = batch("item-1");
+    batch.source = source.to_owned();
+    batch.messages.push(Message {
+        positions: Positions {
+            first: position(first),
+            last: position(last),
+        },
+        ended_at: time(last),
+        stop_reason: (last == 3).then(|| "tool_use".to_owned()),
+        model_calls: vec![model_call("model-a", 1_000, last.into())],
+        tool_calls: records
+            .map(|record| tool_call(&format!("call-{record}"), position(record), time(record)))
+            .collect(),
+        ..message("message-1", position(first), time(first))
+    });
+    batch
+}
+
+/// The source of the message, its end, its output tokens, whether it says why it stopped, and how many calls it has.
+fn known_of_the_message(store: &Store) -> (String, i64, i64, bool, i64) {
+    let query = "SELECT source.name, ended_at, (SELECT sum(output_tokens) FROM model_call), stop_reason IS NOT NULL,
+                        (SELECT count(*) FROM tool_call WHERE message_id = message.id)
+                 FROM message JOIN source_item ON source_item.id = source_item_id JOIN source ON source.id = source_id";
+    let read = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?));
+    store.connection.query_row(query, [], read).unwrap()
+}
+
+#[test]
+fn a_message_that_an_expired_item_has_only_in_part_is_completed_by_a_copy() {
+    for (former, present) in [("home", "work"), ("work", "home")] {
+        for ends in [&[3][..], &[2, 3], &[1, 2, 3]] {
+            let mut store = empty_store();
+            store.apply(&records_of_a_message(former, 1..=2)).unwrap();
+            store.mark_expired(former, ["item-1"]).unwrap();
+            let mut first = 1;
+            for last in ends {
+                store.apply(&records_of_a_message(present, first..=*last)).unwrap();
+                first = last + 1;
+            }
+            let expected = (former.to_owned(), 203, 3, true, 3);
+            assert_eq!(known_of_the_message(&store), expected, "{former} {ends:?}");
+        }
+    }
+}
+
+#[test]
+fn a_shorter_copy_takes_nothing_from_an_expired_item() {
+    for (former, present) in [("home", "work"), ("work", "home")] {
+        let mut store = empty_store();
+        store.apply(&records_of_a_message(former, 1..=3)).unwrap();
+        store.mark_expired(former, ["item-1"]).unwrap();
+        store.apply(&records_of_a_message(present, 1..=2)).unwrap();
+        let expected = (former.to_owned(), 203, 3, true, 3);
+        assert_eq!(known_of_the_message(&store), expected, "{former}");
+    }
+}
+
+#[test]
+fn a_copy_that_was_read_too_early_completes_an_expired_item_when_it_is_read_again() {
+    let mut store = empty_store();
+    store.apply(&records_of_a_message("home", 1..=2)).unwrap();
+    store.apply(&records_of_a_message("work", 1..=3)).unwrap();
+    store.mark_expired("home", ["item-1"]).unwrap();
+    assert_eq!(known_of_the_message(&store), ("home".to_owned(), 202, 2, false, 2));
+
+    store.apply(&records_of_a_message("work", 1..=3)).unwrap();
+    assert_eq!(known_of_the_message(&store), ("home".to_owned(), 203, 3, true, 3));
+}
+
+#[test]
+fn a_newer_parser_corrects_what_an_expired_item_had_from_a_copy() {
+    for (former, present) in [("home", "work"), ("work", "home")] {
+        let mut store = empty_store();
+        store.apply(&records_of_a_message(former, 1..=2)).unwrap();
+        store.mark_expired(former, ["item-1"]).unwrap();
+        let mut corrected = records_of_a_message(present, 1..=2);
+        corrected.parser_version = 2;
+        corrected.messages[0].model_calls = vec![model_call("model-b", 900, 5)];
+        corrected.messages[0].tool_calls[0].descriptor = Some("cargo test".to_owned());
+        store.apply(&corrected).unwrap();
+
+        assert_eq!(known_of_the_message(&store), (former.to_owned(), 202, 5, false, 2));
+        let descriptors = "SELECT value FROM tool_call JOIN descriptor ON descriptor.id = descriptor_id
+                           ORDER BY external_id";
+        assert_eq!(column::<String>(&store, descriptors), ["cargo test", "cargo build"]);
+        let before = dump(&store);
+        store.apply(&corrected).unwrap();
+        assert_eq!(dump(&store), before);
+    }
+}
+
+#[test]
+fn an_item_that_comes_back_with_less_takes_nothing_from_what_it_had() {
+    for (former, present) in [("home", Some("work")), ("work", Some("home")), ("home", None)] {
+        let mut store = empty_store();
+        store.apply(&records_of_a_message(former, 1..=3)).unwrap();
+        store.mark_expired(former, ["item-1"]).unwrap();
+        if let Some(present) = present {
+            store.apply(&records_of_a_message(present, 1..=3)).unwrap();
+        }
+        let expected = (former.to_owned(), 203, 3, true, 3);
+        let mut shorter = |reading, parser_version, records| {
+            store
+                .apply(&Batch {
+                    reading,
+                    parser_version,
+                    ..records_of_a_message(former, records)
+                })
+                .unwrap();
+            assert_eq!(known_of_the_message(&store), expected, "{former} {present:?} {reading}");
+        };
+        shorter(2, 1, 1..=1);
+        shorter(2, 1, 2..=2);
+        shorter(3, 2, 1..=2);
+    }
+}
+
+#[test]
+fn a_newer_parser_can_find_another_thread_for_a_request_of_an_expired_item() {
+    for (former, present) in [("home", "work"), ("work", "home")] {
+        let request = |source: &str, thread, input| {
+            let mut batch = batch("item-1");
+            batch.source = source.to_owned();
+            batch.client_requests.push(ClientRequest {
+                thread: ThreadKey {
+                    session: "session-1".to_owned(),
+                    thread,
+                },
+                model_calls: vec![model_call("model-a", input, 0)],
+                ..client_request("request-1", 10, 200)
+            });
+            batch
+        };
+        let mut store = empty_store();
+        store.apply(&request(former, ThreadId::Main, 1_000)).unwrap();
+        store.mark_expired(former, ["item-1"]).unwrap();
+        let mut corrected = request(present, ThreadId::Subagent("agent-1".to_owned()), 2_000);
+        corrected.parser_version = 2;
+        store.apply(&corrected).unwrap();
+
+        let known = "SELECT thread.external_id || ' ' || input_tokens
+                     FROM message JOIN thread ON thread.id = thread_id JOIN model_call ON message_id = message.id";
+        assert_eq!(column::<String>(&store, known), ["agent-1 2000"], "{former}");
+    }
+}
+
+#[test]
+fn a_message_stays_in_the_session_of_an_expired_item_unless_another_has_it_earlier() {
+    let in_another_session = |occurred_at| {
+        let mut store = empty_store();
+        store.apply(&copy("work", "item-1", 100, 2)).unwrap();
+        store.mark_expired("work", ["item-1"]).unwrap();
+        store.apply(&copy("home", "item-2", occurred_at, 3)).unwrap();
+        value::<String>(
+            &store,
+            "SELECT session.external_id || ' ' || (SELECT sum(input_tokens) FROM model_call)
+             FROM message JOIN thread ON thread.id = thread_id JOIN session ON session.id = session_id",
+        )
+    };
+    assert_eq!(in_another_session(100), "work-item-1 4");
+    assert_eq!(in_another_session(99), "home-item-2 9");
 }
 
 #[test]
