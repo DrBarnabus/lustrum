@@ -64,7 +64,11 @@ jobs:
       - name: Check that the lockfile is up to date
         run: cargo update --workspace --locked
 
+      # The usual temporary folder of the Windows runner is on a disk that is far slower to sync.
       - run: just ${{ matrix.recipes }}
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
 
       - name: Start the systemd of the user, which a login would do
         if: runner.os == 'Linux'
