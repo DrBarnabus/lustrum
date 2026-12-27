@@ -1,4 +1,9 @@
+use std::iter;
+
 use crate::sample::Rng;
+
+const BASE_58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const HALF_LENGTH: usize = 11;
 
 pub fn uuid(rng: &mut Rng) -> String {
     format!(
@@ -12,15 +17,25 @@ pub fn uuid(rng: &mut Rng) -> String {
 }
 
 pub fn message(rng: &mut Rng) -> String {
-    format!("msg_01{}", rng.hex(22))
+    api("msg", rng)
 }
 
 pub fn request(rng: &mut Rng) -> String {
-    format!("req_01{}", rng.hex(22))
+    api("req", rng)
 }
 
 pub fn tool_call(rng: &mut Rng) -> String {
-    format!("toolu_01{}", rng.hex(22))
+    api("toolu", rng)
+}
+
+fn api(kind: &str, rng: &mut Rng) -> String {
+    format!("{kind}_01{}{}", half(rng), half(rng))
+}
+
+fn half(rng: &mut Rng) -> String {
+    let rest = iter::successors(Some(rng.bits()), |rest| Some(rest / 58));
+    let digits = rest.filter_map(|rest| BASE_58.get((rest % 58) as usize));
+    digits.take(HALF_LENGTH).copied().map(char::from).collect()
 }
 
 pub fn checkpoint(rng: &mut Rng, position: u64, modified: i64) -> Vec<u8> {
