@@ -26,10 +26,7 @@ pub fn find_or_generate(folder: &Path, spec: Spec) -> Result<PathBuf, Error> {
     if database.try_exists()? && fs::read(&stamp).is_ok_and(|found| found == fingerprint) {
         return Ok(database);
     }
-    eprintln!(
-        "Generating {} events, once. This can take 10 minutes or more.",
-        spec.events
-    );
+    eprintln!("Generating {} events, once. This takes a few minutes.", spec.events);
     for file in [
         &stamp,
         &database,
