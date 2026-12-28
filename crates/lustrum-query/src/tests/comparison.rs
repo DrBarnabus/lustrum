@@ -39,7 +39,7 @@ pub const FACTS: &[(&str, &str)] = &[
         "model_call",
         "SELECT message_id, position, model_id, input_tokens, output_tokens, thinking_tokens, cache_read_tokens,
                 cache_write_5m_tokens, cache_write_1h_tokens, cost_nanodollars, thread_id, location_id, skill_id,
-                occurred_at,
+                occurred_at, purpose IS NULL AND kind = 'message' AS is_step_of_message,
                 (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id,
                 (SELECT source_id FROM source_item WHERE source_item.id = source_item_id) AS source_id
          FROM model_call, message WHERE message.id = message_id AND withdrawn = 0",

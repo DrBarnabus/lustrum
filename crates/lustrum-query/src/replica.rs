@@ -106,11 +106,12 @@ impl Replica {
         })
     }
 
-    /// Applies everything committed since the last time, or nothing at all.
-    pub fn catch_up(&mut self, store: &mut ReadOnlyStore) -> Result<(), ReplicaError> {
+    /// Applies everything committed since the last time, or nothing at all. Returns the main database as the copy now has
+    /// it.
+    pub fn catch_up<'a>(&mut self, store: &'a mut ReadOnlyStore) -> Result<Snapshot<'a>, ReplicaError> {
         let snapshot = store.snapshot()?;
         if snapshot.position() == self.position {
-            return Ok(());
+            return Ok(snapshot);
         }
         if !snapshot.includes(self.position)? {
             return Err(ReplicaError::OtherHistory);
@@ -118,7 +119,7 @@ impl Replica {
         self.using_copy(|copy| apply_changes(copy, &snapshot, self.position))?;
         self.position = snapshot.position();
         self.changed_at = snapshot.changed_at();
-        Ok(())
+        Ok(snapshot)
     }
 
     pub fn position(&self) -> Position {

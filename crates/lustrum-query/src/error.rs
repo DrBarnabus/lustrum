@@ -17,6 +17,8 @@ pub enum ReplicaError {
     OtherHistory,
     #[error("the main database could not be read")]
     Store(#[from] ReadError),
+    #[error("the main database was read as it was at another moment than the analytics copy")]
+    OutOfStep,
     #[error("the analytics copy could not be read or written")]
     DuckDb(#[source] DuckDbError),
     #[error("rows could not be prepared for the analytics copy")]
@@ -47,6 +49,10 @@ pub enum QueryError {
     GroupNotFound,
     #[error("a total is too large")]
     TotalTooLarge,
+    #[error("the main database was read as it was at another moment than the analytics copy")]
+    OutOfStep,
+    #[error("the main database could not be read")]
+    Store(#[from] ReadError),
     #[error("the analytics copy could not be queried")]
     DuckDb(#[source] DuckDbError),
 }

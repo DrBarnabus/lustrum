@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, Params, Transaction};
 
 use crate::{ReadError, ReadOnlyStore, schema};
 use rows::{FromRow, StoredRow};
-pub use session::MOST_LISTED_CALLS;
+pub use session::{MOST_LISTED_CALLS, MissedCaches};
 
 /// How far a reader has got in one database's changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

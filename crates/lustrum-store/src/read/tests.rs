@@ -404,6 +404,18 @@ fn every_number_of_a_recorded_total_and_a_call_is_read_from_its_own_column() {
         ..work.messages[0].model_calls[0].clone()
     };
     work.messages[0].model_calls.push(advisor);
+    work.client_requests = vec![ClientRequest {
+        id: "request-1".to_owned(),
+        thread: work.messages[0].thread.clone(),
+        purpose: RequestPurpose::Compaction,
+        position: 5,
+        started_at: 100,
+        ended_at: 100,
+        turn: None,
+        location: None,
+        effort: None,
+        model_calls: vec![work.messages[0].model_calls[0].clone()],
+    }];
     work.recorded_totals = vec![RecordedTotal {
         session: "session-1".to_owned(),
         position: 7,
@@ -427,8 +439,11 @@ fn every_number_of_a_recorded_total_and_a_call_is_read_from_its_own_column() {
     let snapshot = reader.snapshot().unwrap();
 
     let calls = all::<rows::ModelCall>(&snapshot);
-    let calls: Vec<_> = calls.iter().map(|call| (call.web_searches, call.is_advisor)).collect();
-    assert_eq!(calls, [(3, false), (3, true)]);
+    let calls: Vec<_> = calls
+        .iter()
+        .map(|call| (call.web_searches, call.is_advisor, call.is_step_of_message))
+        .collect();
+    assert_eq!(calls, [(3, false, true), (3, true, false), (3, false, false)]);
     assert_eq!(
         all::<rows::RecordedTotal>(&snapshot),
         [rows::RecordedTotal {

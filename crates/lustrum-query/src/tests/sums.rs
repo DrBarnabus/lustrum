@@ -786,14 +786,14 @@ proptest! {
 
     #[test]
     fn numbers_add_up_and_are_true(work in work(), choices in vec(choice(), 3)) {
-        let (_fixture, replica) = copy_of(work.batches());
+        let (fixture, replica) = copy_of(work.batches());
         for choice in &choices {
             let filter = choice.filter(&work);
             let overview = overview_at(&replica, filter.clone(), work.time(choice.now));
             assert_is_true(&work, choice, &overview)?;
             assert_parts_add_up(&replica, filter.clone(), &overview)?;
             assert_sessions_are_true(&work, choice, &sessions(&replica, filter.clone()), &overview.totals)?;
-            assert_efficiency_is_true(&work, choice, &efficiency(&replica, filter.clone()).buckets)?;
+            assert_efficiency_is_true(&work, choice, &efficiency(&fixture, &replica, filter.clone()).buckets)?;
             assert_report_adds_up(&replica, filter, choice.by, &overview.totals)?;
         }
     }

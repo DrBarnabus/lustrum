@@ -1,10 +1,12 @@
 use duckdb::Connection;
-use lustrum_model::{BucketSize, Efficiency, EfficiencyBucket, EfficiencyRequest, Timestamp};
+use lustrum_model::{BucketSize, Efficiency, EfficiencyBucket, EfficiencyRequest, FirstOf, Timestamp};
+use lustrum_store::Snapshot;
 
 use super::{
     activity::{self, Compaction},
     bucket_size,
     calendar::Calendar,
+    findings::findings,
     recorded, resolve,
     selection::Selection,
     tools,
@@ -12,7 +14,11 @@ use super::{
 };
 use crate::QueryError;
 
-pub fn efficiency(connection: &Connection, request: &EfficiencyRequest) -> Result<Efficiency, QueryError> {
+pub fn efficiency(
+    connection: &Connection,
+    main_database: &Snapshot<'_>,
+    request: &EfficiencyRequest,
+) -> Result<Efficiency, QueryError> {
     let filter = &request.filter;
     let calendar = Calendar::new(&filter.time_zone)?;
     let Some(period) = resolve(filter.dates, recorded(connection, &calendar)?)? else {
@@ -20,6 +26,7 @@ pub fn efficiency(connection: &Connection, request: &EfficiencyRequest) -> Resul
             period: None,
             bucket_size: BucketSize::Day,
             buckets: Vec::new(),
+            findings: FirstOf::new([].into_iter()),
         });
     };
     let range = calendar.range(period)?;
@@ -27,7 +34,8 @@ pub fn efficiency(connection: &Connection, request: &EfficiencyRequest) -> Resul
     let starts = calendar.buckets(period, bucket_size)?;
 
     let selection = Selection::create(connection, filter)?;
-    let used = Usage::read(connection, &selection, None, &starts, range.end)?.by_bucket()?;
+    let usage = Usage::read(connection, &selection, None, &starts, range.end)?;
+    let used = usage.by_bucket()?;
     let outcomes = tools::outcomes(connection, &selection, &range, &starts)?;
     let compactions = activity::compactions(connection, &selection, &range)?;
 
@@ -51,6 +59,7 @@ pub fn efficiency(connection: &Connection, request: &EfficiencyRequest) -> Resul
                 }
             })
             .collect(),
+        findings: findings(connection, main_database, &usage.sessions(), &range)?,
     })
 }
 

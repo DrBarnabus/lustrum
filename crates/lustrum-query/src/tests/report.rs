@@ -373,7 +373,7 @@ fn a_database_without_data_has_empty_reports() {
 
 #[test]
 fn requests_and_results_survive_being_sent_as_json() {
-    let (_fixture, replica) = copy_of(weekend());
+    let (fixture, replica) = copy_of(weekend());
     let filter = Filter {
         branches: vec![None, Some("main".to_owned())],
         ..Filter::new(LONDON, dates("2026-10-25", "2026-10-26"))
@@ -409,7 +409,7 @@ fn requests_and_results_survive_being_sent_as_json() {
     let shell = super::work::tools(&replica, filter.clone(), Some("Shell"));
     let json = serde_json::to_string(&shell).unwrap();
     assert_eq!(serde_json::from_str::<lustrum_model::Tools>(&json).unwrap(), shell);
-    let efficiency = efficiency(&replica, filter);
+    let efficiency = efficiency(&fixture, &replica, filter);
     let json = serde_json::to_string(&efficiency).unwrap();
     assert_eq!(
         serde_json::from_str::<lustrum_model::Efficiency>(&json).unwrap(),

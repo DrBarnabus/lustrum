@@ -93,8 +93,8 @@ copied_rows! {
         id, session_id, thread_id, turn_id, location_id, source_id, skill_id, occurred_at, ended_at,
     }
     ModelCall as "model_call" by (message_id, position) if |call| !call.withdrawn => {
-        message_id, position, session_id, thread_id, location_id, source_id, skill_id, occurred_at, model_id,
-        input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_write_5m_tokens,
+        message_id, position, session_id, thread_id, location_id, source_id, skill_id, occurred_at, is_step_of_message,
+        model_id, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_write_5m_tokens,
         cache_write_1h_tokens, cost_nanodollars,
     }
     ToolCall as "tool_call" by (id) if |call| call.message_id.is_some() => {

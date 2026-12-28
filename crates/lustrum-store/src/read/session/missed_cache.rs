@@ -10,6 +10,7 @@ use crate::{
 };
 
 /// Looks up messages with a low cache hit rate, and keeps every price that it has read.
+#[derive(Debug)]
 pub struct MissedCaches<'a> {
     snapshot: &'a Snapshot<'a>,
     prices: HashMap<i64, StoredPrice>,

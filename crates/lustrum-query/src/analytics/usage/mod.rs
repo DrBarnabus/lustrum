@@ -114,6 +114,11 @@ impl Usage {
             .collect())
     }
 
+    /// Those that count in either period.
+    pub fn sessions(&self) -> HashSet<i64> {
+        self.used.iter().map(|used| used.session_id).collect()
+    }
+
     pub fn by_session(&self) -> Result<HashMap<i64, Totals>, QueryError> {
         let sums = sums_by_key(self.used.iter(), |used| Ok(used.session_id))?;
         Ok(sums.into_iter().map(|(session, sum)| (session, sum.totals())).collect())

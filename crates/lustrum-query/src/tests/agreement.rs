@@ -2,14 +2,16 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use jiff::civil::Date;
 use lustrum_dataset::Spec;
 use lustrum_model::{
-    BreakdownRow, Cost, DateRange, Dimension, Direction, EfficiencyBucket, Filter, Group, Overview, ProjectKey,
-    SessionColumn, SessionPage, Tokens, ToolReport, ToolTotals,
+    BreakdownRow, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyBucket, Filter, Finding, FirstOf, Group,
+    Overview, ProjectKey, SessionColumn, SessionKey, SessionPage, Tokens, ToolReport, ToolTotals,
 };
 
 use super::{
     Fixture,
+    findings::{found_in, ranked},
     sessions::{every_order, pages},
     tools::detail_of_descriptor,
     work::*,
@@ -208,6 +210,14 @@ fn assert_tools_agree(replica: &Replica, filter: &Filter, report: &ToolReport, s
     }
 }
 
+fn assert_findings_agree(efficiency: &Efficiency, page: &SessionPage, by_session: &HashMap<SessionKey, Vec<Finding>>) {
+    let period = efficiency.period.unwrap();
+    let start = |date: Date| date.in_tz(LONDON).unwrap().timestamp().as_millisecond();
+    let range = start(period.first)..start(period.last.tomorrow().unwrap());
+    let of_sessions = page.rows.iter().flat_map(|row| &by_session[&row.session]);
+    assert_eq!(efficiency.findings, ranked(of_sessions.cloned(), &range));
+}
+
 fn assert_efficiency_agrees(buckets: &[EfficiencyBucket], overview: &Overview, tools: &ToolReport) {
     let starts = overview.cost_over_time.buckets.iter().map(|bucket| bucket.starts_at);
     assert!(buckets.iter().map(|bucket| bucket.starts_at).eq(starts));
@@ -222,7 +232,12 @@ fn assert_efficiency_agrees(buckets: &[EfficiencyBucket], overview: &Overview, t
 
 #[test]
 fn every_request_gives_the_same_numbers_for_the_same_filter() {
-    let (_fixture, replica) = dataset();
+    let (fixture, replica) = dataset();
+    let all_time = Filter::new(LONDON, DateRange::default());
+    let sessions = sessions(&replica, all_time.clone()).rows.into_iter();
+    let findings = sessions.map(|row| (row.session.clone(), found_in(&fixture, &row.session)));
+    let findings = findings.collect();
+    assert!(efficiency(&fixture, &replica, all_time).findings.total > FirstOf::<Finding>::MOST as u64);
     for filter in filters(&replica) {
         let overview = overview(&replica, filter.clone());
         assert!(overview.totals.sessions > 0, "{filter:?}");
@@ -240,8 +255,9 @@ fn every_request_gives_the_same_numbers_for_the_same_filter() {
             assert!(calls <= by_tool.total.calls);
         }
 
-        let efficiency = efficiency(&replica, filter.clone());
+        let efficiency = efficiency(&fixture, &replica, filter.clone());
         assert_eq!(efficiency.period, overview.period);
+        assert_findings_agree(&efficiency, &page, &findings);
         assert_efficiency_agrees(&efficiency.buckets, &overview, &by_tool);
         let starts: Vec<_> = efficiency.buckets.iter().map(|bucket| bucket.starts_at).collect();
         assert_tools_agree(&replica, &filter, &by_tool, &starts);
@@ -250,7 +266,7 @@ fn every_request_gives_the_same_numbers_for_the_same_filter() {
 
 #[test]
 fn every_compaction_is_in_one_bucket() {
-    let (_fixture, replica) = dataset();
+    let (fixture, replica) = dataset();
     let recorded: u64 = replica
         .connection
         .query_row("SELECT count(*) FROM compaction", [], |row| row.get(0))
@@ -262,7 +278,7 @@ fn every_compaction_is_in_one_bucket() {
     };
     assert!(recorded > 0);
     for filter in [all_time, of_sources] {
-        let buckets = efficiency(&replica, filter).buckets;
+        let buckets = efficiency(&fixture, &replica, filter).buckets;
         assert_eq!(buckets.iter().map(|bucket| bucket.compactions).sum::<u64>(), recorded);
     }
 }

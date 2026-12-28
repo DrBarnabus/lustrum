@@ -19,9 +19,9 @@ use lustrum_model::{
 };
 use rusqlite::{OptionalExtension, params};
 
-use self::missed_cache::MissedCaches;
 use super::Snapshot;
 use crate::ReadError;
+pub use missed_cache::MissedCaches;
 
 /// Of one session. Keeps an answer well within the size that can be sent.
 pub const MOST_LISTED_CALLS: usize = 20_000;

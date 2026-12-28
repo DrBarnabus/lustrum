@@ -1,6 +1,7 @@
 mod activity;
 mod calendar;
 mod efficiency;
+mod findings;
 mod grouping;
 mod selection;
 mod sessions;
@@ -17,6 +18,7 @@ use lustrum_model::{
     ReportRequest, SessionPage, SessionPeak, SessionsRequest, StackBy, Timestamp, Tools, ToolsRequest, Totals,
     UsageReport, UsageRow,
 };
+use lustrum_store::Snapshot;
 
 use crate::{QueryError, Replica};
 use activity::Activity;
@@ -64,10 +66,19 @@ impl Replica {
         })
     }
 
-    pub fn efficiency(&self, request: &EfficiencyRequest) -> Result<Efficiency, QueryError> {
+    /// Looks up in the main database what the copy lacks. That must be as it was when the copy was last brought up to date,
+    /// or else it is an error, because by now a message can have other steps and prices than in the copy.
+    pub fn efficiency(
+        &self,
+        request: &EfficiencyRequest,
+        main_database: &Snapshot<'_>,
+    ) -> Result<Efficiency, QueryError> {
+        if main_database.position() != self.position() {
+            return Err(QueryError::OutOfStep);
+        }
         self.using_copy(|copy| {
             let transaction = copy.unchecked_transaction()?;
-            efficiency::efficiency(&transaction, request)
+            efficiency::efficiency(&transaction, main_database, request)
         })
     }
 }

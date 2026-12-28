@@ -310,7 +310,7 @@ proptest! {
                     fixture.store = Store::open(fixture.database()).unwrap();
                     continue;
                 }
-                Step::CatchUp => replica.catch_up(&mut reader).unwrap(),
+                Step::CatchUp => drop(replica.catch_up(&mut reader).unwrap()),
                 Step::ReopenCopy => {
                     drop(replica);
                     replica = fixture.open();

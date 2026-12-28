@@ -85,7 +85,7 @@ pub const COMPACTIONS: &str = "
     SELECT compaction.thread_id, compaction.external_id, compaction.occurred_at, compaction.triggered_by,
            compaction.tokens_before, compaction.tokens_after, compaction.duration_ms
     FROM thread JOIN compaction ON compaction.thread_id = thread.id
-    WHERE thread.session_id = ?1 ORDER BY compaction.occurred_at, compaction.external_id";
+    WHERE thread.session_id = ?1 ORDER BY compaction.occurred_at, compaction.external_id, thread.id";
 
 fn unsigned(row: &Row<'_>, column: &str) -> rusqlite::Result<u64> {
     optional_unsigned(row, column)?.ok_or(Error::InvalidQuery)

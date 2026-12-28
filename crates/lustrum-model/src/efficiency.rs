@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{BucketSize, Filter, Period, Timestamp, Tokens, report};
+use crate::{BucketSize, Filter, Finding, FirstOf, Period, Timestamp, Tokens, report};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EfficiencyRequest {
@@ -14,6 +14,10 @@ pub struct Efficiency {
     pub bucket_size: BucketSize,
     /// In order, including those in which nothing happened.
     pub buckets: Vec<EfficiencyBucket>,
+    /// What was inefficient in the sessions that count under the filter, in the order of [`Finding::compare`]. Each session
+    /// is judged as a whole, and has the same findings as when it is asked for by itself. Those that ended before the
+    /// period or began after it are left out.
+    pub findings: FirstOf<Finding>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

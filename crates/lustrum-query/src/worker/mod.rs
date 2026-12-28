@@ -118,7 +118,7 @@ fn answer_all(files: &Files, requests: &Receiver<Request>, output: &mut impl Wri
 }
 
 fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -> Result<Reply, ReplicaError> {
-    replica.catch_up(store)?;
+    let snapshot = replica.catch_up(store)?;
     let answer = match request {
         Request::CatchUp => Ok(Answer::CaughtUp(replica.position().into())),
         Request::Overview(request) => replica
@@ -127,7 +127,7 @@ fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -
         Request::Report(request) => replica.report(request).map(Answer::Report),
         Request::Sessions(request) => replica.sessions(request).map(Answer::Sessions),
         Request::Tools(request) => replica.tools(request).map(|tools| Answer::Tools(Box::new(tools))),
-        Request::Efficiency(request) => replica.efficiency(request).map(Answer::Efficiency),
+        Request::Efficiency(request) => replica.efficiency(request, &snapshot).map(Answer::Efficiency),
     };
     Ok(match answer {
         Ok(answer) => Reply::Answered {
@@ -149,6 +149,8 @@ fn refusal(error: QueryError) -> Result<Refusal, ReplicaError> {
             Ok(Refusal::GroupNotFound)
         }
         QueryError::TotalTooLarge => Ok(Refusal::TotalTooLarge),
+        QueryError::OutOfStep => Err(ReplicaError::OutOfStep),
+        QueryError::Store(error) => Err(ReplicaError::Store(error)),
         QueryError::DuckDb(error) => Err(ReplicaError::DuckDb(error)),
     }
 }

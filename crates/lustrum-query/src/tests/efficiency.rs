@@ -130,8 +130,8 @@ fn nothing(starts_at: &str) -> EfficiencyBucket {
 
 #[test]
 fn each_day_has_its_tokens_compactions_and_failures() {
-    let (_fixture, replica) = copy_of(work());
-    let efficiency = efficiency(&replica, weekend());
+    let (fixture, replica) = copy_of(work());
+    let efficiency = efficiency(&fixture, &replica, weekend());
 
     let sunday = EfficiencyBucket {
         tokens: Tokens {
@@ -170,11 +170,11 @@ fn each_day_has_its_tokens_compactions_and_failures() {
 
 #[test]
 fn a_compaction_belongs_to_the_message_before_it() {
-    let (_fixture, replica) = copy_of(work());
+    let (fixture, replica) = copy_of(work());
     let compactions = |change: fn(&mut Filter)| {
         let mut filter = weekend();
         change(&mut filter);
-        let buckets = efficiency(&replica, filter).buckets;
+        let buckets = efficiency(&fixture, &replica, filter).buckets;
         let compactions = buckets.iter().map(|bucket| bucket.compactions).sum::<u64>();
         (compactions, buckets[1].median_tokens_before_compaction)
     };
@@ -219,7 +219,7 @@ fn a_compaction_belongs_to_the_message_before_it() {
 #[test]
 fn a_compaction_at_the_moment_of_a_message_belongs_to_it() {
     let one = || main_thread("session-1");
-    let (_fixture, replica) = copy_of([Batch {
+    let (fixture, replica) = copy_of([Batch {
         messages: vec![
             on_branch(
                 "main",
@@ -239,7 +239,7 @@ fn a_compaction_at_the_moment_of_a_message_belongs_to_it() {
             ..weekend()
         };
         assert_eq!(
-            efficiency(&replica, filter).buckets[1].compactions,
+            efficiency(&fixture, &replica, filter).buckets[1].compactions,
             expected,
             "{branch}"
         );
@@ -257,7 +257,7 @@ fn compactions_of(buckets: &[EfficiencyBucket]) -> Vec<(u64, Option<u64>)> {
 #[test]
 fn a_compaction_on_the_edge_of_a_bucket_is_in_the_later_one() {
     let one = || main_thread("session-1");
-    let (_fixture, replica) = copy_of([Batch {
+    let (fixture, replica) = copy_of([Batch {
         compactions: vec![
             compaction(one(), "2026-10-23T22:59:59.999Z", Some(1)),
             compaction(one(), "2026-10-23T23:00Z", Some(2)),
@@ -268,7 +268,7 @@ fn a_compaction_on_the_edge_of_a_bucket_is_in_the_later_one() {
         ],
         ..batch("item-1")
     }]);
-    let buckets = efficiency(&replica, weekend()).buckets;
+    let buckets = efficiency(&fixture, &replica, weekend()).buckets;
     assert_eq!(compactions_of(&buckets), [(2, Some(2)), (1, Some(4)), (1, Some(5))]);
 }
 
@@ -283,7 +283,7 @@ fn an_hour_that_the_clocks_repeat_has_two_buckets() {
         vec![cached("model-a", 1, 0)],
     );
     said.tool_calls = vec![tool_call("later", "Shell", "2026-10-25T01:59Z")];
-    let (_fixture, replica) = copy_of([Batch {
+    let (fixture, replica) = copy_of([Batch {
         messages: vec![said],
         tool_results: vec![result("later", "2026-10-25T02:01Z", Outcome::Failed, None)],
         // Half past one twice, and the moment at which the clocks go back.
@@ -294,7 +294,7 @@ fn an_hour_that_the_clocks_repeat_has_two_buckets() {
         ],
         ..batch("item-1")
     }]);
-    let efficiency = efficiency(&replica, sunday());
+    let efficiency = efficiency(&fixture, &replica, sunday());
 
     assert_eq!(
         (efficiency.bucket_size, efficiency.buckets.len()),
@@ -326,9 +326,9 @@ fn an_hour_that_the_clocks_repeat_has_two_buckets() {
 
 #[test]
 fn a_database_without_data_has_empty_trends() {
-    let (_fixture, replica) = copy_of([]);
-    let all_time = efficiency(&replica, Filter::new(LONDON, DateRange::default()));
+    let (fixture, replica) = copy_of([]);
+    let all_time = efficiency(&fixture, &replica, Filter::new(LONDON, DateRange::default()));
     assert_eq!((all_time.period, all_time.buckets), (None, vec![]));
     let starts = ["2026-10-23T23:00Z", "2026-10-24T23:00Z", "2026-10-26T00:00Z"];
-    assert_eq!(efficiency(&replica, weekend()).buckets, starts.map(nothing));
+    assert_eq!(efficiency(&fixture, &replica, weekend()).buckets, starts.map(nothing));
 }

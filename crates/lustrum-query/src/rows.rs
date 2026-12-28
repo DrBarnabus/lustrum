@@ -3,7 +3,7 @@
 use duckdb::{
     Params, Statement,
     arrow::{
-        array::{Array, BooleanArray, Int64Array, UInt64Array},
+        array::{Array, BooleanArray, Int64Array, StringArray, UInt64Array},
         record_batch::RecordBatch,
     },
     types::FromSqlError,
@@ -36,6 +36,14 @@ cells! {
     bool => BooleanArray;
 }
 
+impl Cell for String {
+    type Array = StringArray;
+
+    fn at(row: usize, column: &StringArray) -> Self {
+        column.value(row).to_owned()
+    }
+}
+
 impl<T: Cell> Cell for Option<T> {
     type Array = T::Array;
     const CAN_BE_NULL: bool = true;
@@ -46,7 +54,7 @@ impl<T: Cell> Cell for Option<T> {
 }
 
 pub trait ReadRow: Sized {
-    fn read_batch(batch: &RecordBatch, visit: impl FnMut(Self)) -> Result<(), QueryError>;
+    fn read_batch(batch: &RecordBatch, visit: impl FnMut(Self) -> Result<(), QueryError>) -> Result<(), QueryError>;
 }
 
 /// Declares rows whose fields have the names and types of a query's columns.
@@ -60,11 +68,11 @@ macro_rules! rows {
         impl $crate::rows::ReadRow for $row {
             fn read_batch(
                 batch: &duckdb::arrow::record_batch::RecordBatch,
-                mut visit: impl FnMut(Self),
+                mut visit: impl FnMut(Self) -> Result<(), $crate::QueryError>,
             ) -> Result<(), $crate::QueryError> {
                 $(let $column = $crate::rows::column::<$type>(batch, stringify!($column))?;)*
                 for row in 0..batch.num_rows() {
-                    visit(Self { $($column: $crate::rows::Cell::at(row, $column),)* });
+                    visit(Self { $($column: $crate::rows::Cell::at(row, $column),)* })?;
                 }
                 Ok(())
             }
@@ -85,6 +93,18 @@ pub fn read<R: ReadRow>(
     statement: &mut Statement<'_>,
     params: impl Params,
     mut visit: impl FnMut(R),
+) -> Result<(), QueryError> {
+    try_read(statement, params, |row| {
+        visit(row);
+        Ok(())
+    })
+}
+
+/// Stops at the first row that can't be used.
+pub fn try_read<R: ReadRow>(
+    statement: &mut Statement<'_>,
+    params: impl Params,
+    mut visit: impl FnMut(R) -> Result<(), QueryError>,
 ) -> Result<(), QueryError> {
     for batch in statement.stream_arrow(params)? {
         R::read_batch(&batch?, &mut visit)?;

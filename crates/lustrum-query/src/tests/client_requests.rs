@@ -7,6 +7,7 @@ use lustrum_model::{
 use proptest::{collection::vec, prelude::*};
 
 use super::{
+    Fixture,
     facts::{batch, client_request, main_thread},
     sums::{DIMENSIONS, choice, work},
     work::*,
@@ -101,8 +102,8 @@ fn sessions_without_usage(replica: &Replica, filter: &Filter) -> SessionPage {
     page
 }
 
-fn efficiency_without_usage(replica: &Replica, filter: &Filter) -> Efficiency {
-    let mut efficiency = efficiency(replica, filter.clone());
+fn efficiency_without_usage(fixture: &Fixture, replica: &Replica, filter: &Filter) -> Efficiency {
+    let mut efficiency = efficiency(fixture, replica, filter.clone());
     for bucket in &mut efficiency.buckets {
         bucket.tokens = Tokens::default();
     }
@@ -135,8 +136,8 @@ proptest! {
             batch.client_requests = requests_beside_messages(batch);
         }
         let requests: usize = batches_with_requests.iter().map(|batch| batch.client_requests.len()).sum();
-        let (_fixture, without) = copy_of(batches);
-        let (_other_fixture, with) = copy_of(batches_with_requests);
+        let (fixture, without) = copy_of(batches);
+        let (other_fixture, with) = copy_of(batches_with_requests);
 
         for choice in &choices {
             let (filter, now) = (choice.filter(&work), work.time(choice.now));
@@ -145,7 +146,8 @@ proptest! {
             prop_assert_eq!(found, expected);
             let [expected, found] = [&without, &with].map(|replica| sessions_without_usage(replica, &filter));
             prop_assert_eq!(found, expected);
-            let [expected, found] = [&without, &with].map(|replica| efficiency_without_usage(replica, &filter));
+            let [expected, found] = [(&fixture, &without), (&other_fixture, &with)]
+                .map(|(fixture, replica)| efficiency_without_usage(fixture, replica, &filter));
             prop_assert_eq!(found, expected);
             let [expected, found] = [&without, &with].map(|replica| reports(replica, &filter, &[choice.by, Dimension::Tool]));
             for (found, expected) in found.into_iter().zip(expected) {
@@ -218,7 +220,7 @@ fn all_time_begins_and_ends_with_a_request_if_nothing_else_does() {
             model_calls: vec![call("model-a", 5, 0)],
             ..client_request("request-1", 0)
         };
-        let (_fixture, replica) = copy_of([Batch {
+        let (fixture, replica) = copy_of([Batch {
             messages: vec![reply.clone()],
             client_requests: vec![request],
             ..batch("item-1")
@@ -251,7 +253,10 @@ fn all_time_begins_and_ends_with_a_request_if_nothing_else_does() {
             tools(&replica, all_time.clone(), None),
             tools(&replica, same_days.clone(), None)
         );
-        assert_eq!(efficiency(&replica, all_time), efficiency(&replica, same_days));
+        assert_eq!(
+            efficiency(&fixture, &replica, all_time),
+            efficiency(&fixture, &replica, same_days)
+        );
     }
 }
 

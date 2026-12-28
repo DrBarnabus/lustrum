@@ -80,6 +80,8 @@ CREATE TABLE model_call (
     source_id BIGINT NOT NULL,
     skill_id BIGINT,
     occurred_at BIGINT NOT NULL,
+    -- False if an advisor or a client request made it.
+    is_step_of_message BOOLEAN NOT NULL,
     model_id BIGINT,
     input_tokens BIGINT NOT NULL,
     output_tokens BIGINT NOT NULL,

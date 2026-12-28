@@ -126,7 +126,10 @@ impl State {
             Request::Report(request) => Answer::Report(replica.report(request).unwrap()),
             Request::Sessions(request) => Answer::Sessions(replica.sessions(request).unwrap()),
             Request::Tools(request) => Answer::Tools(Box::new(replica.tools(request).unwrap())),
-            Request::Efficiency(request) => Answer::Efficiency(replica.efficiency(request).unwrap()),
+            Request::Efficiency(request) => {
+                let snapshot = self.store.snapshot().unwrap();
+                Answer::Efficiency(replica.efficiency(request, &snapshot).unwrap())
+            }
             Request::Session(SessionRequest { id, agent_type, .. }) => {
                 let snapshot = self.store.snapshot().unwrap();
                 let id = snapshot.find_session(id, agent_type.as_deref()).unwrap()?;

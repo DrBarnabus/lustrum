@@ -10,7 +10,7 @@ use std::{
 
 use lustrum_daemon::DataFolder;
 use lustrum_query::{Replica, worker::Request};
-use lustrum_store::ReadOnlyStore;
+use lustrum_store::{ReadOnlyStore, Snapshot};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -74,22 +74,23 @@ impl Operator {
 pub fn answer_with_profiles(folder: &DataFolder) -> Result<(), Error> {
     let request = serde_json::from_reader(io::stdin())?;
     let mut store = ReadOnlyStore::open(folder.database())?;
-    let replica = Replica::open(folder.copy(), &mut store)?.replica;
-    answer(&replica, &request)?;
+    let mut replica = Replica::open(folder.copy(), &mut store)?.replica;
+    let snapshot = replica.catch_up(&mut store)?;
+    answer(&replica, &snapshot, &request)?;
     replica.print_profiles()?;
     let started = Instant::now();
-    answer(&replica, &request)?;
+    answer(&replica, &snapshot, &request)?;
     serde_json::to_writer(io::stdout(), &started.elapsed())?;
     Ok(())
 }
 
-fn answer(replica: &Replica, request: &Request) -> Result<(), Error> {
+fn answer(replica: &Replica, snapshot: &Snapshot<'_>, request: &Request) -> Result<(), Error> {
     match request {
         Request::Overview(request) => drop(replica.overview(request)?),
         Request::Report(request) => drop(replica.report(request)?),
         Request::Sessions(request) => drop(replica.sessions(request)?),
         Request::Tools(request) => drop(replica.tools(request)?),
-        Request::Efficiency(request) => drop(replica.efficiency(request)?),
+        Request::Efficiency(request) => drop(replica.efficiency(request, snapshot)?),
         _ => return Err(Error::Unexpected("a request that only catches up can't be profiled")),
     }
     Ok(())
