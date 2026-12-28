@@ -69,7 +69,7 @@ pub fn describe(detail: SessionDetail, presence: Presence, marks: &Marks, now: T
     let since = presence.since.unwrap_or(Timestamp::MIN);
     let main = detail.threads.iter().find(|thread| thread.thread == ThreadId::Main);
     let current_tool_call = main
-        .filter(|_| presence.state != Some(LiveState::Idle))
+        .filter(|_| !matches!(presence.state, Some(LiveState::Idle | LiveState::Background)))
         .and_then(|main| open_calls(main, since).min_by_key(|call| call.started_at))
         .cloned();
     let model = main.and_then(|main| main.model.clone());

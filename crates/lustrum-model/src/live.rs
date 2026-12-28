@@ -61,6 +61,9 @@ pub struct LiveSession {
 #[strum(serialize_all = "snake_case")]
 pub enum LiveState {
     Idle,
+    /// Its turn is over, but a command that it started still runs. Whoever groups or counts
+    /// sessions takes it for busy.
+    Background,
     Busy,
     /// It can't go on without a person, for example because it needs a permission.
     Waiting,

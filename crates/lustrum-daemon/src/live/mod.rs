@@ -27,7 +27,7 @@ use describe::{LONGEST_CALL_MS, Marks, Presence, describe, describe_unread, wait
 /// How long a session that should be making progress is running after the last sign of it, if nobody can tell whether its
 /// process is.
 const LONGEST_SILENCE_MS: Timestamp = 5 * 60_000;
-/// The same for one that waits for a person or a tool.
+/// The same for one that waits for a person, a tool or a command in the background.
 const LONGEST_PATIENCE_MS: Timestamp = 24 * 60 * 60_000;
 
 /// From reading a session until reading it again.
@@ -521,8 +521,11 @@ impl Tracking {
         for holder in self.sources.values().flat_map(|open| open.holders_of(key, grew_at)) {
             let session = holder.session;
             if let Some(seen_at) = holder.seen_at {
-                let is_patient = matches!(session.state, Some(LiveState::Idle | LiveState::Waiting))
-                    || detail.is_some_and(|detail| waits_for_tool(detail, session.since, marks, date_there));
+                let is_patient = matches!(
+                    session.state,
+                    Some(LiveState::Idle | LiveState::Background | LiveState::Waiting)
+                ) || detail
+                    .is_some_and(|detail| waits_for_tool(detail, session.since, marks, date_there));
                 let limit = if is_patient {
                     LONGEST_PATIENCE_MS
                 } else {

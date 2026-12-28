@@ -96,6 +96,7 @@ impl SessionFile {
         let state = match fields.status.as_deref() {
             Some("busy") => Some(LiveState::Busy),
             Some("waiting") => Some(LiveState::Waiting),
+            Some("shell") => Some(LiveState::Background),
             Some("idle") => Some(LiveState::Idle),
             _ => None,
         };

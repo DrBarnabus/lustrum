@@ -178,11 +178,13 @@ fn the_current_call_is_the_first_that_the_main_thread_still_waits_for() {
     assert_eq!(current(open, 11, since(5)).as_deref(), Some("first"));
     assert_eq!(current(open, 30, since(5)), None, "a later message");
     assert_eq!(current(open, 10, since(30)), None, "a later process");
-    let idle = Presence {
-        state: Some(LiveState::Idle),
-        ..since(5)
-    };
-    assert_eq!(current(open, 10, idle), None);
+    for state in [LiveState::Idle, LiveState::Background] {
+        let after_its_turn = Presence {
+            state: Some(state),
+            ..since(5)
+        };
+        assert_eq!(current(open, 10, after_its_turn), None, "{state:?}");
+    }
     assert_eq!(current(&open[..1], 10, since(5)), None);
 }
 

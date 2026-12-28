@@ -377,7 +377,19 @@ fn a_session_runs_until_the_last_of_its_processes_has_ended() {
     });
     assert_eq!(shown[0].state, Some(LiveState::Waiting), "it needs a person");
 
-    service.tell(1, "home", &[state(Some(LiveState::Idle)), state(Some(LiveState::Busy))]);
+    service.tell(
+        1,
+        "home",
+        &[state(Some(LiveState::Background)), state(Some(LiveState::Idle))],
+    );
+    service.until("in the background", |shown| {
+        shown[0].state == Some(LiveState::Background)
+    });
+    service.tell(
+        1,
+        "home",
+        &[state(Some(LiveState::Background)), state(Some(LiveState::Busy))],
+    );
     service.until("busy", |shown| shown[0].state == Some(LiveState::Busy));
     service.tell(1, "home", &[]);
     service.until("one source", |shown| {
@@ -395,6 +407,7 @@ fn a_silent_session_that_should_make_progress_ends_after_5_minutes_and_any_other
         (Some(LiveState::Busy), false, 5 * MINUTE),
         (None, false, 5 * MINUTE),
         (Some(LiveState::Idle), false, 24 * HOUR),
+        (Some(LiveState::Background), false, 24 * HOUR),
         (Some(LiveState::Waiting), false, 24 * HOUR),
         (Some(LiveState::Busy), true, 24 * HOUR),
         (None, true, 24 * HOUR),

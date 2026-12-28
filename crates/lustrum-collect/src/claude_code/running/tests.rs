@@ -55,6 +55,7 @@ fn a_file_says_which_session_is_open_and_how_it_is_doing() {
     for (status, state) in [
         ("busy", Some(LiveState::Busy)),
         ("waiting", Some(LiveState::Waiting)),
+        ("shell", Some(LiveState::Background)),
         ("idle", Some(LiveState::Idle)),
         (CONTENT, None),
     ] {
