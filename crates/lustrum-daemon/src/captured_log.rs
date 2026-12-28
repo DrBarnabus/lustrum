@@ -17,6 +17,10 @@ impl CapturedLog {
         tracing::subscriber::with_default(logging, work)
     }
 
+    pub fn count(&self, message: &str) -> usize {
+        self.text().matches(message).count()
+    }
+
     pub fn text(&self) -> String {
         String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
     }

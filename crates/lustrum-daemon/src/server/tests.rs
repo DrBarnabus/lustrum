@@ -15,6 +15,7 @@ use lustrum_model::{
 use lustrum_protocol::{
     Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
     RequestError, ServiceMessage,
+    connection::ConnectError,
     frame::{self, Frame, MAX_FRAME_BYTES},
 };
 use lustrum_query::worker::{self, Failure, Refusal};
@@ -24,6 +25,7 @@ use tempfile::TempDir;
 use super::{connection::*, *};
 use crate::{
     DataFolder, Folders, Inbox,
+    captured_log::CapturedLog,
     collecting::{SyncNews, Waiter},
     supervisor::{self, Answered, Event, Job, JobId, Outcome},
 };
@@ -924,6 +926,29 @@ fn stopping_waits_for_no_client() {
     assert!(matches!(pending.wait(), Err(ClientError::Disconnected)));
     drop((silent, stuck));
     Service::start_in(service.folder).assert_answers();
+}
+
+#[test]
+fn nobody_can_connect_once_clients_are_no_longer_listened_for() {
+    let mut service = Service::start();
+
+    service.listening = None;
+
+    let client = Stream::connect(service.folder.path());
+    assert!(matches!(client, Err(ConnectError::NotRunning)), "{client:?}");
+}
+
+#[test]
+fn a_client_that_cannot_connect_is_logged_once_until_something_else_is_wrong() {
+    let log = CapturedLog::default();
+    let mut last = None;
+    let (denied, busy) = (ErrorKind::PermissionDenied, ErrorKind::ResourceBusy);
+
+    for (kind, logged) in [(denied, 1), (denied, 1), (busy, 2), (busy, 2), (denied, 3)] {
+        log.during(|| log_unless_repeated(&kind.into(), &mut last));
+
+        assert_eq!(log.count("a client could not connect"), logged);
+    }
 }
 
 #[test]

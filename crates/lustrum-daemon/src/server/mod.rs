@@ -8,6 +8,7 @@ mod session;
 mod tests;
 
 use std::{
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -118,9 +119,7 @@ impl Door {
             match stream {
                 Ok(stream) => self.admit(number, stream),
                 Err(error) => {
-                    if last_error.replace(error.kind()) != Some(error.kind()) {
-                        tracing::warn!("a client could not connect: {error}");
-                    }
+                    log_unless_repeated(&error, &mut last_error);
                     thread::sleep(TIME_AFTER_AN_ERROR);
                 }
             }
@@ -153,6 +152,12 @@ impl Door {
         if let Err(error) = spawned {
             tracing::warn!("a client could not be served: {error}");
         }
+    }
+}
+
+fn log_unless_repeated(error: &io::Error, last: &mut Option<ErrorKind>) {
+    if last.replace(error.kind()) != Some(error.kind()) {
+        tracing::warn!("a client could not connect: {error}");
     }
 }
 
