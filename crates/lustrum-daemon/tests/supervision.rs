@@ -23,8 +23,8 @@ use clap::Parser;
 use libtest_mimic::{Arguments, Trial};
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, RequestError, Supervisor, WorkerMode};
 use lustrum_model::{
-    DateRange, Dimension, Filter, Location, Message, Overview, OverviewRequest, Report, ReportRequest, StackBy,
-    ToolReport, ToolTotals, Totals,
+    DateRange, Dimension, Filter, Location, Message, Overview, OverviewRequest, Report, ReportRequest, SessionRequest,
+    StackBy, ToolReport, ToolTotals, Totals,
 };
 use lustrum_protocol::{
     self as protocol, Client, ClientError, Pending,
@@ -76,6 +76,7 @@ tests![
     a_superseded_request_that_waits_never_reaches_the_worker,
     a_superseded_request_that_runs_soon_gives_way,
     a_superseded_request_that_ends_soon_does_not_cost_the_worker,
+    a_superseded_request_may_take_its_time_while_nothing_else_is_asked,
     an_overview_and_a_report_include_the_latest_commits,
     a_request_that_makes_no_sense_is_refused_and_does_not_cost_the_worker,
     an_answer_can_be_as_large_as_a_frame_and_no_larger,
@@ -535,6 +536,27 @@ fn a_superseded_request_that_ends_soon_does_not_cost_the_worker() {
     give_go_ahead(&home, 1);
 
     last.wait().unwrap();
+    assert_eq!(daemon.analytics.worker_id(), worker);
+}
+
+fn a_superseded_request_may_take_its_time_while_nothing_else_is_asked() {
+    let home = home_where_workers(&["answer when told"]);
+    let (daemon, client) = listening_daemon(&home, SOON);
+    let running = client.report(report_in("Europe/Paris"), Some("page")).unwrap();
+    wait_until_asked(&home, "Europe/Paris\n");
+    let worker = daemon.analytics.worker_id();
+
+    // It isn't the worker that answers this one.
+    let session = SessionRequest {
+        id: "unknown".to_owned(),
+        agent_type: None,
+        sync: false,
+    };
+    let session = client.session(session, Some("page")).unwrap();
+    assert_superseded(running);
+    session.wait().unwrap_err();
+    thread::sleep(SOON * 3);
+
     assert_eq!(daemon.analytics.worker_id(), worker);
 }
 
