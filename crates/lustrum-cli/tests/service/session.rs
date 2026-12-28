@@ -188,7 +188,7 @@ pub fn a_session_as_json_has_these_fields() {
         json,
         format!(
             concat!(
-                r#"{{"schema_version":1,"session":{{"id":"5e550000-0000-4000-8000-000000000001","title":"Prune the orchard","#,
+                r#"{{"schema_version":1,"session":{{"agent_type":"claude-code","id":"5e550000-0000-4000-8000-000000000001","title":"Prune the orchard","#,
                 r#""project":{{"name":"orchard","path":{},"host":null}},"#,
                 "{}\n"
             ),

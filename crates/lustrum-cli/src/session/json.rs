@@ -21,6 +21,7 @@ const MOST_CALLS: usize = 5;
 
 #[derive(Debug, Serialize)]
 pub struct Session {
+    pub agent_type: String,
     pub id: String,
     pub title: Option<String>,
     pub project: Option<Project>,
@@ -159,6 +160,7 @@ impl Session {
         let threads = threads.into_iter().take(limit).map(thread_of).collect();
 
         Self {
+            agent_type: summary.session.agent_type,
             id: summary.session.id,
             title: summary.title,
             project: summary.project.as_ref().map(Project::of),
