@@ -108,7 +108,7 @@ pub fn status_is_a_table_with_colour_in_a_terminal() {
 }
 
 /// Everything that the terminal is sent, until it has been sent `last`.
-fn shown_in_a_terminal(installation: &Installation, arguments: &[&str], last: &str) -> String {
+pub fn shown_in_a_terminal(installation: &Installation, arguments: &[&str], last: &str) -> String {
     const CURSOR_POSITION: &[u8] = b"\x1b[1;1R";
 
     let size = PtySize {

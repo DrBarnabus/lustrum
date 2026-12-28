@@ -4629,6 +4629,7 @@ dependencies = [
  "lustrum-daemon",
  "lustrum-model",
  "lustrum-protocol",
+ "lustrum-store",
  "lustrum-version",
  "portable-pty",
  "serde",

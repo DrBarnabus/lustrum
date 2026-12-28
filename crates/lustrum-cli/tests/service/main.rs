@@ -8,6 +8,7 @@ mod commands;
 #[path = "../../../lustrum-daemon/tests/starting/fake.rs"]
 mod fake;
 mod installation;
+mod prices;
 mod registration;
 
 use std::{
@@ -21,6 +22,7 @@ use commands::*;
 use installation::Installation;
 use libtest_mimic::{Arguments, Trial};
 use lustrum_protocol::{Client, ClientError, connection::ConnectError};
+use prices::*;
 
 const OWN_VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"), " with protocol 2");
 
@@ -49,6 +51,20 @@ tests![
     status_is_compact_text_when_it_is_piped,
     status_is_one_object_as_json,
     status_is_a_table_with_colour_in_a_terminal,
+    prices_are_listed_as_one_object,
+    prices_are_listed_as_compact_text,
+    prices_are_listed_as_tables_in_a_terminal,
+    an_update_that_fails_says_why_and_what_to_do,
+    an_update_waits_for_a_download_that_is_under_way,
+    an_update_says_which_models_have_new_prices,
+    an_update_that_finds_nothing_says_so,
+    an_earlier_check_is_not_taken_for_this_one,
+    an_update_fails_if_the_service_is_replaced_before_it_has_looked,
+    an_update_that_cannot_name_the_models_still_succeeded,
+    an_update_names_the_models_that_kept_their_price,
+    an_update_that_was_under_way_is_not_asked_for_again,
+    an_update_that_the_service_cannot_store_fails,
+    prices_are_waited_for_while_the_service_stores_them,
     a_reindex_is_accepted_and_says_how_to_follow_it,
     an_unknown_source_is_not_found,
     arguments_that_make_no_sense_are_refused,

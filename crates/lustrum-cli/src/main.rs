@@ -2,6 +2,7 @@ mod connection;
 mod dates;
 mod failure;
 mod output;
+mod prices;
 mod reindex;
 mod service;
 mod status;
@@ -10,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::{dates::DateArgument, output::Format, service::ServiceCommand};
+use crate::{dates::DateArgument, output::Format, prices::PricesCommand, service::ServiceCommand};
 
 const DEFAULT_LIMIT: u32 = 10;
 
@@ -42,6 +43,9 @@ enum Command {
         #[command(flatten)]
         output: OutputArguments,
     },
+    /// Show what models cost, or download newer prices.
+    #[command(subcommand)]
+    Prices(PricesCommand),
     /// Control the background service, which collects the data.
     #[command(subcommand)]
     Service(ServiceCommand),
@@ -65,6 +69,7 @@ fn main() -> ExitCode {
     let done = match Arguments::parse().command {
         Command::Status { output, list } => status::run(Format::choose(output.json), list.limit),
         Command::Reindex { source, since, output } => reindex::run(source, since, Format::choose(output.json)),
+        Command::Prices(command) => prices::run(command),
         Command::Service(command) => service::run(&command),
     };
     match done {

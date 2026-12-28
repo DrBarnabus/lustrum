@@ -1,9 +1,11 @@
 use std::{
     env::{self, consts::EXE_EXTENSION},
     fs::{self, File},
-    io::Write,
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{self, Command, ExitCode, Output, Stdio},
+    sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
 };
@@ -31,6 +33,32 @@ pub struct Installation {
     programs: TempDir,
     registry: TempDir,
     versions: String,
+    pub proxy: DeadEnd,
+}
+
+/// Stands where the proxy would, and keeps each request waiting until it is hung up on.
+pub struct DeadEnd {
+    address: String,
+    pub requests: Receiver<(String, TcpStream)>,
+}
+
+impl DeadEnd {
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let (asked, requests) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                if asked.send((line, stream)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { address, requests }
+    }
 }
 
 #[derive(Parser)]
@@ -120,6 +148,7 @@ impl Installation {
             registry: registration::folder(),
             programs,
             versions: versions.to_owned(),
+            proxy: DeadEnd::new(),
         };
         fs::hard_link(env!("CARGO_BIN_EXE_lustrum"), installation.program(CLIENT)).unwrap();
         fs::hard_link(env::current_exe().unwrap(), installation.program(SERVICE)).unwrap();
@@ -151,6 +180,13 @@ impl Installation {
         for variable in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
             lustrum.env(variable, self.folder("nowhere"));
         }
+        // No test may use the network, and whichever command starts the service passes its proxy on. The download takes
+        // these before any proxy of the system, and `NO_PROXY`, even empty, keeps the system's exceptions out.
+        for variable in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
+            lustrum.env(variable, &self.proxy.address);
+            lustrum.env(variable.to_lowercase(), &self.proxy.address);
+        }
+        lustrum.env("NO_PROXY", "").env("no_proxy", "");
         lustrum
             .args(arguments)
             .env_remove("LUSTRUM_LOG")

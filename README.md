@@ -82,6 +82,10 @@ A price here replaces everything that Lustrum knows about the price of that mode
 
 What was collected from a source stays when you remove it, or point it at another folder. A source with another name is another source, even if it has the same folder, and what was collected before keeps the old name. As long as `config.toml` names no source, the only one is called `default`. To carry on with it when you add others, give it that name instead of `windows`.
 
+### Seeing the prices
+
+`lustrum prices list` shows the price of each model now, and the prices that are known to start later: the rates for input, output and the cache in dollars per million tokens, the day in UTC on which each starts, and whether it is bundled, downloaded or your own. A rate that isn't known is shown as `unknown`. With `--json` it also gives the price of a web search, the rates for long contexts and the multipliers for speed and region. A model's first price also covers calls made before that day, so a price in use can have a day that is still to come. A `*` marks a model that costs more with a long context. Of the prices in use, your own come first, and then the newest. Those that start later are listed soonest first. `--limit ROWS` changes how many rows of each list are shown.
+
 ### Newer prices
 
 Lustrum comes with the prices of Claude models, each checked by a person. It can also download newer ones, which nobody has checked. That is off unless you turn it on:
@@ -95,7 +99,9 @@ auto_update = true
 
 Only the prices of Claude models are kept. A new price applies from the day it was first downloaded, so earlier costs stay as they are, unless their model had no price at all. A price that can't be right, such as one that is ten times higher than before, is left out and named in the log. Your own prices in `config.toml` come first.
 
-If you turn it off again, nothing more is downloaded, but the prices that were stay in use. `lustrumd` also downloads nothing by itself as long as it can't understand `config.toml`, or in the minute after the file stopped naming a source. Another program that talks to `lustrumd` can also ask for a single download, but `lustrum` doesn't do that yet.
+If you turn it off again, nothing more is downloaded, but the prices that were stay in use. `lustrumd` also downloads nothing by itself as long as it can't understand `config.toml`, or in the minute after the file stopped naming a source. To look for newer prices once, whether or not this is on, run `lustrum prices update`.
+
+`prices update` is the only command that uses the network, and says so before it does. It waits for the download, then says which models have new prices and which kept theirs because the listed one can't be right. If it fails, it says why, and the prices from before stay in use. If a download is already under way, it waits for that one.
 
 ## Checking on Lustrum
 

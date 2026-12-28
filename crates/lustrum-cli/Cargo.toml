@@ -32,6 +32,7 @@ lustrum-version.workspace = true
 
 [dev-dependencies]
 lustrum-daemon.workspace = true
+lustrum-store.workspace = true
 libtest-mimic.workspace = true
 portable-pty.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
