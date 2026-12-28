@@ -557,6 +557,19 @@ fn a_subagent_goes_by_the_local_clock_as_well() {
 }
 
 #[test]
+fn a_first_event_from_a_clock_that_is_ahead_already_says_so() {
+    let mut desk = Desk::new();
+    desk.tell(1, &[open("session-1")]);
+    let there = desk.now.date + 2 * HOUR;
+    desk.collect(&[message("msg_1", thread_of("session-1", Some("pear")), there)]);
+
+    desk.pass(5 * MINUTE - 1);
+    assert_eq!(desk.active_subagents(), 1);
+    desk.pass(1);
+    assert_eq!(desk.active_subagents(), 0);
+}
+
+#[test]
 fn an_event_that_is_noticed_late_does_not_wake_a_silent_subagent() {
     let mut desk = Desk::new();
     desk.tell(1, &[open("session-1")]);
