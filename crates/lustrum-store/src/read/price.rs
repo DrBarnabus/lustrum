@@ -23,7 +23,7 @@ impl Snapshot<'_> {
             let price = StoredPrice {
                 id,
                 terms,
-                multipliers: load_multipliers(&self.transaction, id).map_err(while_reading)?,
+                multipliers: load_multipliers(&self.transaction, id)?,
             };
             match models.last_mut().filter(|(model, _)| *model == name) {
                 Some((_, prices)) => prices.push(price),

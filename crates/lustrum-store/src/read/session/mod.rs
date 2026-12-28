@@ -1,5 +1,6 @@
 //! Everything about one session, from the rows that belong to it.
 
+mod missed_cache;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -11,12 +12,14 @@ use std::{
 };
 
 use lustrum_model::{
-    ContextSize, SessionDetail, SessionKey, SessionRow, ThreadDetail, ThreadId, Timestamp, Tool, ToolCallDetail,
-    ToolRow, ToolTotals, TranscriptLocation, TurnDetail, Usage, UsageSum,
+    ContextSize, FirstOf, SessionDetail, SessionKey, SessionRow, ThreadDetail, ThreadId, Timestamp, Tool,
+    ToolCallDetail, ToolRow, ToolTotals, TranscriptLocation, TurnDetail, Usage, UsageSum,
     activity::{Strand, has_run_throughout, length, united},
+    findings::{CallFacts, CompactionFacts, Detector, StepFacts},
 };
 use rusqlite::{OptionalExtension, params};
 
+use self::missed_cache::MissedCaches;
 use super::Snapshot;
 use crate::ReadError;
 
@@ -46,9 +49,10 @@ impl Snapshot<'_> {
         let mut threads = Threads::read(self, session_id)?;
         threads.add_turns(self, session_id)?;
         let branches = threads.add_messages(self, session_id)?;
-        let sum = threads.add_model_calls(self, session_id)?;
-        let tools = threads.add_tool_calls(self, session_id)?;
-        threads.add_compactions(self, session_id)?;
+        let mut detector = Detector::default();
+        threads.add_compactions(self, session_id, &mut detector)?;
+        let sum = threads.add_model_calls(self, session_id, &mut detector)?;
+        let tools = threads.add_tool_calls(self, session_id, &mut detector)?;
 
         let transcript = self.transcript(session_id)?;
         let unattributed_nanodollars = self.unattributed(session_id, &sum)?;
@@ -61,34 +65,38 @@ impl Snapshot<'_> {
         let combined_subagent_ms = subagents.iter().map(|thread| thread.active_ms).sum();
 
         let mut statement = self.transaction.prepare_cached(rows::SESSION)?;
-        Ok(statement.query_row([session_id], |row| {
-            Ok(SessionDetail {
-                summary: SessionRow {
-                    session: SessionKey {
-                        agent_type: row.get("agent_type")?,
-                        id: row.get("external_id")?,
-                    },
-                    title: row.get("title")?,
-                    project: rows::project(row)?,
-                    started_at: row.get("first_event_at")?,
-                    branches: branches.into_iter().collect(),
-                    active_ms,
-                    usage: sum.usage(),
-                    tool_calls,
-                    failed_tool_calls,
-                    subagents: subagents_in_use,
-                },
-                is_synced: None,
-                ended_at: row.get("last_event_at")?,
-                client_version: row.get("client_version")?,
-                transcript,
-                context_tokens,
-                combined_subagent_ms,
-                unattributed_nanodollars,
-                tools,
-                threads,
-            })
-        })?)
+        let mut sessions = statement.query([session_id])?;
+        let row = sessions.next()?.ok_or(ReadError::UnexpectedValue)?;
+        let session = SessionKey {
+            agent_type: row.get("agent_type")?,
+            id: row.get("external_id")?,
+        };
+        let mut missed_caches = MissedCaches::new(self);
+        let findings = detector.finish(&session, |message_id| missed_caches.look_up(message_id))?;
+        Ok(SessionDetail {
+            summary: SessionRow {
+                session,
+                title: row.get("title")?,
+                project: rows::project(row)?,
+                started_at: row.get("first_event_at")?,
+                branches: branches.into_iter().collect(),
+                active_ms,
+                usage: sum.usage(),
+                tool_calls,
+                failed_tool_calls,
+                subagents: subagents_in_use,
+            },
+            is_synced: None,
+            ended_at: row.get("last_event_at")?,
+            client_version: row.get("client_version")?,
+            transcript,
+            context_tokens,
+            combined_subagent_ms,
+            unattributed_nanodollars,
+            tools,
+            threads,
+            findings: FirstOf::new(findings.into_iter()),
+        })
     }
 
     fn transcript(&self, session_id: i64) -> Result<Option<TranscriptLocation>, ReadError> {
@@ -268,7 +276,12 @@ impl Threads {
     }
 
     /// Returns the usage of the whole session.
-    fn add_model_calls(&mut self, snapshot: &Snapshot<'_>, session_id: i64) -> Result<UsageSum, ReadError> {
+    fn add_model_calls(
+        &mut self,
+        snapshot: &Snapshot<'_>,
+        session_id: i64,
+        detector: &mut Detector<i64>,
+    ) -> Result<UsageSum, ReadError> {
         let mut whole = UsageSum::default();
         let add = |sum: &mut UsageSum, more: &UsageSum| {
             *sum = sum.plus(more).ok_or(ReadError::TotalTooLarge)?;
@@ -282,8 +295,16 @@ impl Threads {
             if let Some(turn) = row.turn_id.and_then(|id| thread.turns.get_mut(&id)) {
                 add(&mut turn.sum, &used)?;
             }
-            if row.is_step_of_message && row.model.is_some() {
-                thread.detail.model = row.model;
+            if row.is_step_of_message {
+                detector.add_step(&StepFacts {
+                    thread: &thread.detail.thread,
+                    message: row.message_id,
+                    occurred_at: row.occurred_at,
+                    tokens: row.tokens,
+                });
+                if row.model.is_some() {
+                    thread.detail.model = row.model;
+                }
             }
             Ok::<_, ReadError>(())
         })?;
@@ -291,7 +312,12 @@ impl Threads {
     }
 
     /// Returns what the calls of each tool add up to.
-    fn add_tool_calls(&mut self, snapshot: &Snapshot<'_>, session_id: i64) -> Result<Vec<ToolRow>, ReadError> {
+    fn add_tool_calls(
+        &mut self,
+        snapshot: &Snapshot<'_>,
+        session_id: i64,
+        detector: &mut Detector<i64>,
+    ) -> Result<Vec<ToolRow>, ReadError> {
         let mut tools: BTreeMap<String, Tool> = BTreeMap::new();
         let mut calls = Vec::new();
         snapshot.visit(rows::TOOL_CALLS, [session_id], |row: rows::ToolCall| {
@@ -309,6 +335,18 @@ impl Threads {
                 call.ended_at,
                 has_run_throughout(tool.kind, call.has_exact_start, call.outcome),
             );
+            detector.add_tool_call(&CallFacts {
+                thread: &thread.detail.thread,
+                id: &call.id,
+                tool: &tool.name,
+                kind: tool.kind,
+                descriptor: call.descriptor.as_deref(),
+                started_at: call.started_at,
+                has_exact_start: call.has_exact_start,
+                ended_at: call.ended_at,
+                outcome: call.outcome,
+                result_bytes: call.result_bytes,
+            });
             if !tools.contains_key(&tool.name) {
                 tools.insert(tool.name.clone(), tool);
             }
@@ -336,7 +374,12 @@ impl Threads {
         Ok(rows)
     }
 
-    fn add_compactions(&mut self, snapshot: &Snapshot<'_>, session_id: i64) -> Result<(), ReadError> {
+    fn add_compactions(
+        &mut self,
+        snapshot: &Snapshot<'_>,
+        session_id: i64,
+        detector: &mut Detector<i64>,
+    ) -> Result<(), ReadError> {
         snapshot.visit(rows::COMPACTIONS, [session_id], |row: rows::Compaction| {
             let thread = self.get(row.thread_id)?;
             let occurred_at = row.compaction.occurred_at;
@@ -344,6 +387,12 @@ impl Threads {
             if !thread.is_main() {
                 thread.strand(None).add_compaction(occurred_at);
             }
+            detector.add_compaction(&CompactionFacts {
+                thread: &thread.detail.thread,
+                id: &row.compaction.id,
+                occurred_at,
+                tokens_before: row.compaction.tokens_before,
+            });
             thread.detail.compactions.push(row.compaction);
             Ok(())
         })

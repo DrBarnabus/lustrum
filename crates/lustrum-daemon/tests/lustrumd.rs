@@ -30,8 +30,8 @@ use fixtures::*;
 use jiff::Timestamp;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
-    ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following,
-    LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure,
+    ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Evidence, Filter, FirstOf,
+    Following, LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure,
     OverviewRequest, Place, PriceCheckProblem, PricesRequest, ReindexRequest, Remaining, Report, ReportRequest,
     SelectedTool, ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState,
     SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
@@ -2268,6 +2268,43 @@ fn a_session_is_the_same_as_in_the_list_and_needs_no_worker() {
     assert_eq!(page.rows, [session.summary]);
 }
 
+/// Three calls of `git commit` that fail one after another, from that second on.
+fn failing_calls(second: u32) -> Vec<String> {
+    let (name, input) = described_calls().swap_remove(0);
+    let calls = (second..).step_by(2).zip(["toolu_a", "toolu_b", "toolu_c"]);
+    calls
+        .flat_map(|(second, id)| {
+            let call = Main.reply(second, &format!("msg_of_{id}"), &tool_use(id, name, &input));
+            [call, Main.failed_result(second + 1, "p1", id, "")]
+        })
+        .collect()
+}
+
+#[test]
+fn a_client_gets_the_findings_of_a_session() {
+    let home = Home::new();
+    let mut lines = vec![Main.prompt(1, "p1")];
+    lines.extend(failing_calls(2));
+    home.claude().write(MAIN, text_of(&lines));
+    let _running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_of_toolu_a msg_of_toolu_b msg_of_toolu_c");
+    let client = Client::connect(&state_of(&home)).unwrap();
+
+    let session = synced(&client, SESSION).unwrap();
+
+    let [finding] = session.findings.first.try_into().unwrap();
+    let expected = Evidence::RepeatedFailure {
+        tool: "Bash".to_owned(),
+        descriptor: Some("git commit".to_owned()),
+        failures: 3,
+    };
+    assert_eq!((finding.evidence, finding.session), (expected, session.summary.session));
+    let calls = &session.threads[0].tool_calls;
+    let calls = calls.iter().map(|call| (call.id.as_str(), call.started_at));
+    let involved = finding.involved.iter();
+    assert!(calls.eq(involved.map(|involved| (involved.id.as_str(), involved.occurred_at))));
+}
+
 #[test]
 fn a_client_can_stop_it_whatever_the_others_do() {
     let home = Home::new();
@@ -2337,6 +2374,7 @@ fn no_content_reaches_a_file_or_the_log() {
         lines.extend(cut_off);
         lines.push(format!("{CONTENT} is no JSON"));
         lines.push(format!(r#"{{"type":"{MARKER}","message":"{MARKER}"}}"#));
+        lines.extend(failing_calls(2990));
         lines.push(Main.reply(3000, "msg_last", &text()));
         home.claude().write(MAIN, text_of(&lines));
         home.claude()
@@ -2391,6 +2429,7 @@ fn no_content_reaches_a_file_or_the_log() {
             r#""efficiency":{"#,
             r#""answer":{"prices":[{"origin":"bundled""#,
             r#""answer":{"projects":[{"root_path":"#,
+            r#""evidence":{"repeated-failure":{"tool":"Bash","descriptor":"git commit","#,
             r#""status":{"program_version":"#,
             r#"{"of":"record","name":null,"#,
             r#""kind":"syntax","place":{"line":3,"column":"#,

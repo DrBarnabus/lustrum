@@ -28,16 +28,7 @@ impl StoredCall {
             facts: Facts {
                 kind: row.get("kind")?,
                 model_id: row.get("model_id")?,
-                usage: Usage {
-                    speed: row.get("speed")?,
-                    inference_region: row.get("inference_region")?,
-                    web_searches: row.get("web_searches")?,
-                    input_tokens: row.get("input_tokens")?,
-                    output_tokens: row.get("output_tokens")?,
-                    cache_read_tokens: row.get("cache_read_tokens")?,
-                    cache_write_5m_tokens: row.get("cache_write_5m_tokens")?,
-                    cache_write_1h_tokens: row.get("cache_write_1h_tokens")?,
-                },
+                usage: Usage::read(row)?,
                 thinking_tokens: row.get("thinking_tokens")?,
             },
             cost: nanodollars

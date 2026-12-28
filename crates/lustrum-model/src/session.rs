@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Outcome, SessionRow, StartedBy, ThreadId, Timestamp, ToolRow, Usage, share};
+use crate::{Finding, FirstOf, Outcome, SessionRow, StartedBy, ThreadId, Timestamp, ToolRow, Usage, share};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionRequest {
@@ -45,6 +45,8 @@ pub struct SessionDetail {
     pub tools: Vec<ToolRow>,
     /// The main thread first, and then in the order they began. Has every one that is known, even if it did nothing yet.
     pub threads: Vec<ThreadDetail>,
+    /// What was inefficient, in the order of [`Finding::compare`].
+    pub findings: FirstOf<Finding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

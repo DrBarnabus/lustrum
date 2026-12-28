@@ -77,6 +77,31 @@ pub fn in_force(prices: &[StoredPrice], at: i64) -> Option<&StoredPrice> {
         .or_else(|| usable().min_by_key(|price| (price.terms.starts_at, price.rank())))
 }
 
+impl Usage {
+    pub fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            speed: row.get("speed")?,
+            inference_region: row.get("inference_region")?,
+            web_searches: row.get("web_searches")?,
+            input_tokens: row.get("input_tokens")?,
+            output_tokens: row.get("output_tokens")?,
+            cache_read_tokens: row.get("cache_read_tokens")?,
+            cache_write_5m_tokens: row.get("cache_write_5m_tokens")?,
+            cache_write_1h_tokens: row.get("cache_write_1h_tokens")?,
+        })
+    }
+
+    fn context_tokens(&self) -> Option<i64> {
+        [
+            self.cache_read_tokens,
+            self.cache_write_5m_tokens,
+            self.cache_write_1h_tokens,
+        ]
+        .into_iter()
+        .try_fold(self.input_tokens, i64::checked_add)
+    }
+}
+
 impl StoredPrice {
     fn rank(&self) -> usize {
         let origins = [PriceOrigin::Override, PriceOrigin::Bundled];
@@ -89,12 +114,28 @@ impl StoredPrice {
     /// In nano-dollars, rounded once to the nearest whole one, with halves rounded up. `None` if a rate that the call
     /// needs is missing, or if the cost is too large to store.
     pub fn cost(&self, usage: &Usage) -> Option<i64> {
-        let context = i128::from(usage.input_tokens)
-            + i128::from(usage.cache_read_tokens)
-            + i128::from(usage.cache_write_5m_tokens)
-            + i128::from(usage.cache_write_1h_tokens);
+        rounded(self.exact_cost(usage)?)
+    }
+
+    /// What the call cost above the cost if all its context had been read from the cache, rounded in the same way.
+    /// `None` if a rate is missing, also if only the price of cache reads is.
+    pub fn cost_above_cache_reads(&self, usage: &Usage) -> Option<i64> {
+        let from_cache = Usage {
+            input_tokens: 0,
+            cache_read_tokens: usage.context_tokens()?,
+            cache_write_5m_tokens: 0,
+            cache_write_1h_tokens: 0,
+            ..usage.clone()
+        };
+        let above = self.exact_cost(usage)?.checked_sub(self.exact_cost(&from_cache)?)?;
+        rounded(above.max(0))
+    }
+
+    /// In nano-dollars times [`SCALE`].
+    fn exact_cost(&self, usage: &Usage) -> Option<i128> {
+        let context = usage.context_tokens()?;
         let rates = match self.terms.long_context_threshold {
-            Some(threshold) if context > i128::from(threshold) => &self.terms.long_context_rates,
+            Some(threshold) if context > threshold => &self.terms.long_context_rates,
             _ => &self.terms.rates,
         };
         let tokens = [
@@ -106,11 +147,10 @@ impl StoredPrice {
         ]
         .into_iter()
         .try_fold(0_i128, i128::checked_add)?;
-        let total = tokens
+        tokens
             .checked_mul(self.multiplier(SPEED, usage.speed.as_deref())?)?
             .checked_mul(self.multiplier(INFERENCE_REGION, usage.inference_region.as_deref())?)?
-            .checked_add(charge(usage.web_searches, self.terms.web_search)?.checked_mul(SCALE)?)?;
-        i64::try_from(total.checked_add(SCALE / 2)? / SCALE).ok()
+            .checked_add(charge(usage.web_searches, self.terms.web_search)?.checked_mul(SCALE)?)
     }
 
     fn multiplier(&self, applies_to: &str, value: Option<&str>) -> Option<i128> {
@@ -124,6 +164,10 @@ impl StoredPrice {
             })
             .map(|multiplier| multiplier.millionths.into())
     }
+}
+
+fn rounded(exact_cost: i128) -> Option<i64> {
+    i64::try_from(exact_cost.checked_add(SCALE / 2)? / SCALE).ok()
 }
 
 fn charge(count: i64, rate: Option<i64>) -> Option<i128> {
@@ -204,7 +248,18 @@ impl Terms {
     }
 }
 
-pub fn load_multipliers(connection: &Connection, price_id: i64) -> Result<Vec<Multiplier>, WriteError> {
+/// Even if it has been withdrawn.
+pub fn find(connection: &Connection, id: i64) -> rusqlite::Result<StoredPrice> {
+    let mut statement = connection.prepare_cached("SELECT * FROM price WHERE id = ?1")?;
+    let terms = statement.query_row([id], Terms::read)?;
+    Ok(StoredPrice {
+        id,
+        terms,
+        multipliers: load_multipliers(connection, id)?,
+    })
+}
+
+pub fn load_multipliers(connection: &Connection, price_id: i64) -> rusqlite::Result<Vec<Multiplier>> {
     let mut statement = connection.prepare_cached("SELECT * FROM price_multiplier WHERE price_id = ?1")?;
     let rows = statement.query_map([price_id], |row| {
         Ok(Multiplier {
@@ -214,7 +269,7 @@ pub fn load_multipliers(connection: &Connection, price_id: i64) -> Result<Vec<Mu
             withdrawn: row.get("withdrawn")?,
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    rows.collect()
 }
 
 fn unsigned(value: i64) -> Result<u64, WriteError> {

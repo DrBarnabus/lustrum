@@ -1,6 +1,6 @@
 use std::iter;
 
-use lustrum_model::{CompactionDetail, ContextSize, Cost, Outcome, Project, SessionRow, TurnDetail, Usage};
+use lustrum_model::{CompactionDetail, ContextSize, Cost, FirstOf, Outcome, Project, SessionRow, TurnDetail, Usage};
 
 use super::*;
 
@@ -107,6 +107,7 @@ fn session(threads: Vec<ThreadDetail>) -> SessionDetail {
         unattributed_nanodollars: None,
         tools: Vec::new(),
         threads,
+        findings: FirstOf::new([].into_iter()),
     }
 }
 

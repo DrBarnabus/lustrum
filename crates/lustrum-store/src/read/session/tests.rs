@@ -1,7 +1,7 @@
 use lustrum_model::{
-    Batch, ClientRequest, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, RecordedTotal,
-    RecordedUsage, RequestPurpose, Session, Source, SourceMode, SourceState, Thread as DescribedThread, ThreadKey,
-    TokenRates, Tokens,
+    Batch, ClientRequest, Compaction, Evidence, Finding, LongContext, Message, ModelCall, ModelCallKind, Outcome,
+    Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage, RequestPurpose, Session, Source, SourceMode,
+    SourceState, Thread as DescribedThread, ThreadKey, TokenRates, Tokens, ToolCall, ToolKind, ToolResult, ToolStart,
 };
 use tempfile::TempDir;
 
@@ -203,6 +203,7 @@ fn no_table_is_read_whole() {
         rows::TURN_SPANS,
         rows::MESSAGES,
         rows::MODEL_CALLS,
+        rows::STEPS_OF_MESSAGE,
         rows::TOOL_CALLS,
         rows::COMPACTIONS,
     ] {
@@ -497,4 +498,413 @@ fn the_calls_that_tell_most_are_listed() {
         call("third", 5, succeeded, 5),
     ];
     assert_eq!(most_telling(alike.to_vec(), 2), alike[..2]);
+}
+
+/// In nano-dollars, a token of `model-a` costs 3,000 as input, 300 if read from the cache, and 3,750 or 6,000 if
+/// written to it.
+fn cached_price() -> Price {
+    Price {
+        rates: TokenRates {
+            input: 3_000_000_000,
+            output: 15_000_000_000,
+            cache_read: Some(300_000_000),
+            cache_write_5m: Some(3_750_000_000),
+            cache_write_1h: Some(6_000_000_000),
+        },
+        web_search_nanodollars: Some(10_000_000),
+        ..price(1)
+    }
+}
+
+/// A step with a context of 80,000 tokens, of which a quarter was read from the cache.
+fn missed_step() -> ModelCall {
+    ModelCall {
+        kind: ModelCallKind::Message,
+        model: Some("model-a".to_owned()),
+        speed: None,
+        inference_region: None,
+        web_searches: 1,
+        tokens: Tokens {
+            input: 10_000,
+            output: 7_000,
+            thinking: None,
+            cache_read: 20_000,
+            cache_write_5m: 40_000,
+            cache_write_1h: 10_000,
+        },
+    }
+}
+
+/// What that step cost above the cache-read price: 10,000 x 2,700 + 40,000 x 3,450 + 10,000 x 5,700.
+const MISSED: u64 = 27_000_000 + 138_000_000 + 57_000_000;
+
+/// The findings about the second of two messages, which has these calls.
+fn findings_of(price: Price, model_calls: Vec<ModelCall>) -> Vec<Finding> {
+    let mut database = Database::with([Batch {
+        messages: vec![
+            message("message-1", ThreadId::Main, 1),
+            Message {
+                model_calls,
+                ..message("message-2", ThreadId::Main, 2)
+            },
+        ],
+        ..batch("home", "main")
+    }]);
+    database.store.replace_prices(PriceOrigin::Bundled, &[price]).unwrap();
+    database.session().findings.first
+}
+
+#[track_caller]
+fn cost_of_missing(price: Price, model_calls: Vec<ModelCall>) -> Option<u64> {
+    let [finding] = findings_of(price, model_calls).try_into().unwrap();
+    assert_eq!(finding.involved[0].id, "message-2");
+    finding.avoidable_nanodollars
+}
+
+#[test]
+fn missing_the_cache_costs_what_its_tokens_cost_above_reading_them_from_it() {
+    assert_eq!(cost_of_missing(cached_price(), vec![missed_step()]), Some(MISSED));
+
+    let mut adjusted = cached_price();
+    adjusted.speed_multipliers.insert("fast".to_owned(), 2_000_000);
+    adjusted
+        .inference_region_multipliers
+        .insert("region-a".to_owned(), 1_100_000);
+    let call = ModelCall {
+        speed: Some("fast".to_owned()),
+        inference_region: Some("region-a".to_owned()),
+        ..missed_step()
+    };
+    assert_eq!(cost_of_missing(adjusted, vec![call]), Some(MISSED * 22 / 10));
+
+    let mut dear_reads = cached_price();
+    dear_reads.rates.cache_read = Some(9_000_000_000);
+    assert_eq!(cost_of_missing(dear_reads, vec![missed_step()]), Some(0));
+}
+
+#[test]
+fn a_long_context_misses_the_cache_at_its_own_prices_step_by_step() {
+    let with_threshold = |threshold_tokens| Price {
+        long_context: Some(LongContext {
+            threshold_tokens,
+            rates: TokenRates {
+                input: 6_000_000_000,
+                output: 1,
+                cache_read: Some(600_000_000),
+                cache_write_5m: Some(7_500_000_000),
+                cache_write_1h: Some(12_000_000_000),
+            },
+        }),
+        ..cached_price()
+    };
+    assert_eq!(
+        cost_of_missing(with_threshold(80_000), vec![missed_step()]),
+        Some(MISSED)
+    );
+    assert_eq!(
+        cost_of_missing(with_threshold(79_999), vec![missed_step()]),
+        Some(2 * MISSED)
+    );
+
+    // Together they have more than the threshold, but only the second has by itself.
+    let mut longer = missed_step();
+    longer.tokens.cache_read += 1;
+    assert_eq!(
+        cost_of_missing(with_threshold(80_000), vec![missed_step(), longer]),
+        Some(MISSED + 2 * MISSED)
+    );
+}
+
+#[test]
+fn what_missing_the_cache_cost_is_rounded_once() {
+    let mut price = cached_price();
+    price.rates.input = 25;
+    price.rates.cache_read = Some(5);
+    let mut call = missed_step();
+    call.tokens = Tokens {
+        input: 60_000,
+        ..Tokens::default()
+    };
+    // 1.5 less 0.3
+    assert_eq!(cost_of_missing(price.clone(), vec![call.clone()]), Some(1));
+    price.rates.cache_read = Some(0);
+    assert_eq!(cost_of_missing(price, vec![call]), Some(2));
+}
+
+#[test]
+fn a_missed_cache_without_a_known_price_is_found_without_a_cost() {
+    let mut without_reads = missed_step();
+    without_reads.tokens.cache_read = 0;
+    let mut price = cached_price();
+    price.rates.cache_read = None;
+    assert_eq!(cost_of_missing(price, vec![without_reads]), None);
+
+    let mut unpriced = missed_step();
+    unpriced.model = Some("model-b".to_owned());
+    assert_eq!(cost_of_missing(cached_price(), vec![unpriced.clone()]), None);
+    assert_eq!(cost_of_missing(cached_price(), vec![missed_step(), unpriced]), None);
+
+    let mut price = cached_price();
+    price.web_search_nanodollars = None;
+    assert_eq!(cost_of_missing(price, vec![missed_step()]), None);
+}
+
+#[test]
+fn an_advisor_and_a_client_request_miss_no_cache() {
+    let hit = ModelCall {
+        tokens: Tokens {
+            cache_read: 80_000,
+            ..Tokens::default()
+        },
+        ..missed_step()
+    };
+    let by_advisor = ModelCall {
+        kind: ModelCallKind::Advisor,
+        ..missed_step()
+    };
+    assert_eq!(findings_of(cached_price(), vec![hit, by_advisor.clone()]), []);
+    assert_eq!(
+        cost_of_missing(cached_price(), vec![missed_step(), by_advisor]),
+        Some(MISSED)
+    );
+
+    let mut database = Database::with([Batch {
+        messages: vec![message("message-1", ThreadId::Main, 1)],
+        client_requests: vec![ClientRequest {
+            id: "request-1".to_owned(),
+            thread: key(ThreadId::Main),
+            purpose: RequestPurpose::Compaction,
+            position: 0,
+            started_at: 2,
+            ended_at: 2,
+            turn: None,
+            location: None,
+            effort: None,
+            model_calls: vec![missed_step()],
+        }],
+        ..batch("home", "main")
+    }]);
+    assert_eq!(database.session().findings.first, []);
+}
+
+#[test]
+fn a_step_that_a_message_turned_out_not_to_have_misses_no_cache() {
+    let described = |last, model_calls| Batch {
+        messages: vec![
+            message("message-1", ThreadId::Main, 1),
+            Message {
+                positions: Positions { first: 1, last },
+                model_calls,
+                ..message("message-2", ThreadId::Main, 2)
+            },
+        ],
+        ..batch("home", "main")
+    };
+    let mut database = Database::with([
+        described(1, vec![missed_step(), missed_step()]),
+        described(2, vec![missed_step()]),
+    ]);
+    database
+        .store
+        .replace_prices(PriceOrigin::Bundled, &[cached_price()])
+        .unwrap();
+    let withdrawn: i64 = database
+        .store
+        .connection
+        .query_row("SELECT count(*) FROM model_call WHERE withdrawn", [], |row| row.get(0))
+        .unwrap();
+
+    let [finding] = database.session().findings.first.try_into().unwrap();
+
+    assert_eq!((withdrawn, finding.avoidable_nanodollars), (1, Some(MISSED)));
+}
+
+#[test]
+fn a_message_without_a_step_cannot_be_looked_up() {
+    let mut database = Database::with([Batch {
+        messages: vec![Message {
+            model_calls: Vec::new(),
+            ..message("message-1", ThreadId::Main, 1)
+        }],
+        ..batch("home", "main")
+    }]);
+    let snapshot = database.reader.snapshot().unwrap();
+    let mut missed_caches = MissedCaches::new(&snapshot);
+    for message_id in [1, 2] {
+        let result = missed_caches.look_up(message_id);
+        assert!(matches!(result, Err(ReadError::UnexpectedValue)), "{message_id}");
+    }
+}
+
+/// Calls of a tool that follow one another, a minute apart. They end in that way after so many milliseconds.
+fn calls(name: &str, kind: ToolKind, outcomes: &[(Outcome, i64)], result_bytes: u64) -> Batch {
+    let ids: Vec<_> = (0..outcomes.len()).map(|number| format!("{name}-{number}")).collect();
+    let starts = || (1..).map(|minute| minute * 60_000);
+    let called = starts().zip(&ids).map(|(called_at, id)| ToolCall {
+        id: id.clone(),
+        position: 0,
+        called_at,
+        tool: Tool {
+            name: name.to_owned(),
+            kind,
+            mcp_server: None,
+        },
+        descriptor: Some(format!("{name} pears")),
+        input_bytes: None,
+    });
+    let started = starts().zip(&ids).map(|(started_at, id)| ToolStart {
+        tool_call: id.clone(),
+        started_at,
+    });
+    let ended = starts().zip(&ids).zip(outcomes);
+    let ended = ended.map(|((started_at, id), (outcome, elapsed_ms))| ToolResult {
+        tool_call: id.clone(),
+        ended_at: started_at + elapsed_ms,
+        outcome: *outcome,
+        result_bytes: Some(result_bytes),
+    });
+    Batch {
+        messages: vec![Message {
+            tool_calls: called.collect(),
+            ..message(&format!("message-of-{name}"), ThreadId::Main, 1)
+        }],
+        tool_starts: started.collect(),
+        tool_results: ended.collect(),
+        ..batch("home", name)
+    }
+}
+
+#[test]
+fn a_session_has_what_every_rule_finds_in_it() {
+    let succeeded = Outcome::Succeeded;
+    let compaction = |id: &str, thread, occurred_at| Compaction {
+        thread: key(thread),
+        id: id.to_owned(),
+        occurred_at,
+        triggered_by: None,
+        tokens_before: Some(160_000),
+        tokens_after: None,
+        duration_ms: None,
+    };
+    let missed = |id: &str, occurred_at| Message {
+        model_calls: vec![missed_step()],
+        ..message(id, subagent(1), occurred_at)
+    };
+    let mut database = Database::with([
+        calls("Build", ToolKind::Shell, &[(Outcome::Failed, 5); 3], 1),
+        calls("Read", ToolKind::FileRead, &[(succeeded, 5); 4], 1),
+        calls("Fetch", ToolKind::Web, &[(succeeded, 5)], 100_001),
+        calls("Test", ToolKind::Shell, &[(succeeded, 120_001)], 1),
+        Batch {
+            messages: vec![missed("first", 1), missed("after-compaction", 20), missed("missed", 30)],
+            compactions: vec![
+                compaction("compaction-1", ThreadId::Main, 5),
+                compaction("compaction-2", subagent(1), 10),
+            ],
+            ..batch("home", "of-subagent")
+        },
+    ]);
+    database
+        .store
+        .replace_prices(PriceOrigin::Bundled, &[cached_price()])
+        .unwrap();
+
+    let findings = database.session().findings;
+
+    let evidence: Vec<_> = findings.first.iter().map(|finding| finding.evidence.clone()).collect();
+    let expected = [
+        Evidence::LowCacheHit {
+            messages: 1,
+            cache_read_tokens: 20_000,
+            uncached_tokens: 60_000,
+        },
+        Evidence::RepeatedRead {
+            path: "Read pears".to_owned(),
+            reads: 4,
+        },
+        Evidence::RepeatedFailure {
+            tool: "Build".to_owned(),
+            descriptor: Some("Build pears".to_owned()),
+            failures: 3,
+        },
+        Evidence::ContextPressure {
+            compactions: 2,
+            in_subagents: 1,
+            largest_tokens_before: Some(160_000),
+        },
+        Evidence::OversizedResult {
+            tool: "Fetch".to_owned(),
+            results: 1,
+            largest_bytes: 100_001,
+            total_bytes: 100_001,
+        },
+        Evidence::SlowTool {
+            tool: "Test".to_owned(),
+            descriptor: Some("Test pears".to_owned()),
+            calls: 1,
+            longest_ms: 120_001,
+            total_ms: 120_001,
+        },
+    ];
+    assert_eq!(evidence, expected);
+    assert_eq!(
+        (findings.total, findings.first[0].avoidable_nanodollars),
+        (6, Some(MISSED))
+    );
+    assert_eq!(findings.first[0].thread, Some(subagent(1)));
+    let involved = findings.first.iter().flat_map(|finding| &finding.involved);
+    let involved: Vec<_> = involved.map(|involved| involved.id.as_str()).collect();
+    assert_eq!(
+        involved,
+        [
+            "missed",
+            "Read-0",
+            "Read-1",
+            "Read-2",
+            "Read-3",
+            "Build-0",
+            "Build-1",
+            "Build-2",
+            "compaction-1",
+            "compaction-2",
+            "Fetch-0",
+            "Test-0",
+        ]
+    );
+}
+
+#[test]
+fn calls_that_start_at_the_same_moment_follow_one_another_as_in_their_message() {
+    let (failed, succeeded) = ((Outcome::Failed, 5), (Outcome::Succeeded, 5));
+    for (outcomes, count) in [
+        ([failed, failed, failed, succeeded], 1),
+        ([failed, failed, succeeded, failed], 0),
+    ] {
+        let mut batch = calls("Build", ToolKind::Shell, &outcomes, 1);
+        for call in &mut batch.messages[0].tool_calls {
+            call.called_at = 60_000;
+        }
+        for start in &mut batch.tool_starts {
+            start.started_at = 60_000;
+        }
+        for result in &mut batch.tool_results {
+            result.ended_at = 60_005;
+        }
+        let findings = Database::with([batch]).session().findings.first;
+        assert_eq!(findings.len(), count);
+        for finding in findings {
+            let ids = finding.involved.iter().map(|involved| involved.id.as_str());
+            assert_eq!(ids.collect::<Vec<_>>(), ["Build-0", "Build-1", "Build-2"]);
+        }
+    }
+}
+
+#[test]
+fn a_session_with_very_many_findings_says_how_many_there_are() {
+    let names: Vec<_> = (0..101).map(|number| format!("Build-{number}")).collect();
+    let failed = names
+        .iter()
+        .map(|name| calls(name, ToolKind::Shell, &[(Outcome::Failed, 5); 3], 1));
+    let findings = Database::with(failed).session().findings;
+    assert_eq!((findings.total, findings.first.len()), (101, 100));
 }

@@ -205,8 +205,8 @@ mod tests {
     use lustrum_model::{
         BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, DateRange, Dimension, Direction, Filter,
         Following, Group, LiveEventKind, LiveState, Measure, PollReason, PriceCheckProblem, PriceOrigin, ProjectKey,
-        SessionColumn, SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind, UnreadableError,
-        WaitingReason,
+        Rule, SessionColumn, SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind,
+        UnreadableError, WaitingReason,
     };
 
     use super::*;
@@ -360,6 +360,12 @@ mod tests {
         }
         for kind in ToolKind::ALL {
             assert!(EXAMPLES.contains(&format!(r#""kind":"{}""#, kind.name())), "{kind:?}");
+        }
+        for rule in Rule::ALL {
+            assert!(
+                EXAMPLES.contains(&format!(r#""evidence":{{"{}":"#, rule.name())),
+                "{rule:?}"
+            );
         }
         for mode in SourceMode::ALL {
             assert!(EXAMPLES.contains(&format!(r#""mode":"{}""#, mode.name())), "{mode:?}");

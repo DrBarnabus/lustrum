@@ -4,10 +4,10 @@ use std::{collections::HashSet, path::Path};
 
 use lustrum_dataset::Spec;
 use lustrum_model::{
-    Batch, ClientRequest, Compaction, CompactionDetail, ContextSize, Cost, DateRange, Filter, Message, ModelCall,
-    Outcome, ResultSizes, Session, SessionDetail, SessionKey, SessionRow, StartedBy, Thread, ThreadDetail, ThreadId,
-    ThreadKey, Tokens, Tool, ToolCall, ToolCallDetail, ToolKind, ToolRow, ToolTime, ToolTotals, TranscriptLocation,
-    Turn, TurnDetail, Usage,
+    Batch, ClientRequest, Compaction, CompactionDetail, ContextSize, Cost, DateRange, Evidence, Filter, Finding,
+    FirstOf, Involved, Message, ModelCall, Outcome, ResultSizes, Session, SessionDetail, SessionKey, SessionRow,
+    StartedBy, Thread, ThreadDetail, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolCallDetail, ToolKind, ToolRow,
+    ToolTime, ToolTotals, TranscriptLocation, Turn, TurnDetail, Usage,
 };
 use lustrum_protocol::frame::Frame;
 use lustrum_store::MOST_LISTED_CALLS;
@@ -541,6 +541,47 @@ fn expected_tools() -> [ToolRow; 2] {
     ]
 }
 
+fn expected_findings() -> [Finding; 2] {
+    let nested = || ThreadId::Subagent("agent-2".to_owned());
+    let involved = |thread, id: &str, time| Involved {
+        thread,
+        id: id.to_owned(),
+        occurred_at: noon(time),
+    };
+    let finding = |thread, evidence, involved: Vec<Involved>| Finding {
+        session: SessionKey {
+            agent_type: AGENT.to_owned(),
+            id: SESSION.to_owned(),
+        },
+        thread,
+        evidence,
+        first_at: involved[0].occurred_at,
+        last_at: involved[involved.len() - 1].occurred_at,
+        involved,
+        avoidable_nanodollars: None,
+    };
+    let pressure = Evidence::ContextPressure {
+        compactions: 2,
+        in_subagents: 1,
+        largest_tokens_before: Some(1_200),
+    };
+    let slow = Evidence::SlowTool {
+        tool: "Shell".to_owned(),
+        descriptor: Some("cargo build".to_owned()),
+        calls: 1,
+        longest_ms: minutes(14),
+        total_ms: minutes(14),
+    };
+    let compactions = vec![
+        involved(ThreadId::Main, "compaction-1", "12:11"),
+        involved(nested(), "compaction-2", "12:22"),
+    ];
+    [
+        finding(None, pressure, compactions),
+        finding(Some(nested()), slow, vec![involved(nested(), "long", "12:06")]),
+    ]
+}
+
 #[test]
 fn every_number_of_a_small_session_is_right() {
     let (fixture, replica) = copy_of([small_session()]);
@@ -578,6 +619,7 @@ fn every_number_of_a_small_session_is_right() {
         unattributed_nanodollars: None,
         tools: expected_tools().to_vec(),
         threads: expected_threads().to_vec(),
+        findings: FirstOf::new(expected_findings().into_iter()),
     };
     assert_eq!(session, expected);
     assert_adds_up(&session, &sessions(&replica, all_time()).rows[0]);

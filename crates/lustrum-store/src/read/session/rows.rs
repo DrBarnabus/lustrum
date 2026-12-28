@@ -56,7 +56,7 @@ pub const MESSAGES: &str = "
     WHERE thread.session_id = ?1 ORDER BY message.occurred_at, message.id";
 
 pub const MODEL_CALLS: &str = "
-    SELECT message.thread_id, message.turn_id, model.name AS model,
+    SELECT message.thread_id, message.turn_id, message.id AS message_id, message.occurred_at, model.name AS model,
            message.purpose IS NULL AND model_call.kind = 'message' AS is_step_of_message,
            model_call.input_tokens, model_call.output_tokens, model_call.thinking_tokens, model_call.cache_read_tokens,
            model_call.cache_write_5m_tokens, model_call.cache_write_1h_tokens, model_call.cost_nanodollars
@@ -64,6 +64,12 @@ pub const MODEL_CALLS: &str = "
                 LEFT JOIN model ON model.id = model_call.model_id
     WHERE thread.session_id = ?1 AND NOT model_call.withdrawn
     ORDER BY message.occurred_at, message.id, model_call.position";
+
+pub const STEPS_OF_MESSAGE: &str = "
+    SELECT message.external_id, price_id, speed, inference_region, web_searches, input_tokens, output_tokens,
+           cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens
+    FROM message JOIN model_call ON model_call.message_id = message.id
+    WHERE message.id = ?1 AND model_call.kind = 'message' AND NOT model_call.withdrawn";
 
 /// Calls that were only mentioned, such as by a result, belong to no message yet.
 pub const TOOL_CALLS: &str = "
@@ -211,6 +217,9 @@ impl FromRow for Message {
 pub struct ModelCall {
     pub thread_id: i64,
     pub turn_id: Option<i64>,
+    pub message_id: i64,
+    /// When its message began.
+    pub occurred_at: Timestamp,
     pub model: Option<String>,
     /// Neither an advisor nor a client request made it.
     pub is_step_of_message: bool,
@@ -223,6 +232,8 @@ impl FromRow for ModelCall {
         Ok(Self {
             thread_id: row.get("thread_id")?,
             turn_id: row.get("turn_id")?,
+            message_id: row.get("message_id")?,
+            occurred_at: row.get("occurred_at")?,
             model: row.get("model")?,
             is_step_of_message: row.get("is_step_of_message")?,
             tokens: Tokens {
