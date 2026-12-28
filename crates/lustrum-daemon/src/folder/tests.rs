@@ -308,6 +308,19 @@ fn a_user_home_that_was_moved_does_not_lead_back_to_the_old_one() {
 }
 
 #[test]
+fn saved_folders_that_cannot_be_read_are_not_called_damaged() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Claim::take(&sam(&folder)).unwrap());
+    let file = in_folder(&folder, STATE).join("folders.toml");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+
+    let error = Claim::take(&sam(&folder)).unwrap_err();
+
+    assert!(matches!(error, FolderError::State(_)), "{error:?}");
+}
+
+#[test]
 fn damaged_saved_folders_are_neither_replaced_nor_quoted() {
     let folder = tempfile::tempdir().unwrap();
     drop(Claim::take(&sam(&folder)).unwrap());
