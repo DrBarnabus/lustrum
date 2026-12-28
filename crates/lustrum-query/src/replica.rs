@@ -17,6 +17,9 @@ const SCHEMA: &str = include_str!("schema.sql");
 const LAYOUT: &str = concat!("-- ", env!("CARGO_PKG_VERSION"), "\n", include_str!("schema.sql"));
 /// With more, DuckDB's threads mostly wait for each other on queries as small as ours.
 const MOST_THREADS: usize = 4;
+/// How long the copy's log may become before DuckDB merges it into the copy. Every open replays the log first, at about
+/// 0.2 s for each MiB.
+const LONGEST_LOG: &str = "256KiB";
 /// Of an insert with at least this many rows, DuckDB only logs where in the copy's file it is.
 pub const ROW_GROUP: usize = 122_880;
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
@@ -202,7 +205,8 @@ pub fn config() -> duckdb::Result<Config> {
     Config::default()
         .enable_autoload_extension(false)?
         .enable_external_access(false)?
-        .with("threads", threads.to_string())
+        .with("threads", threads.to_string())?
+        .with("checkpoint_threshold", LONGEST_LOG)
 }
 
 fn open_existing(path: &Path, snapshot: &Snapshot<'_>) -> Result<Result<Connection, RebuildReason>, ReplicaError> {

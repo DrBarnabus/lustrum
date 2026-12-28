@@ -11,8 +11,8 @@ use lustrum_daemon::DataFolder;
 
 use crate::lustrumd::{PATIENCE, wait_closely};
 
-/// DuckDB starts a checkpoint once its log is larger than this.
-const CHECKPOINT_BYTES: u64 = 16 * 1024 * 1024;
+/// How long the log is made, so that merging it lasts long enough to be hit.
+const LOG_BYTES: u64 = 16 * 1024 * 1024;
 /// The start of the log entry that DuckDB writes when it begins a checkpoint. The log is removed when it is complete.
 const CHECKPOINT_ENTRY: &[u8] = &[100, 0, 99];
 const END_BYTES: u64 = 128;
@@ -109,7 +109,7 @@ pub fn fill_log(folder: &DataFolder) {
         "SET checkpoint_threshold = '1GB';
          PRAGMA disable_checkpoint_on_shutdown;
          CREATE OR REPLACE TABLE padding (value VARCHAR);
-         INSERT INTO padding SELECT repeat(md5(row::VARCHAR), 8) FROM range({CHECKPOINT_BYTES} // 256) AS rows (row);"
+         INSERT INTO padding SELECT repeat(md5(row::VARCHAR), 8) FROM range({LOG_BYTES} // 256) AS rows (row);"
     ))
     .unwrap();
     for table in LARGEST_TABLES {
@@ -124,5 +124,5 @@ pub fn fill_log(folder: &DataFolder) {
         .unwrap();
     }
     drop(copy);
-    assert!(log_length(folder) > Some(CHECKPOINT_BYTES));
+    assert!(log_length(folder) > Some(LOG_BYTES));
 }
