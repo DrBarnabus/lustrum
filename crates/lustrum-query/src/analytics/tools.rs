@@ -51,6 +51,11 @@ pub struct Outcomes {
     pub failed: u64,
 }
 
+/// What the model calls of [`calls`] are looked for in. No earlier one can belong to them.
+const MODEL_CALLS: &str = "(SELECT * FROM model_call WHERE occurred_at >= (
+    SELECT min(occurred_at) FROM message
+    WHERE id IN (SELECT message_id FROM tool_call WHERE started_at >= $1 AND started_at < $2)))";
+
 /// The calls that started from $1 until $2 and pass the filter.
 fn calls(selection: &Selection) -> String {
     calls_with(selection, "")
@@ -63,7 +68,7 @@ fn calls_with(selection: &Selection, condition: &str) -> String {
                  CASE WHEN has_run THEN greatest(ended_at - started_at, 0) END AS elapsed_ms
           FROM tool_call WHERE started_at >= $1 AND started_at < $2 {condition} {} {}) AS call",
         selection.of_facts(),
-        selection.of_messages("model_call"),
+        selection.of_messages(MODEL_CALLS),
     )
 }
 
