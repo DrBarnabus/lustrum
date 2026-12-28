@@ -101,6 +101,14 @@ fn the_size_limit_counts_what_was_decompressed() {
 }
 
 #[test]
+fn a_list_several_times_as_large_as_todays_is_downloaded() {
+    let list = vec![b' '; 10 * 1024 * 1024];
+    let (address, _requests) = serve(answer("200 OK", "", &list));
+
+    assert!(get_from(&address, LARGEST_LIST_BYTES).unwrap() == list);
+}
+
+#[test]
 fn an_answer_that_is_not_the_whole_list_is_an_error() {
     let cut_off = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"pears\": 3";
     let to_elsewhere = "Location: ftp://pears.example.com/pears\r\n";
@@ -159,6 +167,13 @@ fn a_server_that_stops_answering_is_given_up_on() {
     assert_eq!(error, DownloadError::TimedOut);
     assert!(start.elapsed() < Duration::from_secs(10));
     assert_eq!(config().build().timeouts().global, Some(TIME_LIMIT));
+}
+
+#[test]
+fn a_connection_that_times_out_took_too_long() {
+    let timed_out = ureq::Error::Io(ErrorKind::TimedOut.into());
+
+    assert_eq!(DownloadError::from(timed_out), DownloadError::TimedOut);
 }
 
 #[test]
