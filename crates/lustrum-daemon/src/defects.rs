@@ -359,7 +359,7 @@ mod tests {
     fn defects_come_and_go_with_what_is_stored() {
         let mut home = Home::new();
         home.is_complete(true);
-        home.store("pear", 1, 200, Some(100));
+        home.store("pear", 1, 2_000, Some(1_000));
         home.store("plum", 1, 100, Some(100));
         let finder = home.finder();
 
@@ -373,10 +373,10 @@ mod tests {
                 defect.computed,
                 defect.recorded
             ),
-            (Some("model-a"), Measure::Output, 200, 100)
+            (Some("model-a"), Measure::Output, 2_000, 1_000)
         );
 
-        // The largest excess comes first, however late its session was stored.
+        // The largest share comes first, however late its session was stored and however little that is.
         home.store("fig", 1, 300, Some(100));
         finder.wake();
         home.wait_until_found(&["fig", "pear"]);
