@@ -221,7 +221,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::{DataFolder, Folders};
+    use crate::{DataFolder, Folders, captured_log::CapturedLog};
 
     const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -385,6 +385,45 @@ mod tests {
         home.store("pear", 2, 1, None);
         finder.wake();
         home.wait_until_found(&["fig"]);
+    }
+
+    #[test]
+    fn only_another_defect_is_warned_about() {
+        let mut home = Home::new();
+        let mut search = Search {
+            database: home.folder.path().join("lustrum.db"),
+            status: Arc::clone(&home.status),
+            changes: Arc::default(),
+            must_start_over: Arc::default(),
+            has_stopped: Arc::default(),
+            checked: None,
+            defects: BTreeMap::new(),
+        };
+        let log = CapturedLog::default();
+        let mut warnings = || {
+            log.during(|| search.look()).unwrap();
+            log.count("something is counted wrongly")
+        };
+
+        home.store("plum", 1, 100, Some(100));
+        assert_eq!(warnings(), 0);
+        home.store("pear", 1, 200, Some(100));
+        assert_eq!(warnings(), 1);
+        assert_eq!(warnings(), 1);
+    }
+
+    #[test]
+    fn changes_in_quick_succession_are_looked_at_together() {
+        let (wake, woken) = mpsc::channel();
+        for _ in 0..3 {
+            wake.send(()).unwrap();
+        }
+        let started = Instant::now();
+
+        assert!(rest(&woken));
+
+        assert!(started.elapsed() >= PAUSE);
+        assert!(woken.try_recv().is_err());
     }
 
     #[test]
