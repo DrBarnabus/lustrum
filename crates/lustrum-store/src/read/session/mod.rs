@@ -1,6 +1,7 @@
 //! Everything about one session, from the rows that belong to it.
 
 mod missed_cache;
+mod names;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,7 @@ use rusqlite::{OptionalExtension, params};
 use super::Snapshot;
 use crate::ReadError;
 pub use missed_cache::MissedCaches;
+pub use names::SessionNames;
 
 /// Of one session. Keeps an answer well within the size that can be sent.
 pub const MOST_LISTED_CALLS: usize = 20_000;
@@ -300,7 +302,8 @@ impl Threads {
                     thread: &thread.detail.thread,
                     message: row.message_id,
                     occurred_at: row.occurred_at,
-                    tokens: row.tokens,
+                    context_tokens: row.tokens.context(),
+                    cache_read_tokens: row.tokens.cache_read,
                 });
                 if row.model.is_some() {
                     thread.detail.model = row.model;

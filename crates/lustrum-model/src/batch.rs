@@ -279,7 +279,8 @@ impl Tokens {
         share(self.cache_read, self.context())
     }
 
-    pub(crate) fn context(&self) -> u64 {
+    /// All that was sent to the model: new input, cache reads and cache writes.
+    pub fn context(&self) -> u64 {
         self.input + self.cache_read + self.cache_write_5m + self.cache_write_1h
     }
 }

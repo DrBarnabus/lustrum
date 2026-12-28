@@ -401,9 +401,12 @@ impl<M: Copy + PartialEq> LowCacheHits<M> {
     }
 
     pub fn add_step(&mut self, step: &StepFacts<'_, M>) {
-        let context_tokens = step.tokens.context();
-        let cache_read_tokens = step.tokens.cache_read;
-        let uncached_tokens = context_tokens - cache_read_tokens;
+        let StepFacts {
+            context_tokens,
+            cache_read_tokens,
+            ..
+        } = *step;
+        let uncached_tokens = context_tokens.saturating_sub(cache_read_tokens);
         let thread = self.threads.entry(step.thread.clone()).or_default();
         match &mut thread.latest {
             Some(latest) if latest.message == step.message => {

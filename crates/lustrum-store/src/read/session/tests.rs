@@ -197,6 +197,8 @@ fn no_table_is_read_whole() {
         rows::FIND,
         rows::SOURCES,
         rows::SESSION,
+        rows::SESSION_NAME,
+        rows::THREAD_NAMES,
         rows::TRANSCRIPT,
         rows::THREADS,
         rows::TURNS,

@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
 use super::*;
-use crate::{Outcome, Tokens, ToolKind};
+use crate::{Outcome, ToolKind};
 
 const MAIN: ThreadId = ThreadId::Main;
 
@@ -611,27 +611,21 @@ mod low_cache_hit {
     /// How many tokens each step read from the cache, and how many it didn't.
     type Steps<'a> = &'a [(u64, u64)];
 
-    fn tokens((cache_read, uncached): (u64, u64)) -> Tokens {
-        Tokens {
-            input: uncached / 2,
-            cache_read,
-            cache_write_5m: uncached / 4,
-            cache_write_1h: uncached - uncached / 2 - uncached / 4,
-            output: 1_000_000,
-            thinking: Some(1),
+    fn step(thread: &ThreadId, message: usize, (cache_read, uncached): (u64, u64)) -> StepFacts<'_, usize> {
+        StepFacts {
+            thread,
+            message,
+            occurred_at: message as Timestamp * 60_000,
+            context_tokens: cache_read + uncached,
+            cache_read_tokens: cache_read,
         }
     }
 
     /// Of messages that are a minute apart. Each one that is looked up would have cost ten more than its number less.
     fn found_after(mut detector: Detector<usize>, messages: &[(&ThreadId, Steps<'_>)]) -> Vec<Finding> {
         for (message, (thread, steps)) in messages.iter().enumerate() {
-            for step in *steps {
-                detector.add_step(&StepFacts {
-                    thread,
-                    message,
-                    occurred_at: message as Timestamp * 60_000,
-                    tokens: tokens(*step),
-                });
+            for tokens in *steps {
+                detector.add_step(&step(thread, message, *tokens));
             }
         }
         let look_up = |message| {
@@ -765,12 +759,7 @@ mod low_cache_hit {
     fn the_cost_is_unknown_if_that_of_any_message_is() {
         let mut detector = Detector::default();
         for message in 0..4_usize {
-            detector.add_step(&StepFacts {
-                thread: &MAIN,
-                message,
-                occurred_at: 0,
-                tokens: tokens((0, 120_000)),
-            });
+            detector.add_step(&step(&MAIN, message, (0, 120_000)));
         }
         let look_up = |message| {
             Ok::<_, Infallible>(MissedCache {
@@ -790,12 +779,7 @@ mod low_cache_hit {
     fn a_failed_look_up_is_passed_on() {
         let mut detector = Detector::default();
         for message in 0..2 {
-            detector.add_step(&StepFacts {
-                thread: &MAIN,
-                message,
-                occurred_at: 0,
-                tokens: tokens((0, 120_000)),
-            });
+            detector.add_step(&step(&MAIN, message, (0, 120_000)));
         }
         assert_eq!(detector.finish(&session("session-1"), Err), Err(1));
     }
@@ -867,10 +851,8 @@ mod order {
                 thread: &MAIN,
                 message,
                 occurred_at: 9,
-                tokens: Tokens {
-                    input: 120_000,
-                    ..Tokens::default()
-                },
+                context_tokens: 120_000,
+                cache_read_tokens: 0,
             });
         }
         for at in 0..5 {

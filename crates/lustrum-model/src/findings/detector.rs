@@ -4,7 +4,7 @@ use super::{
     Finding,
     rules::{ContextPressure, Found, LowCacheHits, OversizedResults, RepeatedFailures, RepeatedReads, SlowTools},
 };
-use crate::{Outcome, SessionKey, ThreadId, Timestamp, Tokens, ToolKind};
+use crate::{Outcome, SessionKey, ThreadId, Timestamp, ToolKind};
 
 #[derive(Debug, Clone, Copy)]
 pub struct CallFacts<'a> {
@@ -28,7 +28,9 @@ pub struct StepFacts<'a, M> {
     pub message: M,
     /// When the message began.
     pub occurred_at: Timestamp,
-    pub tokens: Tokens,
+    /// New input, cache reads and cache writes.
+    pub context_tokens: u64,
+    pub cache_read_tokens: u64,
 }
 
 #[derive(Debug, Clone, Copy)]

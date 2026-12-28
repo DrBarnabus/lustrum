@@ -21,6 +21,10 @@ pub const SESSION: &str = "
     SELECT agent_type, external_id, title, client_version, first_event_at, last_event_at, root_path, host, display_name
     FROM session LEFT JOIN project ON project.id = session.project_id WHERE session.id = ?1";
 
+pub const SESSION_NAME: &str = "SELECT agent_type, external_id FROM session WHERE id = ?1";
+
+pub const THREAD_NAMES: &str = "SELECT id, external_id FROM thread WHERE session_id = ?1";
+
 pub const TRANSCRIPT: &str = "
     SELECT source.name AS source, source.path, source_item.name AS item, source_item.expired
     FROM session_part JOIN source_item ON source_item.id = session_part.source_item_id
@@ -107,6 +111,29 @@ fn optional_named<T>(
     name.map(|name| from_name(&name).ok_or(Error::InvalidQuery)).transpose()
 }
 
+fn thread_id(row: &Row<'_>) -> rusqlite::Result<ThreadId> {
+    let external_id: String = row.get("external_id")?;
+    Ok(if external_id.is_empty() {
+        ThreadId::Main
+    } else {
+        ThreadId::Subagent(external_id)
+    })
+}
+
+pub struct ThreadName {
+    pub id: i64,
+    pub thread: ThreadId,
+}
+
+impl FromRow for ThreadName {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            thread: thread_id(row)?,
+        })
+    }
+}
+
 pub fn project(row: &Row<'_>) -> rusqlite::Result<Option<Project>> {
     let Some(root_path) = row.get("root_path")? else {
         return Ok(None);
@@ -132,14 +159,9 @@ pub struct Thread {
 
 impl FromRow for Thread {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
-        let external_id: String = row.get("external_id")?;
         Ok(Self {
             id: row.get("id")?,
-            thread: if external_id.is_empty() {
-                ThreadId::Main
-            } else {
-                ThreadId::Subagent(external_id)
-            },
+            thread: thread_id(row)?,
             subagent_type: row.get("subagent_type")?,
             model: row.get("model")?,
             effort: row.get("effort")?,
