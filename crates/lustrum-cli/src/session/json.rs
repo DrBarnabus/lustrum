@@ -179,7 +179,7 @@ impl Session {
             largest_tool_calls,
             threads: List::new(count, threads),
             omitted_unpriced_tokens,
-            findings: Findings::new(findings, limit, kind_of),
+            findings: Findings::new(findings, limit, |_, thread| kind_of(thread)),
             has_subagents,
             started: summary.started_at,
             ended: ended_at,

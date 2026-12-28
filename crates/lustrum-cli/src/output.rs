@@ -258,6 +258,13 @@ fn write_omitted(text: &mut String, table: &Table) {
     }
 }
 
+pub fn importing_warning() -> Block {
+    Block::Line(
+        Tone::Warning,
+        "an import is under way, so numbers can be too low".to_owned(),
+    )
+}
+
 /// The line that says how much of a list isn't shown.
 pub fn left_out(omitted: u64, limit_shows_more: bool) -> String {
     let hint = if limit_shows_more { "; --limit shows more" } else { "" };

@@ -3,16 +3,16 @@ mod json;
 use std::collections::HashSet;
 
 use clap::ValueEnum;
-use jiff::Timestamp;
-use lustrum_model::{Dimension, Project, ReportRequest};
+use lustrum_model::{Dimension, ReportRequest};
 
 use crate::{
-    connection, dates,
+    dates,
     failure::Failure,
     filters::FilterArguments,
     format::{self, MAY_INCLUDE_WAITING},
     output::{self, Block, Column, Format, List, Table, Tone},
     project::Project as ShownProject,
+    selection,
     spent::unpriced_warning,
 };
 use json::{Group, Numbers, Report, ToolTotals, Usage};
@@ -49,114 +49,42 @@ impl By {
 }
 
 pub fn run(by: By, filters: &FilterArguments, format: Format, limit: u32) -> Result<(), Failure> {
-    let zone = dates::local_zone();
-    let now = Timestamp::now();
-    let (chosen, report, configured) = connection::ask(|client| {
-        let projects: Vec<Project> = if filters.needs_projects() {
-            client.projects(None)?.wait()?.value
-        } else {
-            Vec::new()
-        };
-        let chosen = match filters.choose(&projects, zone, now) {
-            Ok(chosen) => chosen,
-            Err(failure) => return Ok(Err(failure)),
-        };
+    let mut answered = filters.ask(dates::local_zone(), |client, filter| {
         let request = ReportRequest {
-            filter: chosen.filter.clone(),
+            filter,
             by: by.dimension(),
         };
-        let report = client.report(request, None)?.wait()?;
-        let configured: Option<Vec<String>> = if filters.needs_sources() {
-            let status = client.status()?.wait()?.value;
-            Some(status.sources.into_iter().map(|source| source.name).collect())
-        } else {
-            None
-        };
-        Ok(Ok((chosen, report, configured)))
-    })??;
-    let conditions = filters.describe(&chosen);
-    for note in &chosen.notes {
-        output::warn(note);
-    }
+        client.report(request, None)?.wait()
+    })?;
+    let configured = answered.configured();
+    let conditions = filters.describe(&answered.chosen);
     let report = Report::new(
         by.name(),
-        report.value,
-        chosen,
-        report.freshness.is_importing,
+        answered.answer.value,
+        answered.chosen,
+        answered.answer.freshness.is_importing,
         limit as usize,
     );
-    if let Some(configured) = configured {
-        let unknown = filters.unknown_sources(&configured);
-        if !unknown.is_empty() {
-            if report.is_empty() {
-                return Err(nothing_from(&unknown, &configured, filters.is_limited()));
-            }
-            output::warn(&format!(
-                "no source named {} is configured, so only what was collected under that name before counts",
-                unknown.join(" or ")
-            ));
-        }
-    }
+    filters.check_sources(configured, report.is_empty())?;
     if format == Format::Json {
         output::json("report", &report)
     } else {
-        output::print(&blocks(&report, conditions), format)
+        output::print(&blocks(&report, conditions, filters.wider_period()), format)
     }
 }
 
-fn nothing_from(unknown: &[String], configured: &[String], is_limited: bool) -> Failure {
-    let (in_this_period, try_all) = if is_limited {
-        (" in this period", "Try --since all, without --until. ")
-    } else {
-        ("", "")
-    };
-    let sources = if configured.is_empty() {
-        "No source is configured.".to_owned()
-    } else {
-        format!("The sources are: {}", configured.join(", "))
-    };
-    Failure::not_found(
-        format!(
-            "no source named {} is configured, and nothing that matches was collected from it{in_this_period}",
-            unknown.join(" or ")
-        ),
-        format!("{try_all}{sources}"),
-    )
-}
-
-fn blocks(report: &Report, conditions: Option<String>) -> Vec<Block> {
-    let period = report.period.as_ref().map_or_else(
-        || "nothing recorded yet".to_owned(),
-        |period| format!("{} to {}", period.first, period.last),
-    );
+fn blocks(report: &Report, conditions: Option<String>, wider_period: Option<&str>) -> Vec<Block> {
     let cost = match report.numbers {
         Numbers::Usage { .. } => ", API-equivalent cost",
         Numbers::Tools { .. } => "",
     };
-    let mut blocks = vec![Block::Line(
-        Tone::Heading,
-        format!("{period} ({}){cost}", report.time_zone),
-    )];
-    if let Some(conditions) = &conditions {
-        blocks.push(Block::Line(Tone::Plain, format!("only: {conditions}")));
-    }
-    if report.is_importing {
-        blocks.push(Block::Line(
-            Tone::Warning,
-            "an import is under way, so numbers can be too low".to_owned(),
-        ));
-    }
+    let mut blocks = report.selection.header(cost, conditions.as_deref());
     if report.is_empty() {
         let what = match report.numbers {
             Numbers::Usage { .. } => "usage",
             Numbers::Tools { .. } => "tool calls",
         };
-        let hint = if conditions.is_some() {
-            "Check the values, or try --since all."
-        } else {
-            "Try --since all, or see `lustrum status`."
-        };
-        blocks.push(Block::Line(Tone::Plain, format!("nothing matched: no {what}. {hint}")));
+        blocks.push(selection::nothing_matched(what, conditions.is_some(), wider_period));
         return blocks;
     }
     match &report.numbers {
@@ -373,7 +301,7 @@ mod tests {
     }
 
     fn lines(report: &Report) -> Vec<String> {
-        let blocks = blocks(report, None).into_iter();
+        let blocks = blocks(report, None, None).into_iter();
         blocks
             .filter_map(|block| match block {
                 Block::Line(_, line) => Some(line),
@@ -411,7 +339,7 @@ mod tests {
                 total: totals,
                 rows: Vec::new(),
             });
-            let blocks = blocks(&importing(By::Tool, tools), None);
+            let blocks = blocks(&importing(By::Tool, tools), None, None);
             let table = blocks.into_iter().find_map(|block| match block {
                 Block::Table(table) => Some(table),
                 Block::Line(..) => None,

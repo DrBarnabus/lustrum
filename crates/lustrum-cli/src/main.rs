@@ -4,6 +4,7 @@ mod dates;
 mod failure;
 mod filters;
 mod finding;
+mod findings;
 mod format;
 mod guide;
 mod output;
@@ -12,6 +13,7 @@ mod prices;
 mod project;
 mod reindex;
 mod report;
+mod selection;
 mod service;
 mod session;
 mod skill;
@@ -51,6 +53,18 @@ enum Command {
         /// The session's ID. Without one, the session that this runs in.
         #[arg(value_name = "ID")]
         id: Option<String>,
+        #[command(flatten)]
+        output: OutputArguments,
+        #[command(flatten)]
+        list: ListArguments,
+    },
+    /// List what was inefficient in the sessions of a period, or in one session.
+    Findings {
+        /// Only this session, whenever it was. The filters can't be given with it.
+        #[arg(long, value_name = "ID", conflicts_with = "FilterArguments")]
+        session: Option<String>,
+        #[command(flatten)]
+        filters: FilterArguments,
         #[command(flatten)]
         output: OutputArguments,
         #[command(flatten)]
@@ -110,6 +124,12 @@ fn main() -> ExitCode {
     let done = match Arguments::parse().command {
         Command::Status { output, list } => status::run(Format::choose(output.json), list.limit),
         Command::Session { id, output, list } => session::run(id, Format::choose(output.json), list.limit),
+        Command::Findings {
+            session,
+            filters,
+            output,
+            list,
+        } => findings::run(session, &filters, Format::choose(output.json), list.limit),
         Command::Report {
             by,
             filters,

@@ -8,10 +8,13 @@ use std::{
 use clap::{Args, builder::NonEmptyStringValueParser};
 use jiff::Timestamp;
 use lustrum_model::{DateRange, Filter, Project, ProjectKey};
+use lustrum_protocol::{Client, ClientError};
 
 use crate::{
+    connection,
     dates::{self, DateArgument, LocalZone},
     failure::Failure,
+    output,
     paths::{self, Spelling},
 };
 
@@ -54,7 +57,76 @@ pub struct Chosen {
     pub notes: Vec<String>,
 }
 
+/// The answer to a question about what the arguments chose.
+pub struct Answered<T> {
+    pub chosen: Chosen,
+    pub answer: T,
+    /// The names of the sources that are configured, if [`FilterArguments::check_sources`] needs them.
+    configured: Option<Vec<String>>,
+}
+
+impl<T> Answered<T> {
+    pub fn configured(&mut self) -> Option<Vec<String>> {
+        self.configured.take()
+    }
+}
+
 impl FilterArguments {
+    /// Asks the service about what the arguments mean, and warns where that may not be what was expected.
+    pub fn ask<T>(
+        &self,
+        zone: &LocalZone,
+        question: impl Fn(&Client, Filter) -> Result<T, ClientError>,
+    ) -> Result<Answered<T>, Failure> {
+        let now = Timestamp::now();
+        let answered = connection::ask(|client| {
+            let projects: Vec<Project> = if self.needs_projects() {
+                client.projects(None)?.wait()?.value
+            } else {
+                Vec::new()
+            };
+            let chosen = match self.choose(&projects, zone, now) {
+                Ok(chosen) => chosen,
+                Err(failure) => return Ok(Err(failure)),
+            };
+            let answer = question(client, chosen.filter.clone())?;
+            let configured = if self.needs_sources() {
+                let status = client.status()?.wait()?.value;
+                Some(status.sources.into_iter().map(|source| source.name).collect())
+            } else {
+                None
+            };
+            Ok(Ok(Answered {
+                chosen,
+                answer,
+                configured,
+            }))
+        })??;
+        for note in &answered.chosen.notes {
+            output::warn(note);
+        }
+        Ok(answered)
+    }
+
+    /// Warns of a named source that isn't configured, or fails if nothing was collected under such a name either.
+    pub fn check_sources(&self, configured: Option<Vec<String>>, is_empty: bool) -> Result<(), Failure> {
+        let Some(configured) = configured else {
+            return Ok(());
+        };
+        let unknown = self.unknown_sources(&configured);
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        if is_empty {
+            return Err(nothing_from(&unknown, &configured, self.wider_period()));
+        }
+        output::warn(&format!(
+            "no source named {} is configured, so only what was collected under that name before counts",
+            unknown.join(" or ")
+        ));
+        Ok(())
+    }
+
     /// Whether [`Self::choose`] needs to know the projects.
     pub fn needs_projects(&self) -> bool {
         self.project.iter().any(|project| !project.is_empty())
@@ -151,6 +223,15 @@ impl FilterArguments {
         })
     }
 
+    /// What to try for a period that leaves out less, if this one leaves out anything.
+    pub fn wider_period(&self) -> Option<&'static str> {
+        if self.since != DateArgument::All {
+            Some("--since all")
+        } else {
+            self.is_limited().then_some("without --until")
+        }
+    }
+
     /// Whether the period leaves out anything that was collected.
     pub fn is_limited(&self) -> bool {
         self.since != DateArgument::All || !matches!(self.until, DateArgument::All | DateArgument::Last(1))
@@ -187,6 +268,26 @@ impl FilterArguments {
         .collect();
         (!conditions.is_empty()).then(|| conditions.join("; "))
     }
+}
+
+fn nothing_from(unknown: &[String], configured: &[String], wider_period: Option<&str>) -> Failure {
+    let (in_this_period, try_wider) = match wider_period {
+        Some("--since all") => (" in this period", "Try --since all, without --until. "),
+        Some(wider) => (" in this period", &*format!("Try {wider}. ")),
+        None => ("", ""),
+    };
+    let sources = if configured.is_empty() {
+        "No source is configured.".to_owned()
+    } else {
+        format!("The sources are: {}", configured.join(", "))
+    };
+    Failure::not_found(
+        format!(
+            "no source named {} is configured, and nothing that matches was collected from it{in_this_period}",
+            unknown.join(" or ")
+        ),
+        format!("{try_wider}{sources}"),
+    )
 }
 
 fn named(values: &[String]) -> Vec<Option<String>> {

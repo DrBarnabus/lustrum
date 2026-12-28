@@ -10,7 +10,7 @@ Lustrum reads the session files Claude Code already writes and turns them into n
 - **`lustrum-app`**: a native desktop app built with [GPUI](https://gpui.rs).
 - **`lustrumd`**: a background service that collects the data and answers both.
 
-Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [show what a session did](#sessions), [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service).
+Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [show what a session did](#sessions), [list what was inefficient](#sessions), [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service).
 
 ## Principles
 
@@ -151,6 +151,23 @@ slow-tool: A tool call ran for a long time.
 
 `--limit ROWS` changes how many subagents and findings are shown, and `--json` also lists the calls involved in each finding. Inside WSL the session's ID isn't handed to `lustrum.exe`, so give it: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
 
+`lustrum findings` lists the findings of many sessions, those with the most to save first:
+
+```console
+$ lustrum findings --since 7d --project orchard
+2026-12-22 to 2026-12-28 (Europe/London), API-equivalent cost
+only: project orchard (/home/me/orchard)
+each finding is shown whole, with what is outside this period or filter
+session 5e550000-0000-4000-8000-000000000001, orchard: Prune the orchard
+- low-cache-hit, main thread, 2026-12-28 10:13: 1 message read 0 of 200k context tokens from the cache; at most $0.54 avoidable
+- slow-tool, main thread, 2026-12-28 10:02: Bash `cargo build` took 3m 18s
+rules:
+low-cache-hit: Messages with a large context read little of it from the cache.
+slow-tool: A tool call ran for a long time.
+```
+
+It takes the same [options](#reports) as `report`, and each session is listed once, with its project and title, where its first finding ranks. A finding counts for a period if it overlaps it, and under the other options only if something involved in it passes them. Each finding is shown whole, with what is outside the period or filter, so its cost can be more than everything that was spent in them. `--session ID` shows the findings of one session instead, and can't be combined with those options. `--limit` shows more than 10 findings, but never more than the 100 that the service gives.
+
 ## Reports
 
 `lustrum report --by day|project|branch|model|tool|skill|subagent` adds up what was used, for each row and in total:
@@ -181,7 +198,7 @@ An option other than the dates can be given more than once, and any of its value
 
 ## Output and exit codes
 
-`status`, `reindex`, `session`, `report`, `prices`, `skill install` and `skill uninstall` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
+`status`, `reindex`, `session`, `findings`, `report`, `prices`, `skill install` and `skill uninstall` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
 
 Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes. `status` gets at most 100 entries of a list from the service, but its list of sources is always complete.
 

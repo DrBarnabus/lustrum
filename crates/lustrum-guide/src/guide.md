@@ -10,6 +10,8 @@ Use it when you are asked about usage, cost or efficiency. Don't check yourself 
 
 Findings come from fixed rules, which the output describes. A cost on one is the most that could have been saved, so say "at most".
 
+`lustrum findings --since 7d --project .` lists them for many sessions, under each session's ID, those with the most important finding first, with `report`'s options. Each is shown whole, even what is outside them. `lustrum findings --session ID` is one session's.
+
 ## Commands
 
 A background service answers them, and they start it if needed. Piped output is compact. Add `--json` only to parse it. Lists show 10 rows, and `--limit` changes that. `--help` after a command explains its options.

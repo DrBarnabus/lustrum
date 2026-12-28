@@ -19,7 +19,7 @@ use crate::{
 
 const VARIABLE: &str = "CLAUDE_CODE_SESSION_ID";
 const UNKNOWN: &str = "5e550000-0000-4000-8000-000000000009";
-const BARE: &str = "5e550000-0000-4000-8000-000000000002";
+pub const BARE: &str = "5e550000-0000-4000-8000-000000000002";
 
 fn transcript(installation: &Installation, session: &str) -> std::path::PathBuf {
     installation
@@ -27,14 +27,14 @@ fn transcript(installation: &Installation, session: &str) -> std::path::PathBuf 
         .join(format!("projects/orchard/{session}.jsonl"))
 }
 
-fn here(record: &str, session: &str) -> String {
+pub fn here(record: &str, session: &str) -> String {
     moved(record, session, &made_up("orchard"), "main", "2026-03-02")
 }
 
 /// A session of five messages of the main thread and two of a subagent. It has a build of 3m 18s with a large result, a
 /// question that is answered after 10 minutes, a read that fails, a message that reads little from the cache, two
 /// compactions, and the call that starts the subagent. A second session has nothing but a prompt.
-fn installation() -> Installation {
+pub fn installation() -> Installation {
     let installation = Installation::collecting();
     let claude = installation.folder("claude");
     let write = |path: String, records: &[String]| {

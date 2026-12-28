@@ -7,6 +7,7 @@
 mod commands;
 #[path = "../../../lustrum-daemon/tests/starting/fake.rs"]
 mod fake;
+mod findings;
 #[expect(dead_code, reason = "only some of the records are needed here")]
 #[path = "../../../lustrum-collect/src/claude_code/tests/fixtures.rs"]
 mod fixtures;
@@ -27,6 +28,7 @@ use std::{
 };
 
 use commands::*;
+use findings::*;
 use installation::Installation;
 use libtest_mimic::{Arguments, Trial};
 use lustrum_protocol::{Client, ClientError, connection::ConnectError};
@@ -114,6 +116,13 @@ tests![
     an_unknown_session_is_not_found,
     a_limit_cuts_the_subagents_and_the_findings_of_a_session,
     a_session_with_nothing_but_a_prompt_has_no_lists,
+    findings_are_listed_under_their_sessions_in_all_three_outputs,
+    findings_as_json_have_these_fields,
+    findings_have_the_numbers_of_the_service,
+    a_session_has_the_same_findings_however_they_are_asked_for,
+    a_filter_leaves_findings_out_and_an_empty_result_says_why,
+    a_limit_keeps_the_findings_that_rank_first,
+    what_findings_cannot_be_asked_for_has_its_exit_code,
     #[cfg(any(windows, target_os = "linux"))]
     an_output_that_cannot_be_written_is_a_failure,
     the_service_is_started_stopped_and_restarted,

@@ -1,11 +1,13 @@
 mod json;
 
+use std::borrow::Cow;
+
 use jiff::tz::TimeZone;
 use lustrum_model::SessionRequest;
 
 use crate::{
     agents, connection,
-    dates::{self, SHORT_TIME},
+    dates::{self, LONG_TIME, SHORT_TIME},
     failure::Failure,
     finding::{self, Descriptor},
     format::{self, MAY_INCLUDE_WAITING},
@@ -15,18 +17,21 @@ use crate::{
 };
 use json::{Call, Session, Thread};
 
-const LONG_TIME: &str = "%Y-%m-%d %H:%M";
+pub const EMPTY_ID: &str = "the session ID is empty";
 /// A longer title is cut in text output.
 const LONGEST_TITLE: usize = 100;
 
 pub fn run(id: Option<String>, format: Format, limit: u32) -> Result<(), Failure> {
     let (request, is_current) = match id {
         // A shell without the variable expands it to this, which must not stand for another session.
-        Some(id) if id.is_empty() => return Err(no_session("the session ID is empty")),
+        Some(id) if id.is_empty() => return Err(no_session(EMPTY_ID, "session")),
         Some(id) => (request(id, None), false),
         None => {
             let current = agents::current_session().ok_or_else(|| {
-                no_session("no session ID was given, and this doesn't run in a session that says its own")
+                no_session(
+                    "no session ID was given, and this doesn't run in a session that says its own",
+                    "session",
+                )
             })?;
             (request(current.id, Some(current.agent_type.to_owned())), true)
         }
@@ -52,12 +57,12 @@ pub fn run(id: Option<String>, format: Format, limit: u32) -> Result<(), Failure
     }
 }
 
-fn unsynced_warning(is_synced: Option<bool>) -> Option<&'static str> {
+pub fn unsynced_warning(is_synced: Option<bool>) -> Option<&'static str> {
     (is_synced == Some(false))
         .then_some("the latest calls may be missing, because the session couldn't be read again in time")
 }
 
-fn request(id: String, agent_type: Option<String>) -> SessionRequest {
+pub fn request(id: String, agent_type: Option<String>) -> SessionRequest {
     SessionRequest {
         id,
         agent_type,
@@ -65,16 +70,17 @@ fn request(id: String, agent_type: Option<String>) -> SessionRequest {
     }
 }
 
-fn no_session(message: &str) -> Failure {
+/// `command` is what the ID follows on the command line.
+pub fn no_session(message: &str, command: &str) -> Failure {
     let variables: Vec<_> = agents::session_variables().collect();
     let wsl: Vec<_> = variables
         .iter()
-        .map(|variable| format!("`lustrum.exe session \"${variable}\"`"))
+        .map(|variable| format!("`lustrum.exe {command} \"${variable}\"`"))
         .collect();
     Failure::invalid(
         message,
         format!(
-            "Give one: `lustrum session ID`. Inside WSL, {} isn't handed to lustrum.exe, so run {}.",
+            "Give one: `lustrum {command} ID`. Inside WSL, {} isn't handed to lustrum.exe, so run {}.",
             variables.join(" or "),
             wsl.join(" or ")
         ),
@@ -85,9 +91,14 @@ fn title_line(title: Option<&str>) -> String {
     let Some(title) = title else {
         return "title: (none)".to_owned();
     };
+    format!("title: {}", shortened(title))
+}
+
+/// A title as far as a line has room for it.
+pub fn shortened(title: &str) -> Cow<'_, str> {
     match title.char_indices().nth(LONGEST_TITLE) {
-        Some((end, _)) => format!("title: {}...", &title[..end]),
-        None => format!("title: {title}"),
+        Some((end, _)) => format!("{}...", &title[..end]).into(),
+        None => title.into(),
     }
 }
 
@@ -104,10 +115,7 @@ fn blocks(session: &Session, zone: &dates::LocalZone) -> Vec<Block> {
         plain(format!("{started} to {ended} ({})", zone.name)),
     ];
     if session.is_importing {
-        blocks.push(Block::Line(
-            Tone::Warning,
-            "an import is under way, so numbers can be too low".to_owned(),
-        ));
+        blocks.push(output::importing_warning());
     }
     let spent = &session.spent;
     blocks.push(plain(format!(

@@ -52,6 +52,7 @@ pub fn utc(at: i64) -> Option<String> {
     Timestamp::from_millisecond(at).ok().map(|at| at.to_string())
 }
 
+pub const LONG_TIME: &str = "%Y-%m-%d %H:%M";
 /// A time within lists, without its year.
 pub const SHORT_TIME: &str = "%m-%d %H:%M";
 

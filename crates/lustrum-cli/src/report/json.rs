@@ -8,38 +8,18 @@ use std::collections::{HashMap, HashSet};
 use lustrum_model as model;
 use serde::Serialize;
 
-use crate::{filters::Chosen, output::List, project::Project, spent::Spent};
+use crate::{filters::Chosen, output::List, project::Project, selection::Selection, spent::Spent};
 
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub by: String,
-    /// `None` if a date is left open and nothing has been recorded.
-    pub period: Option<Period>,
-    pub time_zone: String,
-    pub filter: Filter,
-    /// Numbers can then be too low.
-    pub is_importing: bool,
+    #[serde(flatten)]
+    pub selection: Selection,
     #[serde(flatten)]
     pub numbers: Numbers,
     /// Names that two projects of the rows share, shown or not.
     #[serde(skip)]
     pub shared_names: HashSet<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Period {
-    pub first: String,
-    pub last: String,
-}
-
-/// An empty list is no condition, and `null` in one stands for what has no such value or whose isn't known.
-#[derive(Debug, Serialize)]
-pub struct Filter {
-    pub projects: Vec<Option<Project>>,
-    pub branches: Vec<Option<String>>,
-    pub worktrees: Vec<Option<String>>,
-    pub models: Vec<Option<String>>,
-    pub sources: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -138,21 +118,6 @@ pub struct ToolTotals {
 
 impl Report {
     pub fn new(by: String, report: model::Report, chosen: Chosen, is_importing: bool, limit: usize) -> Self {
-        let Chosen { filter, projects, .. } = chosen;
-        let model::Filter {
-            dates: _,
-            time_zone,
-            projects: keys,
-            models,
-            sources,
-            branches,
-            worktrees,
-        } = filter;
-        let mut projects = projects.iter();
-        let projects = keys
-            .iter()
-            .map(|key| key.as_ref().and_then(|_| projects.next()).map(Project::of))
-            .collect();
         let mut shared_names = HashSet::new();
         let (period, numbers) = match report {
             model::Report::Usage(model::UsageReport { period, total, rows }) => {
@@ -185,19 +150,7 @@ impl Report {
         };
         Self {
             by,
-            period: period.map(|model::Period { first, last }| Period {
-                first: first.to_string(),
-                last: last.to_string(),
-            }),
-            time_zone,
-            filter: Filter {
-                projects,
-                branches,
-                worktrees,
-                models,
-                sources,
-            },
-            is_importing,
+            selection: Selection::new(chosen, period, is_importing),
             numbers,
             shared_names,
         }

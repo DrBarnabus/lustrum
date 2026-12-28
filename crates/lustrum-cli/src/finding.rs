@@ -5,7 +5,7 @@ use lustrum_model::{self as model, Evidence, Rule, ThreadId};
 use serde::Serialize;
 
 use crate::{
-    dates::{self, SHORT_TIME},
+    dates::{self, LONG_TIME, SHORT_TIME},
     format,
     output::{self, Block, Tone},
     spent,
@@ -59,18 +59,28 @@ pub struct Described {
 
 #[derive(Debug, Serialize)]
 pub struct Finding {
+    /// The session that it is in, where that isn't said otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<Session>,
     pub rule: &'static str,
     /// `None` if it is about the session as a whole.
     pub thread: Option<Thread>,
     pub first_at: Option<String>,
     pub last_at: Option<String>,
     pub evidence: Numbers,
-    /// The most that could have been saved. `None` if the rule has no cost, or if a price isn't known.
+    /// The most that could have been saved. `None` if the rule has no cost, or if a price isn't known. It is that of
+    /// the whole finding, even where only part of it is in the period or passes the filter.
     pub max_avoidable_cost_usd: Option<f64>,
     /// Those that weigh most, if there are too many to list.
     pub involved: Vec<Involved>,
     #[serde(skip)]
     found: model::Finding,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Session {
+    pub agent_type: String,
+    pub id: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -130,7 +140,7 @@ impl Findings {
     pub fn new(
         found: model::FirstOf<model::Finding>,
         limit: usize,
-        kind_of: impl Fn(&ThreadId) -> Option<String>,
+        kind_of: impl Fn(&model::SessionKey, &ThreadId) -> Option<String>,
     ) -> Self {
         let model::FirstOf { total, first } = found;
         let is_cut_by_limit = first.len() > limit;
@@ -141,7 +151,13 @@ impl Findings {
         Self {
             total,
             is_cut_by_limit,
-            items: shown.into_iter().map(|found| Finding::new(found, &kind_of)).collect(),
+            items: shown
+                .into_iter()
+                .map(|found| {
+                    let session = found.session.clone();
+                    Finding::new(found, &|thread| kind_of(&session, thread))
+                })
+                .collect(),
             rules: rules
                 .into_iter()
                 .map(|rule| Described {
@@ -152,28 +168,99 @@ impl Findings {
         }
     }
 
+    /// Has each finding say which session it is in.
+    pub fn name_sessions(&mut self) {
+        for finding in &mut self.items {
+            let model::SessionKey { agent_type, id } = finding.found.session.clone();
+            finding.session = Some(Session { agent_type, id });
+        }
+    }
+
+    /// Those of one session, which has been said.
     pub fn blocks(&self, zone: &TimeZone) -> Vec<Block> {
         if self.total == 0 {
             return vec![Block::Line(Tone::Plain, "no findings".to_owned())];
         }
         let mut blocks = vec![Block::Line(Tone::Heading, "findings:".to_owned())];
-        blocks.extend(
-            self.items
-                .iter()
-                .map(|finding| Block::Line(Tone::Plain, finding.line(zone))),
-        );
-        let omitted = self.total.saturating_sub(self.items.len() as u64);
-        if omitted > 0 {
-            let line = output::left_out(omitted, self.is_cut_by_limit);
-            blocks.push(Block::Line(Tone::Plain, line));
+        let lines = self.items.iter().map(|finding| finding.line(zone, SHORT_TIME));
+        blocks.extend(lines.map(|line| Block::Line(Tone::Plain, line)));
+        let left_out = (self.omitted() > 0).then(|| output::left_out(self.omitted(), self.is_cut_by_limit));
+        self.end_blocks(left_out, &mut blocks);
+        blocks
+    }
+
+    /// The sessions of those listed, each once, in the order of the first finding of each.
+    pub fn session_keys(&self) -> Vec<&model::SessionKey> {
+        let mut keys = Vec::new();
+        for finding in &self.items {
+            if !keys.contains(&&finding.found.session) {
+                keys.push(&finding.found.session);
+            }
         }
+        keys
+    }
+
+    /// Those of any number of sessions, under the ID of each, so that it is written once. A session comes where the
+    /// first of its findings does. Dates have their year, because the sessions can be far apart.
+    pub fn blocks_by_session(
+        &self,
+        zone: &TimeZone,
+        is_of_one_session: bool,
+        heading: impl Fn(&model::SessionKey) -> String,
+    ) -> Vec<Block> {
+        let mut sessions: Vec<(&model::SessionKey, Vec<String>)> = Vec::new();
+        for finding in &self.items {
+            let key = &finding.found.session;
+            let line = finding.line(zone, LONG_TIME);
+            match sessions.iter_mut().find(|(session, _)| *session == key) {
+                Some((_, lines)) => lines.push(line),
+                None => sessions.push((key, vec![line])),
+            }
+        }
+        let mut blocks = Vec::new();
+        for (session, lines) in sessions {
+            blocks.push(Block::Line(Tone::Heading, heading(session)));
+            blocks.extend(lines.into_iter().map(|line| Block::Line(Tone::Plain, line)));
+        }
+        let omitted = self.omitted();
+        let left_out = (omitted > 0).then(|| {
+            let what = if omitted == 1 { "finding" } else { "findings" };
+            let place = if is_of_one_session {
+                ""
+            } else {
+                ", in these or other sessions"
+            };
+            let way = match (self.is_cut_by_limit, is_of_one_session) {
+                (true, _) => "; --limit shows more",
+                (false, false) => "; a shorter period or a filter shows others",
+                (false, true) => "",
+            };
+            format!("({omitted} more {what}{place}{way})")
+        });
+        self.end_blocks(left_out, &mut blocks);
+        blocks
+    }
+
+    fn omitted(&self) -> u64 {
+        self.total.saturating_sub(self.items.len() as u64)
+    }
+
+    /// What is left out, and what the rules of those shown look for.
+    fn end_blocks(&self, left_out: Option<String>, blocks: &mut Vec<Block>) {
+        blocks.extend(left_out.map(|line| Block::Line(Tone::Plain, line)));
         blocks.push(Block::Line(Tone::Heading, "rules:".to_owned()));
         blocks.extend(
             self.rules
                 .iter()
                 .map(|described| Block::Line(Tone::Plain, format!("{}: {}", described.rule, described.description))),
         );
-        blocks
+    }
+
+    /// Whether any of them says what could have been saved.
+    pub fn has_cost(&self) -> bool {
+        self.items
+            .iter()
+            .any(|finding| finding.max_avoidable_cost_usd.is_some())
     }
 }
 
@@ -181,6 +268,7 @@ impl Finding {
     fn new(found: model::Finding, kind_of: &impl Fn(&ThreadId) -> Option<String>) -> Self {
         let subagent = |thread: &ThreadId| Subagent::of(thread, kind_of);
         Self {
+            session: None,
             rule: found.evidence.rule().name(),
             thread: found.thread.as_ref().map(|thread| Thread {
                 subagent: subagent(thread),
@@ -204,12 +292,12 @@ impl Finding {
         }
     }
 
-    fn line(&self, zone: &TimeZone) -> String {
+    fn line(&self, zone: &TimeZone, pattern: &str) -> String {
         let place = self.thread.as_ref().map_or_else(
             || "whole session".to_owned(),
             |thread| thread_name(thread.subagent.as_ref()),
         );
-        let time = |at| dates::local(Some(at), zone, SHORT_TIME);
+        let time = |at| dates::local(Some(at), zone, pattern);
         let (first, last) = (time(self.found.first_at), time(self.found.last_at));
         let when = if first == last {
             first
@@ -439,8 +527,8 @@ mod tests {
 
     fn line(evidence: Evidence, avoidable_nanodollars: Option<u64>) -> String {
         let found = found(1, vec![finding(Some(ThreadId::Main), evidence, avoidable_nanodollars)]);
-        let findings = Findings::new(found, 10, |_| None);
-        findings.items.first().unwrap().line(&TimeZone::UTC)
+        let findings = Findings::new(found, 10, |_, _| None);
+        findings.items.first().unwrap().line(&TimeZone::UTC, SHORT_TIME)
     }
 
     #[test]
@@ -603,7 +691,7 @@ mod tests {
             finding(None, evidence, None)
         };
         let shown = |limit| {
-            let findings = Findings::new(found(120, vec![pressure(2), pressure(3)]), limit, |_| None);
+            let findings = Findings::new(found(120, vec![pressure(2), pressure(3)]), limit, |_, _| None);
             lines(&findings)
         };
 
@@ -628,7 +716,7 @@ mod tests {
         };
         let shown = vec![read("a"), read("b"), finding(None, pressure, None)];
 
-        let findings = Findings::new(found(5, shown), 10, |_| Some("Explore".to_owned()));
+        let findings = Findings::new(found(5, shown), 10, |_, _| Some("Explore".to_owned()));
         let lines = lines(&findings);
 
         assert_eq!(
@@ -644,5 +732,78 @@ mod tests {
                 &format!("context-pressure: {}", Rule::ContextPressure.description()),
             ]
         );
+    }
+
+    fn heading(session: &SessionKey) -> String {
+        format!("session {}", session.id)
+    }
+
+    #[test]
+    fn findings_of_many_sessions_are_under_each_id_once_with_the_year() {
+        let of = |id: &str, compactions| {
+            let evidence = Evidence::ContextPressure {
+                compactions,
+                in_subagents: 0,
+                largest_tokens_before: None,
+            };
+            let mut finding = finding(None, evidence, None);
+            id.clone_into(&mut finding.session.id);
+            finding
+        };
+        let shown = vec![of("a", 4), of("b", 3), of("a", 2)];
+        let findings = Findings::new(found(3, shown), 10, |_, _| None);
+
+        let blocks = findings.blocks_by_session(&TimeZone::UTC, false, heading);
+
+        let lines: Vec<_> = blocks
+            .into_iter()
+            .filter_map(|block| match block {
+                Block::Line(_, line) => Some(line),
+                Block::Table(_) => None,
+            })
+            .collect();
+        let line = |count| {
+            format!("- context-pressure, whole session, 2026-03-02 10:00 to 2026-03-02 10:02: {count} compactions")
+        };
+        assert_eq!(
+            lines.get(..5).unwrap(),
+            [
+                "session a".to_owned(),
+                line(4),
+                line(2),
+                "session b".to_owned(),
+                line(3)
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_left_out_of_many_sessions_says_how_to_see_it() {
+        let shown = |total, listed, limit, is_of_one_session| {
+            let evidence = Evidence::ContextPressure {
+                compactions: 2,
+                in_subagents: 0,
+                largest_tokens_before: None,
+            };
+            let shown = vec![finding(None, evidence, None); listed];
+            let findings = Findings::new(found(total, shown), limit, |_, _| None);
+            let blocks = findings.blocks_by_session(&TimeZone::UTC, is_of_one_session, heading);
+            let line = blocks.into_iter().find_map(|block| match block {
+                Block::Line(_, line) if line.starts_with('(') => Some(line),
+                _ => None,
+            });
+            line.unwrap()
+        };
+
+        assert_eq!(
+            shown(5, 2, 1, false),
+            "(4 more findings, in these or other sessions; --limit shows more)"
+        );
+        assert_eq!(
+            shown(101, 1, 200, false),
+            "(100 more findings, in these or other sessions; a shorter period or a filter shows others)"
+        );
+        assert_eq!(shown(2, 2, 1, true), "(1 more finding; --limit shows more)");
+        assert_eq!(shown(101, 1, 200, true), "(100 more findings)");
     }
 }
