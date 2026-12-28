@@ -1475,6 +1475,8 @@ fn whatever_a_client_misses_it_ends_with_the_right_picture() {
                     time += 1;
                     calls.push((time, 0));
                 }
+                let forgotten = calls.len().saturating_sub(2 * LivePicture::MOST_EVENTS);
+                calls.drain(..forgotten);
             }
         }
         let events = calls.iter().map(|(from, to)| called(*from, *to)).collect();
