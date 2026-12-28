@@ -78,6 +78,8 @@ web_search = 0.01    # dollars per search
 from = 2026-12-01    # optional; without it, applies to all dates
 ```
 
+Lustrum has the system tell it about changes in a source, and looks for them itself every 2 seconds where the system can't, as in WSL and on network drives. If it chooses wrongly for a source, `mode = "watch"` or `mode = "poll"` in its entry decides it.
+
 A price here replaces everything that Lustrum knows about the price of that model from then on: calls in fast mode or limited to one region get no cost, and calls with a long context cost the normal rates.
 
 What was collected from a source stays when you remove it, or point it at another folder. A source with another name is another source, even if it has the same folder, and what was collected before keeps the old name. As long as `config.toml` names no source, the only one is called `default`. To carry on with it when you add others, give it that name instead of `windows`.
