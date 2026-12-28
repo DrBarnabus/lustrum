@@ -326,6 +326,11 @@ fn a_session_is_never_called_synced_wrongly_while_its_source_changes() {
         service.entry("work", "home") + "mode = 'poll'\n" + &service.entry("home", "away"),
         service.entry("home", "home") + &service.entry("work", "away"),
     ];
+    // A sync says nothing about a source that never had the session before.
+    service.configure(&configs[3]);
+    service.wait_until("both names have the session", |status| {
+        names(status) == ["home", "work"] && status.sources.iter().all(is_complete)
+    });
     let client = service.client();
     let started = Instant::now();
     let (mut synced, mut second) = (0, 1);
