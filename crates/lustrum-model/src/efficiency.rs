@@ -16,7 +16,7 @@ pub struct Efficiency {
     pub buckets: Vec<EfficiencyBucket>,
     /// What was inefficient in the sessions that count under the filter, in the order of [`Finding::compare`]. Each session
     /// is judged as a whole, and has the same findings as when it is asked for by itself. Those that ended before the
-    /// period or began after it are left out.
+    /// period or began after it are left out, and so are those with nothing involved that passes the rest of the filter.
     pub findings: FirstOf<Finding>,
 }
 

@@ -1,17 +1,18 @@
 //! The worker finds the same as whoever asks for one session, which is read from SQLite.
 
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range};
 
 use lustrum_model::{
-    Batch, ClientRequest, Compaction, DateRange, EfficiencyRequest, Evidence, Filter, Finding, FirstOf, Message,
-    ModelCall, ModelCallKind, Outcome, Positions, PriceOrigin, SessionKey, ThreadId, ThreadKey, Timestamp, Tokens,
-    ToolCall, ToolKind,
+    Batch, ClientRequest, Compaction, DateRange, EfficiencyRequest, Evidence, Filter, Finding, FirstOf, Location,
+    Message, ModelCall, ModelCallKind, Outcome, Positions, PriceOrigin, ProjectKey, Rule, SessionKey, ThreadId,
+    ThreadKey, Timestamp, Tokens, ToolCall, ToolKind,
 };
-use proptest::{collection::vec, option, prelude::*, sample::select};
+use proptest::{collection::vec, option, prelude::*, sample::select, test_runner::TestRunner};
 
 use super::{
     Fixture,
     facts::{AGENT, SOURCES, batch, client_request, main_thread, message},
+    filtered::Work,
     one_session::detail,
     work::*,
 };
@@ -26,12 +27,34 @@ pub fn found_in(fixture: &Fixture, session: &SessionKey) -> Vec<Finding> {
     findings.first
 }
 
-/// Those that aren't all before or after the range.
-pub fn ranked(findings: impl Iterator<Item = Finding>, range: &Range<Timestamp>) -> FirstOf<Finding> {
-    let overlaps = |finding: &Finding| finding.first_at < range.end && finding.last_at >= range.start;
-    let mut findings: Vec<_> = findings.filter(overlaps).collect();
-    findings.sort_by(Finding::compare);
-    FirstOf::new(findings.into_iter())
+/// Checks what was found in the sessions that count under a filter against `of_sessions`, all that these have. Returns
+/// the rules of those that had to pass, and of those that must not.
+pub fn assert_filtered(
+    found: &FirstOf<Finding>,
+    of_sessions: impl Iterator<Item = Finding>,
+    range: &Range<Timestamp>,
+    work: &Work,
+    filter: &Filter,
+) -> [Vec<Rule>; 2] {
+    let mut rules = [Vec::new(), Vec::new()];
+    let mut expected = Vec::new();
+    let (mut least, mut most) = (0, 0);
+    for finding in of_sessions.filter(|finding| finding.first_at < range.end && finding.last_at >= range.start) {
+        let passes = work.passes(&finding, filter);
+        if let Some(passes) = passes {
+            rules[usize::from(!passes)].push(finding.evidence.rule());
+        }
+        least += u64::from(passes == Some(true));
+        most += u64::from(passes != Some(false));
+        if passes.unwrap_or_else(|| found.first.contains(&finding)) {
+            expected.push(finding);
+        }
+    }
+    expected.sort_by(Finding::compare);
+    expected.truncate(FirstOf::<Finding>::MOST);
+    assert_eq!(found.first, expected, "{filter:?}");
+    assert!((least..=most).contains(&found.total), "{filter:?}");
+    rules
 }
 
 /// Few enough moments that much happens at the same one.
@@ -55,7 +78,12 @@ fn thread() -> impl Strategy<Value = ThreadKey> {
 
 fn model_call() -> impl Strategy<Value = ModelCall> {
     let kind = prop_oneof![5 => Just(ModelCallKind::Message), 1 => Just(ModelCallKind::Advisor)];
-    let model = prop_oneof![8 => Just("model-a"), 4 => Just("model-b"), 1 => Just("model-c")];
+    let model = prop_oneof![
+        8 => Just(Some("model-a")),
+        4 => Just(Some("model-b")),
+        1 => Just(Some("model-c")),
+        1 => Just(None),
+    ];
     let cache_read = select(vec![0, 40_000, 80_000, 180_000]);
     let uncached = select(vec![10, 60_000, 120_000]);
     (kind, model, cache_read, uncached, any::<bool>()).prop_map(|(kind, model, cache_read, uncached, is_written)| {
@@ -68,7 +96,8 @@ fn model_call() -> impl Strategy<Value = ModelCall> {
                 cache_write_5m: written,
                 ..Tokens::default()
             },
-            ..call(model, 0, 0)
+            model: model.map(str::to_owned),
+            ..call("", 0, 0)
         }
     })
 }
@@ -114,11 +143,30 @@ fn called() -> impl Strategy<Value = Called> {
     )
 }
 
+/// Reads or failures that are alike, also with those of other messages.
+fn row_of_calls() -> impl Strategy<Value = Vec<Called>> {
+    let alike = select(vec![
+        (ToolKind::FileRead, (5, Outcome::Succeeded, 10)),
+        (ToolKind::Shell, (120_001, Outcome::Failed, 100_001)),
+    ]);
+    (alike, vec((moment(), any::<bool>()), 1..5)).prop_map(|((kind, end), calls)| {
+        let call = |(at, has_exact_start)| Called {
+            kind,
+            about: Some("C:\\shop\\till.rs"),
+            at,
+            has_exact_start,
+            end: Some(end),
+        };
+        calls.into_iter().map(call).collect()
+    })
+}
+
 #[derive(Debug, Clone)]
 struct Said {
     source: usize,
     thread: ThreadKey,
     at: i64,
+    location: Option<Location>,
     model_calls: Vec<ModelCall>,
     /// How many of the calls it turned out to have, if it is read again.
     kept: Option<usize>,
@@ -130,11 +178,17 @@ prop_compose! {
         source in 0..SOURCES.len(),
         thread in thread(),
         at in moment(),
+        location in select(vec![
+            None,
+            Some(location(None, None)),
+            Some(location(Some("main"), None)),
+            Some(location(Some("till"), Some("/home/sam/till"))),
+        ]),
         model_calls in vec(model_call(), 0..4),
         kept in option::weighted(0.2, 1..3_usize),
-        tools in vec(called(), 0..5),
+        tools in prop_oneof![vec(called(), 0..5), row_of_calls()],
     ) -> Said {
-        Said { source, thread, at, model_calls, kept, tools }
+        Said { source, thread, at, location, model_calls, kept, tools }
     }
 }
 
@@ -200,6 +254,7 @@ impl Said {
             thread: self.thread.clone(),
             occurred_at: time(self.at),
             ended_at: time(self.at),
+            location: self.location.clone(),
             model_calls: self.model_calls.clone(),
             tool_calls,
             ..message(&id, 0)
@@ -214,22 +269,75 @@ impl Said {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 20, ..ProptestConfig::default() })]
+#[derive(Debug, Clone)]
+struct Period {
+    dates: DateRange,
+    range: Range<Timestamp>,
+}
 
-    #[test]
-    fn a_session_has_the_same_findings_whichever_way_they_are_asked_for(
+const ALL_TIME: Period = Period {
+    dates: DateRange {
+        first: None,
+        last: None,
+    },
+    range: i64::MIN..i64::MAX,
+};
+
+fn period() -> impl Strategy<Value = Period> {
+    let part = (0..3_i64, 1..3_i64).prop_map(|(first_day, days)| {
+        let first = date("2026-10-20")
+            .checked_add(jiff::Span::new().days(first_day))
+            .unwrap();
+        let last = first.checked_add(jiff::Span::new().days(days - 1)).unwrap();
+        let starts_at = time(0) + first_day * 24 * 60 * MINUTE;
+        Period {
+            dates: DateRange {
+                first: Some(first),
+                last: Some(last),
+            },
+            range: starts_at..starts_at + days * 24 * 60 * MINUTE,
+        }
+    });
+    prop_oneof![Just(ALL_TIME), part]
+}
+
+fn named(names: &[Option<&str>]) -> Vec<Option<String>> {
+    names.iter().map(|name| name.map(str::to_owned)).collect()
+}
+
+prop_compose! {
+    fn filter()(
+        period in period(),
+        models in select(vec![named(&[]), named(&[Some("model-a")]), named(&[Some("model-b"), None])]),
+        branches in select(vec![named(&[]), named(&[]), named(&[Some("till")]), named(&[Some("main"), None])]),
+        worktrees in prop_oneof![4 => Just(named(&[])), 1 => Just(named(&[None]))],
+        projects in select(vec![vec![], vec![], vec![Some("shop")], vec![None]]),
+        sources in prop_oneof![4 => Just(vec![]), 1 => Just(vec![SOURCES[1].to_owned()])],
+    ) -> (Filter, Range<Timestamp>) {
+        let key = |name| ProjectKey { root_path: project(name).root_path, host: None };
+        let filter = Filter {
+            projects: projects.into_iter().map(|name| name.map(key)).collect(),
+            models,
+            sources,
+            branches,
+            worktrees,
+            ..Filter::new("UTC", period.dates)
+        };
+        (filter, period.range)
+    }
+}
+
+prop_compose! {
+    fn batches()(
         said in vec(said(), 1..24),
-        compactions in vec(compacted(), 0..5),
+        compactions in vec(compacted(), 0..7),
         requests in vec(requested(), 0..3),
-        first_day in 0..3_i64,
-        days in 1..3_i64,
-    ) {
+    ) -> Vec<Batch> {
+        let numbered = requests.into_iter().enumerate();
         let mut batches = vec![Batch {
+            sessions: vec![session(SESSION, Some("shop")), session("session-2", None)],
             compactions,
-            client_requests: requests
-                .into_iter()
-                .enumerate()
+            client_requests: numbered
                 .map(|(number, request)| ClientRequest { id: format!("request-{number}"), ..request })
                 .collect(),
             ..batch("others")
@@ -237,23 +345,42 @@ proptest! {
         for (number, said) in said.iter().enumerate() {
             said.add_to(number, &mut batches);
         }
-        let (fixture, replica) = copy_of(batches);
-
-        let first = date("2026-10-20").checked_add(jiff::Span::new().days(first_day)).unwrap();
-        let last = first.checked_add(jiff::Span::new().days(days - 1)).unwrap();
-        let starts_at = time(0) + first_day * 24 * 60 * MINUTE;
-        let part = DateRange { first: Some(first), last: Some(last) };
-        for (dates, range) in [
-            (DateRange::default(), i64::MIN..i64::MAX),
-            (part, starts_at..starts_at + days * 24 * 60 * MINUTE),
-        ] {
-            let filter = Filter::new("UTC", dates);
-            let rows = sessions(&replica, filter.clone()).rows;
-            let found = rows.iter().flat_map(|row| found_in(&fixture, &row.session));
-            let expected = ranked(found, &range);
-            prop_assert_eq!(efficiency(&fixture, &replica, filter).findings, expected);
-        }
+        batches
     }
+}
+
+#[test]
+fn a_session_has_the_same_findings_whichever_way_they_are_asked_for_as_far_as_they_pass() {
+    let config = ProptestConfig {
+        cases: 20,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    };
+    let rules = RefCell::new([Vec::new(), Vec::new()]);
+    let cases = (batches(), vec(filter(), 4));
+    let result = TestRunner::new(config).run(&cases, |(batches, mut filters)| {
+        let (fixture, replica) = copy_of(batches);
+        let work = Work::read(&fixture);
+        filters.push((Filter::new("UTC", ALL_TIME.dates), ALL_TIME.range));
+        for (filter, range) in filters {
+            let rows = sessions(&replica, filter.clone()).rows;
+            let of_sessions = rows.iter().flat_map(|row| found_in(&fixture, &row.session));
+            let found = efficiency(&fixture, &replica, filter.clone()).findings;
+            let [passing, others] = assert_filtered(&found, of_sessions, &range, &work, &filter);
+            let [all_passing, all_others] = &mut *rules.borrow_mut();
+            all_passing.extend(passing);
+            all_others.extend(others);
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        panic!("{error}");
+    }
+    let [passing, others] = rules.into_inner();
+    for rule in Rule::ALL {
+        assert!(passing.contains(rule), "{rule:?} should have found something");
+    }
+    assert!(!others.is_empty(), "the filters should have left something out");
 }
 
 /// Each token costs 0.9 nano-dollars more than one that is read from the cache.
@@ -324,26 +451,40 @@ fn a_session_that_does_not_count_on_a_day_has_no_finding_there() {
 }
 
 #[test]
-fn a_filter_chooses_sessions_and_not_what_the_rules_see_of_them() {
-    let row = shell_calls("row", &["2026-10-20T12:00Z", "2026-10-20T12:01Z", "2026-10-20T12:02Z"]);
+fn a_finding_counts_as_a_whole_if_one_message_with_a_call_of_it_passes_the_filter() {
+    let failure = |id: &str, model, branch, starts_at| {
+        let mut batch = shell_calls(id, &[starts_at]);
+        let said = on_branch(branch, said_at(id, starts_at, vec![call(model, 1, 0)]));
+        batch.messages[0].location = said.location;
+        batch.messages[0].model_calls = said.model_calls;
+        batch
+    };
     let (fixture, replica) = copy_of([
-        row,
+        failure("one", "model-a", "main", "2026-10-20T12:00Z"),
+        failure("two", "model-b", "till", "2026-10-20T12:01Z"),
+        failure("three", "model-a", "main", "2026-10-20T12:02Z"),
         Batch {
             messages: vec![on_branch(
-                "till",
-                said_at("elsewhere", "2026-10-20T13:00Z", vec![call("model-b", 1, 0)]),
+                "elsewhere",
+                said_at("no-calls", "2026-10-20T13:00Z", vec![call("model-c", 1, 0)]),
             )],
-            ..batch("elsewhere")
+            ..batch("no-calls")
         },
     ]);
-    let found = |change: fn(&mut Filter)| {
-        let mut filter = Filter::new("UTC", DateRange::default());
-        change(&mut filter);
-        efficiency(&fixture, &replica, filter).findings.total
+    let failures = |models: &[Option<&str>], branches: &[Option<&str>]| {
+        let filter = Filter {
+            models: named(models),
+            branches: named(branches),
+            ..Filter::new("UTC", DateRange::default())
+        };
+        let found = efficiency(&fixture, &replica, filter).findings.first;
+        found.first().map(|one| one.evidence.count())
     };
-    assert_eq!(found(|filter| filter.branches = vec![Some("till".to_owned())]), 1);
-    assert_eq!(found(|filter| filter.models = vec![Some("model-b".to_owned())]), 1);
-    assert_eq!(found(|filter| filter.models = vec![Some("model-a".to_owned())]), 0);
+    assert_eq!(failures(&[Some("model-b")], &[]), Some(3));
+    assert_eq!(failures(&[], &[Some("till")]), Some(3));
+    assert_eq!(failures(&[Some("model-c")], &[]), None);
+    assert_eq!(failures(&[], &[Some("elsewhere")]), None);
+    assert_eq!(failures(&[Some("model-a")], &[Some("till")]), None);
 }
 
 #[test]
@@ -386,6 +527,14 @@ fn a_session_with_nothing_but_compactions_and_a_request_has_its_finding() {
         (&expected, &session)
     );
     assert_eq!(findings.first[0].involved[1].thread, ThreadId::Main);
+
+    // The request makes the session count, but has nothing to do with the compactions.
+    let filter = Filter {
+        models: named(&[Some("model-a")]),
+        ..Filter::new("UTC", DateRange::default())
+    };
+    assert_eq!(sessions(&replica, filter.clone()).total, 1);
+    assert_eq!(efficiency(&fixture, &replica, filter).findings.total, 0);
 }
 
 #[test]

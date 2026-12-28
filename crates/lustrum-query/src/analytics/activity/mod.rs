@@ -21,7 +21,7 @@ use crate::{
     QueryError,
     rows::{self, rows},
 };
-pub use compactions::{Compaction, compactions};
+pub use compactions::{Compaction, compactions, compactions_of};
 pub use levels::{Level, active_ms, active_ms_by_bucket, heatmap, peaks};
 
 /// Ordered by ID.

@@ -1,0 +1,146 @@
+//! What passes a filter, told from SQLite's own tables one fact at a time.
+
+use std::collections::HashMap;
+
+use lustrum_model::{Filter, Finding, Involved, Rule, SessionKey, ThreadId, Timestamp};
+
+use super::Fixture;
+
+struct Said {
+    row_id: i64,
+    session: SessionKey,
+    thread: ThreadId,
+    first_at: Timestamp,
+    last_at: Timestamp,
+    source: String,
+    branch: Option<String>,
+    worktree: Option<String>,
+    models: Vec<Option<String>>,
+}
+
+pub struct Work {
+    messages: HashMap<String, Said>,
+    message_of_call: HashMap<String, String>,
+}
+
+fn is_chosen<T: PartialEq>(chosen: &[T], value: &T) -> bool {
+    chosen.is_empty() || chosen.contains(value)
+}
+
+impl Said {
+    fn passes(&self, filter: &Filter) -> bool {
+        is_chosen(&filter.sources, &self.source)
+            && is_chosen(&filter.branches, &self.branch)
+            && is_chosen(&filter.worktrees, &self.worktree)
+            && (filter.models.is_empty() || self.models.iter().any(|model| filter.models.contains(model)))
+    }
+}
+
+impl Work {
+    pub fn read(fixture: &Fixture) -> Self {
+        let database = rusqlite::Connection::open(fixture.database()).unwrap();
+        let mut messages = database
+            .prepare(
+                "SELECT message.external_id AS message, message.id AS row_id, agent_type, session.external_id AS session,
+                        thread.external_id AS thread, occurred_at, message.ended_at AS ended_at,
+                        (SELECT source.name FROM source_item JOIN source ON source.id = source_id
+                         WHERE source_item.id = message.source_item_id) AS source,
+                        nullif(branch, '') AS branch, worktree
+                 FROM message JOIN thread ON thread.id = thread_id JOIN session ON session.id = session_id
+                      LEFT JOIN location ON location.id = location_id
+                 WHERE purpose IS NULL",
+            )
+            .unwrap();
+        let messages = messages.query_map([], |row| {
+            let thread: String = row.get("thread")?;
+            let said = Said {
+                row_id: row.get("row_id")?,
+                session: SessionKey {
+                    agent_type: row.get("agent_type")?,
+                    id: row.get("session")?,
+                },
+                thread: if thread.is_empty() {
+                    ThreadId::Main
+                } else {
+                    ThreadId::Subagent(thread)
+                },
+                first_at: row.get("occurred_at")?,
+                last_at: row.get("ended_at")?,
+                source: row.get("source")?,
+                branch: row.get("branch")?,
+                worktree: row.get("worktree")?,
+                models: Vec::new(),
+            };
+            Ok((row.get("message")?, said))
+        });
+        let mut messages: HashMap<String, Said> = messages.unwrap().collect::<Result<_, _>>().unwrap();
+
+        let mut models = database
+            .prepare(
+                "SELECT external_id, nullif(name, '') FROM model_call JOIN message ON message.id = message_id
+                        LEFT JOIN model ON model.id = model_id
+                 WHERE withdrawn = 0 AND purpose IS NULL",
+            )
+            .unwrap();
+        let models = models.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)));
+        for model in models.unwrap() {
+            let (message, model) = model.unwrap();
+            messages.get_mut(&message).unwrap().models.push(model);
+        }
+
+        let mut calls = database
+            .prepare(
+                "SELECT tool_call.external_id, message.external_id
+                 FROM tool_call JOIN message ON message.id = message_id",
+            )
+            .unwrap();
+        let calls = calls.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        Self {
+            messages,
+            message_of_call: calls.unwrap().collect::<Result<_, _>>().unwrap(),
+        }
+    }
+
+    /// The last message of its thread that has a record at or before it, or else the first one after it.
+    fn message_of_compaction(&self, session: &SessionKey, compaction: &Involved) -> Option<&Said> {
+        let of_thread = self
+            .messages
+            .values()
+            .filter(|said| said.session == *session && said.thread == compaction.thread);
+        // Records of the same moment are in this order: those that end a message, then those that begin one.
+        let records = of_thread.flat_map(|said| {
+            let is_only_record = said.first_at == said.last_at;
+            [
+                ((said.first_at, true, said.row_id), said),
+                ((said.last_at, is_only_record, said.row_id), said),
+            ]
+        });
+        let (before, after): (Vec<_>, Vec<_>) =
+            records.partition(|((recorded_at, ..), _)| *recorded_at <= compaction.occurred_at);
+        let last = before.into_iter().max_by_key(|(order, _)| *order);
+        let owner = last.or_else(|| after.into_iter().min_by_key(|(order, _)| *order));
+        owner.map(|(_, said)| said)
+    }
+
+    /// Whether anything involved in a finding passes a filter, apart from its dates and projects. `None` if nothing that
+    /// is listed does, but not all is listed.
+    pub fn passes(&self, finding: &Finding, filter: &Filter) -> Option<bool> {
+        let passes = |involved: &Involved| match finding.evidence.rule() {
+            Rule::LowCacheHit => self.messages[&involved.id].passes(filter),
+            Rule::ContextPressure => match self.message_of_compaction(&finding.session, involved) {
+                Some(said) => said.passes(filter),
+                None => {
+                    filter.sources.is_empty()
+                        && filter.models.is_empty()
+                        && is_chosen(&filter.branches, &None)
+                        && is_chosen(&filter.worktrees, &None)
+                }
+            },
+            _ => self.messages[&self.message_of_call[&involved.id]].passes(filter),
+        };
+        if finding.involved.iter().any(passes) {
+            return Some(true);
+        }
+        (finding.involved.len() as u64 == finding.evidence.count()).then_some(false)
+    }
+}

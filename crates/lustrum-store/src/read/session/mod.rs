@@ -304,6 +304,7 @@ impl Threads {
                     occurred_at: row.occurred_at,
                     context_tokens: row.tokens.context(),
                     cache_read_tokens: row.tokens.cache_read,
+                    passes_filter: true,
                 });
                 if row.model.is_some() {
                     thread.detail.model = row.model;
@@ -349,6 +350,7 @@ impl Threads {
                 ended_at: call.ended_at,
                 outcome: call.outcome,
                 result_bytes: call.result_bytes,
+                passes_filter: true,
             });
             if !tools.contains_key(&tool.name) {
                 tools.insert(tool.name.clone(), tool);
@@ -395,6 +397,7 @@ impl Threads {
                 id: &row.compaction.id,
                 occurred_at,
                 tokens_before: row.compaction.tokens_before,
+                passes_filter: true,
             });
             thread.detail.compactions.push(row.compaction);
             Ok(())

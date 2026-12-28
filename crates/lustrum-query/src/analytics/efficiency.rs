@@ -35,7 +35,7 @@ pub fn efficiency(
 
     let selection = Selection::create(connection, filter)?;
     let usage = Usage::read(connection, &selection, None, &starts, range.end)?;
-    let findings = findings(connection, &main_database, &usage.sessions(), &range)?;
+    let findings = findings(connection, &main_database, &selection, &usage.sessions(), &range)?;
     drop(main_database);
     let used = usage.by_bucket()?;
     let outcomes = tools::outcomes(connection, &selection, &range, &starts)?;
@@ -65,19 +65,19 @@ pub fn efficiency(
     })
 }
 
-fn by_bucket(compactions: &[Compaction], starts: &[Timestamp]) -> Vec<Vec<Compaction>> {
+fn by_bucket<'a>(compactions: &'a [Compaction], starts: &[Timestamp]) -> Vec<Vec<&'a Compaction>> {
     let mut buckets = vec![Vec::new(); starts.len()];
     for compaction in compactions {
         let bucket = starts.partition_point(|&start| start <= compaction.occurred_at);
         if let Some(bucket) = bucket.checked_sub(1).and_then(|bucket| buckets.get_mut(bucket)) {
-            bucket.push(*compaction);
+            bucket.push(compaction);
         }
     }
     buckets
 }
 
 /// The smallest size that at least half of them don't exceed, as for the times of tool calls.
-fn median_size(compactions: &[Compaction]) -> Option<u64> {
+fn median_size(compactions: &[&Compaction]) -> Option<u64> {
     let mut sizes: Vec<_> = compactions
         .iter()
         .filter_map(|compaction| compaction.tokens_before)

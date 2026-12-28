@@ -22,22 +22,32 @@ struct Group {
     last_at: Timestamp,
     /// The weight of each.
     listed: Vec<(u64, Involved)>,
+    /// Whether any does, listed or not.
+    passes_filter: bool,
+}
+
+struct Member {
+    weight: u64,
+    involved: Involved,
+    passes_filter: bool,
 }
 
 impl Group {
-    fn new(weight: u64, first: Involved) -> Self {
+    fn new(first: Member) -> Self {
         Self {
             count: 1,
-            first_at: first.occurred_at,
-            last_at: first.occurred_at,
-            listed: vec![(weight, first)],
+            first_at: first.involved.occurred_at,
+            last_at: first.involved.occurred_at,
+            listed: vec![(first.weight, first.involved)],
+            passes_filter: first.passes_filter,
         }
     }
 
-    fn add(&mut self, weight: u64, next: Involved) {
+    fn add(&mut self, next: Member) {
         self.count += 1;
-        self.last_at = next.occurred_at;
-        self.listed.push((weight, next));
+        self.last_at = next.involved.occurred_at;
+        self.passes_filter |= next.passes_filter;
+        self.listed.push((next.weight, next.involved));
         if self.listed.len() > MOST_INVOLVED {
             let numbered = self.listed.iter().enumerate();
             let least = numbered.min_by_key(|(index, (weight, _))| (*weight, Reverse(*index)));
@@ -67,6 +77,10 @@ pub struct Found {
 }
 
 impl Found {
+    pub fn passes_filter(&self) -> bool {
+        self.group.passes_filter
+    }
+
     pub fn of(self, session: &SessionKey) -> Finding {
         Finding {
             session: session.clone(),
@@ -81,11 +95,15 @@ impl Found {
 }
 
 impl CallFacts<'_> {
-    fn involved(&self) -> Involved {
-        Involved {
-            thread: self.thread.clone(),
-            id: self.id.to_owned(),
-            occurred_at: self.started_at,
+    fn member(&self, weight: u64) -> Member {
+        Member {
+            weight,
+            involved: Involved {
+                thread: self.thread.clone(),
+                id: self.id.to_owned(),
+                occurred_at: self.started_at,
+            },
+            passes_filter: self.passes_filter,
         }
     }
 
@@ -111,8 +129,8 @@ impl RepeatedFailures {
             Outcome::Failed => {
                 self.rows
                     .entry(call.called())
-                    .and_modify(|failures| failures.add(0, call.involved()))
-                    .or_insert_with(|| Group::new(0, call.involved()));
+                    .and_modify(|failures| failures.add(call.member(0)))
+                    .or_insert_with(|| Group::new(call.member(0)));
                 None
             }
             Outcome::Succeeded if self.rows.is_empty() => None,
@@ -149,16 +167,16 @@ struct Sum {
 }
 
 impl Sum {
-    fn new(amount: u64, call: Involved) -> Self {
+    fn new(amount: u64, call: &CallFacts<'_>) -> Self {
         Self {
-            calls: Group::new(amount, call),
+            calls: Group::new(call.member(amount)),
             largest: amount,
             total: amount,
         }
     }
 
-    fn add(&mut self, amount: u64, call: Involved) {
-        self.calls.add(amount, call);
+    fn add(&mut self, amount: u64, call: &CallFacts<'_>) {
+        self.calls.add(call.member(amount));
         self.largest = self.largest.max(amount);
         self.total = self.total.saturating_add(amount);
     }
@@ -177,8 +195,8 @@ impl OversizedResults {
         }
         self.by_tool
             .entry((call.thread.clone(), call.tool.to_owned()))
-            .and_modify(|sum| sum.add(bytes, call.involved()))
-            .or_insert_with(|| Sum::new(bytes, call.involved()));
+            .and_modify(|sum| sum.add(bytes, call))
+            .or_insert_with(|| Sum::new(bytes, call));
     }
 
     pub fn finish(self) -> impl Iterator<Item = Found> {
@@ -219,8 +237,8 @@ impl SlowTools {
         };
         self.by_descriptor
             .entry(call.called())
-            .and_modify(|sum| sum.add(elapsed_ms, call.involved()))
-            .or_insert_with(|| Sum::new(elapsed_ms, call.involved()));
+            .and_modify(|sum| sum.add(elapsed_ms, call))
+            .or_insert_with(|| Sum::new(elapsed_ms, call));
     }
 
     pub fn finish(self) -> impl Iterator<Item = Found> {
@@ -274,10 +292,10 @@ impl RepeatedReads {
         let of_file = self.by_file.entry(file(path).into_owned()).or_default();
         of_file
             .entry((call.thread.clone(), result_bytes))
-            .and_modify(|reads| reads.reads.add(0, call.involved()))
+            .and_modify(|reads| reads.reads.add(call.member(0)))
             .or_insert_with(|| Reads {
                 path: path.to_owned(),
-                reads: Group::new(0, call.involved()),
+                reads: Group::new(call.member(0)),
             });
     }
 
@@ -323,14 +341,18 @@ pub struct ContextPressure {
 
 impl ContextPressure {
     pub fn add(&mut self, compaction: &CompactionFacts<'_>) {
-        let involved = Involved {
-            thread: compaction.thread.clone(),
-            id: compaction.id.to_owned(),
-            occurred_at: compaction.occurred_at,
+        let member = Member {
+            weight: 0,
+            involved: Involved {
+                thread: compaction.thread.clone(),
+                id: compaction.id.to_owned(),
+                occurred_at: compaction.occurred_at,
+            },
+            passes_filter: compaction.passes_filter,
         };
         match &mut self.compactions {
-            Some(compactions) => compactions.add(0, involved),
-            None => self.compactions = Some(Group::new(0, involved)),
+            Some(compactions) => compactions.add(member),
+            None => self.compactions = Some(Group::new(member)),
         }
         self.in_subagents += u64::from(*compaction.thread != ThreadId::Main);
         self.largest_tokens_before = self.largest_tokens_before.max(compaction.tokens_before);
@@ -373,6 +395,7 @@ struct MessageUse<M> {
     context_tokens: u64,
     cache_read_tokens: u64,
     uncached_tokens: u64,
+    passes_filter: bool,
 }
 
 impl<M> Default for LowCacheHits<M> {
@@ -422,6 +445,7 @@ impl<M: Copy + PartialEq> LowCacheHits<M> {
                     context_tokens,
                     cache_read_tokens,
                     uncached_tokens,
+                    passes_filter: step.passes_filter,
                 });
             }
         }
@@ -467,6 +491,9 @@ fn found_misses<M, E>(
     messages: Vec<MessageUse<M>>,
     look_up: &mut impl FnMut(M) -> Result<MissedCache, E>,
 ) -> Result<Option<Found>, E> {
+    if !messages.iter().any(|message| message.passes_filter) {
+        return Ok(None);
+    }
     let mut group: Option<Group> = None;
     let (mut cache_read_tokens, mut uncached_tokens) = (0_u64, 0_u64);
     let mut avoidable_nanodollars = Some(0_u64);
@@ -477,14 +504,18 @@ fn found_misses<M, E>(
         avoidable_nanodollars = avoidable_nanodollars
             .zip(missed.avoidable_nanodollars)
             .and_then(|(sum, more)| sum.checked_add(more));
-        let involved = Involved {
-            thread: thread.clone(),
-            id: missed.message_id,
-            occurred_at: message.occurred_at,
+        let member = Member {
+            weight: message.uncached_tokens,
+            involved: Involved {
+                thread: thread.clone(),
+                id: missed.message_id,
+                occurred_at: message.occurred_at,
+            },
+            passes_filter: message.passes_filter,
         };
         match &mut group {
-            Some(group) => group.add(message.uncached_tokens, involved),
-            None => group = Some(Group::new(message.uncached_tokens, involved)),
+            Some(group) => group.add(member),
+            None => group = Some(Group::new(member)),
         }
     }
     Ok(group.map(|group| {

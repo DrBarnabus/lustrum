@@ -11,7 +11,8 @@ use lustrum_model::{
 
 use super::{
     Fixture,
-    findings::{found_in, ranked},
+    filtered::Work,
+    findings::{assert_filtered, found_in},
     sessions::{every_order, pages},
     tools::detail_of_descriptor,
     work::*,
@@ -210,12 +211,18 @@ fn assert_tools_agree(replica: &Replica, filter: &Filter, report: &ToolReport, s
     }
 }
 
-fn assert_findings_agree(efficiency: &Efficiency, page: &SessionPage, by_session: &HashMap<SessionKey, Vec<Finding>>) {
+fn assert_findings_agree(
+    efficiency: &Efficiency,
+    page: &SessionPage,
+    by_session: &HashMap<SessionKey, Vec<Finding>>,
+    work: &Work,
+    filter: &Filter,
+) {
     let period = efficiency.period.unwrap();
     let start = |date: Date| date.in_tz(LONDON).unwrap().timestamp().as_millisecond();
     let range = start(period.first)..start(period.last.tomorrow().unwrap());
     let of_sessions = page.rows.iter().flat_map(|row| &by_session[&row.session]);
-    assert_eq!(efficiency.findings, ranked(of_sessions.cloned(), &range));
+    assert_filtered(&efficiency.findings, of_sessions.cloned(), &range, work, filter);
 }
 
 fn assert_efficiency_agrees(buckets: &[EfficiencyBucket], overview: &Overview, tools: &ToolReport) {
@@ -238,6 +245,7 @@ fn every_request_gives_the_same_numbers_for_the_same_filter() {
     let findings = sessions.map(|row| (row.session.clone(), found_in(&fixture, &row.session)));
     let findings = findings.collect();
     assert!(efficiency(&fixture, &replica, all_time).findings.total > FirstOf::<Finding>::MOST as u64);
+    let work = Work::read(&fixture);
     for filter in filters(&replica) {
         let overview = overview(&replica, filter.clone());
         assert!(overview.totals.sessions > 0, "{filter:?}");
@@ -257,7 +265,7 @@ fn every_request_gives_the_same_numbers_for_the_same_filter() {
 
         let efficiency = efficiency(&fixture, &replica, filter.clone());
         assert_eq!(efficiency.period, overview.period);
-        assert_findings_agree(&efficiency, &page, &findings);
+        assert_findings_agree(&efficiency, &page, &findings, &work, &filter);
         assert_efficiency_agrees(&efficiency.buckets, &overview, &by_tool);
         let starts: Vec<_> = efficiency.buckets.iter().map(|bucket| bucket.starts_at).collect();
         assert_tools_agree(&replica, &filter, &by_tool, &starts);

@@ -19,6 +19,8 @@ pub struct CallFacts<'a> {
     pub ended_at: Option<Timestamp>,
     pub outcome: Option<Outcome>,
     pub result_bytes: Option<u64>,
+    /// Whether it passes the filter that the findings are wanted for.
+    pub passes_filter: bool,
 }
 
 /// One internal step of a message. Neither an advisor call nor a client request is one.
@@ -31,6 +33,7 @@ pub struct StepFacts<'a, M> {
     /// New input, cache reads and cache writes.
     pub context_tokens: u64,
     pub cache_read_tokens: u64,
+    pub passes_filter: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -40,6 +43,7 @@ pub struct CompactionFacts<'a> {
     pub id: &'a str,
     pub occurred_at: Timestamp,
     pub tokens_before: Option<u64>,
+    pub passes_filter: bool,
 }
 
 /// What has to be looked up about a message with a low cache hit rate.
@@ -54,6 +58,8 @@ pub struct MissedCache {
 
 /// Applies every rule to the facts of one session, which are added in the order of time: first all its compactions, and
 /// then its steps and tool calls, in any order between those two. The steps of a message follow one another.
+///
+/// The rules see everything, but a finding counts only if something that is involved in it passes the filter.
 ///
 /// It keeps only what may still become a finding. `M` is whatever the caller knows a message by.
 #[derive(Debug)]
@@ -98,7 +104,8 @@ impl<M: Copy + PartialEq> Detector<M> {
         self.slow_tools.add(call);
     }
 
-    /// Returns every finding, in the order of [`Finding::compare`]. Only messages with a low cache hit rate are looked up.
+    /// Returns every finding that counts, in the order of [`Finding::compare`]. Only the messages of one about low cache
+    /// hit rates are looked up.
     pub fn finish<E>(
         self,
         session: &SessionKey,
@@ -112,6 +119,7 @@ impl<M: Copy + PartialEq> Detector<M> {
             .chain(self.slow_tools.finish())
             .chain(self.context_pressure.finish())
             .chain(self.low_cache_hits.finish(look_up)?);
+        let found = found.filter(Found::passes_filter);
         let mut findings: Vec<_> = found.map(|found| found.of(session)).collect();
         findings.sort_unstable_by(Finding::compare);
         Ok(findings)

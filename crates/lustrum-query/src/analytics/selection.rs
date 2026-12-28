@@ -95,8 +95,11 @@ impl Selection {
     }
 
     pub fn of_facts(&self) -> String {
+        self.of_sessions().to_owned() + &self.of_places()
+    }
+
+    fn of_places(&self) -> String {
         [
-            (self.has_sessions, " AND session_id IN (SELECT id FROM chosen_session)"),
             (self.has_sources, " AND source_id IN (SELECT id FROM chosen_source)"),
             (
                 self.has_locations,
@@ -106,6 +109,12 @@ impl Selection {
         .iter()
         .filter_map(|&(is_needed, condition)| is_needed.then_some(condition))
         .collect()
+    }
+
+    /// An expression that tells whether a fact of a session that passes also passes by itself. `calls` is as for
+    /// [`Self::of_messages`].
+    pub fn passes(&self, calls: &str) -> String {
+        format!("(true {} {})", self.of_places(), self.of_messages(calls))
     }
 
     pub fn of_models(&self) -> &'static str {

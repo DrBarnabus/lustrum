@@ -13,30 +13,15 @@ use lustrum_model::{
 };
 use lustrum_store::{MissedCaches, SessionNames, Snapshot};
 
-use super::grouping::id_list;
+use super::{
+    activity::{Compaction, compactions_of},
+    grouping::id_list,
+    selection::Selection,
+};
 use crate::{
     QueryError,
     rows::{self, rows},
 };
-
-/// The steps and tool calls of the sessions in $1, one session after another.
-const FACTS: &str = "
-    SELECT session_id, thread_id, occurred_at AS moment, message_id AS id, position,
-           (input_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens)::UBIGINT
-               AS context_tokens,
-           cache_read_tokens::UBIGINT AS cache_read_tokens
-    FROM model_call WHERE is_step_of_message AND session_id IN (SELECT unnest($1::BIGINT[]))
-    UNION ALL BY NAME
-    SELECT session_id, thread_id, started_at AS moment, tool_call.id, external_id, tool_id, value AS descriptor,
-           has_exact_start, ended_at, outcome, result_bytes::UBIGINT AS result_bytes
-    FROM tool_call LEFT JOIN descriptor ON descriptor.id = descriptor_id
-    WHERE session_id IN (SELECT unnest($1::BIGINT[]))
-    ORDER BY session_id, moment, id, position";
-
-const COMPACTIONS: &str = "
-    SELECT session_id, thread_id, external_id, occurred_at, tokens_before::UBIGINT AS tokens_before
-    FROM compaction WHERE session_id IN (SELECT unnest($1::BIGINT[]))
-    ORDER BY occurred_at, external_id, thread_id";
 
 const TOOLS: &str = "SELECT id, name, kind FROM tool";
 
@@ -56,14 +41,7 @@ rows! {
         ended_at: Option<i64>,
         outcome: Option<String>,
         result_bytes: Option<u64>,
-    }
-
-    struct Compaction {
-        session_id: i64,
-        thread_id: i64,
-        external_id: String,
-        occurred_at: i64,
-        tokens_before: Option<u64>,
+        passes_filter: bool,
     }
 
     struct NamedTool {
@@ -73,15 +51,17 @@ rows! {
     }
 }
 
-/// What is inefficient in these sessions, as far as it isn't all before or after the range. The rules see all of a
-/// session, however little of it is in the range.
+/// What is inefficient in these sessions, which must be ones that pass the filter, as far as something involved passes it
+/// as well and not all of it is before or after the range. The rules see all of a session, however little of it is in the
+/// range or passes.
 pub fn findings(
     connection: &Connection,
     main_database: &Snapshot<'_>,
+    selection: &Selection,
     sessions: &HashSet<i64>,
     range: &Range<Timestamp>,
 ) -> Result<FirstOf<Finding>, QueryError> {
-    let ids = || [id_list(sessions.iter().copied().map(Some))];
+    let ids = || id_list(sessions.iter().copied().map(Some));
     let tools = tools(connection)?;
     let mut search = Search {
         main_database,
@@ -90,17 +70,15 @@ pub fn findings(
         range,
         found: FirstOf::new([].into_iter()),
     };
-    rows::read(
-        &mut connection.prepare(COMPACTIONS)?,
-        ids(),
-        |compaction: Compaction| {
-            let of_session = search.compactions.entry(compaction.session_id).or_default();
-            of_session.push(compaction);
-        },
-    )?;
+    let mut compactions = compactions_of(connection, selection, ids())?;
+    compactions.sort_by(|one, other| in_time(one).cmp(&in_time(other)));
+    for compaction in compactions {
+        let of_session = search.compactions.entry(compaction.session_id).or_default();
+        of_session.push(compaction);
+    }
 
     let mut current: Option<Session> = None;
-    rows::try_read(&mut connection.prepare(FACTS)?, ids(), |fact: Fact| {
+    rows::try_read(&mut connection.prepare(&facts(selection))?, [ids()], |fact: Fact| {
         if current.as_ref().is_none_or(|session| session.id != fact.session_id) {
             let next = search.start(fact.session_id)?;
             if let Some(finished) = current.replace(next) {
@@ -117,6 +95,30 @@ pub fn findings(
     }
     search.finish_those_that_only_compacted()?;
     Ok(search.found)
+}
+
+/// Orders the compactions of a session as [`Snapshot::session`] reads them.
+fn in_time(compaction: &Compaction) -> (Timestamp, &str, i64) {
+    (compaction.occurred_at, &compaction.external_id, compaction.thread_id)
+}
+
+/// The steps and tool calls of the sessions in $1, one session after another.
+fn facts(selection: &Selection) -> String {
+    let passes = selection.passes("own_call");
+    format!(
+        "WITH own_call AS (SELECT * FROM model_call WHERE session_id IN (SELECT unnest($1::BIGINT[])))
+         SELECT session_id, thread_id, occurred_at AS moment, message_id AS id, position,
+                (input_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens)::UBIGINT
+                    AS context_tokens,
+                cache_read_tokens::UBIGINT AS cache_read_tokens, {passes} AS passes_filter
+         FROM own_call WHERE is_step_of_message
+         UNION ALL BY NAME
+         SELECT session_id, thread_id, started_at AS moment, tool_call.id, external_id, tool_id, value AS descriptor,
+                has_exact_start, ended_at, outcome, result_bytes::UBIGINT AS result_bytes, {passes} AS passes_filter
+         FROM tool_call LEFT JOIN descriptor ON descriptor.id = descriptor_id
+         WHERE session_id IN (SELECT unnest($1::BIGINT[]))
+         ORDER BY session_id, moment, id, position"
+    )
 }
 
 /// What each tool is called, and its kind.
@@ -154,6 +156,7 @@ impl Session {
             id: &compaction.external_id,
             occurred_at: compaction.occurred_at,
             tokens_before: compaction.tokens_before,
+            passes_filter: compaction.passes_filter,
         });
         Ok(())
     }
@@ -167,6 +170,7 @@ impl Session {
                 occurred_at: fact.moment,
                 context_tokens: known(fact.context_tokens)?,
                 cache_read_tokens: known(fact.cache_read_tokens)?,
+                passes_filter: fact.passes_filter,
             });
             return Ok(());
         };
@@ -183,6 +187,7 @@ impl Session {
             ended_at: fact.ended_at,
             outcome: outcome.transpose()?,
             result_bytes: fact.result_bytes,
+            passes_filter: fact.passes_filter,
         });
         Ok(())
     }

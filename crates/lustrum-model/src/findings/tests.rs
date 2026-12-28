@@ -30,6 +30,7 @@ fn called<'a>(id: &'a str, started_at: Timestamp, outcome: impl Into<Option<Outc
         ended_at: outcome.map(|_| started_at + 1_000),
         outcome,
         result_bytes: Some(10),
+        passes_filter: true,
     }
 }
 
@@ -575,6 +576,7 @@ fn compacted(threads: &[ThreadId]) -> Detector<usize> {
             id: &format!("compaction-{at}"),
             occurred_at: at,
             tokens_before: (at != 1).then(|| 150_000 - at.unsigned_abs()),
+            passes_filter: true,
         });
     }
     detector
@@ -618,6 +620,7 @@ mod low_cache_hit {
             occurred_at: message as Timestamp * 60_000,
             context_tokens: cache_read + uncached,
             cache_read_tokens: cache_read,
+            passes_filter: true,
         }
     }
 
@@ -726,6 +729,7 @@ mod low_cache_hit {
                     id: "compaction",
                     occurred_at: *occurred_at,
                     tokens_before: None,
+                    passes_filter: true,
                 });
             }
             let messages = [FIRST, MISS, MISS, MISS].map(|steps| (&MAIN, steps));
@@ -782,6 +786,83 @@ mod low_cache_hit {
             detector.add_step(&step(&MAIN, message, (0, 120_000)));
         }
         assert_eq!(detector.finish(&session("session-1"), Err), Err(1));
+    }
+}
+
+mod filter {
+    use super::*;
+
+    /// How many findings each rule has if only this one of 25 calls, compactions and messages passes.
+    fn found(passing: Option<usize>) -> Vec<(Rule, u64)> {
+        let ids: Vec<_> = (0..25).map(|number| format!("call-{number}")).collect();
+        let mut detector = Detector::default();
+        for (number, id) in ids.iter().enumerate() {
+            detector.add_compaction(&CompactionFacts {
+                thread: &MAIN,
+                id,
+                occurred_at: number as Timestamp,
+                tokens_before: None,
+                passes_filter: Some(number) == passing,
+            });
+        }
+        for (number, id) in ids.iter().enumerate() {
+            let started_at = 100 + number as Timestamp;
+            detector.add_step(&StepFacts {
+                thread: &MAIN,
+                message: number,
+                occurred_at: started_at,
+                context_tokens: 200_000,
+                cache_read_tokens: 0,
+                passes_filter: Some(number) == passing,
+            });
+            let call = CallFacts {
+                ended_at: Some(started_at + 200_000),
+                result_bytes: Some(200_000),
+                passes_filter: Some(number) == passing,
+                ..called(id, started_at, Outcome::Failed)
+            };
+            detector.add_tool_call(&call);
+            detector.add_tool_call(&CallFacts {
+                tool: "Read",
+                kind: ToolKind::FileRead,
+                descriptor: Some("a.png"),
+                outcome: Some(Outcome::Succeeded),
+                has_exact_start: false,
+                ..call
+            });
+        }
+        let look_up = |message: usize| match passing {
+            Some(_) => Ok(MissedCache {
+                message_id: message.to_string(),
+                avoidable_nanodollars: Some(1),
+            }),
+            None => Err(()),
+        };
+        let findings = detector.finish(&session("session-1"), look_up).unwrap();
+        findings
+            .iter()
+            .map(|finding| (finding.evidence.rule(), finding.evidence.count()))
+            .collect()
+    }
+
+    #[test]
+    fn a_finding_counts_as_a_whole_if_anything_involved_passes_even_if_it_is_not_listed() {
+        // The first message can't have hit the cache, and isn't involved.
+        for passing in [1, 12, 24] {
+            let mut found = found(Some(passing));
+            found.sort();
+            let counts = Rule::ALL.iter().map(|&rule| match rule {
+                Rule::LowCacheHit => (rule, 24),
+                _ => (rule, 25),
+            });
+            assert_eq!(found, counts.collect::<Vec<_>>(), "{passing}");
+        }
+        assert!(!found(Some(0)).iter().any(|(rule, _)| *rule == Rule::LowCacheHit));
+    }
+
+    #[test]
+    fn a_finding_does_not_count_and_is_not_looked_up_if_nothing_involved_passes() {
+        assert_eq!(found(None), []);
     }
 }
 
@@ -853,6 +934,7 @@ mod order {
                 occurred_at: 9,
                 context_tokens: 120_000,
                 cache_read_tokens: 0,
+                passes_filter: true,
             });
         }
         for at in 0..5 {
