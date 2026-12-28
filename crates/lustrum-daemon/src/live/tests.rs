@@ -606,6 +606,9 @@ fn an_agent_that_was_only_launched_is_at_work() {
     });
     desk.collect(&[answer]);
     assert_eq!(desk.active_subagents(), 1);
+
+    desk.collect(&[message("msg_4", thread_of("session-1", None), at)]);
+    assert_eq!(desk.active_subagents(), 1, "whatever else happens");
 }
 
 #[test]
