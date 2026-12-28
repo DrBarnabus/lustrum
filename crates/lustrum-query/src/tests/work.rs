@@ -291,7 +291,7 @@ pub fn tools(replica: &Replica, filter: Filter, selected: Option<&str>) -> Tools
 pub fn efficiency(fixture: &Fixture, replica: &Replica, filter: Filter) -> Efficiency {
     let mut reader = fixture.reader();
     let request = EfficiencyRequest { filter };
-    replica.efficiency(&request, &reader.snapshot().unwrap()).unwrap()
+    replica.efficiency(&request, reader.snapshot().unwrap()).unwrap()
 }
 
 pub fn costs_and_sessions(rows: &[BreakdownRow]) -> Vec<(Group, Cost, u64)> {

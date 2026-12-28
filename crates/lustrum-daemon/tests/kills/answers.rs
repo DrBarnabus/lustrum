@@ -128,7 +128,7 @@ impl State {
             Request::Tools(request) => Answer::Tools(Box::new(replica.tools(request).unwrap())),
             Request::Efficiency(request) => {
                 let snapshot = self.store.snapshot().unwrap();
-                Answer::Efficiency(replica.efficiency(request, &snapshot).unwrap())
+                Answer::Efficiency(replica.efficiency(request, snapshot).unwrap())
             }
             Request::Session(SessionRequest { id, agent_type, .. }) => {
                 let snapshot = self.store.snapshot().unwrap();

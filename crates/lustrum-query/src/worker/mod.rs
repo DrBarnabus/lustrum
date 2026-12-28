@@ -118,16 +118,20 @@ fn answer_all(files: &Files, requests: &Receiver<Request>, output: &mut impl Wri
 }
 
 fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -> Result<Reply, ReplicaError> {
-    let snapshot = replica.catch_up(store)?;
     let answer = match request {
-        Request::CatchUp => Ok(Answer::CaughtUp(replica.position().into())),
-        Request::Overview(request) => replica
+        Request::CatchUp => Ok(Answer::CaughtUp(caught_up(replica, store)?.position().into())),
+        Request::Overview(request) => caught_up(replica, store)?
             .overview(request)
             .map(|overview| Answer::Overview(Box::new(overview))),
-        Request::Report(request) => replica.report(request).map(Answer::Report),
-        Request::Sessions(request) => replica.sessions(request).map(Answer::Sessions),
-        Request::Tools(request) => replica.tools(request).map(|tools| Answer::Tools(Box::new(tools))),
-        Request::Efficiency(request) => replica.efficiency(request, &snapshot).map(Answer::Efficiency),
+        Request::Report(request) => caught_up(replica, store)?.report(request).map(Answer::Report),
+        Request::Sessions(request) => caught_up(replica, store)?.sessions(request).map(Answer::Sessions),
+        Request::Tools(request) => caught_up(replica, store)?
+            .tools(request)
+            .map(|tools| Answer::Tools(Box::new(tools))),
+        Request::Efficiency(request) => {
+            let main_database = replica.catch_up(store)?;
+            replica.efficiency(request, main_database).map(Answer::Efficiency)
+        }
     };
     Ok(match answer {
         Ok(answer) => Reply::Answered {
@@ -136,6 +140,12 @@ fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -
         },
         Err(error) => Reply::Refused(refusal(error)?),
     })
+}
+
+/// Lets go of the main database at once, because SQLite's log can only grow while somebody still reads an older state.
+fn caught_up<'a>(replica: &'a mut Replica, store: &mut ReadOnlyStore) -> Result<&'a Replica, ReplicaError> {
+    drop(replica.catch_up(store)?);
+    Ok(replica)
 }
 
 fn refusal(error: QueryError) -> Result<Refusal, ReplicaError> {

@@ -16,7 +16,7 @@ use crate::QueryError;
 
 pub fn efficiency(
     connection: &Connection,
-    main_database: &Snapshot<'_>,
+    main_database: Snapshot<'_>,
     request: &EfficiencyRequest,
 ) -> Result<Efficiency, QueryError> {
     let filter = &request.filter;
@@ -35,6 +35,8 @@ pub fn efficiency(
 
     let selection = Selection::create(connection, filter)?;
     let usage = Usage::read(connection, &selection, None, &starts, range.end)?;
+    let findings = findings(connection, &main_database, &usage.sessions(), &range)?;
+    drop(main_database);
     let used = usage.by_bucket()?;
     let outcomes = tools::outcomes(connection, &selection, &range, &starts)?;
     let compactions = activity::compactions(connection, &selection, &range)?;
@@ -59,7 +61,7 @@ pub fn efficiency(
                 }
             })
             .collect(),
-        findings: findings(connection, main_database, &usage.sessions(), &range)?,
+        findings,
     })
 }
 

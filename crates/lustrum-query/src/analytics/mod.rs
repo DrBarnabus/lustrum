@@ -67,11 +67,12 @@ impl Replica {
     }
 
     /// Looks up in the main database what the copy lacks. That must be as it was when the copy was last brought up to date,
-    /// or else it is an error, because by now a message can have other steps and prices than in the copy.
+    /// or else it is an error, because by now a message can have other steps and prices than in the copy. Lets go of it as
+    /// soon as it can.
     pub fn efficiency(
         &self,
         request: &EfficiencyRequest,
-        main_database: &Snapshot<'_>,
+        main_database: Snapshot<'_>,
     ) -> Result<Efficiency, QueryError> {
         if main_database.position() != self.position() {
             return Err(QueryError::OutOfStep);

@@ -405,28 +405,24 @@ fn a_cost_is_looked_up_as_the_copy_has_it_whatever_is_stored_meanwhile() {
     let request = EfficiencyRequest {
         filter: Filter::new("UTC", DateRange::default()),
     };
-    let mut reader = fixture.reader();
-    let found = |replica: &Replica, snapshot: &lustrum_store::Snapshot<'_>| {
-        let findings = replica.efficiency(&request, snapshot).unwrap().findings.first;
+    let (mut reader, mut later_reader) = (fixture.reader(), fixture.reader());
+    let found = |replica: &Replica, main_database| {
+        let findings = replica.efficiency(&request, main_database).unwrap().findings.first;
         findings.iter().map(|one| one.avoidable_nanodollars).collect::<Vec<_>>()
     };
-    let snapshot = replica.catch_up(&mut reader).unwrap();
-    assert_eq!(found(&replica, &snapshot), [Some(216_000)]);
+    let as_at_first = replica.catch_up(&mut reader).unwrap();
 
     let mut dearer = prices();
     dearer[0].rates.input *= 2;
     fixture.store.replace_prices(PriceOrigin::Bundled, &dearer).unwrap();
-    assert_eq!(found(&replica, &snapshot), [Some(216_000)]);
     fixture.store.apply(&said(1, [first(), missed(&[120_000])])).unwrap();
-    assert_eq!(found(&replica, &snapshot), [Some(216_000)]);
-    drop(snapshot);
 
-    let later = reader.snapshot().unwrap();
+    assert_eq!(found(&replica, as_at_first), [Some(216_000)]);
+    let later = later_reader.snapshot().unwrap();
     assert!(matches!(
-        replica.efficiency(&request, &later),
+        replica.efficiency(&request, later),
         Err(QueryError::OutOfStep)
     ));
-    drop(later);
-    let snapshot = replica.catch_up(&mut reader).unwrap();
-    assert_eq!(found(&replica, &snapshot), [Some(120_000 * 19 / 10)]);
+    let later = replica.catch_up(&mut later_reader).unwrap();
+    assert_eq!(found(&replica, later), [Some(120_000 * 19 / 10)]);
 }
