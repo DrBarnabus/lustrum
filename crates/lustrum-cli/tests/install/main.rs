@@ -25,11 +25,15 @@ use script::{Script, Shell};
 use support::{eventually, output_of};
 
 const OWN: &str = env!("CARGO_PKG_VERSION");
+/// As another version wrote it, which its last line shows.
+const OLDER_SKILL: &str = "---\nname: lustrum\n---\n\nMade up.\n<!-- Lustrum's, unless edited: 71fe4e0ec58b22db -->\n";
 /// Whatever the version of this checkout is, these come after it.
 const OLDER: &str = "99.0.0-preview.9";
 const NEWER: &str = "99.0.0-preview.10";
 #[cfg(unix)]
 const NEWEST: &str = "99.0.0";
+
+const HOW_TO_INSTALL_SKILL: &str = "To install the agent skill";
 
 fn step(shell: Shell, what: &str) {
     println!("\n##### {shell:?}: {what}");
@@ -65,6 +69,8 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     machine.assert_uses_the_folders_of_the_shell();
     system::assert_is_registered(&machine.program("lustrumd"));
     path.assert_is_as_before();
+    run.assert_says(HOW_TO_INSTALL_SKILL);
+    assert!(!machine.skill().exists());
     let first = machine.service();
 
     step(shell, "following the advice about PATH");
@@ -185,13 +191,15 @@ fn install_upgrade_and_uninstall(shell: Shell) {
         shell,
         "finishing a removal that was cut off, with the data, beside files of others",
     );
-    machine.cut_off_removal();
     let kept = machine.add_files_of_others();
+    machine.install_skill();
+    machine.cut_off_removal();
     assert!(machine.agent_guide().exists());
     let run = uninstall().deleting_data().run();
     run.assert_succeeded();
     machine.assert_removal_names_folders(&run, shell);
     machine.assert_is_uninstalled();
+    assert!(!machine.skill().exists());
     path.assert_is_as_before();
     for file in kept.iter().chain([&other]) {
         assert!(file.exists(), "{} is gone", file.display());
@@ -206,6 +214,69 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     uninstall().deleting_data().run().assert_succeeded();
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "# My own notes\n");
     fs::remove_file(theirs).unwrap();
+
+    skill(&machine, shell);
+}
+
+fn skill(machine: &Machine, shell: Shell) {
+    let install = || machine.script(shell, Script::Install);
+    let uninstall = || machine.script(shell, Script::Uninstall);
+    let others = machine.add_files_beside_skill();
+    let read_skill = || fs::read_to_string(machine.skill()).unwrap();
+
+    machine.name_more_sources();
+
+    step(shell, "saying no to the skill");
+    let run = install().answer_in_terminal("n");
+    run.assert_succeeded();
+    run.assert_asked(2);
+    assert!(!machine.skill().exists());
+    assert!(!machine.other_skill().exists());
+    uninstall().run().assert_succeeded();
+
+    step(shell, "saying yes to the skill");
+    let run = install().answer_in_terminal("y");
+    run.assert_succeeded();
+    run.assert_asked(2);
+    let current = machine.printed_skill();
+    assert_eq!(read_skill(), current);
+    assert_eq!(fs::read_to_string(machine.other_skill()).unwrap(), current);
+
+    step(shell, "an upgrade of an older copy of the skill");
+    fs::write(machine.skill(), OLDER_SKILL).unwrap();
+    let run = install().answer_in_terminal("y");
+    run.assert_succeeded();
+    run.assert_asked(0);
+    assert_eq!(read_skill(), current);
+    assert!(!machine.missing_source().exists());
+
+    step(shell, "an upgrade and a removal beside an edited skill");
+    let edited = format!("{current}My own notes.\n");
+    fs::write(machine.skill(), &edited).unwrap();
+    for run in [install().run(), uninstall().run()] {
+        run.assert_succeeded();
+        run.assert_says("so it was left as it is");
+        assert_eq!(read_skill(), edited);
+    }
+    machine.assert_is_uninstalled();
+    assert!(!machine.other_skill().exists());
+
+    step(shell, "removing an unedited skill, with the data");
+    fs::remove_file(machine.skill()).unwrap();
+    let run = install().run();
+    run.assert_succeeded();
+    run.assert_says(HOW_TO_INSTALL_SKILL);
+    assert!(!machine.skill().exists());
+    machine.install_skill();
+    uninstall().deleting_data().run().assert_succeeded();
+    assert!(!machine.skill().exists());
+    assert!(!machine.other_skill().exists());
+
+    for file in others {
+        assert_eq!(fs::read_to_string(&file).unwrap(), "made up", "{}", file.display());
+        fs::remove_file(file).unwrap();
+    }
+    machine.assert_has_no_file();
 }
 
 #[test]

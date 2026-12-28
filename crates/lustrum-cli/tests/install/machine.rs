@@ -213,12 +213,15 @@ impl Machine {
 
     /// As if the last removal had been killed after it moved the programs away.
     pub fn cut_off_removal(&self) {
+        self.lustrum("stop");
         let folder = self.programs().join(".lustrum-killed");
         fs::create_dir(&folder).unwrap();
         for name in ["lustrum", "lustrumd"] {
             let program = self.program(name);
             fs::rename(&program, folder.join(program.file_name().unwrap())).unwrap();
         }
+        // As fresh as this, it keeps every client from starting the service.
+        fs::write(self.programs().join("lustrumd.upgrading"), "upgrading").unwrap();
     }
 
     pub fn delete_programs(&self) {
@@ -292,6 +295,64 @@ impl Machine {
         files.into()
     }
 
+    pub fn skill(&self) -> PathBuf {
+        skill_in(&self.home.join(".claude"))
+    }
+
+    pub fn other_skill(&self) -> PathBuf {
+        skill_in(&self.other_source())
+    }
+
+    fn other_source(&self) -> PathBuf {
+        self.home.join(".claude-other")
+    }
+
+    pub fn missing_source(&self) -> PathBuf {
+        self.home.join(".claude-missing")
+    }
+
+    /// Besides the default one, a source with an awkward name, and one whose folder is missing.
+    pub fn name_more_sources(&self) {
+        fs::create_dir_all(self.other_source()).unwrap();
+        fs::create_dir_all(self.config()).unwrap();
+        let sources = [
+            ("default", "~/.claude"),
+            (r#"Sam's \"other\""#, "~/.claude-other"),
+            ("missing", "~/.claude-missing"),
+        ];
+        let config: String = sources
+            .iter()
+            .map(|(name, path)| format!("[[source]]\nname = \"{name}\"\npath = \"{path}\"\n"))
+            .collect();
+        fs::write(self.config().join("config.toml"), config).unwrap();
+    }
+
+    pub fn printed_skill(&self) -> String {
+        let mut client = Command::new(self.program("lustrum"));
+        output_of(forget_folders(client.args(["skill", "print"])))
+    }
+
+    pub fn install_skill(&self) {
+        let mut client = Command::new(self.program("lustrum"));
+        output_of(forget_folders(client.args(["skill", "install", "--source", "default"])));
+        assert!(self.skill().exists());
+    }
+
+    /// Somebody's own, in the folder of the source and in that of the skill.
+    pub fn add_files_beside_skill(&self) -> Vec<PathBuf> {
+        let source = self.home.join(".claude");
+        let files = [
+            source.join("settings.json"),
+            source.join("skills").join("other").join("SKILL.md"),
+            self.skill().with_file_name("notes.md"),
+        ];
+        for file in &files {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "made up").unwrap();
+        }
+        files.into()
+    }
+
     pub fn agent_guide(&self) -> PathBuf {
         self.config().join("AGENTS.md")
     }
@@ -344,6 +405,10 @@ fn services() -> Vec<(Pid, PathBuf)> {
         .filter(|(_, process)| process.parent().is_none_or(|parent| is_service(parent).is_none()))
         .filter_map(|(id, _)| Some((*id, is_service(*id)?)))
         .collect()
+}
+
+fn skill_in(source: &Path) -> PathBuf {
+    source.join("skills").join("lustrum").join("SKILL.md")
 }
 
 fn names_in(folder: &Path) -> Vec<String> {

@@ -17,6 +17,7 @@ deletes_data=false
 on_windows=false
 exe=''
 was_installed=false
+has_tried_skill=false
 is_changing=false
 has_problem=false
 staging=''
@@ -179,6 +180,20 @@ report_login_start() {
     fi
 }
 
+# It needs the service, so this comes before that is stopped.
+remove_skill() {
+    local lustrum=$programs/lustrum$exe
+    # Older versions have no skill.
+    "$lustrum" skill --help >/dev/null 2>&1 || return 0
+    # Without it, Lustrum has no data, and the service would make some.
+    [[ -e $state/folders.toml ]] || return 0
+    has_tried_skill=true
+    say "Removing the agent skill from every source. One that is out of reach can take half a minute."
+    "$lustrum" skill uninstall ||
+        say "The agent skill couldn't be removed everywhere, for the reason above. What is left is in" \
+            "skills/lustrum in the source's folder, so delete it yourself if you don't want it."
+}
+
 remove_programs() {
     local program
     check_installed_programs
@@ -193,6 +208,9 @@ remove_programs() {
             fail "$programs/$program$exe is missing, and removing Lustrum needs it. Install Lustrum again first."
     done
     was_installed=true
+    # One that a run that was cut off has left would keep the service from starting.
+    rm -f "$marker"
+    remove_skill
     staging=$(mktemp -d "$programs/.lustrum-XXXXXX")
     is_changing=true
     touch "$marker"
@@ -223,8 +241,12 @@ put_back() {
         complain "The programs couldn't be put back in $programs. They are in $staging."
         staging=''
     else
-        complain "Nothing was removed."
+        complain "The programs weren't removed."
         "$programs/lustrum$exe" service start >&2 || complain "The service doesn't run now."
+        if $has_tried_skill; then
+            complain "The agent skill may be gone already. To install it again, run:" \
+                "\"$programs/lustrum$exe\" skill install"
+        fi
     fi
 }
 

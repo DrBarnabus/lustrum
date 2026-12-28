@@ -1,14 +1,23 @@
 use std::{
     env,
     ffi::OsString,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Sender},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Sender},
+    },
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
 use super::checkout;
+
+/// Far more than a build takes.
+const TIME_FOR_A_SCRIPT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, Copy)]
 pub enum Shell {
@@ -184,6 +193,12 @@ impl Start {
         self.env("XDG_DATA_HOME", folder)
     }
 
+    /// Runs it in a terminal, where every question gets this answer.
+    pub fn answer_in_terminal(mut self, answer: &str) -> Run {
+        self.command.args(self.last_argument);
+        in_terminal(&self.command, answer)
+    }
+
     pub fn run(mut self) -> Run {
         self.command.args(self.last_argument);
         Running::start(self.command).wait()
@@ -194,9 +209,73 @@ impl Start {
     pub fn interrupt_after(self, message: &str) -> Run {
         let running = Running::start(self.command);
         while !running.lines.recv().unwrap().contains(message) {}
-        thread::sleep(std::time::Duration::from_secs(5));
+        thread::sleep(Duration::from_secs(5));
         super::output_of(Command::new("kill").args(["-INT", "--", &format!("-{}", running.process.id())]));
         running.wait()
+    }
+}
+
+fn in_terminal(command: &Command, answer: &str) -> Run {
+    let size = PtySize {
+        rows: 100,
+        cols: 400,
+        ..PtySize::default()
+    };
+    let terminal = native_pty_system().openpty(size).unwrap();
+    let mut input = terminal.master.take_writer().unwrap();
+    // Windows starts nothing in a new terminal until that has said where its cursor is.
+    if cfg!(windows) {
+        input.write_all(b"\x1b[1;1R").unwrap();
+    }
+    let mut output = terminal.master.try_clone_reader().unwrap();
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let reading = Arc::clone(&shown);
+    thread::spawn(move || {
+        let mut part = [0; 1024];
+        while let Ok(count @ 1..) = output.read(&mut part) {
+            reading.lock().unwrap().extend(part.iter().take(count));
+        }
+    });
+
+    let mut builder = CommandBuilder::new(command.get_program());
+    builder.args(command.get_args());
+    builder.cwd(env::temp_dir());
+    // Its own idea of the environment can differ from that of this process.
+    builder.env_clear();
+    for (name, value) in env::vars_os().filter(|(name, _)| !name.to_string_lossy().starts_with('=')) {
+        builder.env(name, value);
+    }
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => builder.env(name, value),
+            None => builder.env_remove(name),
+        }
+    }
+    println!("{command:?}, in a terminal");
+    let mut process = terminal.slave.spawn_command(builder).unwrap();
+    drop(terminal.slave);
+
+    let text = || String::from_utf8_lossy(&shown.lock().unwrap()).into_owned();
+    let started = Instant::now();
+    let mut answered = 0;
+    let status = loop {
+        if text().matches("[y/N]").count() > answered {
+            answered += 1;
+            input.write_all(format!("{answer}\r").as_bytes()).unwrap();
+        }
+        if let Some(status) = process.try_wait().unwrap() {
+            break status;
+        }
+        assert!(started.elapsed() < TIME_FOR_A_SCRIPT, "{}", text());
+        thread::sleep(Duration::from_millis(20));
+    };
+    // What it wrote last can still be on its way.
+    thread::sleep(Duration::from_secs(1));
+    let output = text();
+    println!("{output}\nThe script has ended with {}.", status.exit_code());
+    Run {
+        code: i32::try_from(status.exit_code()).ok(),
+        output,
     }
 }
 
@@ -291,6 +370,11 @@ impl Run {
     #[track_caller]
     pub fn assert_never_says(&self, text: &str) {
         assert!(!self.output.contains(text), "it said: {text}");
+    }
+
+    #[track_caller]
+    pub fn assert_asked(&self, questions: usize) {
+        assert_eq!(self.output.matches("[y/N]").count(), questions);
     }
 
     #[track_caller]

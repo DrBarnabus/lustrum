@@ -156,6 +156,15 @@ fn link_to_folder(target: &Path, link: &Path) {
 }
 
 #[test]
+fn the_install_scripts_look_for_the_skill_where_it_is_put() {
+    let file = path_in(Path::new(""));
+    let parts: Vec<_> = file.iter().map(|part| part.to_str().unwrap()).collect();
+
+    assert!(include_str!("../../../../../scripts/install.sh").contains(&parts.join("/")));
+    assert!(include_str!("../../../../../scripts/install.ps1").contains(&parts.join("\\")));
+}
+
+#[test]
 fn installing_adds_one_file_and_uninstalling_leaves_what_was_there() {
     for source in [Source::new(), Source::with_skills()] {
         let before = source.everything();

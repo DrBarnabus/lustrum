@@ -211,7 +211,7 @@ fn is_unseen(character: char) -> bool {
     )
 }
 
-fn plain_text(blocks: &[Block]) -> String {
+pub(crate) fn plain_text(blocks: &[Block]) -> String {
     let mut text = String::new();
     for block in blocks {
         match block {

@@ -15,6 +15,7 @@ exe=''
 is_upgrade=false
 is_changing=false
 is_installed=false
+has_advice_left=false
 to_do=''
 staging=''
 scratch=''
@@ -363,6 +364,108 @@ finish() {
     fi
 }
 
+# A line for each source: its name, state and folder, between tabs, from what `lustrum status` prints into a pipe.
+sources_in() {
+    local line rest is_in_table=false header=$'name\tstate\tfollowed by\tprogress\tpath'
+    while IFS= read -r line; do
+        if [[ $line == "$header" ]]; then
+            is_in_table=true
+        elif [[ $line != *$'\t'* ]]; then
+            is_in_table=false
+        elif $is_in_table; then
+            rest=${line#*$'\t'}
+            printf '%s\t%s\t%s\n' "${line%%$'\t'*}" "${rest%%$'\t'*}" "${line##*$'\t'}"
+        fi
+    done <<<"$1"
+}
+
+# As it has to be typed in a command.
+quoted() {
+    local quote="'" escaped="'\\''"
+    if [[ $1 =~ ^[A-Za-z0-9_.-]+$ ]]; then
+        say "$1"
+    else
+        say "'${1//$quote/$escaped}'"
+    fi
+}
+
+install_skill() {
+    # A shell of Windows would otherwise take a name that looks like a path for one.
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$lustrum" skill install "--source=$1" ||
+        say "The agent skill for source $1 wasn't installed or updated, for the reason above." \
+            "To try again, run: \"$lustrum\" skill install --source=$(quoted "$1")"
+}
+
+asks_for() {
+    local answer=''
+    read -r -p "$1 [y/N] " answer || return 1
+    [[ $answer == [yY]* ]]
+}
+
+# Sets `sources`. One that is still starting is given a while, because a share can take that long to answer.
+find_sources() {
+    local status deadline=$((SECONDS + 30)) is_waiting=false
+    while true; do
+        status=$("$lustrum" status) || return 1
+        sources=$(sources_in "$status")
+        if [[ $sources != *$'\tstarting\t'* ]] || ((SECONDS >= deadline)); then
+            return
+        fi
+        $is_waiting || say "Waiting up to 30 seconds for the sources to answer."
+        is_waiting=true
+        sleep 1
+    done
+}
+
+# The installation is complete by now, so nothing here may make it fail.
+set_up_skill() {
+    local command="\"$lustrum\" skill install" sources source name state path folder
+    local how="To install the agent skill, which tells agents when to use Lustrum, run: $command"
+    local has_skill=false is_declined=false is_unreachable=false
+    if ! $is_upgrade && ! [[ -t 0 && -t 1 && -t 2 ]]; then
+        say "$how"
+        return
+    fi
+    if ! find_sources; then
+        say "The agent skill wasn't set up, because the sources can't be listed. To install it, run: $command"
+        return
+    fi
+    if [[ -z $sources ]]; then
+        say "$how"
+        return
+    fi
+    $is_upgrade || say "The agent skill tells agents when to use Lustrum."
+    while IFS= read -r source <&3; do
+        name=${source%%$'\t'*}
+        path=${source##*$'\t'}
+        state=${source#*$'\t'}
+        state=${state%%$'\t'*}
+        # Looking into a folder that is out of reach can take for ever, so only the service does that.
+        if [[ $state != online ]]; then
+            is_unreachable=true
+            say "The folder of source $name can't be reached: $path." \
+                "To install or update the agent skill there later, run: $command --source=$(quoted "$name")"
+        elif $is_upgrade; then
+            # An upgrade only brings up to date what is there.
+            folder=$path
+            if $on_windows; then
+                folder=$(cygpath -u "$path")
+            fi
+            if [[ -e $folder/skills/lustrum/SKILL.md ]]; then
+                has_skill=true
+                install_skill "$name"
+            fi
+        elif asks_for "Install the agent skill for source $name, in $path?"; then
+            install_skill "$name"
+        else
+            is_declined=true
+        fi
+    done 3<<<"$sources"
+    if $is_declined || { $is_upgrade && ! $has_skill && ! $is_unreachable; }; then
+        say "$how"
+    fi
+}
+
 clean_up() {
     local status=$?
     # Not ignored, because whatever is started here would then ignore them too.
@@ -375,6 +478,11 @@ clean_up() {
         complain "Nothing was changed."
     elif ((status != 0)) && $is_installed && [[ -n $to_do ]]; then
         complain "Lustrum $version is installed, but this is left to do: $to_do"
+    fi
+    # It was interrupted after the installation, and some of this is only said after a first one.
+    if $has_advice_left; then
+        say ''
+        explain_path
     fi
     discard_staging
     [[ -z $scratch ]] || rm -rf "$scratch"
@@ -398,6 +506,9 @@ main() {
     start_service
     to_do=''
     finish
+    has_advice_left=true
+    set_up_skill || true
+    has_advice_left=false
     explain_path
 }
 

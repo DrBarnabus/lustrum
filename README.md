@@ -39,10 +39,10 @@ The version comes from Git: `lustrum --version` says `0.1.1-preview.9+b5bcc5f` f
 | Install or upgrade | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` | `scripts/install.sh` |
 | Uninstall | `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1` | `scripts/uninstall.sh` |
 
-- **Installing** puts `lustrum` and `lustrumd` into `~/.local/bin`, and the licence notices into `~/.local/share/doc/lustrum`. It starts the service, now and whenever you log in.
+- **Installing** puts `lustrum` and `lustrumd` into `~/.local/bin`, and the licence notices into `~/.local/share/doc/lustrum`. It starts the service, now and whenever you log in. A first installation in a terminal then asks, for each [source](#sources-and-prices), whether to install [the agent skill](#the-skill) there, and the answer is no unless you say yes. Without a terminal it isn't installed, and the script says how to do that.
 - **PATH** is yours to change. If `~/.local/bin` isn't on it, the script ends by saying what to add and where. For zsh and Bash that is the line `export PATH="$HOME/.local/bin:$PATH"` in the start file that it names, for fish it is `fish_add_path ~/.local/bin`, and on Windows you add the folder to `Path` under "Edit environment variables for your account".
-- **Upgrading** is running `git pull`, and then the same script again. A version older than the installed one is refused, and uncommitted changes are pointed out, because the version says nothing about them. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build fails, the installed version stays as it is and keeps running.
-- **Uninstalling** removes the programs, the notices and the start at login. It leaves your PATH alone, so take the folder off it yourself if no other program needs it. It asks before it deletes the configuration, the database and the logs. Without a terminal it keeps them, unless you pass `--delete-data`, or `-DeleteData` in PowerShell.
+- **Upgrading** is running `git pull`, and then the same script again. A version older than the installed one is refused, and uncommitted changes are pointed out, because the version says nothing about them. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build fails, the installed version stays as it is and keeps running. It asks nothing about the skill, but updates it where it is installed, and leaves a copy that you have edited.
+- **Uninstalling** removes the skill from every source, unless you have edited it or the source can't be reached, and then the programs, the notices and the start at login. It leaves your PATH alone, so take the folder off it yourself if no other program needs it. It asks before it deletes the configuration, the database and the logs. Without a terminal it keeps them, unless you pass `--delete-data`, or `-DeleteData` in PowerShell.
 
 `just install` runs `scripts/install.sh`, on Windows too.
 
@@ -54,7 +54,7 @@ If the service fails after an upgrade, look at the latest [log](#folders) first:
 
 ## Sources and prices
 
-`lustrumd` reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. The only thing that Lustrum ever writes there is [the skill](#the-skill), and only when you ask for it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. `lustrumd` takes up changes to it within a few seconds, without a restart. If it can't understand the file, it doesn't start, or goes on with what the file said before if it is already running, and logs what is wrong. If the file is deleted or emptied, or names no source any more, `lustrumd` goes back to the default folder after a minute.
+`lustrumd` reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. The only thing that Lustrum ever writes there is [the skill](#the-skill), and only when you ask for it, or bring it up to date or remove it when you upgrade or uninstall. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. `lustrumd` takes up changes to it within a few seconds, without a restart. If it can't understand the file, it doesn't start, or goes on with what the file said before if it is already running, and logs what is wrong. If the file is deleted or emptied, or names no source any more, `lustrumd` goes back to the default folder after a minute.
 
 ```toml
 [[source]]
@@ -210,7 +210,7 @@ The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid argum
 
 ### The skill
 
-A skill is a short file that an agent finds by itself. Lustrum's tells it to use `lustrum` when you ask about the cost, tokens, time or efficiency of sessions, and never unprompted, because that would spend your tokens. It gives the agent no permissions. Nothing installs it unless you ask:
+A skill is a short file that an agent finds by itself. Lustrum's tells it to use `lustrum` when you ask about the cost, tokens, time or efficiency of sessions, and never unprompted, because that would spend your tokens. It gives the agent no permissions. Nothing installs it unless you ask, with these commands or at the question of the [install script](#installing):
 
 | Command | |
 |---|---|
@@ -218,7 +218,7 @@ A skill is a short file that an agent finds by itself. Lustrum's tells it to use
 | `lustrum skill install` | Installs it for every [source](#sources-and-prices), or updates it |
 | `lustrum skill uninstall` | Removes it from every source |
 
-`--source NAME` limits each of them to one source. Without it, `skill print` needs no service. The skill is the file `skills/lustrum/SKILL.md` in the source's folder, such as `~/.claude/skills/lustrum/SKILL.md`. Nothing else in that folder is touched, apart from creating `skills` if there is none. After you upgrade Lustrum, run `lustrum skill install` again to update the skill. Uninstalling Lustrum doesn't remove it, so run `lustrum skill uninstall` first. Do the same with `--source NAME` before you take a source out of `config.toml`, because Lustrum only knows the ones that are in it.
+`--source NAME` limits each of them to one source. Without it, `skill print` needs no service. The skill is the file `skills/lustrum/SKILL.md` in the source's folder, such as `~/.claude/skills/lustrum/SKILL.md`. Nothing else in that folder is touched, apart from creating `skills` if there is none. The [install and uninstall scripts](#installing) update it and remove it. If you replace the programs in another way, run `lustrum skill install` again to update it. Run `lustrum skill uninstall --source NAME` before you take a source out of `config.toml`, because Lustrum only knows the ones that are in it.
 
 ```console
 $ lustrum skill install

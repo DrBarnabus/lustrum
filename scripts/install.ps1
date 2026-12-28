@@ -320,6 +320,128 @@ function Write-PathAdvice {
     }
 }
 
+# `&` would read the output in the code page of the machine, and Windows PowerShell breaks quotes in arguments.
+function Invoke-Lustrum([string[]] $Arguments) {
+    $quoted = $Arguments | ForEach-Object { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+    $start = New-Object Diagnostics.ProcessStartInfo $lustrum, ($quoted -join ' ')
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.RedirectStandardError = $true
+    $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $process = [Diagnostics.Process]::Start($start)
+    # Both at once, because it waits as long as one of them is full.
+    $problem = $process.StandardError.ReadToEndAsync()
+    $output = $process.StandardOutput.ReadToEnd()
+    $process.WaitForExit()
+    return @{ Output = $output.TrimEnd(); Problem = $problem.Result.TrimEnd(); Succeeded = $process.ExitCode -eq 0 }
+}
+
+# A source each, with its name, state and folder, from what `lustrum status` prints into a pipe.
+function Get-Sources([string] $Status) {
+    $isInTable = $false
+    foreach ($line in $Status -split "`n") {
+        $line = $line.TrimEnd("`r")
+        if ($line -ceq "name`tstate`tfollowed by`tprogress`tpath") {
+            $isInTable = $true
+        } elseif (-not $line.Contains("`t")) {
+            $isInTable = $false
+        } elseif ($isInTable) {
+            $cells = $line.Split("`t")
+            @{ Name = $cells[0]; State = $cells[1]; Path = $cells[$cells.Length - 1] }
+        }
+    }
+}
+
+# As it has to be typed in a command.
+function Get-Quoted([string] $Name) {
+    if ($Name -match '^[A-Za-z0-9_.-]+$') { return $Name }
+    return "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Name) + "'"
+}
+
+function Install-Skill([string] $Name) {
+    $run = Invoke-Lustrum 'skill', 'install', "--source=$Name"
+    if ($run.Output) { Write-Host $run.Output }
+    if ($run.Problem) { Write-Problem $run.Problem }
+    if (-not $run.Succeeded) {
+        Write-Host ("The agent skill for source $Name wasn't installed or updated, for the reason above. To try " +
+            "again, run: & `"$lustrum`" skill install --source=$(Get-Quoted $Name)")
+    }
+}
+
+function Test-IsInTerminal {
+    return [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and
+        -not [Console]::IsOutputRedirected -and -not [Console]::IsErrorRedirected
+}
+
+function Read-Consent([string] $Question) {
+    try { return (Read-Host "$Question [y/N]") -match '^\s*y' } catch { return $false }
+}
+
+# One that is still starting is given a while, because a share can take that long to answer.
+function Find-Sources {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $isWaiting = $false
+    while ($true) {
+        $status = Invoke-Lustrum 'status'
+        if (-not $status.Succeeded) {
+            if ($status.Problem) { Write-Problem $status.Problem }
+            return $null
+        }
+        $sources = @(Get-Sources $status.Output)
+        $isStarting = @($sources | Where-Object { $_.State -eq 'starting' }).Count -gt 0
+        if (-not $isStarting -or $clock.Elapsed.TotalSeconds -ge 30) { return @{ All = $sources } }
+        if (-not $isWaiting) { Write-Host 'Waiting up to 30 seconds for the sources to answer.' }
+        $isWaiting = $true
+        Start-Sleep -Seconds 1
+    }
+}
+
+# The installation is complete by now, so nothing here may make it fail.
+function Set-Skill {
+    $command = "& `"$lustrum`" skill install"
+    $how = "To install the agent skill, which tells agents when to use Lustrum, run: $command"
+    if (-not $isUpgrade -and -not (Test-IsInTerminal)) {
+        Write-Host $how
+        return
+    }
+    $found = Find-Sources
+    if ($null -eq $found) {
+        Write-Host "The agent skill wasn't set up, because the sources can't be listed. To install it, run: $command"
+        return
+    }
+    $sources = $found.All
+    if ($sources.Count -eq 0) {
+        Write-Host $how
+        return
+    }
+    if (-not $isUpgrade) { Write-Host 'The agent skill tells agents when to use Lustrum.' }
+    $hasSkill = $false
+    $isDeclined = $false
+    $isUnreachable = $false
+    foreach ($source in $sources) {
+        $name = $source.Name
+        $path = $source.Path
+        # Looking into a folder that is out of reach can take for ever, so only the service does that.
+        if ($source.State -ne 'online') {
+            $isUnreachable = $true
+            Write-Host ("The folder of source $name can't be reached: $path. To install or update the agent skill " +
+                "there later, run: $command --source=$(Get-Quoted $name)")
+        } elseif ($isUpgrade) {
+            # An upgrade only brings up to date what is there.
+            if ([IO.File]::Exists("$path\skills\lustrum\SKILL.md")) {
+                $hasSkill = $true
+                Install-Skill $name
+            }
+        } elseif (Read-Consent "Install the agent skill for source $name, in ${path}?") {
+            Install-Skill $name
+        } else {
+            $isDeclined = $true
+        }
+    }
+    if ($isDeclined -or ($isUpgrade -and -not $hasSkill -and -not $isUnreachable)) { Write-Host $how }
+}
+
 function Write-Ending([string] $SeparateCopy) {
     if ($isUpgrade) {
         Write-Host ("Lustrum is upgraded to $version. Whether it starts when you log in, and its folders, are as " +
@@ -359,8 +481,16 @@ try {
     Start-Lustrum
     $toDo = ''
     Write-Ending $separateCopy
-    Write-PathAdvice
     $hasSucceeded = $true
+    try {
+        Set-Skill
+    } catch {
+        Write-Host ("The agent skill wasn't set up: $($_.Exception.Message) To install it, run: " +
+            "& `"$lustrum`" skill install")
+    } finally {
+        # Even after Ctrl+C at a question.
+        Write-PathAdvice
+    }
 } catch {
     Write-Problem "error: $($_.Exception.Message)"
 } finally {

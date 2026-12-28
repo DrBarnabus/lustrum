@@ -15,6 +15,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 $names = 'lustrumd.exe', 'lustrum.exe'
 $isChanging = $false
+$hasTriedSkill = $false
 $hasProblem = $false
 $hasSucceeded = $false
 $staging = ''
@@ -105,6 +106,46 @@ function Write-LoginStart {
     }
 }
 
+# `&` would read the output in the code page of the machine, and Windows PowerShell breaks quotes in arguments.
+function Invoke-Lustrum([string[]] $Arguments) {
+    $quoted = $Arguments | ForEach-Object { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+    $start = New-Object Diagnostics.ProcessStartInfo $lustrum, ($quoted -join ' ')
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.RedirectStandardError = $true
+    $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $process = [Diagnostics.Process]::Start($start)
+    # Both at once, because it waits as long as one of them is full.
+    $problem = $process.StandardError.ReadToEndAsync()
+    $output = $process.StandardOutput.ReadToEnd()
+    $process.WaitForExit()
+    return @{ Output = $output.TrimEnd(); Problem = $problem.Result.TrimEnd(); Succeeded = $process.ExitCode -eq 0 }
+}
+
+# Older versions have no skill.
+function Test-HasSkillCommand {
+    $ErrorActionPreference = 'Continue'
+    $null = & $lustrum skill --help 2>&1
+    return $LASTEXITCODE -eq 0
+}
+
+# It needs the service, so this comes before that is stopped.
+function Remove-Skill {
+    if (-not (Test-HasSkillCommand)) { return }
+    # Without it, Lustrum has no data, and the service would make some.
+    if (-not [IO.File]::Exists("$state\folders.toml")) { return }
+    $script:hasTriedSkill = $true
+    Write-Host 'Removing the agent skill from every source. One that is out of reach can take half a minute.'
+    $run = Invoke-Lustrum 'skill', 'uninstall'
+    if ($run.Output) { Write-Host $run.Output }
+    if ($run.Problem) { Write-Problem $run.Problem }
+    if (-not $run.Succeeded) {
+        Write-Host ('The agent skill couldn''t be removed everywhere, for the reason above. What is left is in ' +
+            'skills/lustrum in the source''s folder, so delete it yourself if you don''t want it.')
+    }
+}
+
 function Uninstall-Programs {
     Assert-IsLustrum
     Restore-Programs
@@ -117,6 +158,9 @@ function Uninstall-Programs {
     if ($missing.Count -gt 0) {
         throw "$programs\$($missing[0]) is missing, and removing Lustrum needs it. Install Lustrum again first."
     }
+    # One that a run that was cut off has left would keep the service from starting.
+    [IO.File]::Delete($marker)
+    Remove-Skill
     $script:staging = "$programs\.lustrum-" + [IO.Path]::GetRandomFileName().Substring(0, 6)
     [void] [IO.Directory]::CreateDirectory($staging)
     $script:isChanging = $true
@@ -149,9 +193,12 @@ function Undo-Removal {
     $script:isChanging = $false
     [IO.File]::Delete($marker)
     if ($isWhole) {
-        Write-Problem 'Nothing was removed.'
+        Write-Problem 'The programs weren''t removed.'
         Invoke-Native "$programs\lustrum.exe" 'service', 'start'
         if ($LASTEXITCODE -ne 0) { Write-Problem 'The service doesn''t run now.' }
+        if ($hasTriedSkill) {
+            Write-Problem "The agent skill may be gone already. To install it again, run: & `"$lustrum`" skill install"
+        }
     } else {
         Write-Problem "The programs couldn't be put back in $programs. They are in $staging."
         $script:staging = ''
@@ -268,6 +315,7 @@ try {
     $notices = "$userFolder\.local\share\doc\lustrum"
     $state = "$userFolder\.local\state\lustrum"
     $marker = "$programs\lustrumd.upgrading"
+    $lustrum = "$programs\lustrum.exe"
     $config = "$userFolder\.config\lustrum"
     $data = "$userFolder\.local\share\lustrum"
     if ([IO.File]::Exists("$state\folders.toml")) {

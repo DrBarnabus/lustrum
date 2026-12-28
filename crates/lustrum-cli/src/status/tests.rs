@@ -198,6 +198,34 @@ fn a_service_that_is_well_takes_a_few_lines() {
 }
 
 #[test]
+fn the_install_scripts_find_the_table_of_sources_by_its_header() {
+    let shell = include_str!("../../../../scripts/install.sh");
+    let powershell = include_str!("../../../../scripts/install.ps1");
+    let printed = |status| output::plain_text(&blocks(&Status::new(status, 10), &TimeZone::UTC));
+    let line_of_table = |text: &str, line| {
+        let mut table = text.lines().skip_while(|line| *line != "sources:").skip(1);
+        table.nth(line).unwrap().to_owned()
+    };
+    let state_of_source = |status| {
+        let row = line_of_table(&printed(status), 1);
+        row.split('\t').nth(1).unwrap().to_owned()
+    };
+    let mut starting = healthy();
+    starting.sources[0].state = None;
+
+    let header = line_of_table(&printed(healthy()), 0);
+    let online = state_of_source(healthy());
+    let starting = state_of_source(starting);
+
+    assert!(shell.contains(&header.replace('\t', "\\t")));
+    assert!(powershell.contains(&header.replace('\t', "`t")));
+    assert!(shell.contains(&format!("$state != {online} ")));
+    assert!(powershell.contains(&format!("$source.State -ne '{online}'")));
+    assert!(shell.contains(&format!("$'\\t{starting}\\t'")));
+    assert!(powershell.contains(&format!("$_.State -eq '{starting}'")));
+}
+
+#[test]
 fn nothing_is_vouched_for_before_the_sources_have_been_read() {
     let mut status = healthy();
     status.sources[0].up_to_date_since = None;
