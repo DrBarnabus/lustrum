@@ -630,6 +630,15 @@ fn nothing_is_read_while_nobody_is_subscribed() {
     let shown = shown_by(&desk.tracking.feed);
     assert_eq!(ids(&shown), ["session-1"]);
     assert_eq!(unpriced_tokens(&shown[0]), Some(1_300));
+
+    desk.subscriber = None;
+    desk.collect(&[message("msg_2", thread_of("session-1", None), desk.now.date)]);
+    desk.pass(HOUR);
+    desk.subscriber = Some(Subscriber::to(&desk.tracking.feed));
+    desk.tracking.catch_up(desk.now);
+
+    let shown = shown_by(&desk.tracking.feed);
+    assert_eq!(unpriced_tokens(&shown[0]), Some(2_600), "it was read before");
 }
 
 #[test]
