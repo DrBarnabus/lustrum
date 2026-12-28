@@ -105,3 +105,25 @@ fn place() -> String {
 fn failed(error: io::Error) -> LoginStartError {
     LoginStartError::Place { place: place(), error }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ptr;
+
+    use super::*;
+
+    #[test]
+    fn a_registry_that_cannot_be_read_is_not_taken_for_one_without_an_entry() {
+        // No key has this handle, so nothing can be read or changed.
+        let unreadable = RunKey {
+            user: RegKey::predef(ptr::null_mut()),
+        };
+
+        let error = unreadable.is_registered().unwrap_err();
+
+        assert!(matches!(error, LoginStartError::Place { .. }), "{error}");
+        let key = r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run";
+        assert!(error.to_string().contains(key), "{error}");
+        assert!(unreadable.is_turned_off().is_err());
+    }
+}

@@ -125,7 +125,7 @@ fn a_launch_agent_of_something_else_is_left_alone() {
 
 const UNIT: &str = "lustrumd.service";
 
-/// Its `systemctl` accepts everything but these commands.
+/// Its `systemctl` accepts everything but these commands, and notes each in the file `asked`.
 fn unit_of_systemd(folder: &Path, refused: &[&str], load_state: &str) -> UserUnit {
     let refused = refused.join(" ");
     #[cfg(windows)]
@@ -133,6 +133,7 @@ fn unit_of_systemd(folder: &Path, refused: &[&str], load_state: &str) -> UserUni
         folder.join("systemctl.cmd"),
         format!(
             "@echo off\r\n\
+             >>\"%~dp0asked\" echo %~2\r\n\
              for %%c in ({refused}) do if \"%~2\"==\"%%c\" (echo no %%c>&2 & exit /b 1)\r\n\
              if \"%~2\"==\"show\" echo LoadState={load_state}\r\n\
              exit /b 0\r\n"
@@ -146,6 +147,7 @@ fn unit_of_systemd(folder: &Path, refused: &[&str], load_state: &str) -> UserUni
         let systemctl = folder.join("systemctl");
         let script = format!(
             "#!/bin/sh\n\
+             echo \"$2\" >>\"${{0%/*}}/asked\"\n\
              case \" {refused} \" in *\" $2 \"*) echo \"no $2\" >&2; exit 1;; esac\n\
              if [ \"$2\" = show ]; then echo LoadState={load_state}; fi\n"
         );
@@ -264,6 +266,37 @@ fn a_unit_stays_as_it_was_if_systemd_does_not_accept_a_change() {
     let unit = unit_of_systemd(folder.path(), &["disable"], "loaded");
     assert_systemd_refuses(unit.disable(), "is still registered to start", "no disable");
     assert_eq!(content(), last);
+}
+
+#[test]
+fn systemd_is_told_to_forget_a_unit_that_was_removed() {
+    let folder = tempfile::tempdir().unwrap();
+    let unit = unit_of_systemd(folder.path(), &[], "loaded");
+    unit.enable(Path::new(AWKWARD)).unwrap();
+
+    unit.disable().unwrap();
+
+    let asked = fs::read_to_string(folder.path().join("asked")).unwrap();
+    let asked: Vec<_> = asked.lines().map(str::trim).collect();
+    assert_eq!(asked, ["enable", "show", "disable", "daemon-reload"]);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_not_taken_for_a_missing_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let agent = LaunchAgent::in_folder(folder.path()).unwrap();
+    let unit = unit_of_systemd(folder.path(), &[], "loaded");
+    let files = ["io.github.drbarnabus.lustrumd.plist", UNIT].map(|name| folder.path().join(name));
+    for file in &files {
+        fs::create_dir(file).unwrap();
+    }
+
+    for (file, change) in files.iter().zip([agent.disable(), unit.disable()]) {
+        let error = change.unwrap_err();
+
+        assert!(matches!(error, LoginStartError::Place { .. }), "{error}");
+        assert!(error.to_string().contains(file.to_str().unwrap()), "{error}");
+    }
 }
 
 #[test]
