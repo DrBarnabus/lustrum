@@ -673,6 +673,35 @@ mod tests {
     }
 
     #[test]
+    fn a_request_is_forgotten_once_it_is_answered_or_nobody_waits_for_it() {
+        let (folder, conversation) = service(PROTOCOL_VERSION, |stream| {
+            let freshness = Freshness {
+                changed_at: None,
+                is_importing: false,
+            };
+            let answer = |id, answer| ServiceMessage::Answer { id, freshness, answer };
+            receive(&stream);
+            send(&stream, &answer(1, Answer::Subscribed));
+            receive(&stream);
+            send(&stream, &ServiceMessage::Changed { id: 1, freshness });
+            send(&stream, &answer(2, Answer::Reindexing));
+            stream
+        });
+        let client = Client::connect(folder.path()).unwrap();
+        drop(client.subscribe_to_changes().unwrap());
+
+        let everything = ReindexRequest {
+            source: None,
+            dates: DateRange::default(),
+            time_zone: "UTC".to_owned(),
+        };
+        client.reindex(everything).unwrap();
+
+        assert!(client.connection.waiting().as_ref().unwrap().is_empty());
+        conversation.join().unwrap();
+    }
+
+    #[test]
     fn a_service_that_does_not_run_cannot_be_stopped() {
         let folder = tempfile::tempdir().unwrap();
 
