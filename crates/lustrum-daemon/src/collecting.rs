@@ -126,7 +126,7 @@ pub enum SyncNews {
     Begun {
         sources: BTreeSet<String>,
         /// Those of them that may still have what the database says is gone from them, because not everything in them has
-        /// been looked at since they got another folder.
+        /// been read since they came back or got another folder.
         unsettled: BTreeSet<String>,
     },
     /// Everything that this source has of the session is stored.
@@ -367,6 +367,7 @@ impl Daemon {
             inbox,
             sources: Vec::with_capacity(config.sources.len()),
             followed_before: 0,
+            has_started: false,
             store: &mut self.store,
             changes: Arc::clone(&self.changes),
             status: Arc::clone(&self.status),
@@ -378,6 +379,7 @@ impl Daemon {
             unstored: None,
         };
         collecting.take_up(config)?;
+        collecting.has_started = true;
         let _watcher = ConfigWatcher::start(
             folders.config_file(),
             folders.default_source.clone(),
@@ -399,6 +401,8 @@ struct Collecting<'a> {
     inbox: Inbox,
     sources: Vec<Followed>,
     followed_before: FollowedId,
+    /// Whether the sources from the start are followed.
+    has_started: bool,
     store: &'a mut Store,
     changes: Arc<ChangeFeed>,
     status: Arc<StatusBoard>,
@@ -449,7 +453,7 @@ struct Followed {
     source: Source,
     follower: Follower,
     _live: LiveSource,
-    /// Whether everything in it was looked at since it got another folder, if it ever did.
+    /// Whether everything in it was read since it came back or got another folder, if it ever did.
     is_settled: bool,
     /// Every one that has been logged since they began to be stored.
     unknown_types: BTreeSet<SkipReason>,
@@ -484,14 +488,14 @@ impl Collecting<'_> {
         let mut added = Vec::new();
         for source in config.sources.iter().filter(|source| !is_followed(source)) {
             let name = &source.name;
+            let items = self.store.source_items(name)?;
+            let is_back = self.has_started && items.iter().any(|item| item.expired);
+            let followed = self.sources.iter().find(|followed| followed.source.name == *name);
             let known = Known {
                 path: self.store.source_path(name)?,
-                items: self.store.source_items(name)?,
+                items,
                 skipped: self.store.skipped(name, PARSER_VERSION)?,
-                is_settled: self
-                    .sources
-                    .iter()
-                    .all(|followed| followed.source.name != *name || followed.is_settled),
+                is_settled: followed.map_or(!is_back, |followed| followed.is_settled),
             };
             added.push((source, known));
         }
@@ -815,7 +819,7 @@ impl Followed {
                 tracing::warn!(source, "the source is offline, and is tried again from time to time");
             }
             News::Status(Status::Online(online)) => {
-                self.is_settled |= online.is_complete;
+                self.is_settled |= online.is_complete && online.failures.is_empty();
                 let now = Timestamp::now().as_millisecond();
                 let previously = status.note_online(source, online.clone(), now);
                 self.log_online(&online, previously.as_ref(), store);

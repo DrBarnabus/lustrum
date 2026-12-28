@@ -16,6 +16,7 @@ use lustrum_prices::DownloadError;
 use lustrum_protocol::{Client, Home};
 use rusqlite::{Connection, types::FromSql};
 use tempfile::TempDir;
+use unreadable::Unreadable;
 
 use super::*;
 use crate::{
@@ -25,6 +26,8 @@ use crate::{
 #[allow(dead_code)]
 #[path = "../../../lustrum-collect/src/claude_code/tests/fixtures.rs"]
 mod fixtures;
+#[path = "../../../lustrum-collect/src/claude_code/collector/tests/unreadable.rs"]
+mod unreadable;
 
 /// Only a broken test waits for this long.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -181,6 +184,16 @@ impl Service {
 
     fn client(&self) -> Client {
         Client::connect(&self.folder.path().join("state")).unwrap()
+    }
+
+    fn is_synced(&self, session: &str) -> Option<bool> {
+        let request = SessionRequest {
+            id: session.to_owned(),
+            agent_type: None,
+            sync: true,
+        };
+        let answer = self.client().session(request, None).unwrap().wait().unwrap();
+        answer.value.is_synced
     }
 
     /// The sources that a sync doesn't vouch for yet.
@@ -354,6 +367,61 @@ fn a_session_is_never_called_synced_wrongly_while_its_source_changes() {
 }
 
 #[test]
+fn a_session_is_not_synced_while_a_source_that_is_back_has_not_been_looked_at() {
+    let service = Service::with(&["home", "away"]);
+    let [home, away] = ["home", "away"].map(|name| service.entry(name, name));
+    service.configure(&away);
+    service.wait_until("one is gone", |status| names(status) == ["away"]);
+    service.append("home", MAIN, &reply(2, "msg_later"));
+    service.rename("home", "aside");
+
+    service.configure(&(home + &away));
+    service.wait_until("it is out of reach", |status| {
+        let mut sources = status.sources.iter();
+        sources.any(|source| source.name == "home" && source.state == Some(SourceState::Offline))
+    });
+    assert_eq!(service.is_synced(SESSION), Some(false));
+
+    service.rename("aside", "home");
+    service.wait_until("both are followed", |status| status.sources.iter().all(is_complete));
+    assert_eq!(service.is_synced(SESSION), Some(true));
+    assert_eq!(service.find::<String>(MESSAGES), "msg_away msg_home msg_later");
+    service.stop();
+}
+
+#[test]
+fn an_unreadable_transcript_in_a_source_that_is_back_only_keeps_its_own_session_from_being_synced() {
+    const OTHER_SESSION: &str = "5e550000-0000-4000-8000-000000000002";
+    for folder in ["home", "elsewhere"] {
+        let service = Service::with(&["home", "away"]);
+        let other = reply(1, "msg_other").replace(SESSION, OTHER_SESSION);
+        for source in ["home", "away"] {
+            service.write(source, OTHER_MAIN, &other);
+        }
+        service.wait_for(READ_IN, &"away:hedge away:orcha home:hedge home:orcha".to_owned());
+        let away = service.entry("away", "away");
+        service.configure(&away);
+        service.wait_until("one is gone", |status| names(status) == ["away"]);
+        fs::remove_file(service.path("home", OTHER_MAIN)).unwrap();
+        service.write(folder, MAIN, &(reply(1, "msg_home") + &reply(2, "msg_later")));
+
+        let unreadable = Unreadable::make(&service.path(folder, MAIN));
+        service.configure(&(service.entry("home", folder) + &away));
+        service.wait_until("the rest is read", |status| {
+            names(status) == ["home", "away"] && status.sources.iter().all(is_complete)
+        });
+        assert_eq!(service.is_synced(SESSION), Some(false), "{folder}");
+        assert_eq!(service.is_synced(OTHER_SESSION), Some(true), "{folder}");
+
+        drop(unreadable);
+        assert_eq!(service.is_synced(SESSION), Some(true), "{folder}");
+        let messages: String = service.find(MESSAGES);
+        assert_eq!(messages, "msg_away msg_home msg_later msg_other", "{folder}");
+        service.stop();
+    }
+}
+
+#[test]
 fn a_source_with_another_mode_or_folder_is_followed_anew() {
     let service = Service::with(&["home"]);
     let entry = service.entry("home", "home");
@@ -503,18 +571,42 @@ fn a_new_folder_that_was_never_reached_stays_unsettled_when_its_source_changes_a
     service.wait_until("both are out of reach", |status| {
         are_out_of_reach(status, SourceMode::Auto)
     });
-    assert_eq!(service.unsettled(), ["home"]);
+    assert_eq!(service.unsettled(), ["away", "home"]);
 
     let polled = "mode = 'poll'\n";
     service.configure(&format!("{nowhere}{polled}{away}{polled}"));
     service.wait_until("both would be polled", |status| {
         are_out_of_reach(status, SourceMode::Poll)
     });
-    assert_eq!(service.unsettled(), ["home"]);
+    assert_eq!(service.unsettled(), ["away", "home"]);
 
     service.configure(&format!("{home}{away}{polled}"));
     service.wait_until("one is followed", |status| status.sources.iter().any(is_complete));
+    assert_eq!(service.unsettled(), ["away"]);
+    service.stop();
+}
+
+#[test]
+fn a_source_that_was_looked_at_stays_settled_when_only_its_mode_changes() {
+    let service = Service::with(&["home", "away"]);
+    let config = service.entry("home", "home") + &service.entry("away", "away");
+    fs::remove_file(service.path("away", MAIN)).unwrap();
+    service.wait_for(READ_IN, &"home:orcha".to_owned());
+    // Windows doesn't rename a folder that is watched.
+    service.configure(&format!("{config}mode = 'poll'\n"));
+    service.wait_until("it is polled", |status| {
+        status.sources[1].mode == SourceMode::Poll && is_complete(&status.sources[1])
+    });
+    service.rename("away", "aside");
+
+    service.configure(&config);
+    service.wait_until("it would be watched", |status| {
+        let away = &status.sources[1];
+        away.mode == SourceMode::Auto && away.state == Some(SourceState::Offline)
+    });
+
     assert!(service.unsettled().is_empty());
+    assert_eq!(service.is_synced(SESSION), Some(true));
     service.stop();
 }
 

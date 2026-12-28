@@ -24,6 +24,9 @@ pub struct SessionDetail {
     /// This says nothing about a source that has only just got its first transcript of the session, unless no other source
     /// has one either, nor about a last line that hasn't been written to its end. Nor does it about sources that were
     /// removed from the configuration, which nobody reads any more.
+    ///
+    /// After a restart of the service, it can also be `true` without what is new in a source that was added back to the
+    /// configuration or got another folder, until that source has been read.
     pub is_synced: Option<bool>,
     /// The session's last event.
     pub ended_at: Option<Timestamp>,
