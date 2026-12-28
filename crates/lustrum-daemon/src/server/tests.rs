@@ -1365,8 +1365,10 @@ fn each_client_has_one_subscription_of_each_kind() {
     client.ask(4, Some("live"), Request::SubscribeToLive);
     assert_eq!(client.next(), error(3, RequestError::Superseded));
     assert!(is_live(client.next(), 4));
+    assert!(service.live.is_wanted());
     client.ask(5, Some("live"), report());
     assert_eq!(client.next(), error(4, RequestError::Superseded));
+    assert!(!service.live.is_wanted());
     service.live.set(running("pear", 2), vec![]);
     service.next_job().finish(answered(1, None));
     assert_eq!(client.next(), answer(5, 1));
