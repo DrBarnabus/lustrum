@@ -32,6 +32,8 @@ cd lustrum
 
 You also need [Rust](https://rustup.rs) and the tools for C and C++ of your system. The scripts check for both, and say what is missing. The first build takes several minutes, because it compiles DuckDB. Lustrum itself needs no administrator, but installing those tools can.
 
+The version comes from Git: `lustrum --version` says `0.1.1-preview.9+b5bcc5f` for the ninth commit after 0.1.0, which leads to 0.1.1. That needs the whole history and its tags, so a clone made with `--depth` only builds after `git fetch --unshallow --tags`. A source archive has no history and builds as 0.0.0, unless you set `LUSTRUM_VERSION` to its version.
+
 | | Windows (PowerShell) | macOS, Linux, and Windows (Git Bash or MSYS2) |
 |---|---|---|
 | Install or upgrade | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` | `scripts/install.sh` |

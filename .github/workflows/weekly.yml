@@ -31,6 +31,8 @@ jobs:
             runner: macos-26
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Install the Linux libraries the app links to
         if: runner.os == 'Linux'
@@ -71,6 +73,8 @@ jobs:
       USER_SHELL: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Install the pinned toolchain
         run: rustup toolchain install

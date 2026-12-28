@@ -20,20 +20,26 @@ mod system;
 
 use std::fs;
 
-use checkout::Checkout;
 use machine::Machine;
 use script::{Script, Shell};
 use support::{eventually, output_of};
+
+const OWN: &str = env!("CARGO_PKG_VERSION");
+/// Whatever the version of this checkout is, these come after it.
+const OLDER: &str = "99.0.0-preview.9";
+const NEWER: &str = "99.0.0-preview.10";
+#[cfg(unix)]
+const NEWEST: &str = "99.0.0";
 
 fn step(shell: Shell, what: &str) {
     println!("\n##### {shell:?}: {what}");
 }
 
 fn install_upgrade_and_uninstall(shell: Shell) {
-    let checkout = Checkout::of_this_test();
     let machine = Machine::new();
     let path = path::Path::with_awkward_content(machine.programs());
     let install = || machine.script(shell, Script::Install);
+    let install_version = |version: &str| install().env("LUSTRUM_VERSION", version);
     let uninstall = || machine.script(shell, Script::Uninstall);
 
     step(shell, "programs of somebody else with the same names");
@@ -52,9 +58,10 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     let run = install().run();
     run.assert_succeeded();
     run.assert_says("LUSTRUM_HOME is set");
+    run.assert_never_says("uncommitted changes");
     path.assert_is_explained(&run);
     machine.assert_installation_names_folders(&run);
-    machine.assert_is_installed(&checkout.version());
+    machine.assert_is_installed(OWN);
     machine.assert_uses_the_folders_of_the_shell();
     system::assert_is_registered(&machine.program("lustrumd"));
     path.assert_is_as_before();
@@ -74,7 +81,7 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     let run = script.with_programs_on_path(machine.programs()).run();
     run.assert_succeeded();
     run.assert_never_says("on your PATH");
-    machine.assert_is_installed(&checkout.version());
+    machine.assert_is_installed(OWN);
     machine.assert_uses_the_folders_of_the_shell();
     system::assert_is_registered(&machine.program("lustrumd"));
     path.assert_is_as_before();
@@ -86,10 +93,8 @@ fn install_upgrade_and_uninstall(shell: Shell) {
         "an upgrade while a client keeps connecting, after turning off the login start, with another build folder",
     );
     machine.lustrum("disable");
-    let old_version = checkout.version();
-    checkout.raise_version();
     let client = machine.keep_connecting();
-    let mut script = install();
+    let mut script = install_version(NEWER);
     for (name, folder) in machine.other_build_output() {
         script = script.env(name, folder);
     }
@@ -97,8 +102,7 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     client.stop();
     run.assert_succeeded();
     path.assert_is_explained(&run);
-    assert_ne!(old_version, checkout.version());
-    machine.assert_is_installed(&checkout.version());
+    machine.assert_is_installed(NEWER);
     assert!(
         !system::is_registered(),
         "the upgrade has turned the login start on again"
@@ -109,18 +113,15 @@ fn install_upgrade_and_uninstall(shell: Shell) {
 
     step(shell, "an older version");
     let before = machine.contents_of_programs();
-    let installed_version = checkout.version();
-    checkout.set_version(&old_version);
-    let run = install().run();
+    let run = install_version(OLDER).run();
     run.assert_failed();
-    run.assert_says(&format!("this is the older {old_version}"));
+    run.assert_says(&format!("this is the older {OLDER}"));
     run.assert_says("Nothing was changed.");
-    checkout.set_version(&installed_version);
     assert_eq!(machine.contents_of_programs(), before);
     assert_eq!(machine.service(), upgraded, "the service was disturbed");
 
     step(shell, "an upgrade whose build fails");
-    let run = install().env("RUSTFLAGS", "--no-such-option").run();
+    let run = install_version(NEWER).env("RUSTFLAGS", "--no-such-option").run();
     run.assert_failed();
     run.assert_says("Nothing was changed.");
     assert_eq!(machine.contents_of_programs(), before);
@@ -129,12 +130,11 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     #[cfg(unix)]
     {
         step(shell, "an upgrade that is interrupted while it builds");
-        checkout.raise_version();
-        let run = install().interrupt_after("Building Lustrum");
+        let run = install_version(NEWEST).interrupt_after("Building Lustrum");
         assert_eq!(run.code, Some(130));
         run.assert_says("Nothing was changed.");
         assert_eq!(machine.contents_of_programs(), before);
-        machine.assert_is_installed(&installed_version);
+        machine.assert_is_installed(NEWER);
         assert_eq!(machine.service(), upgraded, "the service was disturbed");
     }
 
@@ -142,12 +142,12 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     {
         step(shell, "an upgrade while another program holds one of the files");
         let holder = machine.hold("lustrum");
-        let run = install().run();
+        let run = install_version(NEWER).run();
         run.assert_failed();
         run.assert_says("can't be replaced");
         run.assert_says("Nothing was changed.");
         assert_eq!(machine.contents_of_programs(), before);
-        machine.assert_is_installed(&checkout.version());
+        machine.assert_is_installed(NEWER);
         drop(holder);
     }
 
@@ -166,7 +166,7 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     assert!(machine.database().exists());
 
     step(shell, "uninstalling after somebody deleted the programs");
-    install().run().assert_succeeded();
+    install_version(NEWER).run().assert_succeeded();
     machine.delete_programs();
     let run = uninstall().run();
     run.assert_failed();
@@ -176,8 +176,8 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     step(shell, "installing again, beside another program");
     let other = machine.programs().join("other-program");
     fs::write(&other, "").unwrap();
-    install().run().assert_succeeded();
-    machine.assert_is_installed(&checkout.version());
+    install_version(NEWER).run().assert_succeeded();
+    machine.assert_is_installed(NEWER);
     system::assert_is_registered(&machine.program("lustrumd"));
     path.assert_is_as_before();
 

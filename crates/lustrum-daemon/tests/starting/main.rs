@@ -362,7 +362,7 @@ fn a_client_that_stays_leaves_no_dead_process_behind() {
 }
 
 fn an_older_service_is_replaced() {
-    for version in ["0.0.9 2", "0.0.9 1"] {
+    for version in ["0.0.9 2", "0.0.9 1", "0.1.0 1"] {
         let installation = Installation::new();
         let older = installation.run_fake(version);
 

@@ -1,0 +1,18 @@
+[package]
+name = "lustrum-version"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+next_version.workspace = true
+semver = { workspace = true, features = ["std"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

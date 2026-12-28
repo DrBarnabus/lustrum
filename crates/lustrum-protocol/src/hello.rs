@@ -122,6 +122,7 @@ mod tests {
 
         assert!(is_older("0.9.0", "0.10.0"));
         assert!(is_older("1.0.0-beta.1", "1.0.0"));
+        assert!(is_older("0.1.1-preview.9+b5bcc5f", "0.1.1-preview.10+a097dc9"));
         assert!(!is_older("0.10.0", "0.9.0"));
         assert!(!is_older("0.9.0", "0.9.0"));
         assert!(!is_older("0.9.0+1", "0.9.0+2"));
