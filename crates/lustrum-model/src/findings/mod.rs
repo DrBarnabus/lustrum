@@ -21,8 +21,8 @@ pub const LARGEST_RESULT_BYTES: u64 = 100_000;
 pub const READS_WITHOUT_AN_EDIT: u64 = 4;
 /// Less is a finding.
 pub const LOWEST_CACHE_HIT_PERCENT: u64 = 50;
-/// Only messages with a larger context can have a low cache hit rate.
-pub const SMALL_CONTEXT_TOKENS: u64 = 50_000;
+/// Only messages with a larger context are judged by their cache hit rate.
+pub const JUDGED_CONTEXT_TOKENS: u64 = 100_000;
 /// This many are a finding.
 pub const COMPACTIONS_IN_A_SESSION: u64 = 2;
 /// More is a finding.

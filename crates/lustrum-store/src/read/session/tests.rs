@@ -516,7 +516,7 @@ fn cached_price() -> Price {
     }
 }
 
-/// A step with a context of 80,000 tokens, of which a quarter was read from the cache.
+/// A step with a context of 160,000 tokens, of which a quarter was read from the cache.
 fn missed_step() -> ModelCall {
     ModelCall {
         kind: ModelCallKind::Message,
@@ -525,18 +525,18 @@ fn missed_step() -> ModelCall {
         inference_region: None,
         web_searches: 1,
         tokens: Tokens {
-            input: 10_000,
+            input: 20_000,
             output: 7_000,
             thinking: None,
-            cache_read: 20_000,
-            cache_write_5m: 40_000,
-            cache_write_1h: 10_000,
+            cache_read: 40_000,
+            cache_write_5m: 80_000,
+            cache_write_1h: 20_000,
         },
     }
 }
 
-/// What that step cost above the cache-read price: 10,000 x 2,700 + 40,000 x 3,450 + 10,000 x 5,700.
-const MISSED: u64 = 27_000_000 + 138_000_000 + 57_000_000;
+/// What that step cost above the cache-read price: 20,000 x 2,700 + 80,000 x 3,450 + 20,000 x 5,700.
+const MISSED: u64 = 54_000_000 + 276_000_000 + 114_000_000;
 
 /// The findings about the second of two messages, which has these calls.
 fn findings_of(price: Price, model_calls: Vec<ModelCall>) -> Vec<Finding> {
@@ -598,11 +598,11 @@ fn a_long_context_misses_the_cache_at_its_own_prices_step_by_step() {
         ..cached_price()
     };
     assert_eq!(
-        cost_of_missing(with_threshold(80_000), vec![missed_step()]),
+        cost_of_missing(with_threshold(160_000), vec![missed_step()]),
         Some(MISSED)
     );
     assert_eq!(
-        cost_of_missing(with_threshold(79_999), vec![missed_step()]),
+        cost_of_missing(with_threshold(159_999), vec![missed_step()]),
         Some(2 * MISSED)
     );
 
@@ -610,7 +610,7 @@ fn a_long_context_misses_the_cache_at_its_own_prices_step_by_step() {
     let mut longer = missed_step();
     longer.tokens.cache_read += 1;
     assert_eq!(
-        cost_of_missing(with_threshold(80_000), vec![missed_step(), longer]),
+        cost_of_missing(with_threshold(160_000), vec![missed_step(), longer]),
         Some(MISSED + 2 * MISSED)
     );
 }
@@ -618,14 +618,14 @@ fn a_long_context_misses_the_cache_at_its_own_prices_step_by_step() {
 #[test]
 fn what_missing_the_cache_cost_is_rounded_once() {
     let mut price = cached_price();
-    price.rates.input = 25;
-    price.rates.cache_read = Some(5);
+    price.rates.input = 12;
+    price.rates.cache_read = Some(3);
     let mut call = missed_step();
     call.tokens = Tokens {
-        input: 60_000,
+        input: 125_000,
         ..Tokens::default()
     };
-    // 1.5 less 0.3
+    // 1.5 less 0.375
     assert_eq!(cost_of_missing(price.clone(), vec![call.clone()]), Some(1));
     price.rates.cache_read = Some(0);
     assert_eq!(cost_of_missing(price, vec![call]), Some(2));
@@ -653,7 +653,7 @@ fn a_missed_cache_without_a_known_price_is_found_without_a_cost() {
 fn an_advisor_and_a_client_request_miss_no_cache() {
     let hit = ModelCall {
         tokens: Tokens {
-            cache_read: 80_000,
+            cache_read: 160_000,
             ..Tokens::default()
         },
         ..missed_step()
@@ -815,8 +815,8 @@ fn a_session_has_what_every_rule_finds_in_it() {
     let expected = [
         Evidence::LowCacheHit {
             messages: 1,
-            cache_read_tokens: 20_000,
-            uncached_tokens: 60_000,
+            cache_read_tokens: 40_000,
+            uncached_tokens: 120_000,
         },
         Evidence::RepeatedRead {
             path: "Read pears".to_owned(),

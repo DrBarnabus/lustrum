@@ -596,25 +596,25 @@ mod low_cache_hit {
         }
     }
 
-    const FIRST: Steps<'_> = &[(0, 60_000)];
-    const HIT: Steps<'_> = &[(60_000, 100)];
-    const MISS: Steps<'_> = &[(10_000, 60_000)];
+    const FIRST: Steps<'_> = &[(0, 120_000)];
+    const HIT: Steps<'_> = &[(120_000, 100)];
+    const MISS: Steps<'_> = &[(10_000, 120_000)];
 
     #[test]
     fn it_takes_less_than_half() {
         for (step, expected) in [
-            ((30_001, 30_000), vec![]),
-            ((30_000, 30_000), vec![]),
-            ((29_999, 30_000), vec![low(1, 29_999, 30_000)]),
-            ((0, 60_000), vec![low(1, 0, 60_000)]),
+            ((60_001, 60_000), vec![]),
+            ((60_000, 60_000), vec![]),
+            ((59_999, 60_000), vec![low(1, 59_999, 60_000)]),
+            ((0, 120_000), vec![low(1, 0, 120_000)]),
         ] {
             assert_eq!(evidence(&found(&[FIRST, &[step]])), expected, "{step:?}");
         }
     }
 
     #[test]
-    fn it_takes_a_context_of_more_than_fifty_thousand_tokens() {
-        for (context, count) in [(49_999, 0), (50_000, 0), (50_001, 1)] {
+    fn it_takes_a_context_of_more_than_a_hundred_thousand_tokens() {
+        for (context, count) in [(99_999, 0), (100_000, 0), (100_001, 1)] {
             assert_eq!(found(&[FIRST, &[(0, context)]]).len(), count, "{context}");
         }
     }
@@ -633,7 +633,7 @@ mod low_cache_hit {
 
         let found = found_after(Detector::default(), &messages);
 
-        assert_eq!(evidence(&found), [low(2, 20_000, 120_000), low(1, 10_000, 60_000)]);
+        assert_eq!(evidence(&found), [low(2, 20_000, 240_000), low(1, 10_000, 120_000)]);
         assert_eq!(ids(&found[0]), ["message-1", "message-5"]);
         assert_eq!((found[0].first_at, found[0].last_at), (60_000, 300_000));
         let costs = found.iter().map(|finding| finding.avoidable_nanodollars);
@@ -643,12 +643,12 @@ mod low_cache_hit {
 
     #[test]
     fn the_messages_that_missed_most_are_listed_in_the_order_of_time() {
-        let most: Steps<'_> = &[(10_000, 70_000)];
+        let most: Steps<'_> = &[(10_000, 130_000)];
         let messages = (0..31).map(|message| if (6..26).contains(&message) { most } else { MISS });
 
         let [found] = found(&messages.collect::<Vec<_>>()).try_into().unwrap();
 
-        assert_eq!(found.evidence, low(30, 300_000, 20 * 70_000 + 10 * 60_000));
+        assert_eq!(found.evidence, low(30, 300_000, 20 * 130_000 + 10 * 120_000));
         let expected: Vec<_> = (6..26).map(|message| format!("message-{message}")).collect();
         assert_eq!(ids(&found), expected);
         assert_eq!((found.first_at, found.last_at), (60_000, 30 * 60_000));
@@ -694,11 +694,11 @@ mod low_cache_hit {
     fn a_message_is_judged_by_all_its_steps_but_its_context_is_that_of_the_last() {
         // The second step reads what the first one wrote.
         assert_eq!(
-            evidence(&found(&[FIRST, &[(0, 60_000), (59_000, 100)]])),
-            [low(1, 59_000, 60_100)]
+            evidence(&found(&[FIRST, &[(0, 120_000), (119_000, 100)]])),
+            [low(1, 119_000, 120_100)]
         );
-        assert_eq!(found(&[FIRST, &[(0, 60_000), (60_000, 0)]]), []);
-        assert_eq!(found(&[FIRST, &[(0, 30_000), (0, 30_000)]]), []);
+        assert_eq!(found(&[FIRST, &[(0, 120_000), (120_000, 0)]]), []);
+        assert_eq!(found(&[FIRST, &[(0, 60_000), (0, 60_000)]]), []);
     }
 
     #[test]
@@ -709,7 +709,7 @@ mod low_cache_hit {
                 thread: &MAIN,
                 message,
                 occurred_at: 0,
-                tokens: tokens((0, 60_000)),
+                tokens: tokens((0, 120_000)),
             });
         }
         let look_up = |message| {
@@ -734,7 +734,7 @@ mod low_cache_hit {
                 thread: &MAIN,
                 message,
                 occurred_at: 0,
-                tokens: tokens((0, 60_000)),
+                tokens: tokens((0, 120_000)),
             });
         }
         assert_eq!(detector.finish(&session("session-1"), Err), Err(1));
@@ -807,7 +807,7 @@ mod order {
                 message,
                 occurred_at: 9,
                 tokens: Tokens {
-                    input: 60_000,
+                    input: 120_000,
                     ..Tokens::default()
                 },
             });

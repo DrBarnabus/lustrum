@@ -56,8 +56,8 @@ fn thread() -> impl Strategy<Value = ThreadKey> {
 fn model_call() -> impl Strategy<Value = ModelCall> {
     let kind = prop_oneof![5 => Just(ModelCallKind::Message), 1 => Just(ModelCallKind::Advisor)];
     let model = prop_oneof![8 => Just("model-a"), 4 => Just("model-b"), 1 => Just("model-c")];
-    let cache_read = select(vec![0, 20_000, 40_000, 90_000]);
-    let uncached = select(vec![10, 30_000, 60_000]);
+    let cache_read = select(vec![0, 40_000, 80_000, 180_000]);
+    let uncached = select(vec![10, 60_000, 120_000]);
     (kind, model, cache_read, uncached, any::<bool>()).prop_map(|(kind, model, cache_read, uncached, is_written)| {
         let written = if is_written { uncached } else { 0 };
         ModelCall {
@@ -400,7 +400,7 @@ fn a_cost_is_looked_up_as_the_copy_has_it_whatever_is_stored_meanwhile() {
         ..batch("item-1")
     };
     let first = || said_at("first", "2026-10-20T12:00Z", vec![call("model-a", 1_000, 0)]);
-    let mut fixture = fixture([said(0, [first(), missed(&[60_000, 60_000])])]);
+    let mut fixture = fixture([said(0, [first(), missed(&[120_000, 120_000])])]);
     let (mut replica, _) = fixture.rebuild();
     let request = EfficiencyRequest {
         filter: Filter::new("UTC", DateRange::default()),
@@ -411,14 +411,14 @@ fn a_cost_is_looked_up_as_the_copy_has_it_whatever_is_stored_meanwhile() {
         findings.iter().map(|one| one.avoidable_nanodollars).collect::<Vec<_>>()
     };
     let snapshot = replica.catch_up(&mut reader).unwrap();
-    assert_eq!(found(&replica, &snapshot), [Some(108_000)]);
+    assert_eq!(found(&replica, &snapshot), [Some(216_000)]);
 
     let mut dearer = prices();
     dearer[0].rates.input *= 2;
     fixture.store.replace_prices(PriceOrigin::Bundled, &dearer).unwrap();
-    assert_eq!(found(&replica, &snapshot), [Some(108_000)]);
-    fixture.store.apply(&said(1, [first(), missed(&[60_000])])).unwrap();
-    assert_eq!(found(&replica, &snapshot), [Some(108_000)]);
+    assert_eq!(found(&replica, &snapshot), [Some(216_000)]);
+    fixture.store.apply(&said(1, [first(), missed(&[120_000])])).unwrap();
+    assert_eq!(found(&replica, &snapshot), [Some(216_000)]);
     drop(snapshot);
 
     let later = reader.snapshot().unwrap();
@@ -428,5 +428,5 @@ fn a_cost_is_looked_up_as_the_copy_has_it_whatever_is_stored_meanwhile() {
     ));
     drop(later);
     let snapshot = replica.catch_up(&mut reader).unwrap();
-    assert_eq!(found(&replica, &snapshot), [Some(60_000 * 19 / 10)]);
+    assert_eq!(found(&replica, &snapshot), [Some(120_000 * 19 / 10)]);
 }

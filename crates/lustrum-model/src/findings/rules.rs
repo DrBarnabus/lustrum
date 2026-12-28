@@ -6,7 +6,7 @@ use std::{
 
 use super::{
     COMPACTIONS_IN_A_SESSION, Evidence, FAILURES_IN_A_ROW, Finding, Involved, LARGEST_RESULT_BYTES, LONGEST_CALL_MS,
-    LOWEST_CACHE_HIT_PERCENT, MOST_INVOLVED, READS_WITHOUT_AN_EDIT, SMALL_CONTEXT_TOKENS,
+    LOWEST_CACHE_HIT_PERCENT, MOST_INVOLVED, READS_WITHOUT_AN_EDIT, JUDGED_CONTEXT_TOKENS,
     detector::{CallFacts, CompactionFacts, MissedCache, StepFacts},
 };
 use crate::{
@@ -421,7 +421,7 @@ impl<M> CacheUse<M> {
             self.compactions.pop_front();
             can_hit = false;
         }
-        if can_hit && message.context_tokens > SMALL_CONTEXT_TOKENS && message.has_low_hit_rate() {
+        if can_hit && message.context_tokens > JUDGED_CONTEXT_TOKENS && message.has_low_hit_rate() {
             self.low.push(message);
         }
     }
