@@ -164,12 +164,17 @@ impl Sum {
     }
 }
 
+const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
 impl OversizedResults {
     pub fn add(&mut self, call: &CallFacts<'_>) {
         let bytes = call.result_bytes.filter(|bytes| *bytes > LARGEST_RESULT_BYTES);
         let (Some(bytes), true) = (bytes, call.outcome.is_some_and(Outcome::has_run)) else {
             return;
         };
+        if call.kind == ToolKind::FileRead && call.descriptor.is_some_and(is_image) {
+            return;
+        }
         self.by_tool
             .entry((call.thread.clone(), call.tool.to_owned()))
             .and_modify(|sum| sum.add(bytes, call.involved()))
@@ -187,6 +192,15 @@ impl OversizedResults {
             sum.calls.found(Some(thread), evidence)
         })
     }
+}
+
+fn is_image(path: &str) -> bool {
+    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
+    extension.is_some_and(|extension| {
+        IMAGE_EXTENSIONS
+            .iter()
+            .any(|image| extension.eq_ignore_ascii_case(image))
+    })
 }
 
 #[derive(Debug, Default)]

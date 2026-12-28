@@ -240,6 +240,39 @@ mod oversized_result {
     }
 
     #[test]
+    fn an_image_that_was_read_does_not_count() {
+        let count = |kind, path| {
+            let call = CallFacts {
+                kind,
+                descriptor: path,
+                ..result("call", 0, 200_000)
+            };
+            found_in_calls([call]).len()
+        };
+        for image in [
+            "a.png",
+            "a.jpg",
+            "a.jpeg",
+            "a.gif",
+            "a.webp",
+            r"C:\pears\a.b.PNG",
+            "/pears/a.Jpeg",
+        ] {
+            assert_eq!(count(ToolKind::FileRead, Some(image)), 0, "{image}");
+            assert_eq!(count(ToolKind::Shell, Some(image)), 1, "{image}");
+        }
+        for other in [
+            None,
+            Some("png"),
+            Some("/pears.png/a"),
+            Some("a.png.txt"),
+            Some("a.svg"),
+        ] {
+            assert_eq!(count(ToolKind::FileRead, other), 1, "{other:?}");
+        }
+    }
+
+    #[test]
     fn the_largest_are_listed_in_the_order_of_time() {
         let names: Vec<_> = (0..30).map(|number| format!("call-{number}")).collect();
         let calls = (0..).zip(&names).map(|(at, id)| {

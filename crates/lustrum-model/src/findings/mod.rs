@@ -54,7 +54,7 @@ impl Rule {
             Self::RepeatedFailure => {
                 "Calls of one tool with the same descriptor failed several times, with no success of such a call in between."
             }
-            Self::OversizedResult => "A tool returned a very large result.",
+            Self::OversizedResult => "A tool returned a very large result. Images that were read don't count.",
             Self::RepeatedRead => {
                 "One file was read several times with results of the same size and no edit in between."
             }
@@ -104,8 +104,8 @@ pub enum Evidence {
         descriptor: Option<String>,
         failures: u64,
     },
-    /// Every such result of one tool in a thread. The size of an image is that of its encoded text, which says little
-    /// about how many tokens it takes.
+    /// Every such result of one tool in a thread. Reads of image files are left out, because the size of an image is that of
+    /// its encoded text, which says little about how many tokens it takes. Images from any other tool count.
     OversizedResult {
         tool: String,
         results: u64,

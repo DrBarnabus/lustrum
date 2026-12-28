@@ -160,7 +160,7 @@ pub fn a_session_has_every_number_in_all_three_outputs() {
          - oversized-result, main thread, 03-02 10:00: a result of Bash was 120.0 kB\n\
          - slow-tool, main thread, 03-02 10:00: Bash `cargo build` took 3m 18s\n\
          rules:\n\
-         oversized-result: A tool returned a very large result.\n\
+         oversized-result: A tool returned a very large result. Images that were read don't count.\n\
          low-cache-hit: Messages with a large context read little of it from the cache.\n\
          context-pressure: There was more than one compaction in the session.\n\
          slow-tool: A tool call ran for a long time.\n"
@@ -208,7 +208,7 @@ pub fn a_session_as_json_has_these_fields() {
                 r#"{"rule":"context-pressure","thread":null,"first_at":"2026-03-02T10:13:30.25Z","last_at":"2026-03-02T10:13:40.25Z","evidence":{"compactions":2,"in_subagents":0,"largest_tokens_before":160000},"max_avoidable_cost_usd":null,"involved":[{"subagent":null,"id":"00000000-0000-4000-8000-000000000810","occurred_at":"2026-03-02T10:13:30.25Z"},{"subagent":null,"id":"00000000-0000-4000-8000-000000000820","occurred_at":"2026-03-02T10:13:40.25Z"}]},"#,
                 r#"{"rule":"oversized-result","thread":{"subagent":null},"first_at":"2026-03-02T10:00:02.25Z","last_at":"2026-03-02T10:00:02.25Z","evidence":{"tool":"Bash","results":1,"largest_bytes":120000,"total_bytes":120000},"max_avoidable_cost_usd":null,"involved":[{"subagent":null,"id":"toolu_1","occurred_at":"2026-03-02T10:00:02.25Z"}]},"#,
                 r#"{"rule":"slow-tool","thread":{"subagent":null},"first_at":"2026-03-02T10:00:02.25Z","last_at":"2026-03-02T10:00:02.25Z","evidence":{"tool":"Bash","descriptor":"cargo build","calls":1,"longest_ms":198000,"total_ms":198000},"max_avoidable_cost_usd":null,"involved":[{"subagent":null,"id":"toolu_1","occurred_at":"2026-03-02T10:00:02.25Z"}]}],"#,
-                r#""rules":[{"rule":"oversized-result","description":"A tool returned a very large result."},"#,
+                r#""rules":[{"rule":"oversized-result","description":"A tool returned a very large result. Images that were read don't count."},"#,
                 r#"{"rule":"low-cache-hit","description":"Messages with a large context read little of it from the cache."},"#,
                 r#"{"rule":"context-pressure","description":"There was more than one compaction in the session."},"#,
                 r#"{"rule":"slow-tool","description":"A tool call ran for a long time."}]}}}"#,
