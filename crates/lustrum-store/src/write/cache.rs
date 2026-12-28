@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use lru::LruCache;
 use lustrum_model::{Location, Project, Tool};
 
-use super::price::StoredPrice;
+use crate::price::StoredPrice;
 
 const MOST_IDS: usize = 16_384;
 

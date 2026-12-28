@@ -1,4 +1,5 @@
 mod error;
+mod price;
 mod read;
 mod schema;
 mod store;

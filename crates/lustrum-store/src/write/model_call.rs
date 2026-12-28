@@ -1,11 +1,8 @@
 use lustrum_model::ModelCall;
 use rusqlite::{Row, params};
 
-use super::{
-    Writer, integer, optional_integer,
-    price::{Cost, Usage},
-};
-use crate::WriteError;
+use super::{Writer, integer, optional_integer, price::Cost};
+use crate::{WriteError, price::Usage};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
