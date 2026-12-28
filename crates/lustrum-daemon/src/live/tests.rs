@@ -8,7 +8,10 @@ use lustrum_store::Store;
 use tempfile::TempDir;
 
 use super::*;
-use crate::server::{Connection, Known};
+use crate::{
+    captured_log::CapturedLog,
+    server::{Connection, Known},
+};
 
 const PATIENCE: Duration = Duration::from_secs(60);
 const AGENT: &str = "agent-a";
@@ -201,7 +204,7 @@ struct Desk {
     tracking: Tracking,
     now: Now,
     store: Store,
-    _folder: TempDir,
+    folder: TempDir,
     subscriber: Option<Subscriber>,
 }
 
@@ -221,7 +224,7 @@ impl Desk {
                 date: 1_000 * HOUR,
             },
             store,
-            _folder: folder,
+            folder,
             subscriber,
         }
     }
@@ -796,6 +799,31 @@ fn a_machine_that_was_asleep_soon_looks_at_the_clock_again() {
     assert_eq!(wait(false, 9, Some(-1)), Some(9));
     assert_eq!(wait(true, 60, Some(0)), Some(60));
     assert_eq!(wait(true, 0, None), Some(0));
+}
+
+#[test]
+fn it_leaves_the_log_of_the_database_to_the_writer_when_it_stops() {
+    let service = Service::start();
+    service.tell(1, "home", &[open("session-1")]);
+    service.until_running(&["session-1"]);
+
+    drop(service.tracker);
+
+    drop(service.store);
+    assert!(!service.folder.path().join("lustrum.db-wal").exists());
+}
+
+#[test]
+fn a_session_that_cannot_be_read_is_logged_once_however_often_it_is_tried() {
+    let mut desk = Desk::new();
+    desk.tracking.database = desk.folder.path().join("missing.db");
+    desk.tell(1, &[open("session-1")]);
+    let log = CapturedLog::default();
+
+    for _ in 0..3 {
+        assert_eq!(log.during(|| desk.shown()), []);
+        assert_eq!(log.count("a running session could not be read"), 1);
+    }
 }
 
 #[test]
