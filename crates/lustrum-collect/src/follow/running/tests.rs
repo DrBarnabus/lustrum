@@ -1,4 +1,7 @@
-use std::process::{Child, Command, Stdio};
+use std::{
+    process::{Child, Command, Stdio},
+    sync::mpsc::TryRecvError,
+};
 
 use notify::{
     EventKind,
@@ -25,6 +28,59 @@ fn watching() -> Options {
             ..Intervals::default()
         },
         ..Options::default()
+    }
+}
+
+struct Watch {
+    signals: Sender<Signal>,
+    ended: Receiver<()>,
+}
+
+impl Watch {
+    fn say(&self, signal: Signal) {
+        self.signals.send(signal).unwrap();
+    }
+
+    fn is_kept(&self) -> bool {
+        self.ended.try_recv() == Err(TryRecvError::Empty)
+    }
+
+    #[track_caller]
+    fn wait_for_end(&self) {
+        assert_eq!(self.ended.recv_timeout(LIMIT), Err(RecvTimeoutError::Disconnected));
+    }
+}
+
+fn watched_by_test(intervals: Intervals) -> (Options, Receiver<Watch>) {
+    let (sender, watches) = mpsc::channel();
+    let options = Options {
+        intervals,
+        start_watcher: Box::new(move |_, signals| {
+            let (kept, ended) = mpsc::channel::<()>();
+            let _ = sender.send(Watch {
+                signals: signals.clone(),
+                ended,
+            });
+            Ok(Box::new(kept))
+        }),
+    };
+    (options, watches)
+}
+
+fn worker(home: &Home, intervals: Intervals) -> Worker {
+    let (signals, received) = mpsc::channel();
+    Worker {
+        files: SessionFiles::new(&home.source()),
+        mode: SourceMode::Watch,
+        intervals,
+        start_watcher: Box::new(watch_folder),
+        tell: Arc::default(),
+        told: Vec::new(),
+        signals,
+        received,
+        has_missed_change: false,
+        doubt: Doubt::default(),
+        pause: SHORT,
     }
 }
 
@@ -104,6 +160,14 @@ fn here(agent: &Agent) -> OpenSession<'static> {
         started_at: Now::read().date,
         ..elsewhere(0)
     }
+}
+
+/// Moved into place, so that no look finds it before it seems old.
+fn put_from_long_ago(home: &Home, file: &OpenSession<'_>) {
+    home.write("aside.json", file.json());
+    home.touch("aside.json", 1);
+    std::fs::create_dir_all(home.path("sessions")).unwrap();
+    std::fs::rename(home.path("aside.json"), home.path(&file.path())).unwrap();
 }
 
 /// It doesn't say which machine it is from, so that this one is assumed.
@@ -209,25 +273,108 @@ fn a_watcher_that_misses_a_change_is_not_relied_on_again() {
     drop(followed);
 
     let has_heard = |written_at: Timestamp| {
-        let (signals, received) = mpsc::channel();
-        let worker = Worker {
-            files: SessionFiles::new(&home.source()),
-            mode: SourceMode::Watch,
-            intervals: Intervals::default(),
-            start_watcher: Box::new(watch_folder),
-            tell: Arc::default(),
-            told: Vec::new(),
-            signals,
-            received,
-            has_missed_change: false,
-            doubt: Doubt::default(),
-            pause: SHORT,
-        };
+        let worker = worker(&home, Intervals::default());
         !worker.should_have_heard(&[written_at])
     };
     let now = Now::read().date;
     assert!(has_heard(now) && has_heard(now - 5_000));
     assert!(!has_heard(now - 11_000));
+}
+
+#[test]
+fn a_watcher_can_only_miss_what_changes_after_it_was_started() {
+    let home = Home::new();
+    put_from_long_ago(&home, &elsewhere(1));
+    let (options, watches) = watched_by_test(Intervals {
+        sweep_when_watching: SHORT,
+        notification: Duration::ZERO,
+        ..watching().intervals
+    });
+    let followed = Followed::start(&home, SourceMode::Watch, options);
+    let watch = watches.recv_timeout(LIMIT).unwrap();
+    assert_eq!(followed.next().len(), 1);
+    assert!(watch.is_kept());
+
+    put_from_long_ago(&home, &elsewhere(2));
+
+    assert_eq!(followed.next().len(), 2);
+    watch.wait_for_end();
+}
+
+#[test]
+fn a_watcher_in_doubt_is_given_up_without_waiting_for_the_next_sweep() {
+    let home = Home::new();
+    let mut agent = Agent::start();
+    open(&home, &here(&agent));
+    let (options, watches) = watched_by_test(Intervals {
+        notification: Duration::from_secs(2),
+        ..watching().intervals
+    });
+    let followed = Followed::start(&home, SourceMode::Watch, options);
+    let watch = watches.recv_timeout(LIMIT).unwrap();
+    assert_eq!(followed.next().len(), 1);
+    put_from_long_ago(&home, &elsewhere(1));
+    assert_eq!(followed.next().len(), 2);
+
+    agent.kill();
+
+    assert_eq!(followed.next().len(), 1);
+    watch.wait_for_end();
+}
+
+#[test]
+fn a_watcher_is_replaced_when_its_folder_is_and_given_up_when_it_fails() {
+    let home = Home::new();
+    home.write(&elsewhere(1).path(), elsewhere(1).json());
+    let (options, watches) = watched_by_test(watching().intervals);
+    let mut followed = Followed::start(&home, SourceMode::Watch, options);
+    let first = watches.recv_timeout(LIMIT).unwrap();
+    assert_eq!(followed.next().len(), 1);
+
+    home.write(&elsewhere(2).path(), elsewhere(2).json());
+    first.say(Signal::Changed);
+    assert_eq!(followed.next().len(), 2);
+    assert!(first.is_kept() && watches.try_recv().is_err());
+
+    first.say(Signal::Outdated);
+    let second = watches.recv_timeout(LIMIT).unwrap();
+    first.wait_for_end();
+
+    second.say(Signal::Failed);
+    second.wait_for_end();
+    home.write(&elsewhere(3).path(), elsewhere(3).json());
+    assert_eq!(followed.next().len(), 3);
+
+    followed.follower = None;
+    let after_the_end = watches.recv_timeout(LIMIT).err();
+    assert_eq!(after_the_end, Some(RecvTimeoutError::Disconnected));
+}
+
+#[test]
+fn signals_that_follow_each_other_closely_are_gathered() {
+    let worker = worker(&Home::new(), watching().intervals);
+    for signal in [Signal::Changed, Signal::Changed, Signal::Outdated, Signal::Failed] {
+        worker.signals.send(signal).unwrap();
+    }
+    let start = Instant::now();
+
+    let gathered = worker.receive(NEVER).ok();
+
+    assert_eq!(gathered.unwrap(), [Signal::Changed, Signal::Outdated, Signal::Failed]);
+    assert!(start.elapsed() >= SHORT);
+}
+
+#[test]
+fn a_source_is_left_alone_for_a_whole_pause_unless_it_is_no_longer_followed() {
+    let mut worker = worker(&Home::new(), watching().intervals);
+    worker.signals.send(Signal::Changed).unwrap();
+    let start = Instant::now();
+    assert!(worker.rest().is_ok());
+    assert!(start.elapsed() >= SHORT);
+
+    worker.pause = NEVER;
+    worker.signals.send(Signal::Stop).unwrap();
+    assert!(worker.rest().is_err());
 }
 
 #[test]
