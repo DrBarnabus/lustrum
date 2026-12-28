@@ -1,0 +1,173 @@
+//! What was inefficient in a session, by fixed rules that look only at the session itself.
+
+mod detector;
+mod rules;
+#[cfg(test)]
+mod tests;
+
+use std::cmp::{Ordering, Reverse};
+
+use serde::{Deserialize, Serialize};
+use strum::{IntoStaticStr, VariantArray};
+
+use crate::{SessionKey, ThreadId, Timestamp, named::named};
+pub use detector::{CallFacts, CompactionFacts, Detector, MissedCache, StepFacts};
+
+/// This many are a finding.
+pub const FAILURES_IN_A_ROW: u64 = 3;
+/// More is a finding.
+pub const LARGEST_RESULT_BYTES: u64 = 100_000;
+/// This many are a finding.
+pub const READS_WITHOUT_AN_EDIT: u64 = 4;
+/// Less is a finding.
+pub const LOWEST_CACHE_HIT_PERCENT: u64 = 50;
+/// Only messages with a larger context can have a low cache hit rate.
+pub const SMALL_CONTEXT_TOKENS: u64 = 50_000;
+/// This many are a finding.
+pub const COMPACTIONS_IN_A_SESSION: u64 = 2;
+/// More is a finding.
+pub const LONGEST_CALL_MS: u64 = 2 * 60_000;
+
+/// Of one finding.
+pub const MOST_INVOLVED: usize = 20;
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray,
+)]
+#[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
+pub enum Rule {
+    RepeatedFailure,
+    OversizedResult,
+    RepeatedRead,
+    LowCacheHit,
+    ContextPressure,
+    SlowTool,
+}
+
+named!(Rule);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    pub session: SessionKey,
+    /// `None` if it is about the session as a whole.
+    pub thread: Option<ThreadId>,
+    pub evidence: Evidence,
+    /// When the first of what is involved began.
+    pub first_at: Timestamp,
+    /// When the last of it began.
+    pub last_at: Timestamp,
+    /// In the order of time, and never empty. If there are more than [`MOST_INVOLVED`], those that weigh most: the largest
+    /// results, the slowest calls, the messages with the most tokens that weren't read from the cache, or else the first.
+    /// [`Evidence::count`] is how many there are.
+    pub involved: Vec<Involved>,
+    /// The most that could have been saved. `None` if the rule can't tell, or if the price of anything involved isn't
+    /// known.
+    pub avoidable_nanodollars: Option<u64>,
+}
+
+/// A tool call, a message or a compaction, depending on the rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Involved {
+    pub thread: ThreadId,
+    /// The agent's own ID for it.
+    pub id: String,
+    pub occurred_at: Timestamp,
+}
+
+/// Which rule found something, and the numbers that it went by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Evidence {
+    /// Calls of one tool with the same descriptor that failed one after another, whatever else was called in between.
+    /// Those that were denied or haven't finished don't count, and don't end the row.
+    RepeatedFailure {
+        tool: String,
+        descriptor: Option<String>,
+        failures: u64,
+    },
+    /// Every such result of one tool in a thread. The size of an image is that of its encoded text, which says little
+    /// about how many tokens it takes.
+    OversizedResult {
+        tool: String,
+        results: u64,
+        largest_bytes: u64,
+        total_bytes: u64,
+    },
+    /// Successful reads of one file in a thread, while no tool for editing files changed it in any thread. They may be of
+    /// different parts of it, and what a shell command or an MCP server did to it isn't known.
+    RepeatedRead { path: String, reads: u64 },
+    /// Every such message of a thread. The tokens are those of all their steps, without advisor calls.
+    LowCacheHit {
+        messages: u64,
+        cache_read_tokens: u64,
+        /// The rest of the context: new input and cache writes.
+        uncached_tokens: u64,
+    },
+    /// Every compaction of the session.
+    ContextPressure {
+        compactions: u64,
+        /// How many of them were of a subagent's context.
+        in_subagents: u64,
+        /// `None` if no size is known.
+        largest_tokens_before: Option<u64>,
+    },
+    /// Every such call in a thread of one tool with the same descriptor. Tools that wait for a person or a subagent are
+    /// left out.
+    SlowTool {
+        tool: String,
+        descriptor: Option<String>,
+        calls: u64,
+        longest_ms: u64,
+        total_ms: u64,
+    },
+}
+
+impl Evidence {
+    pub fn rule(&self) -> Rule {
+        match self {
+            Self::RepeatedFailure { .. } => Rule::RepeatedFailure,
+            Self::OversizedResult { .. } => Rule::OversizedResult,
+            Self::RepeatedRead { .. } => Rule::RepeatedRead,
+            Self::LowCacheHit { .. } => Rule::LowCacheHit,
+            Self::ContextPressure { .. } => Rule::ContextPressure,
+            Self::SlowTool { .. } => Rule::SlowTool,
+        }
+    }
+
+    /// How many calls, messages or compactions are involved, including those that a finding doesn't list.
+    pub fn count(&self) -> u64 {
+        match self {
+            Self::RepeatedFailure { failures: count, .. }
+            | Self::OversizedResult { results: count, .. }
+            | Self::RepeatedRead { reads: count, .. }
+            | Self::LowCacheHit { messages: count, .. }
+            | Self::ContextPressure { compactions: count, .. }
+            | Self::SlowTool { calls: count, .. } => *count,
+        }
+    }
+}
+
+impl Finding {
+    /// Puts the one that matters most first: by what could have been saved, with those that can't tell last, then by
+    /// count, then the latest. No two findings are equal, so the order never depends on the one they were found in.
+    pub fn compare(&self, other: &Self) -> Ordering {
+        let numbers = |finding: &Self| {
+            let count = finding.evidence.count();
+            (
+                Reverse(finding.avoidable_nanodollars),
+                Reverse(count),
+                Reverse(finding.last_at),
+                finding.evidence.rule(),
+            )
+        };
+        numbers(self)
+            .cmp(&numbers(other))
+            .then_with(|| self.session.cmp(&other.session))
+            .then_with(|| self.first_involved().cmp(&other.first_involved()))
+    }
+
+    fn first_involved(&self) -> Option<(&ThreadId, &str)> {
+        self.involved.first().map(|first| (&first.thread, first.id.as_str()))
+    }
+}

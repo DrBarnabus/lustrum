@@ -1,0 +1,474 @@
+use std::{
+    borrow::Cow,
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap, VecDeque},
+};
+
+use super::{
+    COMPACTIONS_IN_A_SESSION, Evidence, FAILURES_IN_A_ROW, Finding, Involved, LARGEST_RESULT_BYTES, LONGEST_CALL_MS,
+    LOWEST_CACHE_HIT_PERCENT, MOST_INVOLVED, READS_WITHOUT_AN_EDIT, SMALL_CONTEXT_TOKENS,
+    detector::{CallFacts, CompactionFacts, MissedCache, StepFacts},
+};
+use crate::{
+    Outcome, SessionKey, ThreadId, Timestamp, ToolKind,
+    activity::{has_run_throughout, length},
+};
+
+/// What a finding is about, added in the order of time.
+#[derive(Debug)]
+struct Group {
+    count: u64,
+    first_at: Timestamp,
+    last_at: Timestamp,
+    /// The weight of each.
+    listed: Vec<(u64, Involved)>,
+}
+
+impl Group {
+    fn new(weight: u64, first: Involved) -> Self {
+        Self {
+            count: 1,
+            first_at: first.occurred_at,
+            last_at: first.occurred_at,
+            listed: vec![(weight, first)],
+        }
+    }
+
+    fn add(&mut self, weight: u64, next: Involved) {
+        self.count += 1;
+        self.last_at = next.occurred_at;
+        self.listed.push((weight, next));
+        if self.listed.len() > MOST_INVOLVED {
+            let numbered = self.listed.iter().enumerate();
+            let least = numbered.min_by_key(|(index, (weight, _))| (*weight, Reverse(*index)));
+            if let Some((index, _)) = least {
+                self.listed.remove(index);
+            }
+        }
+    }
+
+    fn found(self, thread: Option<ThreadId>, evidence: Evidence) -> Found {
+        Found {
+            thread,
+            evidence,
+            group: self,
+            avoidable_nanodollars: None,
+        }
+    }
+}
+
+/// A finding of a session that isn't named yet.
+#[derive(Debug)]
+pub struct Found {
+    thread: Option<ThreadId>,
+    evidence: Evidence,
+    group: Group,
+    avoidable_nanodollars: Option<u64>,
+}
+
+impl Found {
+    pub fn of(self, session: &SessionKey) -> Finding {
+        Finding {
+            session: session.clone(),
+            thread: self.thread,
+            evidence: self.evidence,
+            first_at: self.group.first_at,
+            last_at: self.group.last_at,
+            involved: self.group.listed.into_iter().map(|(_, involved)| involved).collect(),
+            avoidable_nanodollars: self.avoidable_nanodollars,
+        }
+    }
+}
+
+impl CallFacts<'_> {
+    fn involved(&self) -> Involved {
+        Involved {
+            thread: self.thread.clone(),
+            id: self.id.to_owned(),
+            occurred_at: self.started_at,
+        }
+    }
+
+    fn called(&self) -> Called {
+        let descriptor = self.descriptor.map(str::to_owned);
+        (self.thread.clone(), self.tool.to_owned(), descriptor)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct RepeatedFailures {
+    /// Those that no success has ended yet.
+    rows: BTreeMap<Called, Group>,
+}
+
+/// A thread, a tool and a descriptor.
+type Called = (ThreadId, String, Option<String>);
+
+impl RepeatedFailures {
+    /// Returns the row that the call ends, if that is a finding.
+    pub fn add(&mut self, call: &CallFacts<'_>) -> Option<Found> {
+        match call.outcome? {
+            Outcome::Failed => {
+                self.rows
+                    .entry(call.called())
+                    .and_modify(|failures| failures.add(0, call.involved()))
+                    .or_insert_with(|| Group::new(0, call.involved()));
+                None
+            }
+            Outcome::Succeeded if self.rows.is_empty() => None,
+            Outcome::Succeeded => self.rows.remove_entry(&call.called()).and_then(found_failures),
+            Outcome::Denied => None,
+        }
+    }
+
+    pub fn finish(self) -> impl Iterator<Item = Found> {
+        self.rows.into_iter().filter_map(found_failures)
+    }
+}
+
+fn found_failures(((thread, tool, descriptor), group): (Called, Group)) -> Option<Found> {
+    let evidence = Evidence::RepeatedFailure {
+        tool,
+        descriptor,
+        failures: group.count,
+    };
+    (group.count >= FAILURES_IN_A_ROW).then(|| group.found(Some(thread), evidence))
+}
+
+#[derive(Debug, Default)]
+pub struct OversizedResults {
+    by_tool: BTreeMap<(ThreadId, String), Sum>,
+}
+
+/// Of calls, with how many bytes or milliseconds each has.
+#[derive(Debug)]
+struct Sum {
+    calls: Group,
+    largest: u64,
+    total: u64,
+}
+
+impl Sum {
+    fn new(amount: u64, call: Involved) -> Self {
+        Self {
+            calls: Group::new(amount, call),
+            largest: amount,
+            total: amount,
+        }
+    }
+
+    fn add(&mut self, amount: u64, call: Involved) {
+        self.calls.add(amount, call);
+        self.largest = self.largest.max(amount);
+        self.total = self.total.saturating_add(amount);
+    }
+}
+
+impl OversizedResults {
+    pub fn add(&mut self, call: &CallFacts<'_>) {
+        let bytes = call.result_bytes.filter(|bytes| *bytes > LARGEST_RESULT_BYTES);
+        let (Some(bytes), true) = (bytes, call.outcome.is_some_and(Outcome::has_run)) else {
+            return;
+        };
+        self.by_tool
+            .entry((call.thread.clone(), call.tool.to_owned()))
+            .and_modify(|sum| sum.add(bytes, call.involved()))
+            .or_insert_with(|| Sum::new(bytes, call.involved()));
+    }
+
+    pub fn finish(self) -> impl Iterator<Item = Found> {
+        self.by_tool.into_iter().map(|((thread, tool), sum)| {
+            let evidence = Evidence::OversizedResult {
+                tool,
+                results: sum.calls.count,
+                largest_bytes: sum.largest,
+                total_bytes: sum.total,
+            };
+            sum.calls.found(Some(thread), evidence)
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct SlowTools {
+    by_descriptor: BTreeMap<Called, Sum>,
+}
+
+impl SlowTools {
+    pub fn add(&mut self, call: &CallFacts<'_>) {
+        if !has_run_throughout(call.kind, call.has_exact_start, call.outcome) {
+            return;
+        }
+        let elapsed_ms = call.ended_at.map(|ended_at| length(&(call.started_at..ended_at)));
+        let Some(elapsed_ms) = elapsed_ms.filter(|elapsed_ms| *elapsed_ms > LONGEST_CALL_MS) else {
+            return;
+        };
+        self.by_descriptor
+            .entry(call.called())
+            .and_modify(|sum| sum.add(elapsed_ms, call.involved()))
+            .or_insert_with(|| Sum::new(elapsed_ms, call.involved()));
+    }
+
+    pub fn finish(self) -> impl Iterator<Item = Found> {
+        self.by_descriptor.into_iter().map(|((thread, tool, descriptor), sum)| {
+            let evidence = Evidence::SlowTool {
+                tool,
+                descriptor,
+                calls: sum.calls.count,
+                longest_ms: sum.largest,
+                total_ms: sum.total,
+            };
+            sum.calls.found(Some(thread), evidence)
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct RepeatedReads {
+    /// By file, those of each thread since the last edit.
+    by_file: HashMap<String, BTreeMap<ThreadId, Reads>>,
+}
+
+#[derive(Debug)]
+struct Reads {
+    path: String,
+    reads: Group,
+}
+
+impl RepeatedReads {
+    /// Returns the reads that an edit ends, as far as they are findings.
+    pub fn add(&mut self, call: &CallFacts<'_>) -> impl Iterator<Item = Found> + use<> {
+        let edited = call.descriptor.and_then(|path| match (call.kind, call.outcome) {
+            (ToolKind::FileRead, Some(Outcome::Succeeded)) => {
+                self.add_read(path, call);
+                None
+            }
+            // One that hasn't finished may have changed the file.
+            (ToolKind::FileEdit, Some(Outcome::Succeeded) | None) => self.by_file.remove(&*file(path)),
+            _ => None,
+        });
+        edited.into_iter().flatten().filter_map(found_reads)
+    }
+
+    fn add_read(&mut self, path: &str, call: &CallFacts<'_>) {
+        let by_thread = self.by_file.entry(file(path).into_owned()).or_default();
+        by_thread
+            .entry(call.thread.clone())
+            .and_modify(|reads| reads.reads.add(0, call.involved()))
+            .or_insert_with(|| Reads {
+                path: path.to_owned(),
+                reads: Group::new(0, call.involved()),
+            });
+    }
+
+    pub fn finish(self) -> impl Iterator<Item = Found> {
+        self.by_file.into_values().flatten().filter_map(found_reads)
+    }
+}
+
+/// Agents on Windows write the same path with either kind of slash, and with a drive letter of either case. Elsewhere, a
+/// backslash is part of a name.
+fn file(path: &str) -> Cow<'_, str> {
+    let mut start = path.chars();
+    let is_windows = match (start.next(), start.next(), start.next()) {
+        (Some(drive), Some(':'), Some('\\' | '/')) => drive.is_ascii_alphabetic(),
+        (Some('\\'), Some('\\'), _) => true,
+        _ => false,
+    };
+    if !is_windows {
+        return path.into();
+    }
+    let mut path = path.replace('\\', "/");
+    if let Some(drive) = path.get_mut(..1) {
+        drive.make_ascii_uppercase();
+    }
+    path.into()
+}
+
+fn found_reads((thread, Reads { path, reads: group }): (ThreadId, Reads)) -> Option<Found> {
+    let reads = group.count;
+    (reads >= READS_WITHOUT_AN_EDIT).then(|| group.found(Some(thread), Evidence::RepeatedRead { path, reads }))
+}
+
+#[derive(Debug, Default)]
+pub struct ContextPressure {
+    compactions: Option<Group>,
+    in_subagents: u64,
+    largest_tokens_before: Option<u64>,
+}
+
+impl ContextPressure {
+    pub fn add(&mut self, compaction: &CompactionFacts<'_>) {
+        let involved = Involved {
+            thread: compaction.thread.clone(),
+            id: compaction.id.to_owned(),
+            occurred_at: compaction.occurred_at,
+        };
+        match &mut self.compactions {
+            Some(compactions) => compactions.add(0, involved),
+            None => self.compactions = Some(Group::new(0, involved)),
+        }
+        self.in_subagents += u64::from(*compaction.thread != ThreadId::Main);
+        self.largest_tokens_before = self.largest_tokens_before.max(compaction.tokens_before);
+    }
+
+    pub fn finish(self) -> Option<Found> {
+        let group = self
+            .compactions
+            .filter(|group| group.count >= COMPACTIONS_IN_A_SESSION)?;
+        let evidence = Evidence::ContextPressure {
+            compactions: group.count,
+            in_subagents: self.in_subagents,
+            largest_tokens_before: self.largest_tokens_before,
+        };
+        Some(group.found(None, evidence))
+    }
+}
+
+#[derive(Debug)]
+pub struct LowCacheHits<M> {
+    threads: BTreeMap<ThreadId, CacheUse<M>>,
+}
+
+/// How one thread used the cache.
+#[derive(Debug)]
+struct CacheUse<M> {
+    /// Those after the last message that was judged.
+    compactions: VecDeque<Timestamp>,
+    has_filled_cache: bool,
+    /// Its later steps may still be missing.
+    latest: Option<MessageUse<M>>,
+    low: Vec<MessageUse<M>>,
+}
+
+#[derive(Debug)]
+struct MessageUse<M> {
+    message: M,
+    occurred_at: Timestamp,
+    /// That of its last step.
+    context_tokens: u64,
+    cache_read_tokens: u64,
+    uncached_tokens: u64,
+}
+
+impl<M> Default for LowCacheHits<M> {
+    fn default() -> Self {
+        Self {
+            threads: BTreeMap::new(),
+        }
+    }
+}
+
+impl<M> Default for CacheUse<M> {
+    fn default() -> Self {
+        Self {
+            compactions: VecDeque::new(),
+            has_filled_cache: false,
+            latest: None,
+            low: Vec::new(),
+        }
+    }
+}
+
+impl<M: Copy + PartialEq> LowCacheHits<M> {
+    pub fn add_compaction(&mut self, compaction: &CompactionFacts<'_>) {
+        let thread = self.threads.entry(compaction.thread.clone()).or_default();
+        thread.compactions.push_back(compaction.occurred_at);
+    }
+
+    pub fn add_step(&mut self, step: &StepFacts<'_, M>) {
+        let context_tokens = step.tokens.context();
+        let cache_read_tokens = step.tokens.cache_read;
+        let uncached_tokens = context_tokens - cache_read_tokens;
+        let thread = self.threads.entry(step.thread.clone()).or_default();
+        match &mut thread.latest {
+            Some(latest) if latest.message == step.message => {
+                latest.context_tokens = context_tokens;
+                latest.cache_read_tokens = latest.cache_read_tokens.saturating_add(cache_read_tokens);
+                latest.uncached_tokens = latest.uncached_tokens.saturating_add(uncached_tokens);
+            }
+            _ => {
+                thread.judge_latest();
+                thread.latest = Some(MessageUse {
+                    message: step.message,
+                    occurred_at: step.occurred_at,
+                    context_tokens,
+                    cache_read_tokens,
+                    uncached_tokens,
+                });
+            }
+        }
+    }
+
+    pub fn finish<E>(self, mut look_up: impl FnMut(M) -> Result<MissedCache, E>) -> Result<Vec<Found>, E> {
+        let mut found = Vec::new();
+        for (thread, mut cache) in self.threads {
+            cache.judge_latest();
+            found.extend(found_misses(thread, cache.low, &mut look_up)?);
+        }
+        Ok(found)
+    }
+}
+
+impl<M> CacheUse<M> {
+    fn judge_latest(&mut self) {
+        // Without a context it never reached the model, and so left nothing in the cache.
+        let Some(message) = self.latest.take().filter(|message| message.context_tokens > 0) else {
+            return;
+        };
+        let mut can_hit = std::mem::replace(&mut self.has_filled_cache, true);
+        while self.compactions.front().is_some_and(|at| *at <= message.occurred_at) {
+            self.compactions.pop_front();
+            can_hit = false;
+        }
+        if can_hit && message.context_tokens > SMALL_CONTEXT_TOKENS && message.has_low_hit_rate() {
+            self.low.push(message);
+        }
+    }
+}
+
+impl<M> MessageUse<M> {
+    fn has_low_hit_rate(&self) -> bool {
+        let read = u128::from(self.cache_read_tokens);
+        let all = read + u128::from(self.uncached_tokens);
+        read * 100 < all * u128::from(LOWEST_CACHE_HIT_PERCENT)
+    }
+}
+
+fn found_misses<M, E>(
+    thread: ThreadId,
+    messages: Vec<MessageUse<M>>,
+    look_up: &mut impl FnMut(M) -> Result<MissedCache, E>,
+) -> Result<Option<Found>, E> {
+    let mut group: Option<Group> = None;
+    let (mut cache_read_tokens, mut uncached_tokens) = (0_u64, 0_u64);
+    let mut avoidable_nanodollars = Some(0_u64);
+    for message in messages {
+        cache_read_tokens = cache_read_tokens.saturating_add(message.cache_read_tokens);
+        uncached_tokens = uncached_tokens.saturating_add(message.uncached_tokens);
+        let missed = look_up(message.message)?;
+        avoidable_nanodollars = avoidable_nanodollars
+            .zip(missed.avoidable_nanodollars)
+            .and_then(|(sum, more)| sum.checked_add(more));
+        let involved = Involved {
+            thread: thread.clone(),
+            id: missed.message_id,
+            occurred_at: message.occurred_at,
+        };
+        match &mut group {
+            Some(group) => group.add(message.uncached_tokens, involved),
+            None => group = Some(Group::new(message.uncached_tokens, involved)),
+        }
+    }
+    Ok(group.map(|group| {
+        let evidence = Evidence::LowCacheHit {
+            messages: group.count,
+            cache_read_tokens,
+            uncached_tokens,
+        };
+        Found {
+            avoidable_nanodollars,
+            ..group.found(Some(thread), evidence)
+        }
+    }))
+}

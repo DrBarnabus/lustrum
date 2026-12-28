@@ -279,7 +279,7 @@ impl Tokens {
         share(self.cache_read, self.context())
     }
 
-    fn context(&self) -> u64 {
+    pub(crate) fn context(&self) -> u64 {
         self.input + self.cache_read + self.cache_write_5m + self.cache_write_1h
     }
 }

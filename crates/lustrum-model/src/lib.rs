@@ -3,6 +3,7 @@ mod batch;
 mod defect;
 mod efficiency;
 mod filter;
+pub mod findings;
 mod live;
 mod named;
 mod overview;
@@ -23,6 +24,7 @@ pub use batch::{
 pub use defect::{Defect, Measure};
 pub use efficiency::{Efficiency, EfficiencyBucket, EfficiencyRequest};
 pub use filter::{DateRange, Filter, Period, ProjectKey};
+pub use findings::{Evidence, Finding, Involved, Rule};
 pub use live::{
     LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, PicturedSession,
 };

@@ -23,7 +23,7 @@ mod tests {
 
     use crate::{
         ConfigurationProblemKind, ConfigurationWarningKind, LiveState, ModelCallKind, Outcome, PriceCheckProblem,
-        PriceOrigin, RequestPurpose, SourceMode, SourceState, StartedBy, StoringFailureReason, ToolKind,
+        PriceOrigin, RequestPurpose, Rule, SourceMode, SourceState, StartedBy, StoringFailureReason, ToolKind,
         UnreadableError, WaitingReason,
     };
 
@@ -52,6 +52,7 @@ mod tests {
         assert_serialised_by_name(PriceCheckProblem::ALL, PriceCheckProblem::name);
         assert_serialised_by_name(PriceOrigin::ALL, PriceOrigin::name);
         assert_serialised_by_name(RequestPurpose::ALL, RequestPurpose::name);
+        assert_serialised_by_name(Rule::ALL, Rule::name);
         assert_serialised_by_name(SourceMode::ALL, SourceMode::name);
         assert_serialised_by_name(SourceState::ALL, SourceState::name);
         assert_serialised_by_name(StartedBy::ALL, StartedBy::name);
