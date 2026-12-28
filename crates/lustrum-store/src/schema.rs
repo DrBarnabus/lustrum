@@ -88,6 +88,7 @@ pub fn refuse_unsupported(found: u32) -> Result<(), ReadError> {
 #[cfg(test)]
 mod tests {
     use rusqlite::{ErrorCode, Result};
+    use sha2::{Digest, Sha256};
 
     use super::*;
 
@@ -148,6 +149,19 @@ mod tests {
     #[test]
     fn migrations_are_valid() {
         migrations(SCRIPTS).validate().unwrap();
+    }
+
+    #[test]
+    fn migrations_that_databases_already_have_are_never_edited() {
+        const DIGESTS: &[&str] = &["c217c41209420d795a8b13905e3b027301ab1be18b9ecce835e4258033f364f3"];
+
+        let digest = |script: &&str| -> String {
+            let bytes = Sha256::digest(script);
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        };
+        let digests: Vec<_> = SCRIPTS.iter().map(digest).collect();
+
+        assert_eq!(digests, DIGESTS, "change the schema with a new migration");
     }
 
     #[test]

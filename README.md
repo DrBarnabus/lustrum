@@ -44,7 +44,7 @@ You also need [Rust](https://rustup.rs) and the tools for C and C++ of your syst
 
 `just install` runs `scripts/install.sh`, on Windows too.
 
-**Lustrum is in development, and a new version may not be able to use the database of an older one.** If the service fails after an upgrade, look at the latest [log](#folders) first:
+If the service fails after an upgrade, look at the latest [log](#folders) first:
 
 - **It doesn't say why the service stopped:** it may still be updating the database. Wait for some minutes, and run `lustrum service start`.
 - **It says that this version only supports an older schema version:** the database is fine, but comes from a newer Lustrum. Install that one again.
