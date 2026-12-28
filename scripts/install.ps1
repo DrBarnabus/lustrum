@@ -139,6 +139,10 @@ function Build-Checkout {
     Push-Location -LiteralPath $checkout
     try {
         Assert-BuildTools $checkout | Out-Host
+        $hasGit = (Test-Path -LiteralPath '.git') -and (Get-Command git -CommandType Application -ErrorAction Ignore)
+        if ($hasGit -and (Invoke-Native 'git' 'status', '--porcelain', '--untracked-files=no' 2>$null)) {
+            Write-Host 'This checkout has uncommitted changes, which the version to install says nothing about.'
+        }
         Write-Host "Building Lustrum in $checkout. The first time takes several minutes."
         $output = Read-CargoOutput 'build', '--release', '--locked', '--package', 'lustrum-daemon', '--package',
             'lustrum-cli', '--message-format', 'json-render-diagnostics'

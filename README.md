@@ -41,7 +41,7 @@ The version comes from Git: `lustrum --version` says `0.1.1-preview.9+b5bcc5f` f
 
 - **Installing** puts `lustrum` and `lustrumd` into `~/.local/bin`, and the licence notices into `~/.local/share/doc/lustrum`. It starts the service, now and whenever you log in.
 - **PATH** is yours to change. If `~/.local/bin` isn't on it, the script ends by saying what to add and where. For zsh and Bash that is the line `export PATH="$HOME/.local/bin:$PATH"` in the start file that it names, for fish it is `fish_add_path ~/.local/bin`, and on Windows you add the folder to `Path` under "Edit environment variables for your account".
-- **Upgrading** is running `git pull`, and then the same script again. A version older than the installed one is refused. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build fails, the installed version stays as it is and keeps running.
+- **Upgrading** is running `git pull`, and then the same script again. A version older than the installed one is refused, and uncommitted changes are pointed out, because the version says nothing about them. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build fails, the installed version stays as it is and keeps running.
 - **Uninstalling** removes the programs, the notices and the start at login. It leaves your PATH alone, so take the folder off it yourself if no other program needs it. It asks before it deletes the configuration, the database and the logs. Without a terminal it keeps them, unless you pass `--delete-data`, or `-DeleteData` in PowerShell.
 
 `just install` runs `scripts/install.sh`, on Windows too.

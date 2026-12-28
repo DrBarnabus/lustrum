@@ -102,6 +102,9 @@ build_checkout() {
     cd -- "$checkout"
     scratch=$(mktemp -d)
     check_build_tools "$checkout"
+    if [[ -e .git && -n $(git status --porcelain --untracked-files=no 2>/dev/null) ]]; then
+        say "This checkout has uncommitted changes, which the version to install says nothing about."
+    fi
     say "Building Lustrum in $checkout. The first time takes several minutes."
     cargo build --release --locked --package lustrum-daemon --package lustrum-cli \
         --message-format json-render-diagnostics >"$scratch/build.json" || fail "the build failed, for the reason above."
