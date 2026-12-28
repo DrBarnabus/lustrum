@@ -2,6 +2,8 @@
 //!
 //! A program that uses [`Supervisor`] or [`Daemon`] must also be able to run as [`WorkerMode`], or name one that can.
 
+#[cfg(test)]
+mod captured_log;
 mod collecting;
 mod config;
 mod daemon;

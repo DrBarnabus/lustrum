@@ -18,7 +18,9 @@ use rusqlite::{Connection, types::FromSql};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{Claim, Environment, Limits, UnknownKey, Warning, reindex, same_folder::tests::HANGING};
+use crate::{
+    Claim, Environment, Limits, UnknownKey, Warning, captured_log::CapturedLog, reindex, same_folder::tests::HANGING,
+};
 
 #[allow(dead_code)]
 #[path = "../../../lustrum-collect/src/claude_code/tests/fixtures.rs"]
@@ -45,28 +47,9 @@ struct Service {
     changes: Arc<ChangeFeed>,
     rereader: Rereader,
     stopper: Stopper,
-    log: Log,
+    /// What the thread that collects has logged.
+    log: CapturedLog,
     collecting: Option<JoinHandle<Result<(), CollectError>>>,
-}
-
-/// What the thread that collects has logged.
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Log {
-    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().write(text)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Log {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
 }
 
 fn new_folder(config: &str) -> TempDir {
@@ -95,12 +78,8 @@ impl Service {
         let mut daemon = Daemon::start(claim, "nowhere".into(), Limits::default()).unwrap();
         let inbox = Inbox::default();
         daemon.listen(&config, &inbox).unwrap();
-        let log = Log::default();
-        let writer = log.clone();
-        let logging = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
+        let log = CapturedLog::default();
+        let logging = log.clone();
         Self {
             folder,
             status: Arc::clone(&daemon.status),
@@ -109,7 +88,7 @@ impl Service {
             stopper: inbox.stopper(),
             log,
             collecting: Some(thread::spawn(move || {
-                tracing::subscriber::with_default(logging, || daemon.collect_with(&config, inbox, price_list))
+                logging.during(|| daemon.collect_with(&config, inbox, price_list))
             })),
         }
     }
