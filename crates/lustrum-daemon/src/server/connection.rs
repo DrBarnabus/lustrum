@@ -579,7 +579,29 @@ fn refused(refusal: &Refusal) -> RequestError {
 
 #[cfg(test)]
 mod tests {
+    use lustrum_protocol::connection::Listener;
+
     use super::*;
+
+    #[test]
+    fn a_session_is_no_longer_wanted_once_something_else_has_its_slot() {
+        let folder = tempfile::tempdir().unwrap();
+        let listener = Listener::open(folder.path()).unwrap();
+        let _client = Stream::connect(folder.path()).unwrap();
+        let connection = Connection::new(1, listener.accept().unwrap());
+        let job = JobId::new();
+        connection.lock().waiting.push(Waiting {
+            job,
+            id: 1,
+            slot: Some("page".to_owned()),
+            work: Work::Session { sync: None },
+        });
+        assert!(connection.is_waiting_for(job));
+
+        connection.free("page");
+
+        assert!(!connection.is_waiting_for(job));
+    }
 
     #[test]
     fn notices_of_changes_are_at_least_half_a_second_apart() {
