@@ -192,13 +192,13 @@ impl RequestError {
 #[cfg(test)]
 mod tests {
     use lustrum_model::{
-        BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, Dimension, Direction, Following, Group,
-        LiveEventKind, LiveState, Measure, PollReason, PriceCheckProblem, SessionColumn, SourceMode, SourceState,
-        StackBy, StoringFailureReason, ThreadId, ToolKind, UnreadableError, WaitingReason,
+        BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, DateRange, Dimension, Direction, Filter,
+        Following, Group, LiveEventKind, LiveState, Measure, PollReason, PriceCheckProblem, ProjectKey, SessionColumn,
+        SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind, UnreadableError, WaitingReason,
     };
 
     use super::*;
-    use crate::PROTOCOL_VERSION;
+    use crate::{PROTOCOL_VERSION, frame::Frame};
 
     const EXAMPLES: &str = include_str!("examples.jsonl");
 
@@ -214,6 +214,23 @@ mod tests {
             };
             assert_eq!(again.unwrap(), example);
         }
+    }
+
+    #[test]
+    fn a_request_has_room_for_a_filter_with_a_thousand_projects() {
+        let mut filter = Filter::new("Europe/London", DateRange::default());
+        let project = |number| ProjectKey {
+            root_path: format!("/home/sam/projects/clients/orchard/{number}"),
+            host: None,
+        };
+        filter.projects = (0..1_000).map(|number| Some(project(number))).collect();
+        let request = Request::Report(ReportRequest {
+            filter,
+            by: Dimension::Day,
+        });
+        let (id, slot) = (1, None);
+
+        assert!(Frame::within(MAX_REQUEST_BYTES, &ClientMessage { id, slot, request }).is_ok());
     }
 
     #[test]
