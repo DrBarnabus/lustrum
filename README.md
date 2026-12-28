@@ -54,7 +54,7 @@ If the service fails after an upgrade, look at the latest [log](#folders) first:
 
 ## Sources and prices
 
-`lustrumd` reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. `lustrumd` takes up changes to it within a few seconds, without a restart. If it can't understand the file, it doesn't start, or goes on with what the file said before if it is already running, and logs what is wrong. If the file is deleted or emptied, or names no source any more, `lustrumd` goes back to the default folder after a minute.
+`lustrumd` reads `~/.claude`, or `CLAUDE_CONFIG_DIR` if that is set, and never writes to it. The only thing that Lustrum ever writes there is [the skill](#the-skill), and only when you ask for it. To collect from somewhere else, or to change what a model costs, put a `config.toml` in the configuration folder. `lustrumd` takes up changes to it within a few seconds, without a restart. If it can't understand the file, it doesn't start, or goes on with what the file said before if it is already running, and logs what is wrong. If the file is deleted or emptied, or names no source any more, `lustrumd` goes back to the default folder after a minute.
 
 ```toml
 [[source]]
@@ -181,7 +181,7 @@ An option other than the dates can be given more than once, and any of its value
 
 ## Output and exit codes
 
-`status`, `reindex`, `session`, `report` and `prices` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
+`status`, `reindex`, `session`, `report`, `prices`, `skill install` and `skill uninstall` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
 
 Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes. `status` gets at most 100 entries of a list from the service, but its list of sources is always complete.
 
@@ -190,6 +190,40 @@ The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid argum
 ## For agents
 
 `lustrum guide` prints a short guide for coding agents: when to use Lustrum, its commands, what the numbers mean, the keys of `config.toml`, and how to use it from WSL or a sandbox. It needs no service. At every start, `lustrumd` also writes it to `AGENTS.md` in the [configuration folder](#folders), so it matches the installed version. That file is Lustrum's, and changes to it are lost. An `AGENTS.md` there that Lustrum didn't write is left as it is, also when you [uninstall](#installing) and delete the data.
+
+### The skill
+
+A skill is a short file that an agent finds by itself. Lustrum's tells it to use `lustrum` when you ask about the cost, tokens, time or efficiency of sessions, and never unprompted, because that would spend your tokens. It gives the agent no permissions. Nothing installs it unless you ask:
+
+| Command | |
+|---|---|
+| `lustrum skill print` | Prints the skill, so that you can read it first |
+| `lustrum skill install` | Installs it for every [source](#sources-and-prices), or updates it |
+| `lustrum skill uninstall` | Removes it from every source |
+
+`--source NAME` limits each of them to one source. Without it, `skill print` needs no service. The skill is the file `skills/lustrum/SKILL.md` in the source's folder, such as `~/.claude/skills/lustrum/SKILL.md`. Nothing else in that folder is touched, apart from creating `skills` if there is none. After you upgrade Lustrum, run `lustrum skill install` again to update the skill. Uninstalling Lustrum doesn't remove it, so run `lustrum skill uninstall` first. Do the same with `--source NAME` before you take a source out of `config.toml`, because Lustrum only knows the ones that are in it.
+
+```console
+$ lustrum skill install
+windows: installed, C:\Users\me\.claude\skills\lustrum\SKILL.md
+wsl: installed, \\wsl.localhost\Ubuntu\home\me\.claude\skills\lustrum\SKILL.md
+```
+
+A `SKILL.md` there that Lustrum didn't write, or that you have edited since, is never replaced or removed, and neither is one that is read-only or a link. Lustrum knows its own file by a checksum in the last line. The command then says what is in the way, does the other sources, and ends with exit code 1. The same goes for a source that can't be reached.
+
+Agents inside WSL need a skill of their own, because they have to call `lustrum.exe`, the Windows program. Add the distribution's folder as a source to `config.toml`, and install the skill for it, on Windows:
+
+```toml
+[[source]]
+name = "wsl"
+path = '\\wsl.localhost\Ubuntu\home\me\.claude'
+```
+
+```sh
+lustrum skill install --source wsl
+```
+
+`~/.local/bin` of Windows has to be on the [Windows PATH](#installing), or WSL doesn't find `lustrum.exe`. As soon as `config.toml` names a source, it has to name all of them, so [list the Windows folder too](#sources-and-prices).
 
 ## Controlling the service
 

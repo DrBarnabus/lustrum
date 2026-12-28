@@ -15,6 +15,7 @@ mod prices;
 mod registration;
 mod report;
 mod session;
+mod skill;
 
 use std::{
     env,
@@ -32,6 +33,7 @@ use lustrum_protocol::{Client, ClientError, connection::ConnectError};
 use prices::*;
 use report::*;
 use session::*;
+use skill::*;
 
 const OWN_VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"), " with protocol 2");
 
@@ -61,6 +63,14 @@ tests![
     status_is_one_object_as_json,
     status_is_a_table_with_colour_in_a_terminal,
     the_guide_is_printed_without_the_service,
+    the_skill_is_printed_without_the_service,
+    the_skill_of_a_source_is_printed_as_it_is_installed,
+    the_skill_is_installed_updated_and_removed_in_compact_text,
+    changes_to_the_skill_as_json_have_these_fields,
+    a_source_that_fails_keeps_no_other_from_its_skill,
+    the_skill_is_installed_with_colour_in_a_terminal,
+    an_edited_skill_is_left_alone_and_that_is_an_error,
+    the_skill_of_an_unknown_source_is_not_found,
     prices_are_listed_as_one_object,
     prices_are_listed_as_compact_text,
     prices_are_listed_as_tables_in_a_terminal,

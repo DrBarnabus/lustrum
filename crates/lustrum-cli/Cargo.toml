@@ -27,6 +27,8 @@ lustrum-model.workspace = true
 lustrum-protocol = { workspace = true, features = ["connection"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
 
 [build-dependencies]
 lustrum-version.workspace = true
@@ -37,8 +39,8 @@ lustrum-daemon.workspace = true
 lustrum-store.workspace = true
 libtest-mimic.workspace = true
 portable-pty.workspace = true
+proptest = { workspace = true, features = ["std"] }
 sysinfo = { workspace = true, features = ["system"] }
-tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 winreg.workspace = true

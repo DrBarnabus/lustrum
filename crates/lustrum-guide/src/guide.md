@@ -23,6 +23,7 @@ Exit codes: 0 success, even if nothing matched; 1 unexpected failure; 2 invalid 
 - `lustrum service start|stop|restart`: controls the service.
 - `lustrum service enable|disable`: whether it starts at login.
 - `lustrum guide`: prints this text.
+- `lustrum skill print|install|uninstall --source wsl`: the skill that tells agents when to use Lustrum. Without `--source`, `install` and `uninstall` mean every source. They write to the agent's own folder, so run them only if asked.
 
 ## Reports
 

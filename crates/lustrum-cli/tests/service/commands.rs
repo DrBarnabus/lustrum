@@ -20,7 +20,7 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const SESSION: &str = "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001.jsonl";
 
 /// A source with a session file that holds no record and a file that isn't known, and a source that isn't there.
-fn installation_with_sources() -> Installation {
+pub fn installation_with_sources() -> Installation {
     let installation = Installation::collecting();
     let claude = installation.folder("claude");
     let session = claude.join(SESSION);
@@ -38,7 +38,7 @@ fn installation_with_sources() -> Installation {
     installation
 }
 
-fn run(installation: &Installation, arguments: &[&str]) -> Output {
+pub fn run(installation: &Installation, arguments: &[&str]) -> Output {
     installation.lustrum(arguments).output().unwrap()
 }
 

@@ -14,6 +14,7 @@ mod reindex;
 mod report;
 mod service;
 mod session;
+mod skill;
 mod spent;
 mod status;
 
@@ -23,7 +24,7 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::{
     dates::DateArgument, filters::FilterArguments, output::Format, prices::PricesCommand, report::By,
-    service::ServiceCommand,
+    service::ServiceCommand, skill::SkillCommand,
 };
 
 const DEFAULT_LIMIT: u32 = 10;
@@ -83,6 +84,9 @@ enum Command {
     Prices(PricesCommand),
     /// Print the guide for agents.
     Guide,
+    /// Print, install or remove the skill, which tells agents when to use Lustrum.
+    #[command(subcommand)]
+    Skill(SkillCommand),
     /// Control the background service, which collects the data.
     #[command(subcommand)]
     Service(ServiceCommand),
@@ -115,6 +119,7 @@ fn main() -> ExitCode {
         Command::Reindex { source, since, output } => reindex::run(source, since, Format::choose(output.json)),
         Command::Prices(command) => prices::run(command),
         Command::Guide => guide::run(),
+        Command::Skill(command) => skill::run(command),
         Command::Service(command) => service::run(&command),
     };
     match done {
