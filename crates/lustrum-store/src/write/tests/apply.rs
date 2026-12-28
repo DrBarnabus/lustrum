@@ -603,6 +603,23 @@ fn an_item_that_comes_back_with_less_takes_nothing_from_what_it_had() {
 }
 
 #[test]
+fn an_item_that_comes_back_unchanged_goes_on_where_it_was_whatever_a_copy_had() {
+    for (former, present) in [("home", "work"), ("work", "home")] {
+        let mut store = empty_store();
+        store.apply(&records_of_a_message(former, 1..=2)).unwrap();
+        store.mark_expired(former, ["item-1"]).unwrap();
+        let mut further_down = records_of_a_message(present, 1..=2);
+        further_down.messages[0].positions = Positions { first: 510, last: 520 };
+        store.apply(&further_down).unwrap();
+
+        store.apply(&records_of_a_message(former, 3..=3)).unwrap();
+
+        let expected = (former.to_owned(), 203, 3, true, 3);
+        assert_eq!(known_of_the_message(&store), expected, "{former}");
+    }
+}
+
+#[test]
 fn a_newer_parser_can_find_another_thread_for_a_request_of_an_expired_item() {
     for (former, present) in [("home", "work"), ("work", "home")] {
         let request = |source: &str, thread, input| {
