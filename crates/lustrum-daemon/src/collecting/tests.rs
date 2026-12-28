@@ -46,6 +46,7 @@ struct Service {
     status: Arc<StatusBoard>,
     changes: Arc<ChangeFeed>,
     rereader: Rereader,
+    syncer: Syncer,
     stopper: Stopper,
     /// What the thread that collects has logged.
     log: CapturedLog,
@@ -85,6 +86,7 @@ impl Service {
             status: Arc::clone(&daemon.status),
             changes: Arc::clone(&daemon.changes),
             rereader: inbox.rereader(),
+            syncer: inbox.syncer(),
             stopper: inbox.stopper(),
             log,
             collecting: Some(thread::spawn(move || {
@@ -179,6 +181,15 @@ impl Service {
 
     fn client(&self) -> Client {
         Client::connect(&self.folder.path().join("state")).unwrap()
+    }
+
+    /// The sources that a sync doesn't vouch for yet.
+    fn unsettled(&self) -> Vec<String> {
+        let (syncing, _canceller) = self.syncer.sync(SESSION);
+        match syncing.next(Instant::now() + PATIENCE).unwrap() {
+            SyncNews::Begun { unsettled, .. } => unsettled.into_iter().collect(),
+            other => panic!("{other:?}"),
+        }
     }
 
     fn reindex(&self, source: Option<&str>) {
@@ -434,6 +445,64 @@ fn files_expire_when_their_source_gets_another_folder_even_if_that_is_out_of_rea
     service.append("home", MAIN, &reply(2, "msg_later"));
     service.wait_for(MESSAGES, &"msg_home msg_later".to_owned());
     assert_eq!(service.find::<i64>("SELECT max(reading) FROM source_item"), 1);
+    service.stop();
+}
+
+#[test]
+fn a_new_folder_that_was_never_reached_stays_unsettled_when_its_source_changes_again() {
+    let service = Service::with(&["home", "away"]);
+    service.configure("source = []");
+    service.wait_until("none is left", |status| status.sources.is_empty());
+    service.rename("away", "aside");
+    let [nowhere, home, away] =
+        [("home", "nowhere"), ("home", "home"), ("away", "away")].map(|(name, folder)| service.entry(name, folder));
+    let are_out_of_reach = |status: &ServiceStatus, mode| {
+        let mut sources = status.sources.iter();
+        status.sources.len() == 2
+            && sources.all(|source| source.mode == mode && source.state == Some(SourceState::Offline))
+    };
+
+    service.configure(&format!("{nowhere}{away}"));
+    service.wait_until("both are out of reach", |status| {
+        are_out_of_reach(status, SourceMode::Auto)
+    });
+    assert_eq!(service.unsettled(), ["home"]);
+
+    let polled = "mode = 'poll'\n";
+    service.configure(&format!("{nowhere}{polled}{away}{polled}"));
+    service.wait_until("both would be polled", |status| {
+        are_out_of_reach(status, SourceMode::Poll)
+    });
+    assert_eq!(service.unsettled(), ["home"]);
+
+    service.configure(&format!("{home}{away}{polled}"));
+    service.wait_until("one is followed", |status| status.sources.iter().any(is_complete));
+    assert!(service.unsettled().is_empty());
+    service.stop();
+}
+
+#[test]
+fn only_other_sources_make_a_sync_outdated() {
+    let service = Service::with(&["home"]);
+    let sync = || service.syncer.sync(SESSION).0;
+    let [home, work, away] =
+        [("home", "home"), ("work", "home"), ("away", "away")].map(|(name, folder)| service.entry(name, folder));
+    let follow = |config: String, expected: &[&str]| {
+        service.configure(&config);
+        service.wait_until("they are followed", |status| names(status) == expected);
+    };
+
+    let syncing = sync();
+    service.configure(&(home.clone() + &override_with(5)));
+    service.wait_for(COSTS, &"20847500".to_owned());
+    assert!(!syncing.is_outdated());
+
+    follow(format!("{home}{away}"), &["home", "away"]);
+    assert!(syncing.is_outdated());
+
+    let syncing = sync();
+    follow(format!("{work}{away}"), &["work", "away"]);
+    assert!(syncing.is_outdated());
     service.stop();
 }
 
