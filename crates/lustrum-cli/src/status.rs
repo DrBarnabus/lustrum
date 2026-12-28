@@ -6,9 +6,9 @@ use crate::{
     connection, dates,
     failure::Failure,
     format::size,
-    output::{self, Block, Column, Format, Table, Tone},
+    output::{self, Block, Column, Format, List, Table, Tone},
 };
-use json::{List, Source, Status};
+use json::{Source, Status};
 
 pub fn run(format: Format, limit: u32) -> Result<(), Failure> {
     let status = connection::ask(connection::status)?;

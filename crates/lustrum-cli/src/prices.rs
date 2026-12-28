@@ -15,9 +15,9 @@ use lustrum_protocol::{ClientError, RequestError};
 use crate::{
     ListArguments, OutputArguments, connection,
     failure::Failure,
-    output::{self, Block, Column, Format, Table, Tone},
+    output::{self, Block, Column, Format, List, Table, Tone},
 };
-use json::{List, Price, Prices};
+use json::{Price, Prices};
 
 /// A service that has only just started refuses to list prices until it has stored them, which takes seconds if the
 /// database is large.

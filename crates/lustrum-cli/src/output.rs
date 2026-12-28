@@ -79,6 +79,32 @@ impl Column {
     }
 }
 
+/// The rows of a list that are shown, and how many it has in all.
+#[derive(Debug, Serialize)]
+pub struct List<T> {
+    pub total: u64,
+    pub items: Vec<T>,
+    /// Whether a higher limit would show more of them.
+    #[serde(skip)]
+    pub is_cut_by_limit: bool,
+}
+
+impl<T> List<T> {
+    /// One that has nothing left out but what a limit did.
+    pub fn new(total: u64, items: Vec<T>) -> Self {
+        let is_cut_by_limit = total > items.len() as u64;
+        Self {
+            total,
+            items,
+            is_cut_by_limit,
+        }
+    }
+
+    pub fn omitted(&self) -> u64 {
+        self.total.saturating_sub(self.items.len() as u64)
+    }
+}
+
 pub fn say(message: &str) -> Result<(), Failure> {
     write_all(io::stdout(), &format!("{message}\n"))
 }

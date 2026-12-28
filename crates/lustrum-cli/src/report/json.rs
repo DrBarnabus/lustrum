@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use lustrum_model as model;
 use serde::Serialize;
 
-use crate::filters::Chosen;
+use crate::{filters::Chosen, output::List};
 
 const NANODOLLARS_PER_DOLLAR: f64 = 1e9;
 
@@ -66,19 +66,6 @@ pub enum Numbers {
         totals: ToolTotals,
         rows: List<ToolRow>,
     },
-}
-
-/// The rows that are shown, and how many there are in all.
-#[derive(Debug, Serialize)]
-pub struct List<T> {
-    pub total: u64,
-    pub items: Vec<T>,
-}
-
-impl<T> List<T> {
-    pub fn omitted(&self) -> u64 {
-        self.total.saturating_sub(self.items.len() as u64)
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -204,10 +191,7 @@ impl Report {
                 let numbers = Numbers::Usage {
                     cost_basis: "api_equivalent",
                     totals: usage_of(total),
-                    rows: List {
-                        total: count as u64,
-                        items,
-                    },
+                    rows: List::new(count as u64, items),
                     omitted_unpriced_tokens,
                 };
                 (period, numbers)
@@ -215,10 +199,10 @@ impl Report {
             model::Report::Tools(model::ToolReport { period, total, rows }) => {
                 let numbers = Numbers::Tools {
                     totals: tool_totals_of(total),
-                    rows: List {
-                        total: rows.len() as u64,
-                        items: rows.into_iter().take(limit).map(tool_row_of).collect(),
-                    },
+                    rows: List::new(
+                        rows.len() as u64,
+                        rows.into_iter().take(limit).map(tool_row_of).collect(),
+                    ),
                 };
                 (period, numbers)
             }

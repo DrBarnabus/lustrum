@@ -11,10 +11,10 @@ use serde::Serialize;
 use crate::{
     connection,
     failure::Failure,
-    output::{self, Block, Format, Tone},
+    output::{self, Block, Format, List, Tone},
 };
 
-use super::{json::List, listed, tell};
+use super::{listed, tell};
 
 const SOURCE: &str = "LiteLLM's price list from raw.githubusercontent.com";
 /// The service gives up on a download after about a minute.
@@ -72,10 +72,7 @@ pub fn run(format: Format) -> Result<(), Failure> {
     let update = PriceUpdate {
         has_new_prices,
         updated_models,
-        skipped_models: List {
-            total: ended.skipped_models.total,
-            items: ended.skipped_models.first,
-        },
+        skipped_models: List::new(ended.skipped_models.total, ended.skipped_models.first),
         checked_at: ended
             .checked_at
             .and_then(|at| Timestamp::from_millisecond(at).ok())
@@ -93,10 +90,7 @@ fn prices_status(client: &lustrum_protocol::Client) -> Result<PricesStatus, lust
 }
 
 fn all_of(items: Vec<String>) -> List<String> {
-    List {
-        total: items.len() as u64,
-        items,
-    }
+    List::new(items.len() as u64, items)
 }
 
 /// The service can end before it has looked, and the one that takes its place says nothing about it.

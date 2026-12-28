@@ -11,9 +11,9 @@ use crate::{
     failure::Failure,
     filters::FilterArguments,
     format,
-    output::{self, Block, Column, Format, Table, Tone},
+    output::{self, Block, Column, Format, List, Table, Tone},
 };
-use json::{Group, List, Numbers, Report, ToolTotals, Usage};
+use json::{Group, Numbers, Report, ToolTotals, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum By {

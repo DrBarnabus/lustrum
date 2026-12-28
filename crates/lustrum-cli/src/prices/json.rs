@@ -9,23 +9,12 @@ use jiff::Timestamp;
 use lustrum_model as model;
 use serde::{Serialize, Serializer};
 
+use crate::output::List;
+
 #[derive(Debug, Serialize)]
 pub struct Prices {
     pub in_use: List<Price>,
     pub later: List<Price>,
-}
-
-/// The first rows of a list, and how many it has in all.
-#[derive(Debug, Serialize)]
-pub struct List<T> {
-    pub total: u64,
-    pub items: Vec<T>,
-}
-
-impl<T> List<T> {
-    pub fn omitted(&self) -> u64 {
-        self.total.saturating_sub(self.items.len() as u64)
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -92,10 +81,10 @@ impl Prices {
 }
 
 fn first_of(prices: Vec<model::ListedPrice>, limit: usize) -> List<Price> {
-    List {
-        total: prices.len() as u64,
-        items: prices.into_iter().take(limit).map(price_of).collect(),
-    }
+    List::new(
+        prices.len() as u64,
+        prices.into_iter().take(limit).map(price_of).collect(),
+    )
 }
 
 fn price_of(listed: model::ListedPrice) -> Price {

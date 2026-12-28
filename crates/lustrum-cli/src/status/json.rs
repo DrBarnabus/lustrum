@@ -7,6 +7,8 @@ use jiff::Timestamp;
 use lustrum_model as model;
 use serde::Serialize;
 
+use crate::output::List;
+
 #[derive(Debug, Serialize)]
 pub struct Status {
     pub service: Versions,
@@ -17,21 +19,6 @@ pub struct Status {
     pub defects: Option<List<Defect>>,
     pub prices: Prices,
     pub storing_failure: Option<StoringFailure>,
-}
-
-/// The first rows of a list, and how many it has in all.
-#[derive(Debug, Serialize)]
-pub struct List<T> {
-    pub total: u64,
-    pub items: Vec<T>,
-    #[serde(skip)]
-    pub is_cut_by_limit: bool,
-}
-
-impl<T> List<T> {
-    pub fn omitted(&self) -> u64 {
-        self.total.saturating_sub(self.items.len() as u64)
-    }
 }
 
 #[derive(Debug, Serialize)]
