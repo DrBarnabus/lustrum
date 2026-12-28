@@ -1,23 +1,19 @@
 //! Findings are made by the rules of `lustrum_model`, which one session is judged by as well. So they need the same facts
 //! in the same order here as there.
 
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-};
+use std::{collections::HashMap, ops::Range};
 
-use duckdb::{Connection, types::FromSqlError};
+use duckdb::{
+    Connection,
+    types::{FromSqlError, Value},
+};
 use lustrum_model::{
     Finding, FirstOf, Outcome, ThreadId, Timestamp, ToolKind,
     findings::{CallFacts, CompactionFacts, Detector, StepFacts},
 };
 use lustrum_store::{MissedCaches, SessionNames, Snapshot};
 
-use super::{
-    activity::{Compaction, compactions_of},
-    grouping::id_list,
-    selection::Selection,
-};
+use super::{activity::Compaction, selection::Selection};
 use crate::{
     QueryError,
     rows::{self, rows},
@@ -53,15 +49,15 @@ rows! {
 
 /// What is inefficient in these sessions, which must be ones that pass the filter, as far as something involved passes it
 /// as well and not all of it is before or after the range. The rules see all of a session, however little of it is in the
-/// range or passes.
-pub fn findings(
+/// range or passes. `compactions` are all those of the sessions.
+pub fn findings<'a>(
     connection: &Connection,
-    main_database: &Snapshot<'_>,
+    main_database: &'a Snapshot<'a>,
     selection: &Selection,
-    sessions: &HashSet<i64>,
-    range: &Range<Timestamp>,
+    sessions: Value,
+    compactions: impl Iterator<Item = &'a Compaction>,
+    range: &'a Range<Timestamp>,
 ) -> Result<FirstOf<Finding>, QueryError> {
-    let ids = || id_list(sessions.iter().copied().map(Some));
     let tools = tools(connection)?;
     let mut search = Search {
         main_database,
@@ -70,7 +66,7 @@ pub fn findings(
         range,
         found: FirstOf::new([].into_iter()),
     };
-    let mut compactions = compactions_of(connection, selection, ids())?;
+    let mut compactions: Vec<_> = compactions.collect();
     compactions.sort_by(|one, other| in_time(one).cmp(&in_time(other)));
     for compaction in compactions {
         let of_session = search.compactions.entry(compaction.session_id).or_default();
@@ -78,7 +74,7 @@ pub fn findings(
     }
 
     let mut current: Option<Session> = None;
-    rows::try_read(&mut connection.prepare(&facts(selection))?, [ids()], |fact: Fact| {
+    rows::try_read(&mut connection.prepare(&facts(selection))?, [sessions], |fact: Fact| {
         if current.as_ref().is_none_or(|session| session.id != fact.session_id) {
             let next = search.start(fact.session_id)?;
             if let Some(finished) = current.replace(next) {
@@ -196,7 +192,7 @@ impl Session {
 struct Search<'a> {
     main_database: &'a Snapshot<'a>,
     /// Those of the sessions that weren't started yet, in the order of time.
-    compactions: HashMap<i64, Vec<Compaction>>,
+    compactions: HashMap<i64, Vec<&'a Compaction>>,
     missed_caches: MissedCaches<'a>,
     range: &'a Range<Timestamp>,
     found: FirstOf<Finding>,
@@ -210,7 +206,7 @@ impl Search<'_> {
             detector: Detector::default(),
         };
         for compaction in self.compactions.remove(&session_id).unwrap_or_default() {
-            session.add_compaction(&compaction)?;
+            session.add_compaction(compaction)?;
         }
         Ok(session)
     }

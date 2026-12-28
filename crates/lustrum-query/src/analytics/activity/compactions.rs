@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use duckdb::{Connection, Params, types::Value};
+use duckdb::{Connection, params, types::Value};
 use lustrum_model::{Timestamp, activity::owners};
 
 use super::{
@@ -50,33 +50,12 @@ impl Row {
     }
 }
 
-/// The compactions within a range that belong to a message which passes the filter.
+/// The compactions within a range, and all of `sessions`. Both only of sessions that pass, as `sessions` must be.
 pub fn compactions(
     connection: &Connection,
     selection: &Selection,
     range: &Range<Timestamp>,
-) -> Result<Vec<Compaction>, QueryError> {
-    let within = format!("occurred_at >= $1 AND occurred_at < $2 {}", selection.of_sessions());
-    let mut compactions = read(connection, selection, &within, [range.start, range.end])?;
-    compactions.retain(|compaction| compaction.passes_filter);
-    Ok(compactions)
-}
-
-/// Every compaction of these sessions, which must be ones that pass.
-pub fn compactions_of(
-    connection: &Connection,
-    selection: &Selection,
     sessions: Value,
-) -> Result<Vec<Compaction>, QueryError> {
-    let of_sessions = "session_id IN (SELECT unnest($1::BIGINT[]))";
-    read(connection, selection, of_sessions, [sessions])
-}
-
-fn read(
-    connection: &Connection,
-    selection: &Selection,
-    condition: &str,
-    params: impl Params,
 ) -> Result<Vec<Compaction>, QueryError> {
     let has_work_without_message = selection.has_work_without_message(connection)?;
     let mut compactions = Vec::new();
@@ -98,8 +77,8 @@ fn read(
     };
     let mut thread: Vec<Row> = Vec::new();
     rows::read(
-        &mut connection.prepare(&query(selection, condition))?,
-        params,
+        &mut connection.prepare(&query(selection))?,
+        params![range.start, range.end, sessions],
         |row: Row| {
             if thread.last().is_some_and(|last| last.thread_id != row.thread_id) {
                 add(&mut thread);
@@ -122,7 +101,7 @@ fn message_records() -> String {
     )
 }
 
-fn query(selection: &Selection, condition: &str) -> String {
+fn query(selection: &Selection) -> String {
     // Without a condition on messages, it makes no difference which one a compaction belongs to.
     let (messages, records) = if selection.is_of_messages() {
         (
@@ -136,7 +115,8 @@ fn query(selection: &Selection, condition: &str) -> String {
     format!(
         "WITH compacted AS (
              SELECT session_id, thread_id, external_id, occurred_at AS moment, tokens_before::UBIGINT AS tokens_before
-             FROM compaction WHERE {condition}
+             FROM compaction
+             WHERE (occurred_at >= $1 AND occurred_at < $2 {}) OR session_id IN (SELECT unnest($3::BIGINT[]))
          ),
          strand AS (SELECT DISTINCT session_id, thread_id, 0 AS strand_turn_id, false AS is_main FROM compacted)
          {messages},
@@ -149,6 +129,7 @@ fn query(selection: &Selection, condition: &str) -> String {
          SELECT session_id, thread_id, moment, external_id, tokens_before, message_id, location_id, skill_id,
                 passes_filter
          FROM record
-         ORDER BY thread_id, moment, external_id IS NOT NULL, is_first_record, message_id"
+         ORDER BY thread_id, moment, external_id IS NOT NULL, is_first_record, message_id",
+        selection.of_sessions()
     )
 }

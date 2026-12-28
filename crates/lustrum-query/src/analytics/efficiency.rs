@@ -7,6 +7,7 @@ use super::{
     bucket_size,
     calendar::Calendar,
     findings::findings,
+    grouping::id_list,
     recorded, resolve,
     selection::Selection,
     tools,
@@ -35,11 +36,15 @@ pub fn efficiency(
 
     let selection = Selection::create(connection, filter)?;
     let usage = Usage::read(connection, &selection, None, &starts, range.end)?;
-    let findings = findings(connection, &main_database, &selection, &usage.sessions(), &range)?;
+    let sessions = usage.sessions();
+    let ids = id_list(sessions.iter().copied().map(Some));
+    let mut compactions = activity::compactions(connection, &selection, &range, ids.clone())?;
+    let of_sessions = compactions.iter().filter(|one| sessions.contains(&one.session_id));
+    let findings = findings(connection, &main_database, &selection, ids, of_sessions, &range)?;
     drop(main_database);
+    compactions.retain(|one| one.passes_filter && range.contains(&one.occurred_at));
     let used = usage.by_bucket()?;
     let outcomes = tools::outcomes(connection, &selection, &range, &starts)?;
-    let compactions = activity::compactions(connection, &selection, &range)?;
 
     let buckets = starts.iter().zip(by_bucket(&compactions, &starts));
     Ok(Efficiency {
