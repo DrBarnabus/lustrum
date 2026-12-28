@@ -256,6 +256,12 @@ fn sources_come_and_go_without_disturbing_the_others() {
     service.configure(&service.entry("home", "home"));
     let status = service.wait_until("one is gone", |status| status.sources.len() == 1);
     assert_eq!(status.sources, std::slice::from_ref(&home));
+    let log = service.log.text();
+    assert!(
+        log.contains(r#"no longer followed. What was stored from it is kept source="away""#),
+        "{log}"
+    );
+    assert!(!log.contains("is configured differently"), "{log}");
     service.write("away", OTHER_MAIN, &reply(2, "msg_unseen"));
     service.append("home", MAIN, &reply(2, "msg_later"));
     service.wait_for(MESSAGES, &"msg_away msg_home msg_later".to_owned());
@@ -359,12 +365,43 @@ fn a_source_with_another_mode_or_folder_is_followed_anew() {
             && is_complete(source)
             && source.following == Some(Following::Polling(PollReason::Configured))
     });
+    let log = service.log.text();
+    assert!(
+        log.contains(r#"is configured differently, and is followed anew source="home""#),
+        "{log}"
+    );
     assert_eq!(service.find::<i64>("SELECT max(reading) FROM source_item"), 1);
 
     service.write("elsewhere", OTHER_MAIN, &reply(2, "msg_elsewhere"));
     service.configure(&service.entry("home", "elsewhere"));
     service.wait_for(MESSAGES, &"msg_elsewhere msg_home".to_owned());
     service.wait_for(READ_IN, &"home:hedge".to_owned());
+    service.stop();
+}
+
+#[test]
+fn a_source_is_logged_each_time_it_comes_online_and_once_it_is_stored() {
+    let service = Service::start(new_folder("source = []"));
+    service.write("home", MAIN, &reply(1, "msg_home"));
+    service.configure(&(service.entry("home", "home") + "mode = 'poll'\n"));
+    let is_followed = |status: &ServiceStatus| status.sources.iter().any(is_complete);
+    let logged = || {
+        let messages = ["the source is online", "everything that the source has is stored"];
+        messages.map(|message| service.log.count(message))
+    };
+    service.wait_until("it is followed", is_followed);
+
+    service.rename("home", "aside");
+    service.wait_until("it is out of reach", |status| {
+        status.sources[0].state == Some(SourceState::Offline)
+    });
+    assert_eq!(logged(), [1, 1]);
+
+    service.rename("aside", "home");
+    service.wait_until("it is followed again", is_followed);
+    service.append("home", MAIN, &reply(2, "msg_later"));
+    service.wait_for(MESSAGES, &"msg_home msg_later".to_owned());
+    assert_eq!(logged(), [2, 2]);
     service.stop();
 }
 
