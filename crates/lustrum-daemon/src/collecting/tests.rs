@@ -562,6 +562,61 @@ fn changed_overrides_give_the_same_costs_as_a_restart() {
 }
 
 #[test]
+fn what_a_reindex_finds_is_no_sign_of_life() {
+    const RUNNING: &str = "5e550000-0000-4000-8000-000000000002";
+    let service = Service::start(new_folder("source = []"));
+    let started_at = Timestamp::now().as_millisecond();
+    let left_behind = OpenSession {
+        process: 999_999_999,
+        session: SESSION,
+        status: "busy",
+        started_at,
+        domain: "win32:elsewhere",
+    };
+    // This very process, which is sure to be running.
+    let running = OpenSession {
+        process: std::process::id(),
+        session: RUNNING,
+        domain: "",
+        ..left_behind
+    };
+    for open in [left_behind, running] {
+        service.write("home", &open.path(), &open.json());
+    }
+    let long_ago = std::time::SystemTime::now() - Duration::from_hours(48);
+    let file = OpenOptions::new()
+        .write(true)
+        .open(service.path("home", &left_behind.path()));
+    file.unwrap().set_modified(long_ago).unwrap();
+    let of_running = |second, message: &str| reply(second, message).replace(SESSION, RUNNING);
+    service.write("home", MAIN, &reply(1, "msg_1"));
+    service.write("home", OTHER_MAIN, &of_running(1, "msg_2"));
+    service.configure(&service.entry("home", "home"));
+    service.wait_until("it is imported", |status| status.sources.iter().any(is_complete));
+    let client = service.client();
+    let live = client.subscribe_to_live().unwrap();
+    let next_running = |least_tokens: u64| {
+        let sessions = std::iter::repeat_with(|| live.next().unwrap().sessions).flatten();
+        let mut costs = sessions.map(|session| (session.summary.session.id, session.summary.cost));
+        costs.find_map(|(id, cost)| Some((id, cost?.unpriced_tokens)).filter(|(_, tokens)| *tokens >= least_tokens))
+    };
+    let (shown, tokens) = next_running(1).unwrap();
+    assert_eq!(shown, RUNNING);
+
+    // It is under way until its end is noted.
+    assert_eq!(service.status.note_reindex(Some("home"), started_at), Some(true));
+    service.append("home", MAIN, &reply(2, "msg_3"));
+    service.wait_for(MESSAGES, &"msg_1 msg_2 msg_3".to_owned());
+    service.append("home", OTHER_MAIN, &of_running(3, "msg_4"));
+    assert_eq!(next_running(2 * tokens), Some((RUNNING.to_owned(), 2 * tokens)));
+
+    service.status.note_reindexed("home", 1);
+    service.append("home", MAIN, &reply(4, "msg_5"));
+    assert_eq!(next_running(3 * tokens), Some((SESSION.to_owned(), 3 * tokens)));
+    service.stop();
+}
+
+#[test]
 fn a_start_without_the_override_of_the_last_one_changes_what_a_running_session_costs() {
     let service = Service::start(new_folder("source = []"));
     write_many(&service, "home");
