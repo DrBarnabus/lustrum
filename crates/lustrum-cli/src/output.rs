@@ -130,7 +130,29 @@ fn write_all(mut output: impl Write, text: &str) -> Result<(), Failure> {
 
 pub fn json_text(name: &str, value: &impl Serialize) -> String {
     // Only a map with keys that aren't strings can fail, and no output has one.
-    serde_json::to_string(&Versioned { name, value }).unwrap_or_default()
+    escaped(serde_json::to_string(&Versioned { name, value }).unwrap_or_default())
+}
+
+/// Writes what is hidden as escapes, which keeps the value. In compact JSON, such a character can only be in a string.
+fn escaped(json: String) -> String {
+    if !json.chars().any(is_hidden) {
+        return json;
+    }
+    let mut text = String::with_capacity(json.len());
+    for character in json.chars() {
+        if is_hidden(character) {
+            for unit in character.encode_utf16(&mut [0; 2]) {
+                let _ = write!(text, "\\u{unit:04x}");
+            }
+        } else {
+            text.push(character);
+        }
+    }
+    text
+}
+
+fn is_hidden(character: char) -> bool {
+    character.is_control() || is_unseen(character)
 }
 
 struct Versioned<'a, T> {
@@ -158,10 +180,7 @@ pub fn print(blocks: &[Block], format: Format) -> Result<(), Failure> {
 
 /// On one line, and without anything that is left out of printed text.
 pub fn one_line(text: &str) -> Cow<'_, str> {
-    if !text
-        .chars()
-        .any(|character| character.is_control() || is_unseen(character))
-    {
+    if !text.chars().any(is_hidden) {
         return text.into();
     }
     let clean = text.chars().filter_map(|character| match character {
@@ -411,6 +430,20 @@ mod tests {
             assert!(text.contains(&format!("\u{1b}[3{number}mline")), "{text:?}");
             assert!(text.contains(&format!("\u{1b}[38;5;{number}mcell")), "{text:?}");
         }
+    }
+
+    #[test]
+    fn json_escapes_what_cannot_be_seen_and_keeps_its_value() {
+        let value = "a\u{1b}b\u{7f}c\u{9b}d\u{202e}e\u{e0041}f\u{200d}\u{e9}";
+
+        let text = json_text("thing", &value);
+
+        assert_eq!(
+            text,
+            "{\"schema_version\":1,\"thing\":\"a\\u001bb\\u007fc\\u009bd\\u202ee\\udb40\\udc41f\u{200d}\u{e9}\"}"
+        );
+        let read: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.get("thing").unwrap(), value);
     }
 
     #[test]
