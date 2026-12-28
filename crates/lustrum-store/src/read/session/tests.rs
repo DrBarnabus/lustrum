@@ -328,6 +328,37 @@ fn a_session_without_a_message_has_nothing_but_a_description() {
 }
 
 #[test]
+fn the_model_of_a_thread_is_the_last_known_one_that_wrote_its_messages() {
+    let call = |kind, model: Option<&str>| ModelCall {
+        kind,
+        model: model.map(str::to_owned),
+        speed: None,
+        inference_region: None,
+        web_searches: 0,
+        tokens: Tokens::default(),
+    };
+    let with_calls = |id, occurred_at, model_calls| Message {
+        model_calls,
+        ..message(id, ThreadId::Main, occurred_at)
+    };
+    let by_advisor = call(ModelCallKind::Advisor, Some("model-c"));
+    let mut database = Database::with([Batch {
+        messages: vec![
+            with_calls("message-1", 1, vec![call(ModelCallKind::Message, Some("model-a"))]),
+            with_calls(
+                "message-2",
+                2,
+                vec![call(ModelCallKind::Message, Some("model-b")), by_advisor],
+            ),
+            with_calls("message-3", 3, vec![call(ModelCallKind::Message, None)]),
+        ],
+        ..batch("home", "main")
+    }]);
+
+    assert_eq!(database.session().threads[0].model.as_deref(), Some("model-b"));
+}
+
+#[test]
 fn subagents_that_are_each_others_parent_are_counted_once() {
     let mut database = Database::with([Batch {
         threads: vec![
