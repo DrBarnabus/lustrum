@@ -29,6 +29,7 @@ impl Store {
 
         configure_for_writing(&connection)?;
         schema::migrate(&mut connection)?;
+        keep_cached_statements(&connection)?;
         connection.set_prepared_statement_cache_capacity(PREPARED_STATEMENTS);
         Ok(Self {
             connection,
@@ -55,9 +56,7 @@ impl ReadOnlyStore {
         schema::refuse_foreign(&connection)?;
         schema::refuse_newer(&connection)?;
         schema::refuse_older(&connection)?;
-        // Without it, SQLite prepares many cached statements again each time they are used, to plan for their values. No
-        // plan here depends on them.
-        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+        keep_cached_statements(&connection)?;
         connection.set_prepared_statement_cache_capacity(PREPARED_STATEMENTS);
         Ok(Self { connection })
     }
@@ -65,6 +64,13 @@ impl ReadOnlyStore {
     pub fn schema_version(&self) -> Result<u32, OpenError> {
         Ok(schema::version(&self.connection)?)
     }
+}
+
+/// By default, SQLite prepares many cached statements again each time they are used, to plan for their values. No plan here
+/// depends on them.
+fn keep_cached_statements(connection: &Connection) -> Result<(), OpenError> {
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+    Ok(())
 }
 
 fn configure_for_writing(connection: &Connection) -> Result<(), OpenError> {
@@ -157,14 +163,14 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_does_not_prepare_a_cached_statement_again() {
+    fn no_cached_statement_is_prepared_again() {
         let (_folder, path) = folder_and_database();
-        drop(Store::open(&path).unwrap());
-        let open = || ReadOnlyStore::open(&path).unwrap().connection;
-        assert_eq!(times_prepared_again(&open()), 0);
+        let connection = Store::open(&path).unwrap().connection;
+        assert_eq!(times_prepared_again(&connection), 0);
+        assert_eq!(times_prepared_again(&ReadOnlyStore::open(&path).unwrap().connection), 0);
 
         // The statement is one that SQLite would prepare again.
-        let connection = open();
+        let connection = Store::open(&path).unwrap().connection;
         connection
             .set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, false)
             .unwrap();
