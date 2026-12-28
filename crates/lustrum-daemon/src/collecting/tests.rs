@@ -118,6 +118,17 @@ impl Service {
         fs::write(path, content).unwrap();
     }
 
+    /// On Windows, whoever has just stopped following a folder, or is reading it, can still hold it for a moment.
+    #[track_caller]
+    fn rename(&self, from: &str, to: &str) {
+        let [from, to] = [from, to].map(|folder| self.folder.path().join(folder));
+        let started = Instant::now();
+        while let Err(error) = fs::rename(&from, &to) {
+            assert!(started.elapsed() < PATIENCE, "{error}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn append(&self, source: &str, path: &str, content: &str) {
         let file = OpenOptions::new().append(true).open(self.path(source, path));
         file.unwrap().write_all(content.as_bytes()).unwrap();
@@ -395,7 +406,7 @@ fn a_source_whose_folder_has_another_spelling_and_is_out_of_reach_carries_on_lat
     link_folder(&folder("link"), &folder("home"));
     service.configure("source = []");
     service.wait_until("none is left", |status| status.sources.is_empty());
-    fs::rename(folder("home"), folder("aside")).unwrap();
+    service.rename("home", "aside");
 
     service.configure(&service.entry("home", "link"));
     service.wait_until("it is out of reach", |status| {
@@ -403,7 +414,7 @@ fn a_source_whose_folder_has_another_spelling_and_is_out_of_reach_carries_on_lat
         source.state == Some(SourceState::Offline)
     });
     service.wait_for(READ_IN, &String::new());
-    fs::rename(folder("aside"), folder("home")).unwrap();
+    service.rename("aside", "home");
     service.wait_for(READ_IN, &"home:orcha".to_owned());
 
     service.append("home", MAIN, &reply(2, "msg_later"));
