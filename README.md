@@ -78,7 +78,7 @@ from = 2026-12-01    # optional; without it, applies to all dates
 
 A price here replaces everything that Lustrum knows about the price of that model from then on: calls in fast mode or limited to one region get no cost, and calls with a long context cost the normal rates.
 
-What was collected from a source stays when you remove it, or point it at another folder.
+What was collected from a source stays when you remove it, or point it at another folder. A source with another name is another source, even if it has the same folder, and what was collected before keeps the old name. As long as `config.toml` names no source, the only one is called `default`. To carry on with it when you add others, give it that name instead of `windows`.
 
 ### Newer prices
 
