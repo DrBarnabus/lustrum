@@ -32,6 +32,20 @@ impl Failure {
         Self::new(NOT_FOUND, message.into(), Some(next_step.into()))
     }
 
+    pub fn invalid(message: impl Into<String>, next_step: impl Into<String>) -> Self {
+        Self::new(INVALID_ARGUMENTS, message.into(), Some(next_step.into()))
+    }
+
+    /// `configured` are the sources that there are.
+    pub fn unknown_sources(names: &[String], configured: &[String]) -> Self {
+        let next_step = if configured.is_empty() {
+            "No source is configured. `lustrum status` shows the folders.".to_owned()
+        } else {
+            format!("The sources are: {}", configured.join(", "))
+        };
+        Self::not_found(format!("there is no source named {}", names.join(" or ")), next_step)
+    }
+
     fn new(code: u8, message: String, next_step: Option<String>) -> Self {
         Self {
             code,

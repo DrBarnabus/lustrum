@@ -15,7 +15,7 @@ use folder::Folder;
 use git::{Repository, Unreadable};
 use machine::Located;
 pub(crate) use machine::Machine;
-pub use machine::UnreachableSource;
+pub use machine::{UnreachableSource, wsl_recorded};
 
 /// Finds the projects and worktrees of one source's directories, from Git's files and without running Git.
 ///

@@ -1,9 +1,13 @@
 mod connection;
 mod dates;
 mod failure;
+mod filters;
+mod format;
 mod output;
+mod paths;
 mod prices;
 mod reindex;
+mod report;
 mod service;
 mod status;
 
@@ -11,7 +15,10 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::{dates::DateArgument, output::Format, prices::PricesCommand, service::ServiceCommand};
+use crate::{
+    dates::DateArgument, filters::FilterArguments, output::Format, prices::PricesCommand, report::By,
+    service::ServiceCommand,
+};
 
 const DEFAULT_LIMIT: u32 = 10;
 
@@ -27,6 +34,18 @@ struct Arguments {
 enum Command {
     /// Show what the service is doing, and what is wrong.
     Status {
+        #[command(flatten)]
+        output: OutputArguments,
+        #[command(flatten)]
+        list: ListArguments,
+    },
+    /// Add up usage by day, project, branch, model, tool, skill or subagent.
+    Report {
+        /// What each row is.
+        #[arg(long, value_enum)]
+        by: By,
+        #[command(flatten)]
+        filters: FilterArguments,
         #[command(flatten)]
         output: OutputArguments,
         #[command(flatten)]
@@ -68,6 +87,12 @@ struct ListArguments {
 fn main() -> ExitCode {
     let done = match Arguments::parse().command {
         Command::Status { output, list } => status::run(Format::choose(output.json), list.limit),
+        Command::Report {
+            by,
+            filters,
+            output,
+            list,
+        } => report::run(by, &filters, Format::choose(output.json), list.limit),
         Command::Reindex { source, since, output } => reindex::run(source, since, Format::choose(output.json)),
         Command::Prices(command) => prices::run(command),
         Command::Service(command) => service::run(&command),

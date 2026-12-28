@@ -1,11 +1,11 @@
 mod json;
 
-use bytesize::ByteSize;
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
     connection, dates,
     failure::Failure,
+    format::size,
     output::{self, Block, Column, Format, Table, Tone},
 };
 use json::{List, Source, Status};
@@ -287,7 +287,7 @@ fn progress(source: &Source, zone: &TimeZone) -> (Tone, String) {
                 format!(
                     ", {} ({}) left",
                     counted(remaining.files, "file"),
-                    ByteSize(remaining.bytes).display().si()
+                    size(remaining.bytes)
                 )
             });
             (Tone::Warning, format!("importing{}", left.unwrap_or_default()))

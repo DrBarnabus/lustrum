@@ -7,9 +7,13 @@
 mod commands;
 #[path = "../../../lustrum-daemon/tests/starting/fake.rs"]
 mod fake;
+#[expect(dead_code, reason = "only some of the records are needed here")]
+#[path = "../../../lustrum-collect/src/claude_code/tests/fixtures.rs"]
+mod fixtures;
 mod installation;
 mod prices;
 mod registration;
+mod report;
 
 use std::{
     env, fs,
@@ -23,6 +27,7 @@ use installation::Installation;
 use libtest_mimic::{Arguments, Trial};
 use lustrum_protocol::{Client, ClientError, connection::ConnectError};
 use prices::*;
+use report::*;
 
 const OWN_VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"), " with protocol 2");
 
@@ -71,6 +76,20 @@ tests![
     a_service_that_cannot_be_reached_may_be_kept_out_by_a_sandbox,
     a_time_zone_without_a_name_is_taken_as_utc_with_a_warning,
     a_closed_output_is_no_failure,
+    a_report_has_every_dimension_in_all_three_outputs,
+    a_report_adds_up_what_was_used,
+    a_report_as_json_has_these_fields,
+    tool_calls_are_reported_without_a_cost,
+    a_filter_chooses_what_is_counted,
+    projects_of_one_name_all_count_and_that_is_said,
+    a_folder_inside_a_project_means_it_and_that_is_said,
+    a_source_that_was_removed_is_found_in_the_periods_that_it_has_data_in,
+    an_unknown_project_is_not_found,
+    a_report_of_nothing_says_that_nothing_matched,
+    a_limit_by_day_keeps_the_latest_days,
+    an_unknown_source_is_not_found_unless_something_counted,
+    dates_that_cannot_be_and_an_empty_source_are_refused,
+    unpriced_usage_in_rows_that_are_cut_off_is_said,
     #[cfg(any(windows, target_os = "linux"))]
     an_output_that_cannot_be_written_is_a_failure,
     the_service_is_started_stopped_and_restarted,

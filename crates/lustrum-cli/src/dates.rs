@@ -33,8 +33,8 @@ impl FromStr for DateArgument {
 }
 
 impl DateArgument {
-    /// The first day that is meant, or `None` for no limit.
-    pub fn first_day(self, today: Date) -> Option<Date> {
+    /// The day that is meant, or `None` for no limit. Of several days, it is the first.
+    pub fn day(self, today: Date) -> Option<Date> {
         match self {
             Self::All => None,
             Self::Last(days) => Some(today.saturating_sub(i64::from(days.saturating_sub(1)).days())),
@@ -91,7 +91,7 @@ mod tests {
         let zone = TimeZone::get(zone).unwrap();
         let today = today_in(&zone, now.parse().unwrap());
         let argument: DateArgument = argument.parse().unwrap();
-        argument.first_day(today).map(|date| date.to_string())
+        argument.day(today).map(|date| date.to_string())
     }
 
     #[test]

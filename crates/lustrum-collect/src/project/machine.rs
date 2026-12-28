@@ -175,6 +175,17 @@ impl Machine {
     }
 }
 
+/// How a folder of this machine that is inside a WSL distribution is recorded: its path there, and the host. A client
+/// that finds a project by such a folder has to write both alike.
+pub fn wsl_recorded(path: &Path) -> Option<(String, String)> {
+    let machine = Machine::at(path);
+    if !matches!(machine, Machine::Wsl { .. }) {
+        return None;
+    }
+    let folder = machine.recorded(path)?;
+    Some((folder.to_string(), machine.host()?.to_owned()))
+}
+
 /// No other machine can have this name, because a host name holds neither spaces nor brackets.
 fn wsl_host(distribution: &str) -> String {
     format!("{} (WSL)", distribution.to_lowercase())

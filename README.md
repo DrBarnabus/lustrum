@@ -2,7 +2,7 @@
 
 Simple, fast, local agent analytics for Claude Code: where did the time, tokens and money go?
 
-> **Status:** early development. The service can be [installed](#installing), but nothing shows its numbers yet.
+> **Status:** early development. The service can be [installed](#installing) and its numbers [reported on](#reports) from the command line. There is no desktop app yet.
 
 Lustrum reads the session files Claude Code already writes and turns them into numbers you can explore.
 
@@ -10,7 +10,7 @@ Lustrum reads the session files Claude Code already writes and turns them into n
 - **`lustrum-app`**: a native desktop app built with [GPUI](https://gpui.rs).
 - **`lustrumd`**: a background service that collects the data and answers both.
 
-Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere, but nothing shows the numbers yet. `lustrum` can [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service).
+Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service).
 
 ## Principles
 
@@ -112,9 +112,37 @@ If you turn it off again, nothing more is downloaded, but the prices that were s
 
 `reindex` returns as soon as the service has accepted it, and `status` shows when it has ended. `--source NAME` limits it to one source, and `--since DATE` to files with anything that may have happened since then, where the date is `today`, `7d` or `30d` for that many local days including today, `all`, or `YYYY-MM-DD`. Without it, every file is read.
 
-Both start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, or in UTC with a warning if the name of the system's time zone can't be told. Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes, up to the 100 that the service gives. The list of sources is always complete.
+Both start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, or in UTC with a warning if the name of the system's time zone can't be told. Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes, up to the 100 that the service gives for the lists of `status`. The list of sources is always complete.
 
-The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid arguments, 3 if the service couldn't be started or reached, and 4 if something that you named wasn't found, such as a source. A sandbox that an agent runs in can keep `lustrum` from reaching the service, so exclude it from the sandbox.
+The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid arguments, 3 if the service couldn't be started or reached, and 4 if something that you named wasn't found, such as a source or a project. A sandbox that an agent runs in can keep `lustrum` from reaching the service, so exclude it from the sandbox.
+
+## Reports
+
+`lustrum report --by day|project|branch|model|tool|skill|subagent` adds up what was used, for each row and in total:
+
+```console
+$ lustrum report --by model --since 7d
+2026-12-22 to 2026-12-28 (Europe/London), API-equivalent cost
+by model
+ model             cost  input  output  cache read  cache write  hit rate  sessions   active
+ claude-alder-9  $12.40  41.2k    310k       18.6M         1.1M     94.2%        14   3h 05m
+ claude-larch-9   $0.85   9.8k   22.4k        1.4M         210k     86.4%         6  41m 12s
+ total           $13.25  51.0k    332k       20.0M         1.3M     93.6%        15   3h 31m
+a session and its time can count in several rows, so these can add up to more than the total
+```
+
+It prints in the same three ways as the commands above. Cost is what the same calls would cost through the API, which isn't what a subscription charges. Tokens without a known price are shown apart. By tool, there is no cost, because one message can call several tools. It shows calls, failures, denied calls, times and result sizes, and marks a time with `*` if it may include waiting for permission or for earlier calls.
+
+| Option | Counts only |
+|---|---|
+| `--since DATE`, `--until DATE` | What happened on these local days, both included: `today`, `7d`, `30d`, `all` or `YYYY-MM-DD`. From `30d` to `today` unless given. `7d` and `30d` name the first of that many days, so `--until 7d` ends six days ago. |
+| `--project NAME\|PATH` | This project. Every project of that name counts, and a note says so. A folder that exists and is inside a project means that project, unless it is in another Git repository there. |
+| `--branch BRANCH` | Work on this branch |
+| `--worktree PATH` | Work in the worktree at this path, or around this folder |
+| `--model MODEL` | Calls to this model |
+| `--source NAME` | What was collected from this source. A name that isn't configured, such as that of a source that you removed, gives a warning, or exit code 4 if nothing that matches was collected under it in the period. |
+
+An option other than the dates can be given more than once, and any of its values then matches. An empty value, such as `--branch ""`, matches what has none, except for `--source`, where it is refused. A path can be relative to the current folder. One inside WSL can be written as Windows does, `\\wsl.localhost\Ubuntu\...`, so `.` works there with `lustrum.exe`. By day, `--limit` keeps the latest days. `--json` gives exact amounts, such as `cost_usd` and `active_ms`.
 
 ## Controlling the service
 

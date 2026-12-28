@@ -45,7 +45,7 @@ fn request(
     let (first, time_zone) = match since.filter(|since| *since != DateArgument::All) {
         Some(since) => {
             let LocalZone { zone, name } = zone();
-            (since.first_day(dates::today_in(&zone, now)), name)
+            (since.day(dates::today_in(&zone, now)), name)
         }
         None => (None, "UTC".to_owned()),
     };
@@ -66,16 +66,15 @@ fn accepted_text(source: Option<&str>, since: Option<&str>) -> String {
 }
 
 fn unknown_source(name: &str) -> Failure {
-    let message = format!("there is no source named {name}");
     match connection::ask(connection::status) {
-        Ok(status) if status.sources.is_empty() => {
-            Failure::not_found(message, "No source is configured. `lustrum status` shows the folders.")
-        }
         Ok(status) => {
-            let names: Vec<_> = status.sources.into_iter().map(|source| source.name).collect();
-            Failure::not_found(message, format!("The sources are: {}", names.join(", ")))
+            let configured: Vec<_> = status.sources.into_iter().map(|source| source.name).collect();
+            Failure::unknown_sources(&[name.to_owned()], &configured)
         }
-        Err(_) => Failure::not_found(message, "`lustrum status` lists the sources."),
+        Err(_) => Failure::not_found(
+            format!("there is no source named {name}"),
+            "`lustrum status` lists the sources.",
+        ),
     }
 }
 

@@ -6,4 +6,4 @@ mod volume;
 
 pub use claude_code::{RunningSession, SignOfLife};
 pub use follow::{Follower, News, Online, RunningFollower, Status};
-pub use project::UnreachableSource;
+pub use project::{UnreachableSource, wsl_recorded};

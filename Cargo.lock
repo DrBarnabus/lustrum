@@ -4626,6 +4626,7 @@ dependencies = [
  "comfy-table",
  "jiff 1.1.1",
  "libtest-mimic",
+ "lustrum-collect",
  "lustrum-daemon",
  "lustrum-model",
  "lustrum-protocol",
