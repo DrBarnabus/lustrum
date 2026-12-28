@@ -1733,6 +1733,50 @@ fn clients_get_what_the_worker_answers_to_each_kind_of_request() {
     );
 }
 
+#[test]
+fn the_worker_finds_what_a_new_message_makes_inefficient_and_what_it_could_have_saved() {
+    let home = Home::new();
+    home.configure(&format!(
+        "{}[prices.models.claude-alder-9]\ninput = 5\noutput = 25\ncache_read = 0.5\ncache_write_5m = 6.25\n\
+         cache_write_1h = 10\n",
+        home.claude().as_source("home")
+    ));
+    home.claude().write(MAIN, reply(1, "msg_1"));
+    let _running = Running::start(&home.path());
+    wait_for_messages(&home, "msg_1");
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let changes = client.subscribe_to_changes().unwrap();
+    let findings = || {
+        let request = EfficiencyRequest {
+            filter: everything_in("Europe/London"),
+        };
+        client.efficiency(request, None).unwrap().wait().unwrap().value.findings
+    };
+    assert_eq!(findings().total, 0);
+
+    let usage = usage(20_000, 340, 1_000, 0, 100_000, 150);
+    home.claude()
+        .append(MAIN, text_of(&[Main.reply_with(2, "msg_2", &text(), &usage)]));
+    let found = loop {
+        changes.next().unwrap();
+        let found = findings();
+        if found.total > 0 {
+            break found;
+        }
+    };
+
+    let [finding] = found.first.try_into().unwrap();
+    let expected = Evidence::LowCacheHit {
+        messages: 1,
+        cache_read_tokens: 1_000,
+        uncached_tokens: 120_000,
+    };
+    assert_eq!((finding.evidence, finding.session.id.as_str()), (expected, SESSION));
+    assert_eq!(finding.involved[0].id, "msg_2");
+    let above_reading = 20_000 * (5_000 - 500) + 100_000 * (10_000 - 500);
+    assert_eq!(finding.avoidable_nanodollars, Some(above_reading));
+}
+
 /// A process that has a session open, and does nothing until it is killed.
 struct Agent {
     process: Child,
