@@ -10,7 +10,7 @@ Lustrum reads the session files Claude Code already writes and turns them into n
 - **`lustrum-app`**: a native desktop app built with [GPUI](https://gpui.rs).
 - **`lustrumd`**: a background service that collects the data and answers both.
 
-Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere, but nothing shows the numbers yet. `lustrum` can only [control `lustrumd`](#controlling-the-service).
+Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere, but nothing shows the numbers yet. `lustrum` can [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service).
 
 ## Principles
 
@@ -95,6 +95,16 @@ Only the prices of Claude models are kept. A new price applies from the day it w
 
 If you turn it off again, nothing more is downloaded, but the prices that were stay in use. `lustrumd` also downloads nothing by itself as long as it can't understand `config.toml`, or in the minute after the file stopped naming a source. Another program that talks to `lustrumd` can also ask for a single download, but `lustrum` doesn't do that yet.
 
+## Checking on Lustrum
+
+| Command | |
+|---|---|
+| `lustrum status` | Shows what is wrong, then the sources and how far they are imported, prices and folders |
+
+`status` starts the service if it isn't running. In a terminal it prints tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` it prints one object with a `schema_version`, and times in UTC. Other times and all dates are local, or in UTC with a warning if the name of the system's time zone can't be told. Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes, up to the 100 that the service gives. The list of sources is always complete.
+
+The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid arguments, 3 if the service couldn't be started or reached, and 4 if something that you named wasn't found. A sandbox that an agent runs in can keep `lustrum` from reaching the service, so exclude it from the sandbox.
+
 ## Controlling the service
 
 `lustrum` runs the `lustrumd` beside it in the background.
@@ -110,8 +120,6 @@ If you turn it off again, nothing more is downloaded, but the prices that were s
 `enable` adds an entry named `Lustrum` to the `Run` key of your part of the Windows registry, a file to `~/Library/LaunchAgents` on macOS, or a systemd unit to `~/.config/systemd/user` on Linux. None of them needs an administrator. Run it again after you move the programs. A Linux system without systemd can't start `lustrumd` at login, and `enable` says so. If you have turned Lustrum off in Windows' settings, it stays off, and `enable` says so. On macOS, `enable` can't see whether you have turned it off under System Settings > General > Login Items, so look there if it doesn't start.
 
 A copy with a `LUSTRUM_HOME` of its own can't be started at login, and neither can a development build.
-
-The exit code is 0 for success, 1 for a failure, 2 for invalid arguments, and 3 if the service couldn't be started or reached.
 
 ## Folders
 

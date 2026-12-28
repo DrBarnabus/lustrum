@@ -16,12 +16,21 @@ path = "tests/service/main.rs"
 harness = false
 
 [dependencies]
+anstream.workspace = true
+anstyle.workspace = true
+bytesize.workspace = true
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+comfy-table = { workspace = true, features = ["tty"] }
+jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+lustrum-model.workspace = true
 lustrum-protocol = { workspace = true, features = ["connection"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 
 [dev-dependencies]
 lustrum-daemon.workspace = true
 libtest-mimic.workspace = true
+portable-pty.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
 tempfile.workspace = true
 

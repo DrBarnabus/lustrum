@@ -1,12 +1,17 @@
-use std::{
-    io::{self, Write},
-    process::ExitCode,
-};
+mod connection;
+mod dates;
+mod failure;
+mod output;
+mod service;
+mod status;
 
-use clap::{Parser, Subcommand};
-use lustrum_protocol::{Service, ServiceError};
+use std::process::ExitCode;
 
-const SERVICE_UNREACHABLE: u8 = 3;
+use clap::{Args, Parser, Subcommand};
+
+use crate::{output::Format, service::ServiceCommand};
+
+const DEFAULT_LIMIT: u32 = 10;
 
 /// Shows where the time, tokens and money of Claude Code sessions went.
 #[derive(Parser)]
@@ -18,76 +23,39 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Show what the service is doing, and what is wrong.
+    Status {
+        #[command(flatten)]
+        output: OutputArguments,
+        #[command(flatten)]
+        list: ListArguments,
+    },
     /// Control the background service, which collects the data.
     #[command(subcommand)]
     Service(ServiceCommand),
 }
 
-#[derive(Subcommand)]
-enum ServiceCommand {
-    /// Start the service, unless it runs already.
-    Start,
-    /// Stop the service. It starts again when you next use Lustrum or log in.
-    Stop,
-    /// Stop the service, if it runs, and start it again.
-    Restart,
-    /// Start the service whenever you log in, with the folders that this shell's variables lead to.
-    Enable,
-    /// No longer start the service when you log in. One that runs goes on.
-    Disable,
+#[derive(Args)]
+struct OutputArguments {
+    /// Print one JSON object.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct ListArguments {
+    /// How many rows of each list to show.
+    #[arg(long, value_name = "ROWS", default_value_t = DEFAULT_LIMIT, value_parser = clap::value_parser!(u32).range(1..))]
+    limit: u32,
 }
 
 fn main() -> ExitCode {
-    let Command::Service(command) = Arguments::parse().command;
-    match run(&command) {
+    let done = match Arguments::parse().command {
+        Command::Status { output, list } => status::run(Format::choose(output.json), list.limit),
+        Command::Service(command) => service::run(&command),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            let _ = writeln!(io::stderr(), "error: {error}");
-            exit_code(&error)
-        }
-    }
-}
-
-fn run(command: &ServiceCommand) -> Result<(), ServiceError> {
-    let service = Service::find()?;
-    match command {
-        ServiceCommand::Start => {
-            let client = service.connect()?;
-            say(&format!("The service is running, {}.", client.service()));
-        }
-        ServiceCommand::Stop => {
-            let was_running = service.stop()?;
-            say(if was_running {
-                "The service has stopped."
-            } else {
-                "The service wasn't running."
-            });
-        }
-        ServiceCommand::Restart => {
-            let client = service.restart()?;
-            say(&format!("The service has restarted, {}.", client.service()));
-        }
-        ServiceCommand::Enable => {
-            let enabled = service.enable_login_start()?;
-            say(&enabled.message);
-            if enabled.has_stopped_service {
-                service.connect()?;
-                say("The service ran with other folders, so it has restarted.");
-            }
-        }
-        ServiceCommand::Disable => say(&service.disable_login_start()?),
-    }
-    Ok(())
-}
-
-/// Whoever closed standard output doesn't want to know.
-fn say(message: &str) {
-    let _ = writeln!(io::stdout(), "{message}");
-}
-
-fn exit_code(error: &ServiceError) -> ExitCode {
-    match error {
-        ServiceError::LoginStart(_) => ExitCode::FAILURE,
-        _ => SERVICE_UNREACHABLE.into(),
+        Err(failure) => failure.report(),
     }
 }

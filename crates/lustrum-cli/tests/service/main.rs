@@ -4,6 +4,7 @@
     reason = "clippy.toml allows them only in test functions, not in their helpers"
 )]
 
+mod commands;
 #[path = "../../../lustrum-daemon/tests/starting/fake.rs"]
 mod fake;
 mod installation;
@@ -16,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+use commands::*;
 use installation::Installation;
 use libtest_mimic::{Arguments, Trial};
 use lustrum_protocol::{Client, ClientError, connection::ConnectError};
@@ -44,6 +46,15 @@ macro_rules! tests {
 }
 
 tests![
+    status_is_compact_text_when_it_is_piped,
+    status_is_one_object_as_json,
+    status_is_a_table_with_colour_in_a_terminal,
+    arguments_that_make_no_sense_are_refused,
+    a_service_that_cannot_be_reached_may_be_kept_out_by_a_sandbox,
+    a_time_zone_without_a_name_is_taken_as_utc_with_a_warning,
+    a_closed_output_is_no_failure,
+    #[cfg(any(windows, target_os = "linux"))]
+    an_output_that_cannot_be_written_is_a_failure,
     the_service_is_started_stopped_and_restarted,
     a_service_that_cannot_be_started_is_told_from_other_failures,
     #[cfg(debug_assertions)]
@@ -138,7 +149,7 @@ fn a_development_build_needs_a_home() {
 fn invalid_arguments_have_their_own_exit_code() {
     let installation = Installation::new();
 
-    let output = installation.service("status");
+    let output = installation.service("nonsense");
 
     assert_eq!(output.status.code(), Some(2));
     assert!(!output.stderr.is_empty() && output.stdout.is_empty());
