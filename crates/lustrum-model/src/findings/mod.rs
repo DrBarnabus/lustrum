@@ -17,7 +17,7 @@ pub use detector::{CallFacts, CompactionFacts, Detector, MissedCache, StepFacts}
 pub const FAILURES_IN_A_ROW: u64 = 3;
 /// More is a finding.
 pub const LARGEST_RESULT_BYTES: u64 = 100_000;
-/// This many are a finding.
+/// This many with results of the same size are a finding.
 pub const READS_WITHOUT_AN_EDIT: u64 = 4;
 /// Less is a finding.
 pub const LOWEST_CACHE_HIT_PERCENT: u64 = 50;
@@ -55,7 +55,9 @@ impl Rule {
                 "Calls of one tool with the same descriptor failed several times, with no success of such a call in between."
             }
             Self::OversizedResult => "A tool returned a very large result.",
-            Self::RepeatedRead => "One file was read several times with no edit in between.",
+            Self::RepeatedRead => {
+                "One file was read several times with results of the same size and no edit in between."
+            }
             Self::LowCacheHit => "Messages with a large context read little of it from the cache.",
             Self::ContextPressure => "There was more than one compaction in the session.",
             Self::SlowTool => "A tool call ran for a long time.",
@@ -110,9 +112,15 @@ pub enum Evidence {
         largest_bytes: u64,
         total_bytes: u64,
     },
-    /// Successful reads of one file in a thread, while no tool for editing files changed it in any thread. They may be of
-    /// different parts of it, and what a shell command or an MCP server did to it isn't known.
-    RepeatedRead { path: String, reads: u64 },
+    /// Successful reads of one file in a thread that all gave a result of the same size, while no tool for editing files
+    /// changed it in any thread. Reads of another size in between are likely of another part of it, or of what a shell
+    /// command or an MCP server made of it, and neither count nor matter.
+    RepeatedRead {
+        path: String,
+        reads: u64,
+        /// Of each one.
+        result_bytes: u64,
+    },
     /// Every such message of a thread. The tokens are those of all their steps, without advisor calls.
     LowCacheHit {
         messages: u64,

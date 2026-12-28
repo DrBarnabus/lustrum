@@ -821,6 +821,7 @@ fn a_session_has_what_every_rule_finds_in_it() {
         Evidence::RepeatedRead {
             path: "Read pears".to_owned(),
             reads: 4,
+            result_bytes: 1,
         },
         Evidence::RepeatedFailure {
             tool: "Build".to_owned(),

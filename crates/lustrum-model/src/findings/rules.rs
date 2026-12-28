@@ -5,8 +5,8 @@ use std::{
 };
 
 use super::{
-    COMPACTIONS_IN_A_SESSION, Evidence, FAILURES_IN_A_ROW, Finding, Involved, LARGEST_RESULT_BYTES, LONGEST_CALL_MS,
-    LOWEST_CACHE_HIT_PERCENT, MOST_INVOLVED, READS_WITHOUT_AN_EDIT, JUDGED_CONTEXT_TOKENS,
+    COMPACTIONS_IN_A_SESSION, Evidence, FAILURES_IN_A_ROW, Finding, Involved, JUDGED_CONTEXT_TOKENS,
+    LARGEST_RESULT_BYTES, LONGEST_CALL_MS, LOWEST_CACHE_HIT_PERCENT, MOST_INVOLVED, READS_WITHOUT_AN_EDIT,
     detector::{CallFacts, CompactionFacts, MissedCache, StepFacts},
 };
 use crate::{
@@ -225,9 +225,12 @@ impl SlowTools {
 
 #[derive(Debug, Default)]
 pub struct RepeatedReads {
-    /// By file, those of each thread since the last edit.
-    by_file: HashMap<String, BTreeMap<ThreadId, Reads>>,
+    /// By file, those since the last edit.
+    by_file: HashMap<String, BTreeMap<AlikeReads, Reads>>,
 }
+
+/// A thread and the size of the result.
+type AlikeReads = (ThreadId, u64);
 
 #[derive(Debug)]
 struct Reads {
@@ -251,9 +254,12 @@ impl RepeatedReads {
     }
 
     fn add_read(&mut self, path: &str, call: &CallFacts<'_>) {
-        let by_thread = self.by_file.entry(file(path).into_owned()).or_default();
-        by_thread
-            .entry(call.thread.clone())
+        let Some(result_bytes) = call.result_bytes else {
+            return;
+        };
+        let of_file = self.by_file.entry(file(path).into_owned()).or_default();
+        of_file
+            .entry((call.thread.clone(), result_bytes))
             .and_modify(|reads| reads.reads.add(0, call.involved()))
             .or_insert_with(|| Reads {
                 path: path.to_owned(),
@@ -285,9 +291,13 @@ fn file(path: &str) -> Cow<'_, str> {
     path.into()
 }
 
-fn found_reads((thread, Reads { path, reads: group }): (ThreadId, Reads)) -> Option<Found> {
-    let reads = group.count;
-    (reads >= READS_WITHOUT_AN_EDIT).then(|| group.found(Some(thread), Evidence::RepeatedRead { path, reads }))
+fn found_reads(((thread, result_bytes), Reads { path, reads: group }): (AlikeReads, Reads)) -> Option<Found> {
+    let evidence = Evidence::RepeatedRead {
+        path,
+        reads: group.count,
+        result_bytes,
+    };
+    (group.count >= READS_WITHOUT_AN_EDIT).then(|| group.found(Some(thread), evidence))
 }
 
 #[derive(Debug, Default)]

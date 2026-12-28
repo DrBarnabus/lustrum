@@ -282,6 +282,7 @@ mod repeated_read {
         Evidence::RepeatedRead {
             path: path.to_owned(),
             reads,
+            result_bytes: 10,
         }
     }
 
@@ -290,6 +291,32 @@ mod repeated_read {
         for (count, expected) in [(3, vec![]), (4, vec![reads(PATH, 4)]), (5, vec![reads(PATH, 5)])] {
             assert_eq!(evidence(&found_in_calls((0..count).map(read))), expected);
         }
+    }
+
+    #[test]
+    fn only_results_of_the_same_size_count_together() {
+        let sized = |result_bytes| {
+            move |at| CallFacts {
+                result_bytes,
+                ..read(at)
+            }
+        };
+        let small = || (0..8).step_by(2).map(sized(Some(10)));
+        let large = |reads| (1..8).step_by(2).map(sized(Some(20))).take(reads);
+        let of_large = Evidence::RepeatedRead {
+            path: PATH.to_owned(),
+            reads: 4,
+            result_bytes: 20,
+        };
+        let found = |mut calls: Vec<CallFacts<'static>>| {
+            calls.sort_by_key(|call| call.started_at);
+            evidence(&found_in_calls(calls))
+        };
+
+        assert_eq!(found(small().chain(large(3)).collect()), [reads(PATH, 4)]);
+        assert_eq!(found(small().chain(large(4)).collect()), [of_large, reads(PATH, 4)]);
+        assert_eq!(found(small().take(3).chain(large(3)).collect()), []);
+        assert_eq!(found((0..8).map(sized(None)).collect()), []);
     }
 
     #[test]
@@ -751,6 +778,7 @@ mod order {
             evidence: Evidence::RepeatedRead {
                 path: "/home/sam/orchard/pears.rs".to_owned(),
                 reads,
+                result_bytes: 10,
             },
             first_at: 0,
             last_at: 5,
@@ -848,7 +876,9 @@ fn evidence_is_serialised_under_the_name_of_its_rule() {
     let evidence = Evidence::RepeatedRead {
         path: "pears.rs".to_owned(),
         reads: 4,
+        result_bytes: 10,
     };
-    let expected = serde_json::json!({ evidence.rule().name(): { "path": "pears.rs", "reads": 4 } });
+    let expected =
+        serde_json::json!({ evidence.rule().name(): { "path": "pears.rs", "reads": 4, "result_bytes": 10 } });
     assert_eq!(serde_json::to_value(evidence).unwrap(), expected);
 }

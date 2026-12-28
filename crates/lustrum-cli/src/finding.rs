@@ -103,6 +103,8 @@ pub enum Numbers {
     RepeatedRead {
         path: String,
         reads: u64,
+        /// Of each one.
+        result_bytes: u64,
     },
     LowCacheHit {
         messages: u64,
@@ -268,7 +270,15 @@ fn numbers_of(evidence: &Evidence) -> Numbers {
             largest_bytes,
             total_bytes,
         },
-        Evidence::RepeatedRead { path, reads } => Numbers::RepeatedRead { path, reads },
+        Evidence::RepeatedRead {
+            path,
+            reads,
+            result_bytes,
+        } => Numbers::RepeatedRead {
+            path,
+            reads,
+            result_bytes,
+        },
         Evidence::LowCacheHit {
             messages,
             cache_read_tokens,
@@ -339,7 +349,11 @@ fn in_words(evidence: &Evidence) -> String {
             format::size(*total_bytes),
             format::size(*largest_bytes)
         ),
-        Evidence::RepeatedRead { path, reads } => format!("`{path}` was read {reads} times"),
+        Evidence::RepeatedRead {
+            path,
+            reads,
+            result_bytes,
+        } => format!("`{path}` was read {reads} times, {} each", format::size(*result_bytes)),
         Evidence::LowCacheHit {
             messages,
             cache_read_tokens,
@@ -495,10 +509,11 @@ mod tests {
                 Evidence::RepeatedRead {
                     path: "/srv/pears.rs".to_owned(),
                     reads: 5,
+                    result_bytes: 4_200,
                 },
                 None,
                 "repeated-read",
-                "`/srv/pears.rs` was read 5 times",
+                "`/srv/pears.rs` was read 5 times, 4.2 kB each",
             ),
             (
                 low(),
@@ -554,6 +569,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn repeated_reads_have_the_size_of_each_result_in_json() {
+        let evidence = Evidence::RepeatedRead {
+            path: "/srv/pears.rs".to_owned(),
+            reads: 5,
+            result_bytes: 4_200,
+        };
+        assert_eq!(
+            serde_json::to_value(numbers_of(&evidence)).unwrap(),
+            serde_json::json!({ "path": "/srv/pears.rs", "reads": 5, "result_bytes": 4_200 })
+        );
+    }
+
     fn lines(findings: &Findings) -> Vec<String> {
         let blocks = findings.blocks(&TimeZone::UTC).into_iter();
         blocks
@@ -589,6 +617,7 @@ mod tests {
             let evidence = Evidence::RepeatedRead {
                 path: path.to_owned(),
                 reads: 4,
+                result_bytes: 900,
             };
             finding(Some(ThreadId::Subagent("a1".to_owned())), evidence, None)
         };
@@ -606,8 +635,8 @@ mod tests {
             lines,
             [
                 "findings:",
-                "- repeated-read, subagent Explore a1, 03-02 10:00 to 03-02 10:02: `a` was read 4 times",
-                "- repeated-read, subagent Explore a1, 03-02 10:00 to 03-02 10:02: `b` was read 4 times",
+                "- repeated-read, subagent Explore a1, 03-02 10:00 to 03-02 10:02: `a` was read 4 times, 900 B each",
+                "- repeated-read, subagent Explore a1, 03-02 10:00 to 03-02 10:02: `b` was read 4 times, 900 B each",
                 "- context-pressure, whole session, 03-02 10:00 to 03-02 10:02: 2 compactions",
                 "(2 more)",
                 "rules:",

@@ -147,7 +147,7 @@ slow-tool: A tool call ran for a long time.
 
 - **The two lists of calls** have at most five each. Neither counts denied calls. The slowest ones leave out tools that wait for a person or a subagent, and a time is marked with `*` if it may include waiting for permission or for earlier calls.
 - **By subagent** has the main thread first and then the most costly. Its costs and tokens add up to the totals, but active time can be more than the total, because threads work at the same time. It is left out if there is no subagent.
-- **Findings** come from fixed rules: calls of one tool with the same descriptor failing several times, a very large result, a file read again and again, a low cache hit rate, repeated compaction and a slow tool call. Only a low cache hit rate has a cost, which is the most that could have been saved. The service gives at most 100 findings of a session.
+- **Findings** come from fixed rules: calls of one tool with the same descriptor failing several times, a very large result, a file read several times with results of the same size, a low cache hit rate, repeated compaction and a slow tool call. Only a low cache hit rate has a cost, which is the most that could have been saved. The service gives at most 100 findings of a session.
 
 `--limit ROWS` changes how many subagents and findings are shown, and `--json` also lists the calls involved in each finding. Inside WSL the session's ID isn't handed to `lustrum.exe`, so give it: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
 
