@@ -197,6 +197,29 @@ impl Workers {
         Ok((memory, commits))
     }
 
+    /// Asks the same thing for a while, again as soon as it is answered. Returns how often it was.
+    pub fn without_a_pause(
+        &self,
+        home: &Home,
+        spec: Spec,
+        duration: Duration,
+        question: &Question,
+    ) -> Result<(u64, Commits), Error> {
+        home.start()?;
+        let mut writer = Writer::start(&home.data(), spec)?;
+        let supervisor = self.supervise(patient())?;
+        ask(&supervisor, &question.request)?;
+        writer.during(|_| {
+            let started = Instant::now();
+            let mut answers = 0;
+            while started.elapsed() < duration {
+                ask(&supervisor, &question.request)?;
+                answers += 1;
+            }
+            Ok(answers)
+        })
+    }
+
     /// Asks a new worker each time, which finds the copy as it was saved.
     pub fn once_stopped(
         &self,

@@ -1,6 +1,6 @@
 //! Each phase starts from the same database and the same copy, and prints what it finds as soon as it is done.
 
-use std::iter;
+use std::{iter, time::Duration};
 
 use lustrum_dataset::Spec;
 use lustrum_model::{DateRange, Overview};
@@ -20,6 +20,7 @@ use crate::{
 
 /// What gathers in the 5 minutes that a worker waits before it stops, at 20 batches a second.
 const BACKLOG_BATCHES: usize = 6_000;
+const TIME_WITHOUT_A_PAUSE: Duration = Duration::from_secs(30);
 
 /// Builds and saves the copy that every phase starts with.
 pub fn prepare(home: &Home, workers: &Workers, spec: Spec) -> Result<Overview, Error> {
@@ -76,6 +77,32 @@ pub fn running(
     let rows = rows.map(|(name, (before, after))| vec![name.to_owned(), mebibytes(before), mebibytes(after)]);
     print_table(1, &["File", "Before", "After"], rows);
     Ok(running.times)
+}
+
+/// SQLite can only start its log again at a moment when nobody reads it.
+pub fn without_a_pause(home: &Home, workers: &Workers, spec: Spec, questions: &[Question]) -> Result<(), Error> {
+    eprintln!("Worker without a pause");
+    println!("## Requests without a pause\n");
+    println!(
+        "The same request for {} s, again as soon as it is answered, while 20 batches a second are committed. The log \
+         is the largest that SQLite's write-ahead log became, in MiB. It must not grow with the time.\n",
+        TIME_WITHOUT_A_PAUSE.as_secs()
+    );
+    let mut rows = Vec::new();
+    let is_asked =
+        |question: &&Question| question.range == "7 days" && ["overview", "efficiency"].contains(&question.name);
+    for question in questions.iter().filter(is_asked) {
+        let (answers, commits) = workers.without_a_pause(home, spec, TIME_WITHOUT_A_PAUSE, question)?;
+        rows.push(vec![
+            question.range.to_owned(),
+            question.name.to_owned(),
+            answers.to_string(),
+            commits.times.count().to_string(),
+            mebibytes(commits.largest_log),
+        ]);
+    }
+    print_table(2, &["Range", "Request", "Answers", "Commits", "Log, MiB"], rows);
+    Ok(())
 }
 
 pub fn stopped(

@@ -135,6 +135,7 @@ fn run(spec: Spec, samples: usize) -> Result<(), Error> {
 
     let times = phases::running(&home, &workers, spec, samples, &questions)?;
     ids::print(&home, &scratch.path().join("ids"))?;
+    phases::without_a_pause(&home, &workers, spec, &questions)?;
     phases::stopped(&home, &workers, spec, samples, &questions)?;
     phases::rebuilding(&home, &workers, spec, samples)?;
 
