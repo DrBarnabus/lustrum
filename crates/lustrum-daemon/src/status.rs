@@ -222,10 +222,6 @@ impl StatusBoard {
         configuration.problem.take().is_some()
     }
 
-    pub fn note_configuration_begun(&self, now: Timestamp) {
-        self.lock_configuration().taking_up_since.get_or_insert(now);
-    }
-
     pub fn note_configuration_not_stored(&self, reason: StoringFailureReason, now: Timestamp) {
         let failure = &mut self.lock_configuration().storing_failure;
         let since = failure.map_or(now, |failure| failure.since);

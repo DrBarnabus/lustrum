@@ -385,7 +385,6 @@ fn a_change_waits_until_it_is_in_use() {
     let without_source = |takes_effect_at| Understood::NamesNoSource { takes_effect_at };
 
     board.note_configuration_understood(Understood::Changed, 1);
-    board.note_configuration_begun(2);
     assert_eq!(waiting(), Some((TakingUp, 1, None)));
     board.note_configuration_not_stored(StoringFailureReason::DiskFull, 3);
     assert_eq!(waiting(), Some((NotStored, 1, None)));

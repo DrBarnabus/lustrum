@@ -616,7 +616,6 @@ impl Collecting<'_> {
     fn reconfigure(&mut self, numbered: NumberedConfig, pause: Duration) -> Result<(), CollectError> {
         let NumberedConfig { config, number } = &numbered;
         let now = Timestamp::now().as_millisecond();
-        self.status.note_configuration_begun(now);
         let is_kept = |followed: &Followed| config.sources.contains(&followed.source);
         if self.sources.len() != config.sources.len() || !self.sources.iter().all(is_kept) {
             // Before anything of theirs is stored.
