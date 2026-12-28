@@ -627,6 +627,30 @@ fn a_configuration_that_cannot_be_stored_is_tried_again_until_it_can() {
 }
 
 #[test]
+fn a_configuration_that_cannot_be_stored_is_tried_again_less_and_less_often() {
+    let service = Service::with(&["home"]);
+    let other = service.database();
+    other
+        .execute_batch(
+            "CREATE TRIGGER fail BEFORE INSERT ON price WHEN new.origin = 'override'
+             BEGIN SELECT RAISE(ABORT, 'broken'); END",
+        )
+        .unwrap();
+    let attempts = || service.log.count("could not be stored, which is tried again later") as u32;
+
+    let started = Instant::now();
+    service.configure(&(service.entry("home", "home") + &override_with(5)));
+    service.wait_until("it is tried several times", |_| attempts() >= 6);
+    let pauses = 2_u32.saturating_pow(attempts() - 1) - 1;
+    assert!(started.elapsed() >= SHORTEST_PAUSE * pauses, "{pauses}");
+
+    other.execute_batch("DROP TRIGGER fail").unwrap();
+    drop(other);
+    service.wait_for(COSTS, &"20847500".to_owned());
+    service.stop();
+}
+
+#[test]
 fn a_stop_waits_for_the_change_that_has_begun_and_no_other() {
     let service = Service::with(&["home"]);
     let entry = service.entry("home", "home");
