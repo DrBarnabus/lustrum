@@ -2,8 +2,8 @@
 
 mod changes;
 mod connection;
+mod desk;
 mod live;
-mod session;
 #[cfg(test)]
 mod tests;
 
@@ -28,10 +28,10 @@ use crate::{
 };
 pub use changes::ChangeFeed;
 pub use connection::Connection;
+pub use desk::{Desk, Lookups};
 #[cfg(test)]
 pub use live::Known;
 pub use live::LiveFeed;
-pub use session::{SessionDesk, Sessions};
 
 const MOST_CONNECTIONS: usize = 64;
 const TIME_AFTER_AN_ERROR: Duration = Duration::from_millis(100);
@@ -45,7 +45,7 @@ pub struct Services {
     pub status: Arc<StatusBoard>,
     pub rereader: Rereader,
     pub price_checker: PriceChecker,
-    pub sessions: SessionDesk,
+    pub desk: Desk,
     pub stopper: Stopper,
 }
 

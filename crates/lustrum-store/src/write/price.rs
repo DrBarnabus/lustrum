@@ -3,11 +3,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use lustrum_model::{LongContext, Price, PriceOrigin, Timestamp, TokenRates};
+use lustrum_model::{ListedPrice, LongContext, Price, PriceOrigin, Timestamp, TokenRates};
 use rusqlite::{Connection, Row, params};
 
 use super::{Writer, integer, optional_integer};
-use crate::WriteError;
+use crate::{ReadError, WriteError};
 
 const MILLION: i128 = 1_000_000;
 /// A price per million tokens, times two multipliers in millionths.
@@ -192,8 +192,7 @@ impl Terms {
         })
     }
 
-    /// Without its multipliers.
-    fn price(&self, model: String) -> Result<Price, WriteError> {
+    fn price(&self, model: String, multipliers: &[Multiplier]) -> Result<Price, WriteError> {
         let long_context = match (self.long_context_threshold, self.long_context_rates.token_rates()?) {
             (Some(threshold), Some(rates)) => Some(LongContext {
                 threshold_tokens: unsigned(threshold)?,
@@ -201,14 +200,24 @@ impl Terms {
             }),
             _ => None,
         };
+        let mut speed_multipliers = BTreeMap::new();
+        let mut inference_region_multipliers = BTreeMap::new();
+        for multiplier in multipliers.iter().filter(|multiplier| !multiplier.withdrawn) {
+            let by_value = match multiplier.applies_to.as_str() {
+                SPEED => &mut speed_multipliers,
+                INFERENCE_REGION => &mut inference_region_multipliers,
+                _ => return Err(WriteError::UnexpectedValue),
+            };
+            by_value.insert(multiplier.value.clone(), unsigned(multiplier.millionths)?);
+        }
         Ok(Price {
             model,
             starts_at: self.starts_at,
             rates: self.rates.token_rates()?.ok_or(WriteError::UnexpectedValue)?,
             long_context,
             web_search_nanodollars: self.web_search.map(unsigned).transpose()?,
-            speed_multipliers: BTreeMap::new(),
-            inference_region_multipliers: BTreeMap::new(),
+            speed_multipliers,
+            inference_region_multipliers,
         })
     }
 
@@ -248,20 +257,67 @@ pub fn list(connection: &Connection, origin: PriceOrigin) -> Result<Vec<Price>, 
     let mut prices = Vec::new();
     for row in rows {
         let (id, model, terms) = row?;
-        let mut price = terms.price(model)?;
-        for multiplier in load_multipliers(connection, id)? {
-            let multipliers = match multiplier.applies_to.as_str() {
-                SPEED => &mut price.speed_multipliers,
-                INFERENCE_REGION => &mut price.inference_region_multipliers,
-                _ => return Err(WriteError::UnexpectedValue),
-            };
-            if !multiplier.withdrawn {
-                multipliers.insert(multiplier.value, unsigned(multiplier.millionths)?);
-            }
-        }
-        prices.push(price);
+        prices.push(terms.price(model, &load_multipliers(connection, id)?)?);
     }
     Ok(prices)
+}
+
+/// Every model's price for a call made at that moment, and each one that takes over from it later, by model and start.
+pub fn in_use_and_later(connection: &Connection, now: Timestamp) -> Result<Vec<ListedPrice>, ReadError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT price.*, model.name FROM price JOIN model ON model.id = model_id
+         WHERE NOT withdrawn ORDER BY model.name",
+    )?;
+    let rows = statement.query_map([], |row| Ok((row.get("id")?, row.get("name")?, Terms::read(row)?)))?;
+    let mut models: Vec<(String, Vec<StoredPrice>)> = Vec::new();
+    for row in rows {
+        let (id, name, terms) = row?;
+        let price = StoredPrice {
+            id,
+            terms,
+            multipliers: load_multipliers(connection, id).map_err(while_reading)?,
+        };
+        match models.last_mut().filter(|(model, _)| *model == name) {
+            Some((_, prices)) => prices.push(price),
+            None => models.push((name, vec![price])),
+        }
+    }
+
+    let mut listed = Vec::new();
+    for (model, prices) in models {
+        let in_use = in_force(&prices, now);
+        let later: BTreeSet<i64> = prices
+            .iter()
+            .map(|price| price.terms.starts_at)
+            .filter(|at| *at > now)
+            .collect();
+        let later = later.into_iter().filter_map(|at| {
+            let price = in_force(&prices, at).filter(|price| price.terms.starts_at == at)?;
+            (in_use != Some(price)).then_some((price, false))
+        });
+        for (price, is_in_use) in in_use.map(|price| (price, true)).into_iter().chain(later) {
+            let origin = PriceOrigin::ALL
+                .iter()
+                .find(|origin| origin.name() == price.terms.origin)
+                .ok_or(ReadError::UnexpectedValue)?;
+            listed.push(ListedPrice {
+                origin: *origin,
+                is_in_use,
+                price: price
+                    .terms
+                    .price(model.clone(), &price.multipliers)
+                    .map_err(while_reading)?,
+            });
+        }
+    }
+    Ok(listed)
+}
+
+fn while_reading(error: WriteError) -> ReadError {
+    match error {
+        WriteError::Sqlite(error) => ReadError::Sqlite(error),
+        _ => ReadError::UnexpectedValue,
+    }
 }
 
 fn load_multipliers(connection: &Connection, price_id: i64) -> Result<Vec<Multiplier>, WriteError> {

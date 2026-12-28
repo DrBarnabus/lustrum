@@ -7,7 +7,10 @@ use std::{
     io::ErrorKind,
     mem,
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 
@@ -40,6 +43,7 @@ pub struct StatusBoard {
     /// `None` until they have been looked for.
     defects: Mutex<Option<FirstOf<Defect>>>,
     prices: Mutex<Prices>,
+    has_stored_prices: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -174,6 +178,7 @@ impl StatusBoard {
             sources: Mutex::default(),
             defects: Mutex::default(),
             prices: Mutex::default(),
+            has_stored_prices: AtomicBool::new(false),
         }
     }
 
@@ -235,6 +240,16 @@ impl StatusBoard {
         if change == configuration.changes {
             configuration.taking_up_since = None;
         }
+    }
+
+    /// The bundled prices and the overrides of this start are in the database.
+    pub fn note_prices_stored(&self) {
+        self.has_stored_prices.store(true, SeqCst);
+    }
+
+    /// Until then, the database can still have the prices that an earlier start stored.
+    pub fn has_stored_prices(&self) -> bool {
+        self.has_stored_prices.load(SeqCst)
     }
 
     pub fn note_progress(&self, source: &str, progress: Progress) {

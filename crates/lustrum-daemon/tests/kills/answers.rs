@@ -28,7 +28,7 @@ const TIME_TO_HEAR: Timestamp = 60_000;
 const MOST_COMPARED: usize = 6;
 const STATES_KEPT: usize = 3;
 /// How many kinds of requests get an answer.
-const ANSWERED_REQUESTS: usize = 7;
+const ANSWERED_REQUESTS: usize = 9;
 
 /// Every call in the made-up sessions uses this much.
 const TOKENS_OF_A_CALL: Tokens = Tokens {
@@ -132,6 +132,8 @@ impl State {
                 let id = snapshot.find_session(id, agent_type.as_deref()).unwrap()?;
                 Answer::Session(Box::new(snapshot.session(id).unwrap()))
             }
+            Request::Prices(request) => Answer::Prices(self.store.snapshot().unwrap().prices(request.now).unwrap()),
+            Request::Projects => Answer::Projects(self.store.snapshot().unwrap().projects().unwrap()),
             _ => return None,
         })
     }
@@ -285,6 +287,10 @@ impl Answers {
                     call.what == UNKNOWN_SESSION_NAME,
                     "a stored session isn't found: {call:?}"
                 );
+                return;
+            }
+            Problem::Preparing => {
+                assert!(call.what == "prices", "only prices are refused for a while: {call:?}");
                 return;
             }
             Problem::Other(error) => panic!("a client was told {error:?}: {call:?}"),

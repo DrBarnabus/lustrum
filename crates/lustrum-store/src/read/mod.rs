@@ -1,4 +1,6 @@
 pub mod comparison;
+mod price;
+mod project;
 pub mod rows;
 mod session;
 #[cfg(test)]

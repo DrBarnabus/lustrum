@@ -32,9 +32,9 @@ use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Filter, FirstOf, Following,
     LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure,
-    OverviewRequest, Place, PriceCheckProblem, ReindexRequest, Remaining, Report, ReportRequest, SelectedTool,
-    ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy,
-    StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
+    OverviewRequest, Place, PriceCheckProblem, PricesRequest, ReindexRequest, Remaining, Report, ReportRequest,
+    SelectedTool, ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState,
+    SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Live, Request, RequestError,
@@ -1125,6 +1125,8 @@ fn every_request() -> Vec<Request> {
         | Request::Session(_)
         | Request::Tools(_)
         | Request::Efficiency(_)
+        | Request::Prices(_)
+        | Request::Projects
         | Request::SubscribeToChanges
         | Request::SubscribeToLive
         | Request::Reindex(_)
@@ -1163,6 +1165,8 @@ fn every_request() -> Vec<Request> {
         Request::Tools(tools_of(filter(), "Bash", Some("git commit"))),
         Request::Tools(tools_of(filter(), CONTENT, Some(CONTENT))),
         Request::Efficiency(EfficiencyRequest { filter: filter() }),
+        Request::Prices(PricesRequest { now: 0 }),
+        Request::Projects,
     ]);
     for source in [None, Some("home"), Some(CONTENT)] {
         let time_zone = if source.is_some() { "Europe/London" } else { CONTENT };
@@ -1235,6 +1239,42 @@ fn what_is_stored_can_be_asked_for_before_anything_is_collected() {
     assert_eq!(answer.freshness.changed_at, changed_at);
     assert!(changed_at.is_some());
     assert_eq!(client.subscribe_to_changes().unwrap().freshness, answer.freshness);
+}
+
+#[test]
+fn prices_are_refused_until_those_of_this_start_are_stored() {
+    let own = "[prices.models.\"claude-own\"]\ninput = 1.0\noutput = 2.0\n";
+    // The second start finds everything stored already, and the third has no source.
+    let home = Home::new();
+    let source = home.claude().as_source("home");
+    let with_source = format!("{source}{own}");
+    for config in [&with_source, &with_source, &format!("source = []\n{own}")] {
+        home.configure(config);
+        let inbox = Inbox::default();
+        let stopper = inbox.stopper();
+        let mut daemon = Daemon::start(claim(&home.path()), WORKER_PROGRAM.into(), Limits::default()).unwrap();
+        daemon.listen(&config_of(&home), &inbox).unwrap();
+        let client = Client::connect(&state_of(&home)).unwrap();
+        let ask = || client.prices(PricesRequest { now: 0 }, None).unwrap().wait();
+
+        assert!(matches!(ask(), Err(ClientError::Refused(RequestError::Preparing))));
+        assert!(client.projects(None).unwrap().wait().is_ok());
+
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut prices = None;
+                eventually("the prices are stored", || {
+                    prices = ask().ok();
+                    prices.is_some()
+                });
+                let prices = prices.unwrap().value;
+                stopper.stop();
+                let has = |model| prices.iter().any(|listed| listed.price.model == model);
+                assert!(has("claude-own") && prices.len() > 1, "{prices:?}");
+            });
+            daemon.collect(&config_of(&home), inbox).unwrap();
+        });
+    }
 }
 
 impl Home {
@@ -2349,6 +2389,8 @@ fn no_content_reaches_a_file_or_the_log() {
             r#""descriptor":"git commit""#,
             r#""id":"toolu_1""#,
             r#""efficiency":{"#,
+            r#""answer":{"prices":[{"origin":"bundled""#,
+            r#""answer":{"projects":[{"root_path":"#,
             r#""status":{"program_version":"#,
             r#"{"of":"record","name":null,"#,
             r#""kind":"syntax","place":{"line":3,"column":"#,

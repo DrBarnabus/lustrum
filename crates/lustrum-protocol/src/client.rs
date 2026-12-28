@@ -13,8 +13,9 @@ use std::{
 };
 
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, LiveUpdate, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest,
-    ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest, Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, ListedPrice, LiveUpdate, Overview, OverviewRequest, PricesRequest, Project,
+    ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest,
+    Tools, ToolsRequest,
 };
 
 use crate::{
@@ -208,6 +209,19 @@ impl Client {
         self.ask(Request::Efficiency(request), slot)
     }
 
+    /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
+    ///
+    /// Until this start's prices are stored, it is refused with [`RequestError::Preparing`]. Ask again after a moment,
+    /// because no change need be told of when that ends.
+    pub fn prices(&self, request: PricesRequest, slot: Option<&str>) -> Result<Pending<Vec<ListedPrice>>, ClientError> {
+        self.ask(Request::Prices(request), slot)
+    }
+
+    /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
+    pub fn projects(&self, slot: Option<&str>) -> Result<Pending<Vec<Project>>, ClientError> {
+        self.ask(Request::Projects, slot)
+    }
+
     /// Everything that is stored from now on is told of. A second subscription of the same client ends the first.
     pub fn subscribe_to_changes(&self) -> Result<Changes, ClientError> {
         let subscribed: Pending<Subscribed> = self.ask(Request::SubscribeToChanges, None)?;
@@ -399,6 +413,24 @@ impl FromAnswer for Efficiency {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
             Answer::Efficiency(efficiency) => Some(efficiency),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for Vec<ListedPrice> {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::Prices(prices) => Some(prices),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for Vec<Project> {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::Projects(projects) => Some(projects),
             _ => None,
         }
     }

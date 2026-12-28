@@ -30,6 +30,23 @@ pub enum PriceOrigin {
 
 named!(PriceOrigin);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PricesRequest {
+    /// The current moment. It decides which prices are in use, and which only start later.
+    pub now: Timestamp,
+}
+
+/// A price that is in use, or that is known to take the place of one later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedPrice {
+    pub origin: PriceOrigin,
+    /// Whether a call made now costs this. It can also have a start that is still to come, because calls from before
+    /// every price of a model take the first one.
+    pub is_in_use: bool,
+    /// An override without a date starts at 0.
+    pub price: Price,
+}
+
 /// How looking for newer prices went, as far back as anyone needs to know.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PriceCheck {

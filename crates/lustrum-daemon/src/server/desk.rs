@@ -4,9 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lustrum_model::{SessionDetail, SessionRequest};
+use lustrum_model::{ListedPrice, PricesRequest, Project, SessionDetail, SessionRequest};
 use lustrum_protocol::{Freshness, RequestError};
-use lustrum_store::{ReadError, ReadOnlyStore};
+use lustrum_store::{ReadError, ReadOnlyStore, Snapshot};
 
 use super::ChangeFeed;
 use crate::collecting::{Canceller, SyncNews, Syncer, Syncing};
@@ -17,17 +17,17 @@ const SYNC_LIMIT: Duration = Duration::from_secs(2);
 
 type SharedStore = Arc<Mutex<Option<ReadOnlyStore>>>;
 
-/// The database, open for requests about single sessions until this is dropped.
+/// The database, open for requests that need no analytics until this is dropped.
 #[derive(Debug)]
-pub struct Sessions(SharedStore);
+pub struct Lookups(SharedStore);
 
-impl Sessions {
+impl Lookups {
     pub fn new(store: ReadOnlyStore) -> Self {
         Self(Arc::new(Mutex::new(Some(store))))
     }
 
-    pub fn desk(&self, syncer: Syncer, changes: Arc<ChangeFeed>) -> SessionDesk {
-        SessionDesk {
+    pub fn desk(&self, syncer: Syncer, changes: Arc<ChangeFeed>) -> Desk {
+        Desk {
             store: Arc::clone(&self.0),
             syncer,
             changes,
@@ -35,29 +35,28 @@ impl Sessions {
     }
 }
 
-impl Drop for Sessions {
+impl Drop for Lookups {
     fn drop(&mut self) {
         *lock(&self.0) = None;
     }
 }
 
-/// Answers requests about single sessions, on the thread that asks. Sessions are read one at a time, because they can be
-/// large.
+/// Answers requests from the database, on the thread that asks. One is read at a time, because sessions can be large.
 #[derive(Debug, Clone)]
-pub struct SessionDesk {
+pub struct Desk {
     store: SharedStore,
     syncer: Syncer,
     changes: Arc<ChangeFeed>,
 }
 
-impl SessionDesk {
+impl Desk {
     /// Asks for a sync, unless the request doesn't.
     pub fn begin(&self, request: &SessionRequest) -> Option<(Syncing, Canceller)> {
         request.sync.then(|| self.syncer.sync(&request.id))
     }
 
     /// `syncing` is what [`Self::begin`] returned. `is_wanted` is asked once the session could be read.
-    pub fn answer(
+    pub fn session(
         &self,
         request: &SessionRequest,
         syncing: Option<Syncing>,
@@ -89,12 +88,45 @@ impl SessionDesk {
                 is_synced,
                 ..snapshot.session(id)?
             };
-            let freshness = Freshness {
-                changed_at: snapshot.changed_at(),
-                is_importing: was_importing || self.changes.freshness().is_importing,
-            };
-            Ok(Ok((Box::new(session), freshness)))
+            Ok(Ok((Box::new(session), self.freshness_of(&snapshot, was_importing))))
         })?
+    }
+
+    /// `is_wanted` is asked once the database could be read.
+    pub fn prices(
+        &self,
+        request: PricesRequest,
+        is_wanted: impl FnOnce() -> bool,
+    ) -> Result<(Vec<ListedPrice>, Freshness), RequestError> {
+        self.look_up(is_wanted, |snapshot| snapshot.prices(request.now))
+    }
+
+    /// `is_wanted` is asked once the database could be read.
+    pub fn projects(&self, is_wanted: impl FnOnce() -> bool) -> Result<(Vec<Project>, Freshness), RequestError> {
+        self.look_up(is_wanted, |snapshot| snapshot.projects())
+    }
+
+    fn look_up<T>(
+        &self,
+        is_wanted: impl FnOnce() -> bool,
+        look_up: impl FnOnce(&Snapshot<'_>) -> Result<T, ReadError>,
+    ) -> Result<(T, Freshness), RequestError> {
+        self.read(|store| {
+            let was_importing = self.changes.freshness().is_importing;
+            if !is_wanted() {
+                return Ok(Err(RequestError::Superseded));
+            }
+            let snapshot = store.snapshot()?;
+            let found = look_up(&snapshot)?;
+            Ok(Ok((found, self.freshness_of(&snapshot, was_importing))))
+        })?
+    }
+
+    fn freshness_of(&self, snapshot: &Snapshot<'_>, was_importing: bool) -> Freshness {
+        Freshness {
+            changed_at: snapshot.changed_at(),
+            is_importing: was_importing || self.changes.freshness().is_importing,
+        }
     }
 
     /// Returns whether every followed source that has the session was read in time, or all of them if none has it.
@@ -142,7 +174,7 @@ impl SessionDesk {
         read(store.as_mut().ok_or(RequestError::Stopping)?).map_err(|error| match error {
             ReadError::TotalTooLarge => RequestError::TotalTooLarge,
             error => {
-                tracing::error!("a session could not be read: {error}");
+                tracing::error!("an answer could not be read from the database: {error}");
                 RequestError::DatabaseFailed
             }
         })

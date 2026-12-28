@@ -13,8 +13,8 @@ use std::{
 };
 
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, LiveUpdate, OverviewRequest, ReportRequest,
-    SelectedTool, SessionColumn, SessionRequest, SessionsRequest, StackBy, Timestamp, ToolsRequest,
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, LiveUpdate, OverviewRequest, PricesRequest,
+    ReportRequest, SelectedTool, SessionColumn, SessionRequest, SessionsRequest, StackBy, Timestamp, ToolsRequest,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, Freshness, Request, RequestError, Service, ServiceError, connection::ConnectError,
@@ -95,6 +95,8 @@ pub enum Problem {
     Stopping,
     Superseded,
     UnknownSession,
+    /// What the answer needs isn't there yet.
+    Preparing,
     Other(String),
 }
 
@@ -106,6 +108,7 @@ impl From<ClientError> for Problem {
             ClientError::Refused(RequestError::UnknownSession | RequestError::SessionNotReadYet) => {
                 Self::UnknownSession
             }
+            ClientError::Refused(RequestError::Preparing) => Self::Preparing,
             error => Self::Other(error.to_string()),
         }
     }
@@ -355,7 +358,10 @@ impl Asker<'_> {
                         ClientError::Refused(RequestError::Superseded) if number < last => Problem::Superseded,
                         error => error.into(),
                     };
-                    is_connected &= matches!(problem, Problem::Superseded | Problem::UnknownSession);
+                    is_connected &= matches!(
+                        problem,
+                        Problem::Superseded | Problem::UnknownSession | Problem::Preparing
+                    );
                     voice.say(&Said::Failed {
                         call,
                         last_success: *last_success,
@@ -404,7 +410,7 @@ impl Asker<'_> {
             Dimension::Subagent,
         ];
         let filter = self.filter();
-        match self.random.below(10) {
+        match self.random.below(12) {
             0 => Request::Status,
             1 | 2 => Request::Overview(OverviewRequest {
                 filter,
@@ -436,6 +442,8 @@ impl Asker<'_> {
                 }),
             }),
             8 => Request::Efficiency(EfficiencyRequest { filter }),
+            9 => Request::Prices(PricesRequest { now: NOW }),
+            10 => Request::Projects,
             _ => Request::Sessions(SessionsRequest {
                 filter,
                 sort_by: self.random.one_of(SessionColumn::ALL),
@@ -460,7 +468,9 @@ fn name_of(request: &Request) -> &'static str {
         Request::SubscribeToChanges => "changes",
         Request::SubscribeToLive => "live",
         Request::Reindex(_) => "reindex",
-        Request::UpdatePrices => "prices",
+        Request::Prices(_) => "prices",
+        Request::Projects => "projects",
+        Request::UpdatePrices => "update_prices",
         Request::Stop => "stop",
     }
 }
@@ -491,6 +501,8 @@ fn begin(client: &Client, request: Request, slot: Option<&str>) -> Result<Box<dy
         }
         Request::Tools(request) => waiting!(client.tools(request, slot), |tools| Answer::Tools(Box::new(tools))),
         Request::Efficiency(request) => waiting!(client.efficiency(request, slot), Answer::Efficiency),
+        Request::Prices(request) => waiting!(client.prices(request, slot), Answer::Prices),
+        Request::Projects => waiting!(client.projects(slot), Answer::Projects),
         Request::SubscribeToChanges
         | Request::SubscribeToLive
         | Request::Reindex(_)

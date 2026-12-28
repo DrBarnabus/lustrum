@@ -464,6 +464,7 @@ impl Collecting<'_> {
         self.follow(config)?;
         self.store
             .replace_prices(PriceOrigin::Override, &config.price_overrides)?;
+        self.status.note_prices_stored();
         self.changes.tell(self.store.last_change()?, &self.status);
         // An override can end or begin a defect in the cost of any session, even if it changes no cost.
         if self.price_overrides != config.price_overrides {

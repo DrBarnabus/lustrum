@@ -15,7 +15,7 @@ use lustrum_protocol::{
 use lustrum_query::worker::{self, Failure, Refusal};
 use serde::Deserialize;
 
-use super::{ChangeFeed, LiveFeed, Services, SessionDesk, live::Known};
+use super::{ChangeFeed, Desk, LiveFeed, Services, live::Known};
 use crate::{
     collecting::Canceller,
     prices, reindex,
@@ -62,11 +62,11 @@ struct Waiting {
 #[derive(Debug)]
 enum Work {
     Analytics,
-    /// A thread of its own.
-    Session {
+    /// A thread of its own, which reads the database.
+    Lookup {
         sync: Option<Canceller>,
     },
-    /// The thread of a session that isn't needed any more, but hasn't ended yet.
+    /// The thread of a lookup that isn't needed any more, but hasn't ended yet.
     Superseded,
 }
 
@@ -74,8 +74,8 @@ impl Work {
     fn cancel(&self, job: JobId, services: &Services) {
         match self {
             Self::Analytics => services.analytics.cancel(job),
-            Self::Session { sync: Some(sync) } => sync.cancel(),
-            Self::Session { sync: None } | Self::Superseded => {}
+            Self::Lookup { sync: Some(sync) } => sync.cancel(),
+            Self::Lookup { sync: None } | Self::Superseded => {}
         }
     }
 }
@@ -198,7 +198,22 @@ impl Connection {
             Request::Sessions(request) => worker::Request::Sessions(request),
             Request::Tools(request) => worker::Request::Tools(request),
             Request::Efficiency(request) => worker::Request::Efficiency(request),
-            Request::Session(request) => return self.begin_session(id, slot, request, &services.sessions),
+            Request::Session(request) => return self.begin_session(id, slot, request, &services.desk),
+            Request::Prices(_) if !services.status.has_stored_prices() => {
+                return self.refuse(Some(id), RequestError::Preparing);
+            }
+            Request::Prices(request) => {
+                return self.begin_lookup(id, slot, None, &services.desk, move |desk, is_wanted| {
+                    let (prices, freshness) = desk.prices(request, is_wanted)?;
+                    Ok((Answer::Prices(prices), freshness))
+                });
+            }
+            Request::Projects => {
+                return self.begin_lookup(id, slot, None, &services.desk, |desk, is_wanted| {
+                    let (projects, freshness) = desk.projects(is_wanted)?;
+                    Ok((Answer::Projects(projects), freshness))
+                });
+            }
             Request::SubscribeToChanges => return services.changes.subscribe(self, id, slot),
             Request::SubscribeToLive => return services.live.subscribe(self, id, slot),
             Request::Reindex(request) => {
@@ -235,32 +250,44 @@ impl Connection {
             });
     }
 
-    fn begin_session(self: &Arc<Self>, id: u64, slot: Option<String>, request: SessionRequest, desk: &SessionDesk) {
-        let job = JobId::new();
+    fn begin_session(self: &Arc<Self>, id: u64, slot: Option<String>, request: SessionRequest, desk: &Desk) {
         let (syncing, sync) = desk.begin(&request).unzip();
+        self.begin_lookup(id, slot, sync, desk, move |desk, is_wanted| {
+            let (session, freshness) = desk.session(&request, syncing, is_wanted)?;
+            Ok((Answer::Session(session), freshness))
+        });
+    }
+
+    /// Answers on a thread of its own with what `look_up` reads.
+    fn begin_lookup(
+        self: &Arc<Self>,
+        id: u64,
+        slot: Option<String>,
+        sync: Option<Canceller>,
+        desk: &Desk,
+        look_up: impl FnOnce(&Desk, &dyn Fn() -> bool) -> Result<(Answer, Freshness), RequestError> + Send + 'static,
+    ) {
+        let job = JobId::new();
         self.lock().waiting.push(Waiting {
             job,
             id,
             slot,
-            work: Work::Session { sync },
+            work: Work::Lookup { sync },
         });
         let (connection, desk) = (Arc::downgrade(self), desk.clone());
-        let spawned = thread::Builder::new().name("session".to_owned()).spawn(move || {
+        let spawned = thread::Builder::new().name("lookup".to_owned()).spawn(move || {
             let is_wanted = || {
                 connection
                     .upgrade()
                     .is_some_and(|connection| connection.is_waiting_for(job))
             };
-            let outcome = desk.answer(&request, syncing, is_wanted);
+            let outcome = look_up(&desk, &is_wanted);
             if let Some(connection) = connection.upgrade() {
-                connection.finish(
-                    job,
-                    outcome.map(|(session, freshness)| (Answer::Session(session), freshness)),
-                );
+                connection.finish(job, outcome);
             }
         });
         if let Err(error) = spawned {
-            tracing::warn!("a thread to read a session with couldn't be started: {error}");
+            tracing::warn!("a thread to read the database with couldn't be started: {error}");
             self.finish(job, Err(RequestError::OutOfThreads));
         }
     }
@@ -283,7 +310,7 @@ impl Connection {
         let index = state.waiting.iter().position(|old| old.slot.as_deref() == Some(slot))?;
         let old = state.waiting.remove(index);
         self.add(&mut state, superseded(old.id));
-        if matches!(old.work, Work::Session { .. }) {
+        if matches!(old.work, Work::Lookup { .. }) {
             state.waiting.push(Waiting {
                 slot: None,
                 work: Work::Superseded,
@@ -594,7 +621,7 @@ mod tests {
             job,
             id: 1,
             slot: Some("page".to_owned()),
-            work: Work::Session { sync: None },
+            work: Work::Lookup { sync: None },
         });
         assert!(connection.is_waiting_for(job));
 

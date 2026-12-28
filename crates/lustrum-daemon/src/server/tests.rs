@@ -2,15 +2,17 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io::{Read, Write},
     sync::mpsc::{self, Receiver},
+    thread,
     time::Instant,
 };
 
 use lustrum_collect::Online;
 use lustrum_model::{
-    Batch, Cost, DateRange, Dimension, Filter, Following, LiveEvent, LiveEventKind, LivePicture, LiveSession,
-    LiveSessionUpdate, LiveUpdate, Message, OverviewRequest, Positions, Report, ReportRequest, SessionDetail,
-    SessionKey, SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, Tool, ToolCallDetail,
-    ToolKind, ToolReport, ToolRow, ToolTotals,
+    Batch, Cost, DateRange, Dimension, Filter, Following, ListedPrice, LiveEvent, LiveEventKind, LivePicture,
+    LiveSession, LiveSessionUpdate, LiveUpdate, LongContext, Message, OverviewRequest, Positions, Price, PriceOrigin,
+    PricesRequest, Project, Report, ReportRequest, SessionDetail, SessionKey, SessionRequest, Source, SourceMode,
+    SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool, ToolCallDetail, ToolKind, ToolReport, ToolRow,
+    ToolTotals,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
@@ -38,7 +40,7 @@ const MORE_THAN_FITS: usize = 1024 * 1024;
 struct Service {
     folder: TempDir,
     listening: Option<Listening>,
-    sessions: Option<Sessions>,
+    lookups: Option<Lookups>,
     connections: Option<Connections>,
     changes: Arc<ChangeFeed>,
     live: Arc<LiveFeed>,
@@ -71,9 +73,10 @@ impl Service {
             state: SourceState::Online,
         }]);
         status.note_online("home", online(true), 1);
+        status.note_prices_stored();
         changes.tell(None, &status);
         drop(open_store(&folder));
-        let sessions = Sessions::new(ReadOnlyStore::open(database_in(&folder)).unwrap());
+        let lookups = Lookups::new(ReadOnlyStore::open(database_in(&folder)).unwrap());
         let services = Services {
             analytics: Asker {
                 events,
@@ -84,14 +87,14 @@ impl Service {
             status: Arc::clone(&status),
             rereader: inbox.rereader(),
             price_checker: inbox.price_checker(),
-            sessions: sessions.desk(inbox.syncer(), Arc::clone(&changes)),
+            desk: lookups.desk(inbox.syncer(), Arc::clone(&changes)),
             stopper: inbox.stopper(),
         };
         let connections = Connections::default();
         Self {
             listening: Some(Listening::start(folder.path(), &connections, services).unwrap()),
             connections: Some(connections),
-            sessions: Some(sessions),
+            lookups: Some(lookups),
             folder,
             changes,
             live,
@@ -973,6 +976,215 @@ fn stopping_never_waits_for_a_client_to_come() {
     stopped.recv_timeout(PATIENCE).unwrap();
 }
 
+fn project(root_path: &str, host: Option<&str>, display_name: &str) -> Project {
+    Project {
+        root_path: root_path.to_owned(),
+        host: host.map(str::to_owned),
+        display_name: display_name.to_owned(),
+    }
+}
+
+fn price(model: &str, starts_at: i64, input: u64) -> Price {
+    Price {
+        model: model.to_owned(),
+        starts_at,
+        rates: TokenRates {
+            input,
+            output: input * 5,
+            cache_read: Some(input / 10),
+            cache_write_5m: None,
+            cache_write_1h: None,
+        },
+        long_context: None,
+        web_search_nanodollars: None,
+        speed_multipliers: BTreeMap::new(),
+        inference_region_multipliers: BTreeMap::new(),
+    }
+}
+
+fn listed(origin: PriceOrigin, is_in_use: bool, price: Price) -> ListedPrice {
+    ListedPrice {
+        origin,
+        is_in_use,
+        price,
+    }
+}
+
+impl Service {
+    fn store_prices(&self, origin: PriceOrigin, prices: &[Price]) {
+        open_store(&self.folder).replace_prices(origin, prices).unwrap();
+    }
+
+    fn prices_at(&self, now: i64) -> Vec<ListedPrice> {
+        let client = self.client();
+        let pending = client.prices(PricesRequest { now }, None).unwrap();
+        pending.wait().unwrap().value
+    }
+
+    fn store_session(&self, session: &str, change: impl FnOnce(&mut lustrum_model::Session)) {
+        self.store_message("home", session);
+        let mut batch = batch("home", session);
+        batch.messages.clear();
+        change(&mut batch.sessions[0]);
+        open_store(&self.folder).apply(&batch).unwrap();
+    }
+}
+
+#[test]
+fn nothing_stored_has_no_prices_and_no_projects() {
+    let service = Service::start();
+    let client = service.client();
+
+    let prices = client.prices(PricesRequest { now: 100 }, None).unwrap().wait().unwrap();
+    let projects = client.projects(None).unwrap().wait().unwrap();
+
+    assert_eq!((prices.value, prices.freshness), (Vec::new(), fresh(None)));
+    assert_eq!((projects.value, projects.freshness), (Vec::new(), fresh(None)));
+}
+
+#[test]
+fn every_project_of_a_session_is_listed_once_by_name_and_place() {
+    let service = Service::start();
+    let orchard = project("/home/sam/orchard", None, "orchard");
+    let elsewhere = project("/srv/orchard", None, "orchard");
+    let in_wsl = project("/home/sam/orchard", Some("ubuntu (WSL)"), "orchard");
+    let barn = project("/home/sam/work/barn", None, "Barn");
+    let attic = project("/home/sam/work/attic", None, "attic");
+    let guess = project("/home/sam/work/barn/hay", None, "hay");
+    for (number, its_project) in (1..).zip([&elsewhere, &in_wsl, &orchard, &orchard]) {
+        service.store_session(&format!("session-{number}"), |stored| {
+            stored.project = Some(its_project.clone());
+        });
+    }
+    service.store_session("session-5", |stored| stored.guessed_project = Some(guess));
+    service.store_session("session-5", |stored| stored.project = Some(barn.clone()));
+    service.store_session("session-6", |_| {});
+    service.store_session("session-7", |stored| stored.project = Some(attic.clone()));
+    service.importing(true);
+    service.change(1);
+    let client = service.client();
+    let _waiting = client.report(report_request("UTC"), None).unwrap();
+    drop(service.next_job());
+
+    let answer = client.projects(None).unwrap().wait().unwrap();
+
+    assert_eq!(answer.value, [attic, barn, orchard, in_wsl, elsewhere]);
+    let last_change = open_store(&service.folder).last_change().unwrap().unwrap();
+    assert_eq!(answer.freshness.changed_at, Some(last_change.stored_at));
+    assert!(answer.freshness.is_importing);
+}
+
+#[test]
+fn the_prices_in_use_and_those_that_start_later_are_listed_with_their_origins() {
+    let service = Service::start();
+    let mut bundled = price("model-a", 10, 1_000);
+    bundled.long_context = Some(LongContext {
+        threshold_tokens: 200_000,
+        rates: price("model-a", 10, 2_000).rates,
+    });
+    bundled.web_search_nanodollars = Some(7);
+    bundled.speed_multipliers.insert("fast".to_owned(), 6_000_000);
+    bundled.inference_region_multipliers.insert("us".to_owned(), 1_100_000);
+    let replaced = price("model-a", 0, 900);
+    let next = price("model-a", 300, 3_000);
+    let of_the_same_change = price("model-a", 300, 3_100);
+    let downloaded = price("model-b", 50, 4_000);
+    service.store_prices(PriceOrigin::Downloaded, &[of_the_same_change, downloaded.clone()]);
+    let own = price("model-c", 0, 5_000);
+    let own_later = price("model-d", 200, 6_000);
+    let hidden = price("model-c", 400, 7_000);
+    service.store_prices(PriceOrigin::Override, &[own.clone(), own_later.clone()]);
+    let before_it = price("model-d", 20, 8_000);
+    let future_only = price("model-e", 500, 9_000);
+    service.store_prices(
+        PriceOrigin::Bundled,
+        &[
+            replaced,
+            bundled.clone(),
+            next.clone(),
+            hidden,
+            before_it.clone(),
+            future_only.clone(),
+        ],
+    );
+
+    let listed_at = |now, next_is_in_use| {
+        let mut expected = vec![
+            listed(PriceOrigin::Downloaded, true, downloaded.clone()),
+            listed(PriceOrigin::Override, true, own.clone()),
+            listed(PriceOrigin::Override, true, own_later.clone()),
+            listed(PriceOrigin::Bundled, true, future_only.clone()),
+        ];
+        let of_model_a = if next_is_in_use {
+            vec![listed(PriceOrigin::Bundled, true, next.clone())]
+        } else {
+            vec![
+                listed(PriceOrigin::Bundled, true, bundled.clone()),
+                listed(PriceOrigin::Bundled, false, next.clone()),
+            ]
+        };
+        expected.splice(0..0, of_model_a);
+        assert_eq!(service.prices_at(now), expected, "{now}");
+    };
+    listed_at(299, false);
+    listed_at(300, true);
+    assert_eq!(
+        service.prices_at(100)[3..6],
+        [
+            listed(PriceOrigin::Override, true, own),
+            listed(PriceOrigin::Bundled, true, before_it),
+            listed(PriceOrigin::Override, false, own_later),
+        ]
+    );
+}
+
+#[test]
+fn a_withdrawn_price_is_not_listed() {
+    let service = Service::start();
+    let mut kept = price("model-a", 10, 1_000);
+    kept.speed_multipliers.insert("fast".to_owned(), 6_000_000);
+    service.store_prices(PriceOrigin::Bundled, &[kept.clone(), price("model-a", 300, 2_000)]);
+    service.store_prices(PriceOrigin::Override, &[price("model-b", 0, 3_000)]);
+
+    kept.speed_multipliers.clear();
+    service.store_prices(PriceOrigin::Bundled, &[kept.clone()]);
+    service.store_prices(PriceOrigin::Override, &[]);
+
+    assert_eq!(service.prices_at(100), [listed(PriceOrigin::Bundled, true, kept)]);
+}
+
+#[test]
+fn a_newer_request_in_its_slot_supersedes_prices_that_are_still_to_be_read() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let desk = service
+        .lookups
+        .as_ref()
+        .unwrap()
+        .desk(service.inbox.syncer(), Arc::clone(&service.changes));
+    let (reading, is_reading) = mpsc::channel();
+    let (finish, may_finish) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let is_wanted = || {
+                reading.send(()).unwrap();
+                may_finish.recv_timeout(PATIENCE).is_ok()
+            };
+            let _ = desk.session(&session_request("session-1", false), None, is_wanted);
+        });
+        is_reading.recv_timeout(PATIENCE).unwrap();
+        let client = service.raw_client();
+
+        client.ask(1, Some("page"), Request::Prices(PricesRequest { now: 0 }));
+        client.ask(2, Some("page"), Request::Projects);
+
+        assert_eq!(client.next(), error(1, RequestError::Superseded));
+        finish.send(()).unwrap();
+        let answer = Answer::Projects(Vec::new());
+        assert!(matches!(client.next(), Some(ServiceMessage::Answer { id: 2, answer: given, .. }) if given == answer));
+    });
+}
+
 #[test]
 fn a_session_is_answered_while_the_analytics_are_busy() {
     let service = Service::start();
@@ -1034,8 +1246,8 @@ fn a_session_says_whether_something_is_being_imported_and_none_is_unknown_until_
 fn a_session_says_that_an_import_is_under_way_if_one_begins_or_ends_while_it_is_read() {
     let service = Service::start();
     service.store_message("home", "session-1");
-    let sessions = service.sessions.as_ref().unwrap();
-    let desk = sessions.desk(service.inbox.syncer(), Arc::clone(&service.changes));
+    let lookups = service.lookups.as_ref().unwrap();
+    let desk = lookups.desk(service.inbox.syncer(), Arc::clone(&service.changes));
 
     for was_importing in [true, false] {
         service.importing(was_importing);
@@ -1043,7 +1255,7 @@ fn a_session_says_that_an_import_is_under_way_if_one_begins_or_ends_while_it_is_
             service.importing(!was_importing);
             true
         };
-        let answer = desk.answer(&session_request("session-1", false), None, is_wanted);
+        let answer = desk.session(&session_request("session-1", false), None, is_wanted);
 
         let (_, freshness) = answer.unwrap();
         assert!(freshness.is_importing, "{was_importing}");
@@ -1257,9 +1469,13 @@ fn no_session_is_read_once_the_database_must_be_closed() {
     service.store_message("home", "session-1");
     let client = service.client();
 
-    drop(service.sessions.take());
+    drop(service.lookups.take());
 
     let pending = client.session(session_request("session-1", false), None).unwrap();
+    assert!(is_refused(pending.wait(), RequestError::Stopping));
+    let pending = client.prices(PricesRequest { now: 0 }, None).unwrap();
+    assert!(is_refused(pending.wait(), RequestError::Stopping));
+    let pending = client.projects(None).unwrap();
     assert!(is_refused(pending.wait(), RequestError::Stopping));
     drop(open_store(&service.folder));
     assert!(!database_in(&service.folder).with_extension("db-wal").exists());

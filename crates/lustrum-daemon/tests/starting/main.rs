@@ -95,7 +95,7 @@ fn a_client_starts_the_service_and_is_answered() {
 
     assert_eq!(
         output,
-        format!("version {} with protocol 1\n", env!("CARGO_PKG_VERSION"))
+        format!("version {} with protocol 2\n", env!("CARGO_PKG_VERSION"))
     );
     let service = installation.only_service();
     success_of(installation.client("ask"));
@@ -362,7 +362,7 @@ fn a_client_that_stays_leaves_no_dead_process_behind() {
 }
 
 fn an_older_service_is_replaced() {
-    for version in ["0.0.9 1", "0.0.9 0"] {
+    for version in ["0.0.9 2", "0.0.9 1"] {
         let installation = Installation::new();
         let older = installation.run_fake(version);
 
@@ -375,8 +375,8 @@ fn an_older_service_is_replaced() {
 }
 
 fn an_older_service_is_kept_if_there_is_nothing_newer_to_start() {
-    let installation = Installation::of_fake("0.0.9 1");
-    let _older = installation.run_fake("0.0.9 1");
+    let installation = Installation::of_fake("0.0.9 2");
+    let _older = installation.run_fake("0.0.9 2");
     let service = installation.only_service();
 
     let output = success_of(installation.client("connect"));
@@ -384,34 +384,34 @@ fn an_older_service_is_kept_if_there_is_nothing_newer_to_start() {
     assert!(output.contains("0.0.9"), "{output}");
     assert_eq!(installation.only_service(), service);
 
-    let installation = Installation::of_fake("0.0.9 0");
+    let installation = Installation::of_fake("0.0.9 1");
 
     let error = failure_of(installation.client("connect"));
 
-    assert!(error.contains("version 0.0.9 with protocol 0"), "{error}");
+    assert!(error.contains("version 0.0.9 with protocol 1"), "{error}");
     assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
     installation.only_service();
 }
 
 fn a_newer_service_is_left_alone() {
     let installation = Installation::new();
-    let _newer = installation.run_fake("99.0.0 1");
+    let _newer = installation.run_fake("99.0.0 2");
     let service = installation.only_service();
 
     let output = success_of(installation.client("connect"));
 
     assert!(output.contains("99.0.0"), "{output}");
     let error = failure_of(installation.client("restart"));
-    assert!(error.contains("version 99.0.0 with protocol 1"), "{error}");
+    assert!(error.contains("version 99.0.0 with protocol 2"), "{error}");
     assert_eq!(installation.only_service(), service);
 
     let installation = Installation::new();
-    let _newer = installation.run_fake("99.0.0 2");
+    let _newer = installation.run_fake("99.0.0 3");
     let service = installation.only_service();
 
     let error = failure_of(installation.client("connect"));
 
-    assert!(error.contains("version 99.0.0 with protocol 2"), "{error}");
+    assert!(error.contains("version 99.0.0 with protocol 3"), "{error}");
     assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
     assert_eq!(installation.only_service(), service);
 }
@@ -419,7 +419,7 @@ fn a_newer_service_is_left_alone() {
 /// All clients have the same version, but half of them have an older `lustrumd` beside them.
 fn clients_with_different_programs_agree_on_the_newer_one() {
     let newer = Installation::new();
-    let older = Installation::of_fake("0.0.9 1").with_home_of(&newer);
+    let older = Installation::of_fake("0.0.9 2").with_home_of(&newer);
     let start = Barrier::new(6);
 
     thread::scope(|scope| {
@@ -496,9 +496,9 @@ fn a_client_waits_for_the_upgrade_of_an_older_service() {
     for (installation, stops_service, expected) in [
         (Installation::new(), true, own),
         (Installation::new(), false, own),
-        (Installation::of_fake("0.0.9 1"), true, "0.0.9"),
+        (Installation::of_fake("0.0.9 2"), true, "0.0.9"),
     ] {
-        let older = installation.run_fake("0.0.9 1");
+        let older = installation.run_fake("0.0.9 2");
         let marker = installation.program("lustrumd.upgrading");
         fs::write(&marker, "").unwrap();
 

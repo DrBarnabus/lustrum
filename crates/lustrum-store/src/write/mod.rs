@@ -3,7 +3,7 @@ mod changes;
 mod lookup;
 mod message;
 mod model_call;
-mod price;
+pub(crate) mod price;
 mod price_check;
 mod record;
 mod session;

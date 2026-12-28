@@ -1,6 +1,7 @@
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, LiveUpdate, Overview, OverviewRequest, ReindexRequest, Report, ReportRequest,
-    ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest, Timestamp, Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, ListedPrice, LiveUpdate, Overview, OverviewRequest, PricesRequest, Project,
+    ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest,
+    Timestamp, Tools, ToolsRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,14 @@ pub enum Request {
     Session(SessionRequest),
     #[serde(rename = "tools")]
     Tools(ToolsRequest),
+    /// The prices in use and those that are known to start later. Answered without the analytics, but refused with
+    /// [`RequestError::Preparing`] until this start's prices are stored. A client asks again after a moment, because no
+    /// change need be told of when that ends.
+    #[serde(rename = "prices")]
+    Prices(PricesRequest),
+    /// Every project that a session belongs to, in a stable order. Answered without the analytics.
+    #[serde(rename = "projects")]
+    Projects,
     #[serde(rename = "efficiency")]
     Efficiency(EfficiencyRequest),
     /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed, an import begins or ends,
@@ -98,6 +107,8 @@ pub enum Answer {
     Session(Box<SessionDetail>),
     Tools(Box<Tools>),
     Efficiency(Efficiency),
+    Prices(Vec<ListedPrice>),
+    Projects(Vec<Project>),
     Subscribed,
     Reindexing,
     UpdatingPrices,
@@ -127,7 +138,7 @@ pub enum RequestError {
     NotUnderstood,
     #[error("the request is too large")]
     RequestTooLarge,
-    #[error("the analytics are still being prepared")]
+    #[error("what the answer needs is still being prepared")]
     Preparing,
     #[error("the answer took too long")]
     TimedOut,
@@ -193,8 +204,9 @@ impl RequestError {
 mod tests {
     use lustrum_model::{
         BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, DateRange, Dimension, Direction, Filter,
-        Following, Group, LiveEventKind, LiveState, Measure, PollReason, PriceCheckProblem, ProjectKey, SessionColumn,
-        SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind, UnreadableError, WaitingReason,
+        Following, Group, LiveEventKind, LiveState, Measure, PollReason, PriceCheckProblem, PriceOrigin, ProjectKey,
+        SessionColumn, SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind, UnreadableError,
+        WaitingReason,
     };
 
     use super::*;
@@ -206,7 +218,7 @@ mod tests {
     /// example, because an older program would misunderstand it.
     #[test]
     fn messages_are_as_in_the_examples_of_this_version() {
-        assert_eq!(PROTOCOL_VERSION, 1);
+        assert_eq!(PROTOCOL_VERSION, 2);
         for example in EXAMPLES.lines() {
             let again = match serde_json::from_str::<ClientMessage>(example) {
                 Ok(message) => serde_json::to_string(&message),
@@ -244,6 +256,8 @@ mod tests {
             | Request::Session(_)
             | Request::Tools(_)
             | Request::Efficiency(_)
+            | Request::Prices(_)
+            | Request::Projects
             | Request::SubscribeToChanges
             | Request::SubscribeToLive
             | Request::Reindex(_)
@@ -265,6 +279,8 @@ mod tests {
             | Answer::Session(_)
             | Answer::Tools(_)
             | Answer::Efficiency(_)
+            | Answer::Prices(_)
+            | Answer::Projects(_)
             | Answer::Subscribed
             | Answer::Reindexing
             | Answer::UpdatingPrices => {}
@@ -332,6 +348,12 @@ mod tests {
                 | PollReason::MissedChange,
             ) => {}
         };
+        for origin in PriceOrigin::ALL {
+            assert!(
+                EXAMPLES.contains(&format!(r#""origin":"{}""#, origin.name())),
+                "{origin:?}"
+            );
+        }
         for column in SessionColumn::ALL {
             let name = serde_json::to_string(column).unwrap();
             assert!(EXAMPLES.contains(&format!(r#""sort_by":{name}"#)), "{column:?}");

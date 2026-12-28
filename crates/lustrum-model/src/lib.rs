@@ -30,7 +30,10 @@ pub use overview::{
     ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, CostBucket, CostSeries, CostStack, Overview,
     OverviewRequest, PreviousPeriod, SessionPeak, StackBy,
 };
-pub use price::{LongContext, Price, PriceCheck, PriceCheckFailure, PriceCheckProblem, PriceOrigin, TokenRates};
+pub use price::{
+    ListedPrice, LongContext, Price, PriceCheck, PriceCheckFailure, PriceCheckProblem, PriceOrigin, PricesRequest,
+    TokenRates,
+};
 pub use report::{
     Dimension, Report, ReportRequest, ResultSizes, ToolReport, ToolRow, ToolTime, ToolTotals, UsageReport, UsageRow,
 };
