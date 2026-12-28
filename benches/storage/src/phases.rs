@@ -21,6 +21,8 @@ use crate::{
 /// What gathers in the 5 minutes that a worker waits before it stops, at 20 batches a second.
 const BACKLOG_BATCHES: usize = 6_000;
 const TIME_WITHOUT_A_PAUSE: Duration = Duration::from_secs(30);
+/// Above what it has reached in any run, whatever its length, and below what it reaches if it only grows.
+const LARGEST_LOG_WITHOUT_A_PAUSE_MIB: u32 = 25;
 
 /// Builds and saves the copy that every phase starts with.
 pub fn prepare(home: &Home, workers: &Workers, spec: Spec) -> Result<Overview, Error> {
@@ -85,7 +87,9 @@ pub fn without_a_pause(home: &Home, workers: &Workers, spec: Spec, questions: &[
     println!("## Requests without a pause\n");
     println!(
         "The same request for {} s, again as soon as it is answered, while 20 batches a second are committed. The log \
-         is the largest that SQLite's write-ahead log became, in MiB. It must not grow with the time.\n",
+         is the largest that SQLite's write-ahead log became, in MiB. It grows until there is a moment without a \
+         reader, and then starts again. Up to {LARGEST_LOG_WITHOUT_A_PAUSE_MIB} MiB is good. More means that requests \
+         hold on to an older state of the database for too long, and that the log grows with the time.\n",
         TIME_WITHOUT_A_PAUSE.as_secs()
     );
     let mut rows = Vec::new();
