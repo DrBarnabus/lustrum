@@ -129,9 +129,21 @@ pub fn begin(status: &StatusBoard, changes: &ChangeFeed, checker: &PriceChecker)
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use lustrum_model::PriceCheckFailure;
 
     use super::*;
+
+    #[test]
+    fn every_problem_has_a_message_of_its_own() {
+        let messages: BTreeSet<_> = PriceCheckProblem::ALL
+            .iter()
+            .map(|problem| message_of(*problem))
+            .collect();
+
+        assert_eq!(messages.len(), PriceCheckProblem::ALL.len());
+    }
 
     #[test]
     fn a_check_is_due_a_day_after_a_success_and_an_hour_after_a_failure() {
