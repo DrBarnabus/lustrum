@@ -93,6 +93,21 @@ pub mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_share_is_told_from_a_drive() {
+        for share in [
+            r"\\orchard\home\.claude",
+            r"\\wsl.localhost\Ubuntu\home",
+            r"\\?\UNC\orchard\home",
+        ] {
+            assert!(is_share(Path::new(share)), "{share}");
+        }
+        for folder in [r"C:\Users\sam\.claude", r"\\?\C:\Users\sam"] {
+            assert!(!is_share(Path::new(folder)), "{folder}");
+        }
+    }
+
     #[test]
     fn a_folder_that_does_not_answer_is_left_out() {
         let home = tempfile::tempdir().unwrap();
