@@ -290,6 +290,22 @@ fn a_session_described_again_at_the_same_position_is_only_completed() {
 }
 
 #[test]
+fn an_item_that_once_held_a_main_thread_goes_on_holding_it() {
+    for (first, second) in [(true, false), (false, true)] {
+        let mut store = empty_store();
+        for (holds_main_thread, last_position) in [(first, 10), (second, 20)] {
+            let mut batch = batch("item-1");
+            batch.sessions.push(Session {
+                holds_main_thread,
+                ..session("session-1", last_position)
+            });
+            store.apply(&batch).unwrap();
+        }
+        assert!(value::<bool>(&store, "SELECT holds_main_thread FROM session_part"));
+    }
+}
+
+#[test]
 fn a_tool_call_is_completed_whatever_order_its_parts_arrive_in() {
     let mut call = batch("item-1");
     call.messages.push(Message {
