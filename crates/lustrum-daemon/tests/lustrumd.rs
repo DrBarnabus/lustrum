@@ -1632,7 +1632,7 @@ fn clients_hear_of_what_is_collected_and_then_find_it_in_their_answers() {
 }
 
 #[test]
-fn clients_get_what_the_worker_answers_about_sessions_tools_and_efficiency() {
+fn clients_get_what_the_worker_answers_to_each_kind_of_request() {
     let home = Home::new();
     let session = |second: u32, message: &str, call: &str| {
         text_of(&[
@@ -1653,6 +1653,11 @@ fn clients_get_what_the_worker_answers_about_sessions_tools_and_efficiency() {
     filter.branches = vec![Some("feature/pears".to_owned())];
     let sessions = sessions_of(filter.clone(), SessionColumn::StartedAt);
     let tools = tools_of(filter.clone(), "Bash", None);
+    let overview = OverviewRequest {
+        filter: filter.clone(),
+        stack_by: StackBy::Model,
+        now: Timestamp::now().as_millisecond(),
+    };
     let efficiency = EfficiencyRequest { filter };
     let state = state_of(&home);
     let client = Client::connect(&state).unwrap();
@@ -1660,6 +1665,7 @@ fn clients_get_what_the_worker_answers_about_sessions_tools_and_efficiency() {
     let page = client.sessions(sessions.clone(), Some("page")).unwrap().wait().unwrap();
     let usage = client.tools(tools.clone(), None).unwrap().wait().unwrap();
     let trends = client.efficiency(efficiency.clone(), None).unwrap().wait().unwrap();
+    let summary = client.overview(overview.clone(), None).unwrap().wait().unwrap();
 
     stop_service(&state).unwrap();
     let worker = Supervisor::start(WORKER_PROGRAM.into(), home.data(), Limits::default()).unwrap();
@@ -1668,6 +1674,11 @@ fn clients_get_what_the_worker_answers_about_sessions_tools_and_efficiency() {
     assert_eq!(usage.value.report.total.calls, 1);
     let calls = trends.value.buckets.iter().map(|bucket| bucket.succeeded_tool_calls);
     assert_eq!(calls.sum::<u64>(), 1);
+    assert_eq!(summary.value.totals.sessions, 1);
+    assert_eq!(
+        answer(worker::Request::Overview(overview)),
+        worker::Answer::Overview(Box::new(summary.value))
+    );
     assert_eq!(
         answer(worker::Request::Sessions(sessions)),
         worker::Answer::Sessions(page.value)
