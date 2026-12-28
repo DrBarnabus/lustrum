@@ -1,6 +1,7 @@
 use std::{
     fs::{self, File, TryLockError},
     io::{self, ErrorKind},
+    ops::Not,
     path::{Path, PathBuf},
 };
 
@@ -16,7 +17,7 @@ const STATE_LOCK: &str = "lustrumd.lock";
 pub struct Claim {
     pub folders: Folders,
     pub(crate) state: PathBuf,
-    pub(crate) had_saved_folders: bool,
+    pub(crate) has_started_before: bool,
     /// The one of the state folder is released last, because whoever gets it expects to get the other one too.
     _locks: [File; 2],
 }
@@ -30,15 +31,14 @@ impl Claim {
         let state_lock = state_lock.ok_or(FolderError::AlreadyRunning)?;
         let saved_folders = SavedFolders::new(environment.home.base()?, &state);
         let saved = saved_folders.read()?;
-        let had_saved_folders = saved.is_some();
+        let has_started_before = saved.as_ref().is_some_and(|saved| !saved.is_before_first_start);
         let folders = match saved {
-            Some(folders) => folders,
-            None => {
-                let folders = environment.folders()?;
-                saved_folders.replace(&folders)?;
-                folders
-            }
+            Some(saved) => saved.folders,
+            None => environment.folders()?,
         };
+        if !has_started_before {
+            saved_folders.replace(&folders, false)?;
+        }
         // Another state folder can lead to the same database. Both folders can also be the same one, so the locks need
         // different names.
         let data_lock = lock(folders.data.path(), "data.lock").map_err(FolderError::Data)?;
@@ -46,7 +46,7 @@ impl Claim {
         Ok(Self {
             folders,
             state,
-            had_saved_folders,
+            has_started_before,
             _locks: [data_lock, state_lock],
         })
     }
@@ -57,6 +57,7 @@ impl Claim {
 pub struct NewFolders {
     pub folders: Folders,
     pub last: Option<Folders>,
+    is_before_first_start: bool,
     file: SavedFolders,
     /// Not needed if nothing changes, so that a service which already uses these folders can go on.
     _lock: Option<File>,
@@ -67,18 +68,19 @@ impl NewFolders {
         let state = environment.home.state_folder()?;
         let file = SavedFolders::new(environment.home.base()?, &state);
         let folders = environment.folders()?;
-        let mut last = file.read()?;
+        let mut saved = file.read()?;
         let mut state_lock = None;
-        if last.as_ref() != Some(&folders) {
+        if saved.as_ref().map(|saved| &saved.folders) != Some(&folders) {
             state_lock = lock(&state, STATE_LOCK).map_err(FolderError::State)?;
             if state_lock.is_none() {
                 return Err(FolderError::AlreadyRunning);
             }
-            last = file.read()?;
+            saved = file.read()?;
         }
         Ok(Self {
             folders,
-            last,
+            is_before_first_start: saved.as_ref().is_none_or(|saved| saved.is_before_first_start),
+            last: saved.map(|saved| saved.folders),
             file,
             _lock: state_lock,
         })
@@ -88,7 +90,7 @@ impl NewFolders {
         if self.last.as_ref() == Some(&self.folders) {
             return Ok(());
         }
-        self.file.replace(&self.folders)
+        self.file.replace(&self.folders, self.is_before_first_start)
     }
 }
 
@@ -111,11 +113,18 @@ pub(super) struct SavedFolders {
     base: PathBuf,
 }
 
+pub(super) struct Saved {
+    folders: Folders,
+    is_before_first_start: bool,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Content {
     config: PathBuf,
     data: PathBuf,
     default_source: PathBuf,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    is_before_first_start: bool,
 }
 
 impl SavedFolders {
@@ -126,7 +135,7 @@ impl SavedFolders {
         }
     }
 
-    pub(super) fn read(&self) -> Result<Option<Folders>, FolderError> {
+    pub(super) fn read(&self) -> Result<Option<Saved>, FolderError> {
         let text = match fs::read_to_string(&self.file) {
             Ok(text) => text,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -136,19 +145,23 @@ impl SavedFolders {
         // The parser's own message can quote a path.
         let content: Content = toml::from_str(&text).map_err(|_| FolderError::SavedFoldersDamaged)?;
         let absolute = |folder: PathBuf| self.base.join(folder).components().collect();
-        Ok(Some(Folders {
-            config: absolute(content.config),
-            data: DataFolder(absolute(content.data)),
-            default_source: absolute(content.default_source),
+        Ok(Some(Saved {
+            folders: Folders {
+                config: absolute(content.config),
+                data: DataFolder(absolute(content.data)),
+                default_source: absolute(content.default_source),
+            },
+            is_before_first_start: content.is_before_first_start,
         }))
     }
 
-    pub(super) fn replace(&self, folders: &Folders) -> Result<(), FolderError> {
+    pub(super) fn replace(&self, folders: &Folders, is_before_first_start: bool) -> Result<(), FolderError> {
         let relative = |folder: &Path| folder.strip_prefix(&self.base).unwrap_or(folder).to_owned();
         let content = Content {
             config: relative(&folders.config),
             data: relative(folders.data.path()),
             default_source: relative(&folders.default_source),
+            is_before_first_start,
         };
         let text = toml::to_string(&content).map_err(|_| FolderError::NotUnicode)?;
         platform::replace_file(&self.file, &text).map_err(FolderError::State)

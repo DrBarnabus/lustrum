@@ -240,7 +240,7 @@ fn saved_folders_can_be_replaced() {
     let elsewhere = sam_elsewhere(&folder, "else").folders().unwrap();
 
     SavedFolders::new(&in_folder(&folder, "sam"), &in_folder(&folder, STATE))
-        .replace(&elsewhere)
+        .replace(&elsewhere, false)
         .unwrap();
 
     assert_eq!(Claim::take(&sam(&folder)).unwrap().folders, elsewhere);
@@ -269,6 +269,21 @@ fn new_folders_are_only_saved_while_no_service_uses_others() {
 
     let expected = ["else/config/lustrum", "else/data/lustrum", "else/claude"];
     assert_eq!(Claim::take(&sam(&folder)).unwrap().folders, folders(&folder, expected));
+}
+
+#[test]
+fn folders_that_were_saved_before_any_start_are_not_from_an_earlier_one() {
+    let folder = tempfile::tempdir().unwrap();
+    for environment in [sam_elsewhere(&folder, "else"), sam(&folder)] {
+        NewFolders::of(&environment).unwrap().save().unwrap();
+    }
+
+    let first = Claim::take(&sam(&folder)).unwrap();
+    assert!(!first.has_started_before);
+    drop(first);
+    NewFolders::of(&sam_elsewhere(&folder, "else")).unwrap().save().unwrap();
+
+    assert!(Claim::take(&sam(&folder)).unwrap().has_started_before);
 }
 
 #[test]

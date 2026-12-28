@@ -41,7 +41,7 @@ pub struct Daemon {
 impl Daemon {
     pub fn start(claim: Claim, worker_program: PathBuf, limits: Limits) -> Result<Self, StartError> {
         let folder = &claim.folders.data;
-        if claim.had_saved_folders && !folder.database().exists() {
+        if claim.has_started_before && !folder.database().exists() {
             tracing::warn!(
                 "an earlier start saved which folders it used, but its data folder has no database, so a new one is \
                  created. Either that start stopped too early to create one, or it has been moved or deleted since"
