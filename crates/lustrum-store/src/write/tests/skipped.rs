@@ -65,6 +65,17 @@ fn what_was_skipped_is_counted_once_however_often_it_is_described() {
 }
 
 #[test]
+fn only_what_is_new_is_counted_when_some_of_it_is_described_again() {
+    let mut store = empty_store();
+    for positions in [&[0, 40][..], &[40, 80]] {
+        store.apply(&with(1, &[(unknown("pear"), positions)])).unwrap();
+    }
+
+    assert_counted(&store, &[(unknown("pear"), 3)]);
+    assert_eq!(value::<i64>(&store, "SELECT times FROM skipped"), 3);
+}
+
+#[test]
 fn a_new_reading_replaces_what_the_one_before_it_skipped() {
     let mut store = empty_store();
     store
