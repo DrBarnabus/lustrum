@@ -4,7 +4,7 @@ use lustrum_model::{
     Compaction, Outcome, PriceOrigin, Project, RecordedTotal, RecordedUsage, RequestPurpose, SourceItem, StartedBy,
     StoringFailureReason, ToolResult, ToolStart, Turn, TurnSpan,
 };
-use rusqlite::ErrorCode;
+use rusqlite::{ErrorCode, ffi};
 
 use super::*;
 use crate::{WriteError, write::session::SESSIONS_OF_ITEM};
@@ -1070,7 +1070,7 @@ fn a_full_disk_fails_the_whole_batch_without_repeating_what_was_being_stored() {
 }
 
 #[test]
-fn a_database_that_is_locked_or_read_only_is_said_to_be_so() {
+fn a_database_that_cannot_be_written_to_says_why() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("store.db");
     let mut store = Store::open(&path).unwrap();
@@ -1086,6 +1086,8 @@ fn a_database_that_is_locked_or_read_only_is_said_to_be_so() {
     store.connection.pragma_update(None, "query_only", true).unwrap();
     let error = store.register_source(&source("work")).unwrap_err();
     assert_eq!(error.reason(), StoringFailureReason::DatabaseReadOnly);
+    let broken_disk = WriteError::Sqlite(ffi::Error::new(ffi::SQLITE_IOERR_WRITE));
+    assert_eq!(broken_disk.reason(), StoringFailureReason::DiskError);
     assert_eq!(WriteError::UnknownSource.reason(), StoringFailureReason::Other);
 }
 
