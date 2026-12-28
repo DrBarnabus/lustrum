@@ -2,7 +2,7 @@ mod folder;
 mod git;
 mod machine;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{
     collections::{HashMap, hash_map::Entry},

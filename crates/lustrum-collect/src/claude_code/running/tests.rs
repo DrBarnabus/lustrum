@@ -1,7 +1,10 @@
 use std::process::{Command, Stdio};
 
 use super::*;
-use crate::claude_code::{collector_tests::Home, tests::fixtures::*};
+use crate::{
+    claude_code::{collector_tests::Home, tests::fixtures::*},
+    project::tests::link,
+};
 
 const MINUTE: Timestamp = 60_000;
 const HERE: bool = true;
@@ -214,7 +217,7 @@ fn a_session_runs_for_as_long_as_the_process_that_opened_it() {
 }
 
 #[test]
-fn a_look_that_failed_ends_nothing() {
+fn a_look_that_failed_ends_nothing_and_brings_nothing_back() {
     let moment = Duration::from_secs(2);
     let mut followed = Followed::of(Some(1), 1, HERE);
     assert_eq!(followed.look(Process::Unknown), Some(written(1)));
@@ -228,6 +231,7 @@ fn a_look_that_failed_ends_nothing() {
 
     assert_eq!(followed.look_after(moment, Process::Unknown), Some(RUNNING));
     assert_eq!(followed.look_after(moment, Process::Gone), Some(None));
+    assert_eq!(followed.look_after(TIME_TO_DOUBT, Process::Unknown), Some(None));
 }
 
 #[test]
@@ -249,6 +253,37 @@ fn a_process_stays_the_same_when_the_clock_is_changed() {
 
     assert_eq!(followed.look(start(90 * MINUTE, -500)), Some(RUNNING));
     assert_eq!(followed.look(start(90 * MINUTE, 7_000)), Some(None), "another process");
+}
+
+#[test]
+fn a_process_is_the_one_from_before_unless_its_session_began_at_another_time() {
+    let home = Home::new();
+    let here = domain_of_this_machine();
+    let mut files = SessionFiles::new(&home.source());
+    let mut signs = |file: &OpenSession<'_>, at, after_own_ms| {
+        home.write_again(&file.path(), &file.json());
+        files.read().unwrap();
+        files.settle(false, Instant::now(), |_| {
+            Process::Running(Some(Start { at, after_own_ms }))
+        });
+        let known = files.files.values();
+        known.map(|known| known.sign_of_life).collect::<Vec<_>>()
+    };
+    let first = open(&here, "busy");
+    assert_eq!(signs(&first, first.started_at, -500), [RUNNING]);
+
+    let idle = OpenSession {
+        status: "idle",
+        ..first
+    };
+    let by_a_later_clock = first.started_at + 90 * MINUTE;
+    assert_eq!(signs(&idle, by_a_later_clock, -500), [RUNNING]);
+
+    let next = OpenSession {
+        started_at: first.started_at + 1,
+        ..first
+    };
+    assert_eq!(signs(&next, next.started_at, 7_000), [RUNNING], "another process");
 }
 
 #[test]
@@ -303,6 +338,27 @@ fn a_look_that_failed_forgets_nothing_and_makes_nothing_new() {
     std::fs::rename(home.path("away"), home.path("sessions")).unwrap();
     assert_eq!(look(&mut files, false), before);
     assert!(files.is_up_to_date);
+}
+
+#[test]
+fn a_session_ends_with_its_file_and_not_when_that_cannot_be_looked_at() {
+    let file = OpenSession {
+        process: 1,
+        ..open("plan9:orchard", "idle")
+    };
+    for (target, is_open) in [(file.path().as_str(), true), ("missing", false)] {
+        let home = Home::new();
+        let mut files = SessionFiles::new(&home.source());
+        home.write(&file.path(), file.json());
+        let before = look(&mut files, false);
+        assert_eq!(before.len(), 1);
+
+        home.remove(&file.path());
+        link(&home.path(target), &home.path(&file.path()));
+
+        let expected = if is_open { before } else { Vec::new() };
+        assert_eq!(look(&mut files, false), expected, "a link to {target}");
+    }
 }
 
 #[test]
@@ -426,6 +482,23 @@ fn a_file_that_is_being_written_says_what_it_said_before() {
     let idle = OpenSession { status: "idle", ..file };
     home.write(&idle.path(), idle.json());
     assert_eq!(look(&mut files, false)[0].state, Some(LiveState::Idle));
+}
+
+#[test]
+fn a_session_with_a_long_history_is_understood() {
+    let home = Home::new();
+    let mut files = SessionFiles::new(&home.source());
+    let here = domain_of_this_machine();
+    let file = open(&here, "busy");
+    let former = format!(
+        r#"{{"name":"{CONTENT}","until":{},"sessionId":"{SESSION}"}},"#,
+        file.started_at
+    );
+    let names = r#""formerNames":["#;
+    let json = file.json().but(names, &format!("{names}{}", former.repeat(1_000)));
+    home.write(&file.path(), json);
+
+    assert_eq!(look(&mut files, false).len(), 1);
 }
 
 #[test]

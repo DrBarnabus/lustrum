@@ -682,7 +682,7 @@ fn a_path_that_is_too_long_is_refused() {
     assert_eq!(batch.sessions[0].guessed_project, None);
 }
 
-fn link(target: &Path, link: &Path) {
+pub(crate) fn link(target: &Path, link: &Path) {
     #[cfg(unix)]
     std::os::unix::fs::symlink(target, link).unwrap();
     #[cfg(windows)]
