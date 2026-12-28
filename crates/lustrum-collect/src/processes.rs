@@ -80,6 +80,8 @@ pub fn this_machine() -> Option<(&'static str, String)> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     #[test]
@@ -104,5 +106,55 @@ mod tests {
         };
 
         assert_eq!(failed.get(process::id()), Process::Unknown);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_process_that_does_not_say_when_it_started_is_running() {
+        const IDLE: u32 = 0;
+
+        assert_eq!(Processes::find(&[IDLE]).get(IDLE), Process::Running(None));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_process_that_has_ended_is_gone_even_if_its_parent_has_not_noticed() {
+        use std::{
+            process::Stdio,
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+        let id = child.id();
+        let find = || Processes::find(&[id]).get(id);
+        assert!(matches!(find(), Process::Running(_)));
+
+        drop(child.stdin.take());
+
+        let start = Instant::now();
+        while find() != Process::Gone {
+            assert!(start.elapsed() < Duration::from_secs(60), "it should be gone");
+            thread::sleep(Duration::from_millis(10));
+        }
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn this_machine_is_named_as_nodejs_names_it() {
+        let (expected_system, program, arguments): (_, _, &[_]) = if cfg!(windows) {
+            ("win32", "hostname", &[])
+        } else if cfg!(target_os = "macos") {
+            ("darwin", "uname", &["-n"])
+        } else {
+            ("linux", "uname", &["-n"])
+        };
+        let output = Command::new(program).args(arguments).output().unwrap();
+        let expected = String::from_utf8_lossy(&output.stdout);
+
+        let (system, host) = this_machine().unwrap();
+
+        assert_eq!(system, expected_system);
+        assert!(host.eq_ignore_ascii_case(expected.trim()), "{host} {expected}");
     }
 }
