@@ -739,7 +739,16 @@ fn a_rate_that_is_left_out_stays_as_it_is() {
 #[test]
 fn a_rate_of_zero_is_not_known_rather_than_free() {
     let mut partly = entry(&pear("2026-12-10", 3.0));
-    partly["cache_read_input_token_cost"] = json!(0.0);
+    for field in [
+        "cache_read_input_token_cost",
+        "cache_creation_input_token_cost",
+        "cache_creation_input_token_cost_above_1hr",
+    ] {
+        partly[field] = json!(0.0);
+    }
+    for size in ["high", "low", "medium"] {
+        partly["search_context_cost_per_query"][format!("search_context_size_{size}")] = json!(0.0);
+    }
     partly["provider_specific_entry"]["fast"] = json!(0);
     let mut free = entry(&price(NEW, "2026-12-10", 3.0));
     free["input_cost_per_token"] = json!(0.0);
