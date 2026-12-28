@@ -1,5 +1,7 @@
+use std::cell::Cell;
+
 use notify::{
-    Event, EventKind,
+    Config, Event, EventKind, RecommendedWatcher, Watcher,
     event::{CreateKind, DataChange, Flag, ModifyKind, RemoveKind, RenameMode},
 };
 
@@ -85,4 +87,24 @@ fn both_names_of_something_that_was_renamed_count() {
             Report::Changed(Change::Watched)
         ]
     );
+}
+
+#[test]
+fn a_watcher_that_is_refused_for_a_moment_is_tried_three_times() {
+    let tries = Cell::new(0);
+    let starts_after = |refusals| {
+        tries.set(0);
+        let started = watcher::start_patiently(|| {
+            tries.set(tries.get() + 1);
+            assert!(tries.get() < 10, "it should have given up");
+            if tries.get() <= refusals {
+                return Err(notify::Error::new(notify::ErrorKind::WatchStartFailed));
+            }
+            RecommendedWatcher::new(|_: notify::Result<Event>| {}, Config::default())
+        });
+        (started.is_ok(), tries.get())
+    };
+
+    assert_eq!(starts_after(2), (true, 3));
+    assert_eq!(starts_after(9), (false, 3));
 }
