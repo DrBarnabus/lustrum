@@ -41,6 +41,7 @@ lustrum-query.workspace = true
 lustrum-store.workspace = true
 serde = { workspace = true, features = ["derive", "std"] }
 serde_ignored.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 toml = { workspace = true, features = ["display", "parse", "serde", "std"] }
 tracing = { workspace = true, features = ["std"] }
@@ -73,7 +74,6 @@ portable-pty.workspace = true
 rand_xoshiro.workspace = true
 rusqlite.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
-tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 interprocess.workspace = true

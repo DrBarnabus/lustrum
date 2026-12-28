@@ -16,7 +16,9 @@ mod registration;
 mod report;
 
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     process::{ExitCode, Output},
     thread,
     time::Duration,
@@ -271,23 +273,28 @@ fn enabling_changes_nothing_if_the_entry_is_not_its_own() {
     }
 }
 
+/// A folder of this name can't be written to `folders.toml`.
+fn not_unicode() -> OsString {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]);
+    #[cfg(windows)]
+    return std::os::windows::ffi::OsStringExt::from_wide(&[0xd800]);
+}
+
 fn a_failed_save_undoes_a_new_registration_and_keeps_an_older_one() {
     let installation = Installation::new();
-    let in_the_way = installation.state().join("folders.toml.new");
-    fs::create_dir_all(&in_the_way).unwrap();
+    let unsaveable = installation.folder("").join(not_unicode());
 
-    let error = failure_of(&installation.service("enable"), 1);
+    let error = failure_of(&installation.enable_with(&unsaveable), 1);
 
     assert!(error.contains("can't be saved"), "{error}");
     assert!(error.contains("isn't registered to start"), "{error}");
     assert_eq!(installation.registered(), None);
 
-    fs::remove_dir(&in_the_way).unwrap();
     success_of(&installation.service("enable"));
     let (registered, saved) = (installation.registered(), installation.saved_folders());
-    fs::create_dir(&in_the_way).unwrap();
 
-    let error = failure_of(&installation.enable_with(&installation.folder("other")), 1);
+    let error = failure_of(&installation.enable_with(&unsaveable), 1);
 
     assert!(error.contains("is still registered to start"), "{error}");
     assert_eq!(installation.registered(), registered);

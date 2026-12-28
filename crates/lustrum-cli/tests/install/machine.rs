@@ -286,6 +286,9 @@ impl Machine {
             fs::write(file, "").unwrap();
         }
         fs::write(self.config().join("config.toml"), "").unwrap();
+        for folder in [self.config(), self.state()] {
+            fs::write(folder.join(".lustrum-Ab3dE9.new"), "").unwrap();
+        }
         files.into()
     }
 

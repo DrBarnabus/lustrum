@@ -226,12 +226,13 @@ function Remove-Data {
     # Names the files, because a folder with this name can also hold something else, such as a checkout of Lustrum.
     $log = '^(lustrumd|worker)\.\d{4}-\d\d-\d\d\.log$'
     Remove-Matching $data '^(lustrum\.db(-(wal|shm|journal))?|analytics\.duckdb(\..*)?|data\.lock)$'
-    Remove-Matching $config '^config\.toml$'
+    $unfinished = '\.lustrum-[A-Za-z0-9]{6}\.new'
+    Remove-Matching $config "^(config\.toml|$unfinished)$"
     foreach ($folder in "$data\logs", "$state\logs") {
         Remove-Matching $folder $log
         Remove-IfEmpty $folder
     }
-    Remove-Matching $state '^(lustrumd\.(lock|pipe|pipe\.new|sock)|folders\.toml\.new)$'
+    Remove-Matching $state "^(lustrumd\.(lock|pipe|pipe\.new|sock)|folders\.toml\.new|$unfinished)$"
     # Last, because it names the other folders, and this may have to be run again.
     Remove-Matching $state '^folders\.toml$'
     foreach ($folder in $data, $config, $state) { Remove-IfEmpty $folder }
