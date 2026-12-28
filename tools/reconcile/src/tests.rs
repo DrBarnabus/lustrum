@@ -683,7 +683,15 @@ fn cache_writes_may_lack_a_hundredth_overall_and_eight_in_one_session() {
     };
 
     // 100 of 10,000 overall, and 80 of 1,000 in one session.
-    assert_eq!(broken(&sessions([(20, 9_000), (80, 1_000)])), NONE);
+    let at_both_limits = sessions([(20, 9_000), (80, 1_000)]);
+    assert_eq!(broken(&at_both_limits), NONE);
+    let text = describe(&at_both_limits, &Skipped::default());
+    let (overall, in_one) = (limit_in(&text, 5), limit_in(&text, 6));
+    assert!(overall.contains("at most 1.0% overall, and they are 1.000%"), "{text}");
+    assert!(
+        in_one.contains("at most 8.0% in any session, and the most is 8.000%"),
+        "{text}"
+    );
     let too_many_overall = sessions([(21, 9_000), (80, 1_000)]);
     assert_eq!((broken(&too_many_overall), cases(&too_many_overall)), (vec![5], vec![]));
     let too_many_in_one = sessions([(19, 9_000), (81, 1_000)]);
@@ -717,6 +725,10 @@ fn a_model_that_wrote_nothing_on_the_main_thread_may_lack_no_cache_writes() {
     assert_eq!(
         cases(&lacking),
         [(Limit::CacheWriteOfSubagents, Measure::CacheWrite, Some(1))]
+    );
+    assert_eq!(
+        cases(&session(40, false)),
+        [(Limit::CacheWriteOfSubagents, Measure::CacheWrite, Some(40))]
     );
 }
 
@@ -852,6 +864,36 @@ fn only_calls_with_a_long_context_are_priced_as_such() {
         let expected = (Limit::Price, Measure::CostNanodollars, Some(1));
         assert_eq!(faults, if is_right { vec![] } else { vec![expected] });
     }
+}
+
+#[test]
+fn the_costs_of_a_model_are_added_up_over_its_sessions() {
+    let session = |cost_nanodollars| {
+        let used = tokens(1_000_000, 0);
+        let recorded_usage = RecordedUsage {
+            cost_nanodollars: Some(cost_nanodollars),
+            ..usage("claude-a", 1_000_000, 0)
+        };
+        let without_cost = recorded("claude-long", 1, 0, 0);
+        Made::new(
+            vec![call("claude-a", used), call("claude-long", tokens(0, 1))],
+            vec![recorded_usage, without_cost],
+        )
+    };
+    let comparison = compared([session(4_000_000_000), session(4_020_000_000)]);
+
+    let text = describe(&comparison, &Skipped::default());
+
+    let rows: Vec<Vec<_>> = text
+        .lines()
+        .skip_while(|line| *line != "## Recorded usage at Lustrum's prices")
+        .skip(4)
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.trim_matches('|').split('|').map(str::trim).collect())
+        .collect();
+    // Model, sessions, recorded cost, our cost, difference, largest in a session.
+    let expected = ["claude-a", "2", "$8.020000", "$8.000000", "-0.249%", "-0.498%"];
+    assert_eq!(rows, [expected], "{text}");
 }
 
 #[test]
