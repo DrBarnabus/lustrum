@@ -1,7 +1,8 @@
 //! IDs hold only within one database.
 
 use lustrum_model::{
-    CompactionDetail, Outcome, Project, StartedBy, ThreadId, Timestamp, Tokens, Tool, ToolCallDetail, ToolKind,
+    CompactionDetail, Outcome, Project, SessionKey, StartedBy, ThreadId, Timestamp, Tokens, Tool, ToolCallDetail,
+    ToolKind,
 };
 use rusqlite::{Error, Row};
 
@@ -22,6 +23,8 @@ pub const SESSION: &str = "
     FROM session LEFT JOIN project ON project.id = session.project_id WHERE session.id = ?1";
 
 pub const SESSION_NAME: &str = "SELECT agent_type, external_id FROM session WHERE id = ?1";
+
+pub const SUBAGENT_TYPE: &str = "SELECT subagent_type FROM thread WHERE session_id = ?1 AND external_id = ?2";
 
 pub const THREAD_NAMES: &str = "SELECT id, external_id FROM thread WHERE session_id = ?1";
 
@@ -134,7 +137,32 @@ impl FromRow for ThreadName {
     }
 }
 
-pub fn project(row: &Row<'_>) -> rusqlite::Result<Option<Project>> {
+pub struct Session {
+    pub key: SessionKey,
+    pub title: Option<String>,
+    pub project: Option<Project>,
+    pub client_version: Option<String>,
+    pub first_event_at: Option<Timestamp>,
+    pub last_event_at: Option<Timestamp>,
+}
+
+impl FromRow for Session {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            key: SessionKey {
+                agent_type: row.get("agent_type")?,
+                id: row.get("external_id")?,
+            },
+            title: row.get("title")?,
+            project: project(row)?,
+            client_version: row.get("client_version")?,
+            first_event_at: row.get("first_event_at")?,
+            last_event_at: row.get("last_event_at")?,
+        })
+    }
+}
+
+fn project(row: &Row<'_>) -> rusqlite::Result<Option<Project>> {
     let Some(root_path) = row.get("root_path")? else {
         return Ok(None);
     };

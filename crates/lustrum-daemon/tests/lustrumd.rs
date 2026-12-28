@@ -2471,6 +2471,7 @@ fn no_content_reaches_a_file_or_the_log() {
             r#""descriptor":"git commit""#,
             r#""id":"toolu_1""#,
             r#""efficiency":{"#,
+            r#"}]},"sessions":[{"session":{"agent_type":"claude-code","id":"5e550000-0000-4000-8000-000000000001"},"title":"Pears""#,
             r#""answer":{"prices":[{"origin":"bundled""#,
             r#""answer":{"projects":[{"root_path":"#,
             r#""evidence":{"repeated-failure":{"tool":"Bash","descriptor":"git commit","#,

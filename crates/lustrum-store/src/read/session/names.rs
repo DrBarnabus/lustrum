@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use lustrum_model::{SessionKey, ThreadId};
+use lustrum_model::{NamedSession, NamedSubagent, SessionKey, ThreadId};
+use rusqlite::params;
 
 use super::{Snapshot, rows};
 use crate::ReadError;
@@ -28,5 +29,29 @@ impl Snapshot<'_> {
             Ok::<_, ReadError>(())
         })?;
         Ok(SessionNames { session, threads })
+    }
+
+    /// What a person knows the session and these of its subagents by. It is an error if one of them isn't stored.
+    pub fn named_session<'a>(
+        &self,
+        session: &SessionKey,
+        subagents: impl IntoIterator<Item = &'a str>,
+    ) -> Result<NamedSession, ReadError> {
+        let session_id = self.find_session(&session.id, Some(&session.agent_type))?;
+        let session_id = session_id.ok_or(ReadError::UnexpectedValue)?;
+        let session = self.session_row(session_id)?;
+        let mut statement = self.transaction.prepare_cached(rows::SUBAGENT_TYPE)?;
+        let subagents = subagents.into_iter().map(|id| {
+            Ok(NamedSubagent {
+                id: id.to_owned(),
+                subagent_type: statement.query_row(params![session_id, id], |row| row.get(0))?,
+            })
+        });
+        Ok(NamedSession {
+            subagents: subagents.collect::<Result<_, ReadError>>()?,
+            session: session.key,
+            title: session.title,
+            project: session.project,
+        })
     }
 }

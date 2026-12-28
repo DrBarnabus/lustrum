@@ -6,7 +6,7 @@ use super::{
     activity::{self, Compaction},
     bucket_size,
     calendar::Calendar,
-    findings::findings,
+    findings::{findings, named_sessions},
     grouping::id_list,
     recorded, resolve,
     selection::Selection,
@@ -28,6 +28,7 @@ pub fn efficiency(
             bucket_size: BucketSize::Day,
             buckets: Vec::new(),
             findings: FirstOf::new([].into_iter()),
+            sessions: Vec::new(),
         });
     };
     let range = calendar.range(period)?;
@@ -36,11 +37,12 @@ pub fn efficiency(
 
     let selection = Selection::create(connection, filter)?;
     let usage = Usage::read(connection, &selection, None, &starts, range.end)?;
-    let sessions = usage.sessions();
-    let ids = id_list(sessions.iter().copied().map(Some));
+    let counted = usage.sessions();
+    let ids = id_list(counted.iter().copied().map(Some));
     let mut compactions = activity::compactions(connection, &selection, &range, ids.clone())?;
-    let of_sessions = compactions.iter().filter(|one| sessions.contains(&one.session_id));
+    let of_sessions = compactions.iter().filter(|one| counted.contains(&one.session_id));
     let findings = findings(connection, &main_database, &selection, ids, of_sessions, &range)?;
+    let sessions = named_sessions(&main_database, &findings.first)?;
     drop(main_database);
     compactions.retain(|one| one.passes_filter && range.contains(&one.occurred_at));
     let used = usage.by_bucket()?;
@@ -67,6 +69,7 @@ pub fn efficiency(
             })
             .collect(),
         findings,
+        sessions,
     })
 }
 

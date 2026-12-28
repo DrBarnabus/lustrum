@@ -13,14 +13,14 @@ use std::{
 };
 
 use lustrum_model::{
-    ContextSize, FirstOf, SessionDetail, SessionKey, SessionRow, ThreadDetail, ThreadId, Timestamp, Tool,
-    ToolCallDetail, ToolRow, ToolTotals, TranscriptLocation, TurnDetail, Usage, UsageSum,
+    ContextSize, FirstOf, SessionDetail, SessionRow, ThreadDetail, ThreadId, Timestamp, Tool, ToolCallDetail, ToolRow,
+    ToolTotals, TranscriptLocation, TurnDetail, Usage, UsageSum,
     activity::{Strand, has_run_throughout, length, united},
     findings::{CallFacts, CompactionFacts, Detector, StepFacts},
 };
 use rusqlite::{OptionalExtension, params};
 
-use super::Snapshot;
+use super::{Snapshot, rows::FromRow};
 use crate::ReadError;
 pub use missed_cache::MissedCaches;
 pub use names::SessionNames;
@@ -66,21 +66,15 @@ impl Snapshot<'_> {
         let context_tokens = main.first().and_then(|main| main.context_tokens);
         let combined_subagent_ms = subagents.iter().map(|thread| thread.active_ms).sum();
 
-        let mut statement = self.transaction.prepare_cached(rows::SESSION)?;
-        let mut sessions = statement.query([session_id])?;
-        let row = sessions.next()?.ok_or(ReadError::UnexpectedValue)?;
-        let session = SessionKey {
-            agent_type: row.get("agent_type")?,
-            id: row.get("external_id")?,
-        };
+        let session = self.session_row(session_id)?;
         let mut missed_caches = MissedCaches::new(self);
-        let findings = detector.finish(&session, |message_id| missed_caches.look_up(message_id))?;
+        let findings = detector.finish(&session.key, |message_id| missed_caches.look_up(message_id))?;
         Ok(SessionDetail {
             summary: SessionRow {
-                session,
-                title: row.get("title")?,
-                project: rows::project(row)?,
-                started_at: row.get("first_event_at")?,
+                session: session.key,
+                title: session.title,
+                project: session.project,
+                started_at: session.first_event_at,
                 branches: branches.into_iter().collect(),
                 active_ms,
                 usage: sum.usage(),
@@ -89,8 +83,8 @@ impl Snapshot<'_> {
                 subagents: subagents_in_use,
             },
             is_synced: None,
-            ended_at: row.get("last_event_at")?,
-            client_version: row.get("client_version")?,
+            ended_at: session.last_event_at,
+            client_version: session.client_version,
             transcript,
             context_tokens,
             combined_subagent_ms,
@@ -99,6 +93,11 @@ impl Snapshot<'_> {
             threads,
             findings: FirstOf::new(findings.into_iter()),
         })
+    }
+
+    fn session_row(&self, session_id: i64) -> Result<rows::Session, ReadError> {
+        let mut statement = self.transaction.prepare_cached(rows::SESSION)?;
+        Ok(statement.query_row([session_id], rows::Session::read)?)
     }
 
     fn transcript(&self, session_id: i64) -> Result<Option<TranscriptLocation>, ReadError> {

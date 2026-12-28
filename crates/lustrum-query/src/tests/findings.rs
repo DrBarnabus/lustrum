@@ -3,9 +3,10 @@
 use std::{cell::RefCell, ops::Range};
 
 use lustrum_model::{
-    Batch, ClientRequest, Compaction, DateRange, EfficiencyRequest, Evidence, Filter, Finding, FirstOf, Location,
-    Message, ModelCall, ModelCallKind, Outcome, Positions, PriceOrigin, ProjectKey, Rule, SessionKey, ThreadId,
-    ThreadKey, Timestamp, Tokens, ToolCall, ToolKind,
+    Batch, ClientRequest, Compaction, DateRange, Efficiency, EfficiencyRequest, Evidence, Filter, Finding, FirstOf,
+    Location, Message, ModelCall, ModelCallKind, NamedSession, NamedSubagent, Outcome, Positions, PriceOrigin,
+    ProjectKey, Rule, Session, SessionDetail, SessionKey, SessionRow, ThreadId, ThreadKey, Timestamp, Tokens, ToolCall,
+    ToolKind,
 };
 use proptest::{collection::vec, option, prelude::*, sample::select, test_runner::TestRunner};
 
@@ -20,22 +21,20 @@ use crate::{QueryError, Replica};
 
 const SESSION: &str = "session-1";
 
-/// All that is found in a session if it is asked for by itself.
-pub fn found_in(fixture: &Fixture, session: &SessionKey) -> Vec<Finding> {
-    let findings = detail(fixture, &session.id).findings;
-    assert_eq!(findings.first.len() as u64, findings.total);
-    findings.first
-}
-
-/// Checks what was found in the sessions that count under a filter against `of_sessions`, all that these have. Returns
-/// the rules of those that had to pass, and of those that must not.
-pub fn assert_filtered(
-    found: &FirstOf<Finding>,
-    of_sessions: impl Iterator<Item = Finding>,
+/// Checks what was found in the sessions that count under a filter against `sessions`, what each of these has by itself.
+/// Returns the rules of the findings that had to pass, and of those that must not.
+pub fn assert_filtered<'a>(
+    answer: &Efficiency,
+    sessions: impl Iterator<Item = &'a SessionDetail> + Clone,
     range: &Range<Timestamp>,
     work: &Work,
     filter: &Filter,
 ) -> [Vec<Rule>; 2] {
+    let found = &answer.findings;
+    let of_sessions = sessions.clone().flat_map(|session| {
+        assert_eq!(session.findings.first.len() as u64, session.findings.total);
+        session.findings.first.iter().cloned()
+    });
     let mut rules = [Vec::new(), Vec::new()];
     let mut expected = Vec::new();
     let (mut least, mut most) = (0, 0);
@@ -54,7 +53,46 @@ pub fn assert_filtered(
     expected.truncate(FirstOf::<Finding>::MOST);
     assert_eq!(found.first, expected, "{filter:?}");
     assert!((least..=most).contains(&found.total), "{filter:?}");
+    let mut named: Vec<_> = sessions.filter_map(|session| named_by(&found.first, session)).collect();
+    named.sort_by(|one, other| one.session.cmp(&other.session));
+    assert_eq!(answer.sessions, named, "{filter:?}");
     rules
+}
+
+/// What a session's own answer calls it and those of its subagents that are in its findings. `None` if it has none here.
+fn named_by(findings: &[Finding], detail: &SessionDetail) -> Option<NamedSession> {
+    let SessionRow {
+        session,
+        title,
+        project,
+        ..
+    } = detail.summary.clone();
+    let of_session = findings.iter().filter(|finding| finding.session == session);
+    let threads: Vec<_> = of_session
+        .flat_map(|finding| {
+            let involved = finding.involved.iter().map(|involved| &involved.thread);
+            involved.map(Some).chain([finding.thread.as_ref()])
+        })
+        .collect();
+    let mut subagents: Vec<_> = detail
+        .threads
+        .iter()
+        .filter(|thread| threads.contains(&Some(&thread.thread)))
+        .filter_map(|thread| match &thread.thread {
+            ThreadId::Main => None,
+            ThreadId::Subagent(id) => Some(NamedSubagent {
+                id: id.clone(),
+                subagent_type: thread.subagent_type.clone(),
+            }),
+        })
+        .collect();
+    subagents.sort_by(|one, other| one.id.cmp(&other.id));
+    (!threads.is_empty()).then_some(NamedSession {
+        session,
+        title,
+        project,
+        subagents,
+    })
 }
 
 /// Few enough moments that much happens at the same one.
@@ -335,7 +373,11 @@ prop_compose! {
     ) -> Vec<Batch> {
         let numbered = requests.into_iter().enumerate();
         let mut batches = vec![Batch {
-            sessions: vec![session(SESSION, Some("shop")), session("session-2", None)],
+            sessions: vec![
+                Session { title: Some("Mend the till".to_owned()), ..session(SESSION, Some("shop")) },
+                session("session-2", None),
+            ],
+            threads: vec![subagent(agent(SESSION, "agent-1"), Some("explore"))],
             compactions,
             client_requests: numbered
                 .map(|(number, request)| ClientRequest { id: format!("request-{number}"), ..request })
@@ -364,9 +406,9 @@ fn a_session_has_the_same_findings_whichever_way_they_are_asked_for_as_far_as_th
         filters.push((Filter::new("UTC", ALL_TIME.dates), ALL_TIME.range));
         for (filter, range) in filters {
             let rows = sessions(&replica, filter.clone()).rows;
-            let of_sessions = rows.iter().flat_map(|row| found_in(&fixture, &row.session));
-            let found = efficiency(&fixture, &replica, filter.clone()).findings;
-            let [passing, others] = assert_filtered(&found, of_sessions, &range, &work, &filter);
+            let details: Vec<_> = rows.iter().map(|row| detail(&fixture, &row.session.id)).collect();
+            let answer = efficiency(&fixture, &replica, filter.clone());
+            let [passing, others] = assert_filtered(&answer, details.iter(), &range, &work, &filter);
             let [all_passing, all_others] = &mut *rules.borrow_mut();
             all_passing.extend(passing);
             all_others.extend(others);

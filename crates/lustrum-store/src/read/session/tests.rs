@@ -1,7 +1,8 @@
 use lustrum_model::{
     Batch, ClientRequest, Compaction, Evidence, Finding, LongContext, Message, ModelCall, ModelCallKind, Outcome,
-    Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage, RequestPurpose, Session, Source, SourceMode,
-    SourceState, Thread as DescribedThread, ThreadKey, TokenRates, Tokens, ToolCall, ToolKind, ToolResult, ToolStart,
+    Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage, RequestPurpose, Session, SessionKey, Source,
+    SourceMode, SourceState, Thread as DescribedThread, ThreadKey, TokenRates, Tokens, ToolCall, ToolKind, ToolResult,
+    ToolStart,
 };
 use tempfile::TempDir;
 
@@ -199,6 +200,7 @@ fn no_table_is_read_whole() {
         rows::SESSION,
         rows::SESSION_NAME,
         rows::THREAD_NAMES,
+        rows::SUBAGENT_TYPE,
         rows::TRANSCRIPT,
         rows::THREADS,
         rows::TURNS,
@@ -254,6 +256,45 @@ fn an_id_is_enough_unless_two_agents_use_it() {
     assert_eq!(agent_of(Some("agent-a")).as_deref(), Some("agent-a"));
     assert_eq!(agent_of(Some("agent-c")), None);
     assert_eq!(snapshot.find_session("session-2", None).unwrap(), None);
+}
+
+#[test]
+fn a_session_is_named_by_its_own_agent_with_the_subagents_that_are_asked_for() {
+    let titled = |name: &str, title: &str, subagent_type: &str| Batch {
+        sessions: vec![Session {
+            title: Some(title.to_owned()),
+            ..session(50)
+        }],
+        threads: vec![DescribedThread {
+            subagent_type: Some(subagent_type.to_owned()),
+            ..started_by(1, ThreadId::Main)
+        }],
+        messages: vec![message(&format!("message-{name}"), subagent(2), 50)],
+        ..batch(name, "main")
+    };
+    let mut database = Database::with([
+        titled("home", "Fix the till", "explore"),
+        titled("other", "Prune the pears", "plan"),
+    ]);
+    let snapshot = database.reader.snapshot().unwrap();
+    let named = |agent_type: &str, subagents: &[&'static str]| {
+        let key = SessionKey {
+            agent_type: agent_type.to_owned(),
+            id: SESSION.to_owned(),
+        };
+        let named = snapshot.named_session(&key, subagents.iter().copied()).ok()?;
+        assert_eq!(named.session, key);
+        let types = named.subagents.into_iter().map(|subagent| subagent.subagent_type);
+        Some((named.title?, types.collect::<Vec<_>>()))
+    };
+
+    assert_eq!(named("agent-a", &[]), Some(("Fix the till".to_owned(), vec![])));
+    assert_eq!(
+        named("agent-b", &["agent-1", "agent-2"]),
+        Some(("Prune the pears".to_owned(), vec![Some("plan".to_owned()), None]))
+    );
+    assert_eq!(named("agent-c", &[]), None);
+    assert_eq!(named("agent-a", &["agent-3"]), None);
 }
 
 #[test]

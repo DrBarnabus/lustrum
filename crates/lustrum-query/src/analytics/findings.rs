@@ -1,14 +1,17 @@
 //! Findings are made by the rules of `lustrum_model`, which one session is judged by as well. So they need the same facts
 //! in the same order here as there.
 
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    ops::Range,
+};
 
 use duckdb::{
     Connection,
     types::{FromSqlError, Value},
 };
 use lustrum_model::{
-    Finding, FirstOf, Outcome, ThreadId, Timestamp, ToolKind,
+    Finding, FirstOf, NamedSession, Outcome, SessionKey, ThreadId, Timestamp, ToolKind,
     findings::{CallFacts, CompactionFacts, Detector, StepFacts},
 };
 use lustrum_store::{MissedCaches, SessionNames, Snapshot};
@@ -91,6 +94,23 @@ pub fn findings<'a>(
     }
     search.finish_those_that_only_compacted()?;
     Ok(search.found)
+}
+
+/// The sessions of these findings, with the subagents that they are about or involve.
+pub fn named_sessions(main_database: &Snapshot<'_>, findings: &[Finding]) -> Result<Vec<NamedSession>, QueryError> {
+    let mut sessions: BTreeMap<&SessionKey, BTreeSet<&str>> = BTreeMap::new();
+    for finding in findings {
+        let involved = finding.involved.iter().map(|involved| &involved.thread);
+        let subagents = sessions.entry(&finding.session).or_default();
+        subagents.extend(involved.chain(&finding.thread).filter_map(|thread| match thread {
+            ThreadId::Main => None,
+            ThreadId::Subagent(id) => Some(id.as_str()),
+        }));
+    }
+    let named = sessions
+        .into_iter()
+        .map(|(session, subagents)| Ok(main_database.named_session(session, subagents)?));
+    named.collect()
 }
 
 /// Orders the compactions of a session as [`Snapshot::session`] reads them.
