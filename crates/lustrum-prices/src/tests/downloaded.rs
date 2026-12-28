@@ -1130,6 +1130,14 @@ fn a_list_where_most_prices_cannot_be_right_is_refused() {
 
     assert_eq!(with_usable(1), Err(ListError::TooFewModels));
     assert_eq!(with_usable(2).unwrap().skipped, [FIG, PLUM, QUINCE, SLOE]);
+
+    let mut four_models = read(FILE).unwrap();
+    four_models
+        .prices
+        .retain(|price| ![FIG, SLOE].contains(&price.model.as_str()));
+    let only_pear = text(&[(PEAR.to_owned(), entry(&pear("2026-12-10", 3.0)))].into());
+    let one_in_four = four_models.update_downloaded(Vec::new(), &only_pear, day("2026-12-10"));
+    assert_eq!(one_in_four, Ok(NOTHING_NEW));
 }
 
 #[test]
