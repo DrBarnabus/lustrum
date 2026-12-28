@@ -77,8 +77,15 @@ function Assert-IsLustrum {
     }
 }
 
+# A release comes after all of its previews, which are numbered.
+function Get-Order([string] $Version) {
+    $preview = [regex]::Match($Version, '^([\d.]+)-preview\.(\d+)(\+|$)')
+    if ($preview.Success) { return [version] ($preview.Groups[1].Value + '.' + $preview.Groups[2].Value) }
+    return [version] (($Version -replace '[-+].*') + '.999999999')
+}
+
 function Test-IsOlder([string] $Version, [string] $Other) {
-    return [version] ($Version -replace '[-+].*') -lt [version] ($Other -replace '[-+].*')
+    return (Get-Order $Version) -lt (Get-Order $Other)
 }
 
 # Its output is always UTF-8, which Windows PowerShell wouldn't expect.

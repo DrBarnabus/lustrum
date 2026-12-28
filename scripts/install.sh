@@ -148,12 +148,22 @@ check_build_tools() {
         fail "the tools for C and C++, which Rust needs too, are missing or don't work. $compiler."
 }
 
+# A release comes after all of its previews, which are numbered.
+order_of() {
+    local pattern='^([0-9.]+)-preview\.([0-9]+)([+]|$)'
+    if [[ $1 =~ $pattern ]]; then
+        say "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+    else
+        say "${1%%[-+]*}.999999999"
+    fi
+}
+
 is_older() {
     local part IFS=.
     local -a left right
-    left=(${1%%[-+]*})
-    right=(${2%%[-+]*})
-    for part in 0 1 2; do
+    left=($(order_of "$1"))
+    right=($(order_of "$2"))
+    for part in 0 1 2 3; do
         if ((10#${left[part]} != 10#${right[part]})); then
             ((10#${left[part]} < 10#${right[part]}))
             return
