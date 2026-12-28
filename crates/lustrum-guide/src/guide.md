@@ -1,0 +1,83 @@
+# Lustrum
+
+`lustrum` reports where the time, tokens and money of coding agent sessions went, from their session files on this machine. It only counts, and never calls a model.
+
+Use it when you are asked about usage, cost or efficiency. Don't check yourself unprompted, because reading the answer spends the user's tokens.
+
+## Commands
+
+A background service answers them, and they start it if needed. Piped output is compact. Add `--json` only to parse it. Lists show 10 rows, and `--limit` changes that. `--help` after a command explains its options.
+
+Exit codes: 0 success, even if nothing matched; 1 unexpected failure; 2 invalid arguments; 3 the service couldn't be reached or started, for example over a broken `config.toml`; 4 something you named wasn't found. The error's text says what to do.
+
+- `lustrum status`: what is wrong, how far each source is imported, and the folders.
+- `lustrum reindex --source wsl --since 7d`: reads session files again, all of them without options. It returns at once, and `status` shows when it ends.
+- `lustrum prices list`: what each model costs.
+- `lustrum prices update`: downloads newer prices. It uses the network, so run it only if asked.
+- `lustrum service start|stop|restart`: controls the service.
+- `lustrum service enable|disable`: whether it starts at login.
+- `lustrum guide`: prints this text.
+
+## Reports
+
+`lustrum report --by day|project|branch|model|tool|skill|subagent` adds up usage, per row and in total. Tools are ordered by calls, days by date, and the rest by cost. `--limit` cuts off the last rows, or the earliest days. By tool, it shows calls, failures, times and result sizes, but no cost, because one message can call several tools.
+
+```sh
+lustrum report --by day --since 2026-12-21 --until 2026-12-27 --project .   # this project last week
+lustrum report --by tool --since today --limit 100   # slow and failing tools, rarely used ones too
+```
+
+`--since` and `--until` take `today`, `7d`, `30d`, `all` or `YYYY-MM-DD`, and cover `30d` to `today` unless given. Days are local, both ends count, and `7d` is today and the six days before. `--project` (name or path), `--branch`, `--worktree`, `--model` and `--source` narrow it, and each can be repeated.
+
+## Metrics
+
+- **Input:** tokens neither read from the cache nor written to it. **Output** includes thinking. **Total:** input + cache read + cache write (5-minute and 1-hour) + output.
+- **Context size:** input + cache read + cache write of the last step of a thread's latest message. A thread is the main agent or one subagent.
+- **Cache hit rate:** cache read / (input + cache read + cache write).
+- **Cost:** US dollars at API list prices, at the date of each call. It isn't what a subscription bills. **Unpriced** usage has no known price. It is counted apart, in tokens, and no cost includes it.
+- **Active time:** when the main agent or any subagent was working, with overlaps counted once, so rows can add up to more than the total.
+- **Tool time:** from a call's start to its result. One marked `*`, or `may_include_waiting` in JSON, may include waiting for permission or earlier calls. p50 and p95 are percentiles.
+- **Failure rate:** failed / (succeeded + failed) calls. Denied calls are counted apart.
+
+## Configuration
+
+`config.toml` in the configuration folder, which `lustrum status` shows. Edit it only if asked. It takes effect within seconds, or a minute after it stops naming a source.
+
+```toml
+[[source]]            # a folder to collect from
+name = "default"      # unique. Another name is another source
+path = "~/.claude"    # absolute, or starting with ~/
+
+[[source]]
+name = "wsl"
+path = '\\wsl.localhost\Ubuntu\home\me\.claude'
+mode = "poll"         # auto (default), watch or poll
+
+[prices]
+auto_update = false   # true downloads newer prices every day
+
+[prices.models."claude-example"]   # your own price, before any other
+input = 5.0           # dollars per million tokens. input and output are required
+output = 25.0
+cache_read = 0.5      # a call that needs a rate you leave out is unpriced
+cache_write_5m = 6.25
+cache_write_1h = 10.0
+web_search = 0.01     # dollars per search
+from = 2026-12-01     # without it, all dates. Several prices: [[prices.models."claude-example"]]
+```
+
+Without any `[[source]]`, the only source is `default`, which is `CLAUDE_CONFIG_DIR` or `~/.claude`. Once you list one, list them all, and keep the name `default` for that folder. A price of your own replaces all that Lustrum knows about the model from that date, including its rates for long contexts, fast mode and regions.
+
+## WSL
+
+Lustrum runs on Windows, and a Linux program can't reach it. Inside WSL, run `lustrum.exe` in place of `lustrum`, for example `lustrum.exe guide`. That needs `~/.local/bin` of Windows on the Windows `PATH`.
+
+## Sandbox
+
+A sandbox can keep `lustrum` from reaching the service (exit code 3). Then ask the user to exclude it. In Claude Code, that is in a settings file such as `~/.claude/settings.json`:
+
+```json
+{ "sandbox": { "excludedCommands": ["lustrum *"] } }
+```
+
+Inside WSL, the pattern names `lustrum.exe` instead. Then run `lustrum` by itself and by its name: a line with `cd`, a pipe, a redirection to a file, `$(...)` or another command stays in the sandbox.

@@ -295,3 +295,12 @@ pub fn a_closed_output_is_no_failure() {
         assert_eq!(success_of(&output), "");
     }
 }
+
+pub fn the_guide_is_printed_without_the_service() {
+    let installation = Installation::new();
+
+    let guide = success_of(&run(&installation, &["guide"]));
+
+    assert_eq!(guide, lustrum_guide::GUIDE);
+    assert_eq!(installation.starts(), 0);
+}

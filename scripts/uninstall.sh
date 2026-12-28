@@ -20,6 +20,8 @@ was_installed=false
 is_changing=false
 has_problem=false
 staging=''
+# The first line of the AGENTS.md that lustrumd writes. A file of that name without it is somebody else's.
+guide_line='<!-- Lustrum writes this file at every start, so changes to it are lost. -->'
 
 say() { printf '%s\n' "$*"; }
 complain() { printf '%s\n' "$*" >&2; }
@@ -300,12 +302,21 @@ offer_to_delete_data() {
     delete_data
 }
 
+remove_agent_guide() {
+    local file=$config/AGENTS.md first=''
+    [[ -f $file && ! -L $file ]] || return 0
+    IFS= read -r first <"$file" || true
+    first=${first#$'\xef\xbb\xbf'}
+    [[ ${first%$'\r'} != "$guide_line" ]] || rm -f "$file" || fail "the agent guide in $config can't be deleted."
+}
+
 # Names the files, because a folder with this name can also hold something else, such as a checkout of Lustrum.
 delete_data() {
     local folder
     rm -rf "$data"/lustrum.db "$data"/lustrum.db-{wal,shm,journal} "$data"/analytics.duckdb "$data"/analytics.duckdb.* "$data"/data.lock ||
         fail "the database in $data can't be deleted."
     rm -f "$config"/config.toml "$config"/.lustrum-??????.new || fail "the configuration in $config can't be deleted."
+    remove_agent_guide
     for folder in "$data/logs" "$state/logs"; do
         rm -f "$folder"/lustrumd.????-??-??.log "$folder"/worker.????-??-??.log ||
             fail "the logs in $folder can't be deleted."

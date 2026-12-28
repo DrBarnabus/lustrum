@@ -1,6 +1,12 @@
-use std::{collections::BTreeMap, fs};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+};
 
+use lustrum_guide::GUIDE;
 use lustrum_model::{LongContext, SourceMode, TokenRates};
+use serde_json::Value;
+use strum::VariantArray;
 
 use super::*;
 
@@ -539,5 +545,132 @@ fn every_refusal_has_a_kind_and_a_place_if_it_is_known() {
     ] {
         let error = parse(text).unwrap_err();
         assert_eq!((error.kind(), error.place()), (kind, expected), "{text}");
+    }
+}
+
+/// Every key that the types of the file can take, and those of them that are maps, where `*` stands for any name.
+#[derive(Default)]
+struct Keys {
+    all: BTreeSet<String>,
+    maps: BTreeSet<String>,
+}
+
+impl Keys {
+    fn known() -> Self {
+        let schema = schemars::schema_for!(file::File);
+        let mut keys = Self::default();
+        keys.take(schema.as_value(), schema.as_value(), "");
+        keys
+    }
+
+    fn take(&mut self, root: &Value, node: &Value, path: &str) {
+        let inside = |name: &str| format!("{path}.{name}").trim_start_matches('.').to_owned();
+        let referred = node.get("$ref").and_then(Value::as_str);
+        if let Some(referred) = referred.and_then(|to| root.pointer(to.trim_start_matches('#'))) {
+            self.take(root, referred, path);
+        }
+        for choice in ["anyOf", "oneOf", "allOf"] {
+            for node in node.get(choice).and_then(Value::as_array).into_iter().flatten() {
+                self.take(root, node, path);
+            }
+        }
+        for (name, node) in node.get("properties").and_then(Value::as_object).into_iter().flatten() {
+            self.all.insert(inside(name));
+            self.take(root, node, &inside(name));
+        }
+        if let Some(node) = node.get("additionalProperties").filter(|node| node.is_object()) {
+            self.maps.insert(path.to_owned());
+            self.take(root, node, &inside("*"));
+        }
+        if let Some(node) = node.get("items") {
+            self.take(root, node, path);
+        }
+    }
+
+    /// The keys that the TOML examples of a guide set.
+    fn shown_in(&self, guide: &str) -> BTreeSet<String> {
+        let mut shown = BTreeSet::new();
+        for example in toml_examples(guide) {
+            self.collect(&toml::Value::Table(example.parse().unwrap()), "", &mut shown);
+        }
+        shown
+    }
+
+    fn collect(&self, value: &toml::Value, path: &str, shown: &mut BTreeSet<String>) {
+        match value {
+            toml::Value::Table(table) => {
+                for (name, value) in table {
+                    let name = if self.maps.contains(path) { "*" } else { name };
+                    let inside = format!("{path}.{name}").trim_start_matches('.').to_owned();
+                    if name != "*" {
+                        shown.insert(inside.clone());
+                    }
+                    self.collect(value, &inside, shown);
+                }
+            }
+            toml::Value::Array(values) => {
+                for value in values {
+                    self.collect(value, path, shown);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn toml_examples(guide: &str) -> impl Iterator<Item = &str> {
+    let blocks = guide.split("```toml\n").skip(1);
+    blocks.filter_map(|block| block.split_once("```").map(|(example, _)| example))
+}
+
+#[test]
+fn the_guide_shows_every_key_and_no_other() {
+    let keys = Keys::known();
+
+    let shown = keys.shown_in(GUIDE);
+
+    let lacking: Vec<_> = keys.all.difference(&shown).collect();
+    let unknown: Vec<_> = shown.difference(&keys.all).collect();
+    assert!(lacking.is_empty(), "the guide lacks {lacking:#?}");
+    assert!(unknown.is_empty(), "config.toml doesn't have {unknown:#?}");
+    for example in toml_examples(GUIDE) {
+        assert!(file::read(example).unwrap().1.is_empty(), "{example}");
+    }
+}
+
+#[test]
+fn a_key_is_missed_and_an_unknown_one_is_seen_at_any_depth() {
+    let keys = Keys::known();
+    for key in ["source.mode", "prices.auto_update", "prices.models.*.cache_write_1h"] {
+        assert!(keys.all.contains(key), "{key} of {:?}", keys.all);
+    }
+
+    let shown = keys.shown_in("```toml\n[[source]]\nshed = 1\n[prices.models.\"a.b\"]\ninput = 1.0\n```\n");
+
+    let expected = [
+        "prices",
+        "prices.models",
+        "prices.models.*.input",
+        "source",
+        "source.shed",
+    ];
+    assert_eq!(shown.iter().collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn the_guide_names_every_mode_of_a_source_and_no_other() {
+    let line = toml_examples(GUIDE)
+        .flat_map(str::lines)
+        .find(|line| line.starts_with("mode = "));
+    let (_, comment) = line.unwrap().split_once('#').unwrap();
+    let comment = comment.replace("(default)", "").replace(" or ", " ");
+    let named: Vec<_> = comment.split([' ', ',']).filter(|word| !word.is_empty()).collect();
+
+    let modes: Vec<&str> = SourceMode::VARIANTS.iter().map(|&mode| mode.into()).collect();
+
+    assert_eq!(named, modes);
+    for mode in named {
+        let config = parse(&format!("{}mode = '{mode}'\n", source("shed", &at_home("shed"))));
+        assert_eq!(<&str>::from(config.unwrap().sources[0].mode), mode);
     }
 }

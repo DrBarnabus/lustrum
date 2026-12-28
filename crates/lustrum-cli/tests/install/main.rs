@@ -187,6 +187,7 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     );
     machine.cut_off_removal();
     let kept = machine.add_files_of_others();
+    assert!(machine.agent_guide().exists());
     let run = uninstall().deleting_data().run();
     run.assert_succeeded();
     machine.assert_removal_names_folders(&run, shell);
@@ -197,6 +198,14 @@ fn install_upgrade_and_uninstall(shell: Shell) {
         fs::remove_file(file).unwrap();
     }
     machine.assert_has_no_file();
+
+    step(shell, "deleting the data beside an AGENTS.md of somebody else");
+    let theirs = machine.agent_guide();
+    fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    fs::write(&theirs, "# My own notes\n").unwrap();
+    uninstall().deleting_data().run().assert_succeeded();
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "# My own notes\n");
+    fs::remove_file(theirs).unwrap();
 }
 
 #[test]

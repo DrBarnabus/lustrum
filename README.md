@@ -148,6 +148,10 @@ Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes
 
 The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid arguments, 3 if the service couldn't be started or reached, and 4 if something that you named wasn't found, such as a source or a project. A sandbox that an agent runs in can keep `lustrum` from reaching the service, so exclude it from the sandbox.
 
+## For agents
+
+`lustrum guide` prints a short guide for coding agents: when to use Lustrum, its commands, what the numbers mean, the keys of `config.toml`, and how to use it from WSL or a sandbox. It needs no service. At every start, `lustrumd` also writes it to `AGENTS.md` in the [configuration folder](#folders), so it matches the installed version. That file is Lustrum's, and changes to it are lost. An `AGENTS.md` there that Lustrum didn't write is left as it is, also when you [uninstall](#installing) and delete the data.
+
 ## Controlling the service
 
 `lustrum` runs the `lustrumd` beside it in the background.

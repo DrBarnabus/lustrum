@@ -19,6 +19,8 @@ $hasProblem = $false
 $hasSucceeded = $false
 $staging = ''
 $separateCopy = [string] $env:LUSTRUM_HOME
+# The first line of the AGENTS.md that lustrumd writes. A file of that name without it is somebody else's.
+$guideLine = '<!-- Lustrum writes this file at every start, so changes to it are lost. -->'
 
 function Write-Problem([string] $Message) {
     $Host.UI.WriteErrorLine($Message)
@@ -201,6 +203,14 @@ function Read-Consent([string] $Question) {
     try { return (Read-Host "$Question [y/N]") -match '^\s*y' } catch { return $false }
 }
 
+function Remove-AgentGuide {
+    $file = "$config\AGENTS.md"
+    if (-not [IO.File]::Exists($file) -or (Get-Item -LiteralPath $file -Force).LinkType -eq 'SymbolicLink') { return }
+    $reader = [IO.StreamReader]::new($file)
+    try { $first = $reader.ReadLine() } finally { $reader.Dispose() }
+    if ($first -ceq $guideLine) { Remove-Item -LiteralPath $file -Force }
+}
+
 function Remove-Data {
     if (@($state, $data, $config | Where-Object { $_ -and [IO.Directory]::Exists($_) }).Count -eq 0) {
         Write-Host 'There is no data of Lustrum.'
@@ -228,6 +238,7 @@ function Remove-Data {
     Remove-Matching $data '^(lustrum\.db(-(wal|shm|journal))?|analytics\.duckdb(\..*)?|data\.lock)$'
     $unfinished = '\.lustrum-[A-Za-z0-9]{6}\.new'
     Remove-Matching $config "^(config\.toml|$unfinished)$"
+    Remove-AgentGuide
     foreach ($folder in "$data\logs", "$state\logs") {
         Remove-Matching $folder $log
         Remove-IfEmpty $folder

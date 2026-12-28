@@ -5,7 +5,7 @@ use std::{env, io, process::ExitCode};
 use clap::{Parser, Subcommand};
 use lustrum_daemon::{
     Claim, CollectError, Config, ConfigError, Daemon, Environment, FolderError, Inbox, Limits, LoginStartMode,
-    Registration, StartError, WorkerMode, log_to_files, set_up_process, use_terminal_of_parent,
+    Registration, StartError, WorkerMode, log_to_files, set_up_process, use_terminal_of_parent, write_agent_guide,
 };
 use lustrum_protocol::ALREADY_RUNNING;
 
@@ -96,6 +96,7 @@ fn run() -> Result<(), RunError> {
     })?;
     let folders = &claim.folders;
     log_to_files(folders.data.logs(), LOG_NAME);
+    write_agent_guide(&folders.config);
     let config = Config::read(&folders.config_file(), &folders.default_source)?;
     config.log_warnings();
     let program = env::current_exe().map_err(RunError::Executable)?;

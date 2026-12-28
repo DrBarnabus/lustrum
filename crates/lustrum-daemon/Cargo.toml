@@ -34,6 +34,7 @@ ctrlc = { workspace = true, features = ["termination"] }
 dunce.workspace = true
 jiff = { workspace = true, features = ["std", "tzdb-bundle-always"] }
 lustrum-collect.workspace = true
+lustrum-guide.workspace = true
 lustrum-model.workspace = true
 lustrum-prices.workspace = true
 lustrum-protocol = { workspace = true, features = ["connection"] }
@@ -73,6 +74,9 @@ plist = { workspace = true, features = ["serde"] }
 portable-pty.workspace = true
 rand_xoshiro.workspace = true
 rusqlite.workspace = true
+schemars = { workspace = true, features = ["derive", "std"] }
+serde_json.workspace = true
+strum.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
 
 [target.'cfg(windows)'.dev-dependencies]

@@ -4628,6 +4628,7 @@ dependencies = [
  "libtest-mimic",
  "lustrum-collect",
  "lustrum-daemon",
+ "lustrum-guide",
  "lustrum-model",
  "lustrum-protocol",
  "lustrum-store",
@@ -4678,6 +4679,7 @@ dependencies = [
  "libtest-mimic",
  "lustrum-collect",
  "lustrum-dataset",
+ "lustrum-guide",
  "lustrum-model",
  "lustrum-prices",
  "lustrum-protocol",
@@ -4688,8 +4690,11 @@ dependencies = [
  "portable-pty",
  "rand_xoshiro",
  "rusqlite",
+ "schemars",
  "serde",
  "serde_ignored",
+ "serde_json",
+ "strum 0.28.0",
  "sysinfo 0.40.5",
  "tempfile",
  "thiserror 2.0.24",
@@ -4716,6 +4721,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
 ]
+
+[[package]]
+name = "lustrum-guide"
+version = "0.0.0"
 
 [[package]]
 name = "lustrum-model"

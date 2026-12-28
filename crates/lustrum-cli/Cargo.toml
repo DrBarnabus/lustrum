@@ -22,6 +22,7 @@ bytesize.workspace = true
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 comfy-table = { workspace = true, features = ["tty"] }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+lustrum-guide.workspace = true
 lustrum-model.workspace = true
 lustrum-protocol = { workspace = true, features = ["connection"] }
 serde = { workspace = true, features = ["derive"] }

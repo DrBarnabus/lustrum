@@ -30,6 +30,7 @@ lru = "0.19.2"
 lustrum-collect = { path = "crates/lustrum-collect" }
 lustrum-daemon = { path = "crates/lustrum-daemon" }
 lustrum-dataset = { path = "tools/dataset" }
+lustrum-guide = { path = "crates/lustrum-guide" }
 lustrum-model = { path = "crates/lustrum-model" }
 lustrum-prices = { path = "crates/lustrum-prices" }
 lustrum-protocol = { path = "crates/lustrum-protocol" }
@@ -46,6 +47,7 @@ rand_xoshiro = "0.8.2"
 rusqlite = { version = "0.43.0", default-features = false }
 rusqlite_migration = "2.9.0"
 rustix = { version = "1.1.7", default-features = false }
+schemars = { version = "1.2.3", default-features = false }
 semver = { version = "1.0.28", default-features = false }
 serde = { version = "1.0.230", default-features = false }
 serde_ignored = "0.1.14"

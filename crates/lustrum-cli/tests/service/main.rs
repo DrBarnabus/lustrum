@@ -58,6 +58,7 @@ tests![
     status_is_compact_text_when_it_is_piped,
     status_is_one_object_as_json,
     status_is_a_table_with_colour_in_a_terminal,
+    the_guide_is_printed_without_the_service,
     prices_are_listed_as_one_object,
     prices_are_listed_as_compact_text,
     prices_are_listed_as_tables_in_a_terminal,

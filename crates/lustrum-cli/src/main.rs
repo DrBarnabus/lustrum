@@ -3,6 +3,7 @@ mod dates;
 mod failure;
 mod filters;
 mod format;
+mod guide;
 mod output;
 mod paths;
 mod prices;
@@ -65,6 +66,8 @@ enum Command {
     /// Show what models cost, or download newer prices.
     #[command(subcommand)]
     Prices(PricesCommand),
+    /// Print the guide for agents.
+    Guide,
     /// Control the background service, which collects the data.
     #[command(subcommand)]
     Service(ServiceCommand),
@@ -95,6 +98,7 @@ fn main() -> ExitCode {
         } => report::run(by, &filters, Format::choose(output.json), list.limit),
         Command::Reindex { source, since, output } => reindex::run(source, since, Format::choose(output.json)),
         Command::Prices(command) => prices::run(command),
+        Command::Guide => guide::run(),
         Command::Service(command) => service::run(&command),
     };
     match done {

@@ -18,6 +18,7 @@ use super::{ConfigError, UnknownKey};
 
 /// Everything is optional, so that what is missing can be named.
 #[derive(Default, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct File {
     pub source: Option<Vec<SourceEntry>>,
@@ -25,6 +26,7 @@ pub struct File {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct SourceEntry {
     pub name: Option<String>,
     pub path: Option<String>,
@@ -32,6 +34,7 @@ pub struct SourceEntry {
 }
 
 #[derive(Default, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct Prices {
     pub auto_update: bool,
@@ -39,11 +42,14 @@ pub struct Prices {
 }
 
 /// A single table, or an array of them with different starts.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PriceEntries(pub Vec<PriceEntry>);
 
 /// In US dollars per million tokens, or per web search.
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PriceEntry {
+    #[cfg_attr(test, schemars(with = "Option<String>"))]
     pub from: Option<Datetime>,
     pub input: Option<f64>,
     pub output: Option<f64>,

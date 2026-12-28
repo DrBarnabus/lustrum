@@ -2539,3 +2539,28 @@ fn it_stops_when_told_to() {
     assert!(running.process.wait().unwrap().success());
     assert!(!home.data().database().with_extension("db-wal").exists());
 }
+
+#[test]
+fn every_start_writes_the_agent_guide_and_goes_on_if_it_cannot() {
+    let home = Home::new();
+    let file = home.path().join("AGENTS.md");
+    fs::write(
+        &file,
+        "<!-- Lustrum writes this file at every start, so changes to it are lost. -->\nold\n",
+    )
+    .unwrap();
+
+    drop(Running::start(&home.path()));
+
+    let guide = fs::read_to_string(&file).unwrap();
+    assert!(guide.ends_with(lustrum_guide::GUIDE), "{guide}");
+
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    let running = Running::start(&home.path());
+    assert!(
+        running.log().contains("the agent guide isn't written there"),
+        "{}",
+        running.log()
+    );
+}

@@ -2,6 +2,7 @@
 //!
 //! A program that uses [`Supervisor`] or [`Daemon`] must also be able to run as [`WorkerMode`], or name one that can.
 
+mod agent_guide;
 #[cfg(test)]
 mod captured_log;
 mod collecting;
@@ -23,6 +24,7 @@ mod status;
 mod supervisor;
 mod worker;
 
+pub use agent_guide::write_agent_guide;
 pub use collecting::{CollectError, Inbox, Stopper};
 pub use config::{Config, ConfigError, UnknownKey, Warning};
 pub use daemon::{Daemon, StartError};

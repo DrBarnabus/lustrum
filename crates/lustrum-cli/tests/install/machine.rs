@@ -292,6 +292,10 @@ impl Machine {
         files.into()
     }
 
+    pub fn agent_guide(&self) -> PathBuf {
+        self.config().join("AGENTS.md")
+    }
+
     /// Apart from those that belong to the test of PATH, and to other programs that the scripts use.
     #[track_caller]
     pub fn assert_has_no_file(&self) {
