@@ -53,6 +53,8 @@ pub const MOST_TOOL_CALLS_IN_A_MESSAGE: u8 = 20;
 pub struct TokenCurves {
     pub input_of_four: f64,
     pub cache_read: Curve,
+    /// How often what an earlier message left in the cache is nearly all gone, and has to be written again.
+    pub expired_cache: f64,
     pub cache_write: Curve,
     pub output: Curve,
     pub thinking: Curve,
@@ -69,6 +71,7 @@ pub const MAIN_TOKENS: TokenCurves = TokenCurves {
         (0.99, 520_000.0),
         (1.0, 570_000.0),
     ],
+    expired_cache: 0.002,
     cache_write: &[
         (0.0, 0.0),
         (0.1, 340.0),
@@ -114,6 +117,7 @@ pub const SUBAGENT_TOKENS: TokenCurves = TokenCurves {
         (0.99, 490_000.0),
         (1.0, 570_000.0),
     ],
+    expired_cache: 0.02,
     cache_write: &[
         (0.0, 0.0),
         (0.1, 570.0),
@@ -328,7 +332,7 @@ pub const TOOLS: &[ToolProfile] = &[
         exact_percent: 0.0,
         milliseconds: curve!(5, 10, 30, 130, 27_000, 110_000),
         input_bytes: curve!(50, 69, 100, 150, 170, 190),
-        result_bytes: curve!(100, 1_800, 9_700, 220_000, 490_000, 670_000),
+        result_bytes: curve!(100, 1_800, 9_700, 100_000, 490_000, 670_000),
     },
     ToolProfile {
         name: "Grep",

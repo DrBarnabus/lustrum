@@ -33,7 +33,13 @@ impl Usage {
             Cache::Grown(read) => {
                 let read = read.min(proportions::MOST_CONTEXT - 4);
                 let written = rng.draw(curves.cache_write);
-                (read, written.min(proportions::MOST_CONTEXT - read - input))
+                let written = written.min(proportions::MOST_CONTEXT - read - input);
+                let missed = if rng.chance(curves.expired_cache) {
+                    read * 19 / 20
+                } else {
+                    0
+                };
+                (read - missed, written + missed)
             }
         };
         let unit = rng.unit();

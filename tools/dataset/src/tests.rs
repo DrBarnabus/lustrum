@@ -731,6 +731,7 @@ fn threads(spec: Spec) -> HashMap<ThreadKey, ThreadSeen> {
 #[test]
 fn context_opens_full_grows_and_is_compacted() {
     let mut compactions = 0;
+    let (mut messages, mut expired_caches) = (0, 0);
     for (key, thread) in threads(Spec::new(11, 100_000)) {
         let first = thread.messages.values().next().unwrap();
         assert!(first.0 >= 6_000, "{key:?} opens with {}", first.0);
@@ -751,13 +752,20 @@ fn context_opens_full_grows_and_is_compacted() {
                 read_before = 0;
             }
             if let Some(read) = read {
-                assert!(read >= read_before, "{key:?}");
-                read_before = read;
+                messages += 1;
+                if read >= read_before {
+                    read_before = read;
+                } else {
+                    assert!(read * 10 < context, "{key:?}");
+                    expired_caches += 1;
+                }
             }
             previous_at = at + 1;
         }
     }
     assert!(compactions > 10);
+    let per_thousand = expired_caches * 1_000 / messages;
+    assert!((8..=18).contains(&per_thousand), "{per_thousand}");
 }
 
 #[test]
@@ -947,6 +955,6 @@ fn every_platform_generates_the_same_data() {
     let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(
         digest,
-        "ba43bd3b0d939ce25d4ac9c93adfeff36e1e421a241638f6cd11d4cd21b08591"
+        "9c225d12de3bde21350a300117ea6be40a8ad2689c4350cd6343a0bec656e83c"
     );
 }

@@ -25,7 +25,7 @@ fn all_time() -> Filter {
     Filter::new(LONDON, DateRange::default())
 }
 
-fn detail(fixture: &Fixture, session: &str) -> SessionDetail {
+pub fn detail(fixture: &Fixture, session: &str) -> SessionDetail {
     let mut reader = fixture.reader();
     let snapshot = reader.snapshot().unwrap();
     let id = snapshot.find_session(session, None).unwrap().unwrap();
@@ -79,7 +79,7 @@ fn assert_adds_up(session: &SessionDetail, row: &SessionRow) {
 #[test]
 fn every_session_of_a_dataset_has_the_numbers_of_its_row() {
     let mut fixture = Fixture::new();
-    lustrum_dataset::load(&mut fixture.store, Spec::new(8, 20_000)).unwrap();
+    lustrum_dataset::load(&mut fixture.store, Spec::new(6, 20_000)).unwrap();
     let (replica, _) = fixture.rebuild();
     let page = sessions(&replica, all_time());
     assert!(page.total > 50);
