@@ -83,6 +83,7 @@ tests![
     a_client_that_is_kept_from_the_service_is_told_so,
     a_client_waits_for_an_upgrade,
     a_client_waits_for_the_upgrade_of_an_older_service,
+    a_service_that_is_not_older_is_used_during_an_upgrade,
     a_marker_that_was_left_behind_is_ignored,
     a_restart_replaces_the_service_and_starts_one_that_does_not_run,
 ];
@@ -516,6 +517,17 @@ fn a_client_waits_for_the_upgrade_of_an_older_service() {
         eventually("the older service has ended", || older.has_ended());
         installation.only_service();
     }
+}
+
+fn a_service_that_is_not_older_is_used_during_an_upgrade() {
+    let installation = Installation::new();
+    success_of(installation.client("connect"));
+    let service = installation.only_service();
+    fs::write(installation.program("lustrumd.upgrading"), "").unwrap();
+
+    success_of(installation.client("connect"));
+
+    assert_eq!(installation.only_service(), service);
 }
 
 fn a_marker_that_was_left_behind_is_ignored() {
