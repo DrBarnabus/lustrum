@@ -1005,6 +1005,26 @@ fn a_session_says_whether_something_is_being_imported_and_none_is_unknown_until_
     assert!(is_refused(pending.wait(), RequestError::UnknownSession));
 }
 
+#[test]
+fn a_session_says_that_an_import_is_under_way_if_one_begins_or_ends_while_it_is_read() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let sessions = service.sessions.as_ref().unwrap();
+    let desk = sessions.desk(service.inbox.syncer(), Arc::clone(&service.changes));
+
+    for was_importing in [true, false] {
+        service.importing(was_importing);
+        let is_wanted = || {
+            service.importing(!was_importing);
+            true
+        };
+        let answer = desk.answer(&session_request("session-1", false), None, is_wanted);
+
+        let (_, freshness) = answer.unwrap();
+        assert!(freshness.is_importing, "{was_importing}");
+    }
+}
+
 fn begun(sources: &[&str]) -> SyncNews {
     SyncNews::Begun {
         sources: sources.iter().map(|source| (*source).to_owned()).collect(),

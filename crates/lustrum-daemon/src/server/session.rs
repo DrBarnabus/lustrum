@@ -68,10 +68,10 @@ impl SessionDesk {
             None => None,
         };
         self.read(|store| {
+            let was_importing = self.changes.freshness().is_importing;
             if !is_wanted() {
                 return Ok(Err(RequestError::Superseded));
             }
-            let was_importing = self.changes.freshness().is_importing;
             let snapshot = store.snapshot()?;
             let id = snapshot.find_session(&request.id, request.agent_type.as_deref())?;
             // Not before the snapshot was read, because that can already have a part of what a new source has.
