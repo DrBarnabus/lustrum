@@ -229,6 +229,7 @@ fn the_day_of_the_comparison_must_fit_the_versions() {
     assert_eq!(compared_on(0), ["`compared` is before the day of `litellm_commit`."]);
     let too_late = "`compared` is after a version that is newer than `litellm_commit`.";
     assert_eq!(compared_on(3), [too_late]);
+    assert_eq!(compared_on(20), [too_late]);
     assert_eq!(compared_on(21), [too_late, "`compared` is in the future."]);
 }
 
