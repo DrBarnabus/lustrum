@@ -300,6 +300,16 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_begins_as_another_ends_owns_what_follows_whichever_is_greater() {
+        for (first, second) in [(1, 2), (2, 1)] {
+            let mut strand = Strand::default();
+            strand.add_message(first, 0, 2 * MINUTE);
+            strand.add_message(second, 2 * MINUTE, 3 * MINUTE);
+            assert_eq!(in_minutes(strand.finish()), [(0, 2, Some(first)), (2, 3, Some(second))]);
+        }
+    }
+
+    #[test]
     fn a_duration_counts_only_from_the_start_of_its_turn() {
         let worked = |started_at: Option<i64>, ended_at: i64| {
             let mut strand = Strand::<i64>::default();
