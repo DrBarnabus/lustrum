@@ -160,11 +160,58 @@ fn shown_in_a_terminal(installation: &Installation, arguments: &[&str], last: &s
     }
 }
 
+pub fn a_reindex_is_accepted_and_says_how_to_follow_it() {
+    let installation = installation_with_sources();
+    let how_to_follow = "again. `lustrum status` shows when it has ended.\n";
+
+    let all = success_of(&run(&installation, &["reindex"]));
+    assert_eq!(all, format!("Reading the files of all sources {how_to_follow}"));
+
+    let one = success_of(&run(
+        &installation,
+        &["reindex", "--source", "home", "--since", "2026-01-31"],
+    ));
+    assert_eq!(
+        one,
+        format!("Reading the files of source home since 2026-01-31 {how_to_follow}")
+    );
+
+    let json = success_of(&run(&installation, &["reindex", "--since", "all", "--json"]));
+    assert_eq!(
+        json,
+        "{\"schema_version\":1,\"reindex\":{\"source\":null,\"since\":null}}\n"
+    );
+
+    let mut today = installation.lustrum(&["reindex", "--since", "today", "--json"]);
+    let today = success_of(&today.env("TZ", "Europe/London").output().unwrap());
+    assert!(today.contains(r#""since":"2"#), "{today}");
+
+    let shown = shown_in_a_terminal(&installation, &["reindex"], "has ended.");
+    assert!(shown.contains("Reading the files of all sources"), "{shown:?}");
+}
+
+pub fn an_unknown_source_is_not_found() {
+    let installation = installation_with_sources();
+
+    for arguments in [
+        ["reindex", "--source", "barn"].as_slice(),
+        &["reindex", "--source", "barn", "--json"],
+    ] {
+        let error = failure_of(&run(&installation, arguments), 4);
+
+        assert_eq!(
+            error,
+            "error: there is no source named barn\nThe sources are: home, shed\n"
+        );
+    }
+}
+
 pub fn arguments_that_make_no_sense_are_refused() {
     let installation = Installation::collecting();
 
     for arguments in [
-        ["status", "--limit", "many"].as_slice(),
+        ["reindex", "--since", "14d"].as_slice(),
+        &["reindex", "--since", "2026-02-30"],
         &["status", "--limit", "0"],
         &["status", "--since", "7d"],
     ] {
@@ -200,13 +247,15 @@ pub fn a_time_zone_without_a_name_is_taken_as_utc_with_a_warning() {
         String::from_utf8(output.stderr).unwrap()
     };
 
-    let warning = run_there(&["status"]);
+    for arguments in [["reindex", "--since", "7d"].as_slice(), &["status"]] {
+        let warning = run_there(arguments);
 
-    assert!(
-        warning.starts_with("warning: ") && warning.contains("Set TZ"),
-        "{warning}"
-    );
-    assert_eq!(warning.lines().count(), 1, "{warning}");
+        assert!(
+            warning.starts_with("warning: ") && warning.contains("Set TZ"),
+            "{warning}"
+        );
+        assert_eq!(warning.lines().count(), 1, "{warning}");
+    }
     assert_eq!(run_there(&["status", "--json"]), "");
 }
 
@@ -216,7 +265,7 @@ pub fn an_output_that_cannot_be_written_is_a_failure() {
     let file = installation.folder("output");
     fs::write(&file, "").unwrap();
 
-    for arguments in [["status"].as_slice(), &["status", "--json"]] {
+    for arguments in [["status"].as_slice(), &["status", "--json"], &["reindex"]] {
         // Linux has a device that is always full. Windows refuses to write to what was opened for reading.
         let output = if cfg!(windows) {
             fs::File::open(&file).unwrap()
@@ -235,7 +284,7 @@ pub fn a_closed_output_is_no_failure() {
     let installation = installation_with_sources();
     success_of(&run(&installation, &["status"]));
 
-    for arguments in [["status"].as_slice(), &["status", "--json"]] {
+    for arguments in [["status"].as_slice(), &["status", "--json"], &["reindex"]] {
         let mut command = installation.lustrum(arguments);
         let mut client = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         drop(client.stdout.take());

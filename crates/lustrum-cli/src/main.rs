@@ -2,6 +2,7 @@ mod connection;
 mod dates;
 mod failure;
 mod output;
+mod reindex;
 mod service;
 mod status;
 
@@ -9,7 +10,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::{output::Format, service::ServiceCommand};
+use crate::{dates::DateArgument, output::Format, service::ServiceCommand};
 
 const DEFAULT_LIMIT: u32 = 10;
 
@@ -29,6 +30,17 @@ enum Command {
         output: OutputArguments,
         #[command(flatten)]
         list: ListArguments,
+    },
+    /// Have the files that are still there read again from the start.
+    Reindex {
+        /// Only the source of this name.
+        #[arg(long, value_name = "NAME")]
+        source: Option<String>,
+        /// Only files with anything that may have happened since then: today, 7d, 30d, all or YYYY-MM-DD.
+        #[arg(long, value_name = "DATE")]
+        since: Option<DateArgument>,
+        #[command(flatten)]
+        output: OutputArguments,
     },
     /// Control the background service, which collects the data.
     #[command(subcommand)]
@@ -52,6 +64,7 @@ struct ListArguments {
 fn main() -> ExitCode {
     let done = match Arguments::parse().command {
         Command::Status { output, list } => status::run(Format::choose(output.json), list.limit),
+        Command::Reindex { source, since, output } => reindex::run(source, since, Format::choose(output.json)),
         Command::Service(command) => service::run(&command),
     };
     match done {

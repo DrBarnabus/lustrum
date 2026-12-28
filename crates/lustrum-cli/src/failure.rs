@@ -28,6 +28,10 @@ impl Failure {
         Self::new(UNEXPECTED, message.into(), Some(next_step.into()))
     }
 
+    pub fn not_found(message: impl Into<String>, next_step: impl Into<String>) -> Self {
+        Self::new(NOT_FOUND, message.into(), Some(next_step.into()))
+    }
+
     fn new(code: u8, message: String, next_step: Option<String>) -> Self {
         Self {
             code,
@@ -119,7 +123,7 @@ mod tests {
 
     #[test]
     fn what_an_error_names_cannot_change_what_the_terminal_shows() {
-        let failure = Failure::unexpected("no source named a\u{1b}[2J\u{202e}", "The sources are: b\nc");
+        let failure = Failure::not_found("no source named a\u{1b}[2J\u{202e}", "The sources are: b\nc");
 
         assert_eq!(failure.text(), "error: no source named a [2J\nThe sources are: b c\n");
     }

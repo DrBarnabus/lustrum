@@ -16,7 +16,7 @@ pub fn run(format: Format, limit: u32) -> Result<(), Failure> {
     if format == Format::Json {
         output::json("status", &status)
     } else {
-        output::print(&blocks(&status, dates::local_zone()), format)
+        output::print(&blocks(&status, &dates::local_zone().zone), format)
     }
 }
 

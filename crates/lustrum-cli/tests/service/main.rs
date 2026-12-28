@@ -49,6 +49,8 @@ tests![
     status_is_compact_text_when_it_is_piped,
     status_is_one_object_as_json,
     status_is_a_table_with_colour_in_a_terminal,
+    a_reindex_is_accepted_and_says_how_to_follow_it,
+    an_unknown_source_is_not_found,
     arguments_that_make_no_sense_are_refused,
     a_service_that_cannot_be_reached_may_be_kept_out_by_a_sandbox,
     a_time_zone_without_a_name_is_taken_as_utc_with_a_warning,

@@ -100,10 +100,13 @@ If you turn it off again, nothing more is downloaded, but the prices that were s
 | Command | |
 |---|---|
 | `lustrum status` | Shows what is wrong, then the sources and how far they are imported, prices and folders |
+| `lustrum reindex` | Has the files that are still there read again from the start. What is stored from others is kept. |
 
-`status` starts the service if it isn't running. In a terminal it prints tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` it prints one object with a `schema_version`, and times in UTC. Other times and all dates are local, or in UTC with a warning if the name of the system's time zone can't be told. Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes, up to the 100 that the service gives. The list of sources is always complete.
+`reindex` returns as soon as the service has accepted it, and `status` shows when it has ended. `--source NAME` limits it to one source, and `--since DATE` to files with anything that may have happened since then, where the date is `today`, `7d` or `30d` for that many local days including today, `all`, or `YYYY-MM-DD`. Without it, every file is read.
 
-The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid arguments, 3 if the service couldn't be started or reached, and 4 if something that you named wasn't found. A sandbox that an agent runs in can keep `lustrum` from reaching the service, so exclude it from the sandbox.
+Both start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, or in UTC with a warning if the name of the system's time zone can't be told. Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes, up to the 100 that the service gives. The list of sources is always complete.
+
+The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid arguments, 3 if the service couldn't be started or reached, and 4 if something that you named wasn't found, such as a source. A sandbox that an agent runs in can keep `lustrum` from reaching the service, so exclude it from the sandbox.
 
 ## Controlling the service
 
