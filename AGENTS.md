@@ -49,5 +49,21 @@ Keep `README.md` true to what the project does today. A change that alters what 
 
 ## Git
 
-- Conventional Commits, one change per commit.
+- Conventional Commits, one change per commit. They decide the [version](#versions).
 - Pull requests use the template.
+
+## Versions
+
+Every build works out its version from Git: the tag of the last release, the commits since then, and their number, as in `0.1.1-preview.9+b5bcc5f`. Never edit a version. The one in `Cargo.toml` stays at 0.0.0, and a build script replaces it. A crate that uses `CARGO_PKG_VERSION` or clap's `version` needs that build script too, or it says 0.0.0: copy `build.rs` from `lustrum-cli`, with its build dependency.
+
+The largest change since the last release decides what the next one is called:
+
+| Commit | Before 1.0 | From 1.0 on |
+|---|---|---|
+| `feat!:`, any other type with `!`, or a `BREAKING CHANGE:` footer | 0.1.4 to 0.2.0 | 1.2.3 to 2.0.0 |
+| `feat:` | 0.1.4 to 0.1.5 | 1.2.3 to 1.3.0 |
+| Any other | 0.1.4 to 0.1.5 | 1.2.3 to 1.2.4 |
+
+- **Mark a commit as breaking if users must act,** and say in its body what they must do. Examples are a command, option or configuration key that is renamed or removed, and JSON output that changes its shape. A change of the protocol or the database needs none, because Lustrum replaces its own service and migrates its own database.
+- **A release is an annotated tag** on `main`, such as `v0.1.1`, with the version that the previews before it have named. 1.0.0 is the exception: only its tag brings it. Never create or push such a tag unless asked.
+- **Without Git's data** a build is 0.0.0, which is older than every other. `LUSTRUM_VERSION` sets the version by hand.
