@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    env, fs,
     io::{Read, Write},
     process::{Output, Stdio},
     sync::{Arc, Mutex},
@@ -135,6 +135,7 @@ fn shown_in_a_terminal(installation: &Installation, arguments: &[&str], last: &s
     let lustrum = installation.lustrum(arguments);
     let mut command = CommandBuilder::new(lustrum.get_program());
     command.args(lustrum.get_args());
+    command.cwd(env::temp_dir());
     for (name, value) in lustrum.get_envs() {
         match value {
             Some(value) => command.env(name, value),
