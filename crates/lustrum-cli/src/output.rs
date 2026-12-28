@@ -254,13 +254,14 @@ fn terminal_text(blocks: &[Block]) -> String {
 
 fn write_omitted(text: &mut String, table: &Table) {
     if table.omitted > 0 {
-        let hint = if table.limit_shows_more {
-            "; --limit shows more"
-        } else {
-            ""
-        };
-        let _ = writeln!(text, "({} more{hint})", table.omitted);
+        let _ = writeln!(text, "{}", left_out(table.omitted, table.limit_shows_more));
     }
+}
+
+/// The line that says how much of a list isn't shown.
+pub fn left_out(omitted: u64, limit_shows_more: bool) -> String {
+    let hint = if limit_shows_more { "; --limit shows more" } else { "" };
+    format!("({omitted} more{hint})")
 }
 
 fn colours_of(tone: Tone) -> Option<(anstyle::AnsiColor, Color)> {

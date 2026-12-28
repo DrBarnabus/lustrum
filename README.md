@@ -10,7 +10,7 @@ Lustrum reads the session files Claude Code already writes and turns them into n
 - **`lustrum-app`**: a native desktop app built with [GPUI](https://gpui.rs).
 - **`lustrumd`**: a background service that collects the data and answers both.
 
-Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service).
+Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [show what a session did](#sessions), [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service).
 
 ## Principles
 
@@ -112,6 +112,45 @@ If you turn it off again, nothing more is downloaded, but the prices that were s
 
 `reindex` returns as soon as the service has accepted it, and `status` shows when it has ended. `--source NAME` limits it to one source, and `--since DATE` to files with anything that may have happened since then, where the date is `today`, `7d` or `30d` for that many local days including today, `all`, or `YYYY-MM-DD`. Without it, every file is read.
 
+## Sessions
+
+`lustrum session ID` shows what one session cost, what it did and what was inefficient in it. Without an ID it means the session that it runs in, so an agent in Claude Code can ask about itself. It reads what is new in the session first, so calls made moments ago are included, and warns if it couldn't do so in time.
+
+```console
+$ lustrum session
+title: Prune the orchard
+session 5e550000-0000-4000-8000-000000000001, orchard
+2026-12-28 10:00 to 2026-12-28 11:14 (Europe/London)
+cost $2.31, API-equivalent
+tokens: 41.2k input, 30.1k output, 2.8M cache read, 210k cache write, cache hit rate 91.8%
+context size 88.0k, active 24m 10s, subagents 3m 30s combined
+tool calls: 57, of which 4 failed and 1 denied
+slowest, of 57 tool calls
+   time  tool  descriptor   thread       at
+ 3m 18s  Bash  cargo build  main thread  12-28 10:02
+   ...
+largest results, of 57 tool calls
+     size  tool  descriptor        thread       at
+ 120.0 kB  Bash  cargo tree        main thread  12-28 10:41
+   ...
+by subagent
+ thread                                       model           cost  tokens   active
+ main thread                                  claude-alder-9  $2.02    2.6M  21m 05s
+ subagent general-purpose a0b1c2d3e4f5a6b7c   claude-larch-9  $0.29    470k   3m 30s
+findings:
+- oversized-result, main thread, 12-28 10:41: a result of Bash was 120.0 kB
+- slow-tool, main thread, 12-28 10:02: Bash `cargo build` took 3m 18s
+rules:
+oversized-result: A tool returned a very large result.
+slow-tool: A tool call ran for a long time.
+```
+
+- **The two lists of calls** have at most five each. Neither counts denied calls. The slowest ones leave out tools that wait for a person or a subagent, and a time is marked with `*` if it may include waiting for permission or for earlier calls.
+- **By subagent** has the main thread first and then the most costly. Its costs and tokens add up to the totals, but active time can be more than the total, because threads work at the same time. It is left out if there is no subagent.
+- **Findings** come from fixed rules: calls of one tool with the same descriptor failing several times, a very large result, a file read again and again, a low cache hit rate, repeated compaction and a slow tool call. Only a low cache hit rate has a cost, which is the most that could have been saved. The service gives at most 100 findings of a session.
+
+`--limit ROWS` changes how many subagents and findings are shown, and `--json` also lists the calls involved in each finding. Inside WSL the session's ID isn't handed to `lustrum.exe`, so give it: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
+
 ## Reports
 
 `lustrum report --by day|project|branch|model|tool|skill|subagent` adds up what was used, for each row and in total:
@@ -142,11 +181,11 @@ An option other than the dates can be given more than once, and any of its value
 
 ## Output and exit codes
 
-`status`, `reindex`, `report` and `prices` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
+`status`, `reindex`, `session`, `report` and `prices` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
 
 Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes. `status` gets at most 100 entries of a list from the service, but its list of sources is always complete.
 
-The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid arguments, 3 if the service couldn't be started or reached, and 4 if something that you named wasn't found, such as a source or a project. A sandbox that an agent runs in can keep `lustrum` from reaching the service, so exclude it from the sandbox.
+The exit code is 0 for success, 1 for an unexpected failure, 2 for invalid arguments, 3 if the service couldn't be started or reached, and 4 if something that you named wasn't found, such as a source, a project or a session. A sandbox that an agent runs in can keep `lustrum` from reaching the service, so exclude it from the sandbox.
 
 ## For agents
 

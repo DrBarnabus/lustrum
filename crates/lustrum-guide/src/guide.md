@@ -4,6 +4,12 @@
 
 Use it when you are asked about usage, cost or efficiency. Don't check yourself unprompted, because reading the answer spends the user's tokens.
 
+## Your session
+
+`lustrum session` answers in one call what your own session has cost: tokens, context size, tool calls with the slowest and the largest, each subagent, and findings. In a subagent, it means the parent's whole session. `lustrum session ID` asks about another.
+
+Findings come from fixed rules, which the output describes. A cost on one is the most that could have been saved, so say "at most".
+
 ## Commands
 
 A background service answers them, and they start it if needed. Piped output is compact. Add `--json` only to parse it. Lists show 10 rows, and `--limit` changes that. `--help` after a command explains its options.
@@ -70,7 +76,7 @@ Without any `[[source]]`, the only source is `default`, which is `CLAUDE_CONFIG_
 
 ## WSL
 
-Lustrum runs on Windows, and a Linux program can't reach it. Inside WSL, run `lustrum.exe` in place of `lustrum`, for example `lustrum.exe guide`. That needs `~/.local/bin` of Windows on the Windows `PATH`.
+Lustrum runs on Windows, and a Linux program can't reach it. Inside WSL, run `lustrum.exe` in place of `lustrum`, for example `lustrum.exe guide`. That needs `~/.local/bin` of Windows on the Windows `PATH`. WSL doesn't hand variables to Windows programs, so give your session's ID: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
 
 ## Sandbox
 

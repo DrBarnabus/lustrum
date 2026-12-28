@@ -47,6 +47,23 @@ pub fn today_in(zone: &TimeZone, now: Timestamp) -> Date {
     zone.to_datetime(now).date()
 }
 
+/// As RFC 3339, or `None` for a time that is too far in the past or future to be written.
+pub fn utc(at: i64) -> Option<String> {
+    Timestamp::from_millisecond(at).ok().map(|at| at.to_string())
+}
+
+/// A time within lists, without its year.
+pub const SHORT_TIME: &str = "%m-%d %H:%M";
+
+/// A time that may be unknown, written in `zone` by a `strftime` pattern.
+pub fn local(at: Option<i64>, zone: &TimeZone, pattern: &str) -> String {
+    let at = at.and_then(|at| Timestamp::from_millisecond(at).ok());
+    at.map_or_else(
+        || "an unknown time".to_owned(),
+        |at| zone.to_datetime(at).strftime(pattern).to_string(),
+    )
+}
+
 /// A time zone that the service knows by its IANA name.
 #[derive(Debug, Clone)]
 pub struct LocalZone {

@@ -3,6 +3,9 @@ use strum::{IntoStaticStr, VariantArray};
 
 use crate::named::named;
 
+/// The agent type of Claude Code, as sources and sessions have it.
+pub const CLAUDE_CODE: &str = "claude-code";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub name: String,

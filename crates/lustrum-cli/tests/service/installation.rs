@@ -190,6 +190,8 @@ impl Installation {
         lustrum
             .args(arguments)
             .env_remove("LUSTRUM_LOG")
+            // That of an agent which runs the tests.
+            .env_remove("CLAUDE_CODE_SESSION_ID")
             .env("LUSTRUM_HOME", self.home.path())
             .env("CLAUDE_CONFIG_DIR", self.folder("claude"))
             .env(REGISTRY, self.registry())

@@ -8,9 +8,7 @@ use std::collections::{HashMap, HashSet};
 use lustrum_model as model;
 use serde::Serialize;
 
-use crate::{filters::Chosen, output::List};
-
-const NANODOLLARS_PER_DOLLAR: f64 = 1e9;
+use crate::{filters::Chosen, output::List, project::Project, spent::Spent};
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -42,14 +40,6 @@ pub struct Filter {
     pub worktrees: Vec<Option<String>>,
     pub models: Vec<Option<String>>,
     pub sources: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Project {
-    pub name: String,
-    pub path: String,
-    /// `None` for this machine.
-    pub host: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -110,24 +100,10 @@ pub struct Subagent {
 
 #[derive(Debug, Serialize)]
 pub struct Usage {
-    /// `None` if there was usage and none of it could be priced.
-    pub cost_usd: Option<f64>,
-    /// The tokens of the calls that aren't in `cost_usd`.
-    pub unpriced_tokens: u64,
-    pub total_tokens: u64,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    /// Already counted in `output_tokens`. `None` if no call says.
-    pub thinking_tokens: Option<u64>,
-    pub cache_read_tokens: u64,
-    pub cache_write_5m_tokens: u64,
-    pub cache_write_1h_tokens: u64,
-    /// From 0 to 1, or `None` without input.
-    pub cache_hit_rate: Option<f64>,
+    #[serde(flatten)]
+    pub spent: Spent,
     pub sessions: u64,
     pub active_ms: u64,
-    #[serde(skip)]
-    pub cost_nanodollars: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -175,7 +151,7 @@ impl Report {
         let mut projects = projects.iter();
         let projects = keys
             .iter()
-            .map(|key| key.as_ref().and_then(|_| projects.next()).map(project_of))
+            .map(|key| key.as_ref().and_then(|_| projects.next()).map(Project::of))
             .collect();
         let mut shared_names = HashSet::new();
         let (period, numbers) = match report {
@@ -229,7 +205,9 @@ impl Report {
 
     pub fn is_empty(&self) -> bool {
         match &self.numbers {
-            Numbers::Usage { totals, .. } => totals.total_tokens == 0 && totals.sessions == 0 && totals.active_ms == 0,
+            Numbers::Usage { totals, .. } => {
+                totals.spent.total_tokens == 0 && totals.sessions == 0 && totals.active_ms == 0
+            }
             Numbers::Tools { totals, .. } => totals.calls == 0,
         }
     }
@@ -247,14 +225,6 @@ fn shared_names_of(rows: &[model::UsageRow]) -> HashSet<String> {
         .collect()
 }
 
-fn project_of(project: &model::Project) -> Project {
-    Project {
-        name: project.display_name.clone(),
-        path: project.root_path.clone(),
-        host: project.host.clone(),
-    }
-}
-
 fn usage_row_of(row: model::UsageRow) -> UsageRow {
     let model::UsageRow { group, totals } = row;
     UsageRow {
@@ -267,10 +237,10 @@ fn group_of(group: model::Group) -> Group {
     match group {
         model::Group::Day(day) => Group::Day { day: day.to_string() },
         model::Group::Project(project) => Group::Project {
-            project: project.as_ref().map(project_of),
+            project: project.as_ref().map(Project::of),
         },
         model::Group::Branch { project, branch } => Group::Branch {
-            project: project.as_ref().map(project_of),
+            project: project.as_ref().map(Project::of),
             branch,
         },
         model::Group::Model(model) => Group::Model { model },
@@ -284,28 +254,14 @@ fn group_of(group: model::Group) -> Group {
 
 fn usage_of(totals: model::Totals) -> Usage {
     let model::Totals {
-        usage: model::Usage { cost, tokens },
+        usage,
         sessions,
         active_ms,
     } = totals;
-    let model::Cost {
-        nanodollars,
-        unpriced_tokens,
-    } = cost;
     Usage {
-        cost_usd: nanodollars.map(|nanodollars| nanodollars as f64 / NANODOLLARS_PER_DOLLAR),
-        unpriced_tokens,
-        total_tokens: tokens.total(),
-        input_tokens: tokens.input,
-        output_tokens: tokens.output,
-        thinking_tokens: tokens.thinking,
-        cache_read_tokens: tokens.cache_read,
-        cache_write_5m_tokens: tokens.cache_write_5m,
-        cache_write_1h_tokens: tokens.cache_write_1h,
-        cache_hit_rate: tokens.cache_hit_rate(),
+        spent: Spent::of(usage),
         sessions,
         active_ms,
-        cost_nanodollars: nanodollars,
     }
 }
 

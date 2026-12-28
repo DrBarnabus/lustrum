@@ -44,7 +44,7 @@ pub use session::{
     TurnDetail,
 };
 pub use sessions::{Direction, SessionColumn, SessionKey, SessionPage, SessionRow, SessionsRequest};
-pub use source::{Following, PollReason, Remaining, Source, SourceItem, SourceMode, SourceState};
+pub use source::{CLAUDE_CODE, Following, PollReason, Remaining, Source, SourceItem, SourceMode, SourceState};
 pub use status::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationStatus, ConfigurationWarning,
     ConfigurationWarningKind, FirstOf, MalformedLines, Place, PricesProblem, PricesStatus, ReindexRequest,

@@ -21,10 +21,10 @@ const SECOND_SESSION: &str = "5e550000-0000-4000-8000-000000000002";
 const THIRD_SESSION: &str = "5e550000-0000-4000-8000-000000000003";
 
 /// Each call costs $0.042: 1,000 input, 2,000 output, 10,000 cache read and 1,000 written for an hour.
-const PRICES: &str = "[prices.models.\"claude-alder-9\"]\ninput = 3.0\noutput = 15.0\ncache_read = 0.3\n\
+pub const PRICES: &str = "[prices.models.\"claude-alder-9\"]\ninput = 3.0\noutput = 15.0\ncache_read = 0.3\n\
                       cache_write_5m = 3.75\ncache_write_1h = 6.0\n";
 
-fn made_up(path: &str) -> String {
+pub fn made_up(path: &str) -> String {
     if cfg!(windows) {
         format!(r"C:\lustrum-made-up\{}", path.replace('/', r"\"))
     } else {
@@ -37,7 +37,7 @@ fn worktree() -> String {
 }
 
 /// A record as it would be written in another folder, on another branch and day, by another session.
-fn moved(record: &str, session: &str, directory: &str, branch: &str, day: &str) -> String {
+pub fn moved(record: &str, session: &str, directory: &str, branch: &str, day: &str) -> String {
     let directory = serde_json::to_string(directory).unwrap();
     record
         .replace(fixtures::SESSION, session)
@@ -46,7 +46,7 @@ fn moved(record: &str, session: &str, directory: &str, branch: &str, day: &str) 
         .replace("2026-03-02T", &format!("{day}T"))
 }
 
-fn usual() -> String {
+pub fn usual() -> String {
     fixtures::usage(1_000, 2_000, 10_000, 0, 1_000, 0)
 }
 
@@ -129,7 +129,7 @@ fn installation_with_barn_at(barn: &str) -> Installation {
     installation
 }
 
-fn wait_for_the_import(installation: &Installation) {
+pub fn wait_for_the_import(installation: &Installation) {
     let started = Instant::now();
     loop {
         let status = success_of(&run(installation, &["status", "--json"]));
@@ -141,7 +141,7 @@ fn wait_for_the_import(installation: &Installation) {
     }
 }
 
-fn run(installation: &Installation, arguments: &[&str]) -> Output {
+pub fn run(installation: &Installation, arguments: &[&str]) -> Output {
     installation.lustrum(arguments).env("TZ", "UTC").output().unwrap()
 }
 
@@ -161,7 +161,7 @@ fn json_report(installation: &Installation, arguments: &[&str]) -> Value {
 }
 
 #[track_caller]
-fn at<'a>(value: &'a Value, place: &str) -> &'a Value {
+pub fn at<'a>(value: &'a Value, place: &str) -> &'a Value {
     value.pointer(place).unwrap()
 }
 

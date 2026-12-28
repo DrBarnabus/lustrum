@@ -47,6 +47,22 @@ pub enum Rule {
 
 named!(Rule);
 
+impl Rule {
+    /// What the rule looks for, as clients show it.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::RepeatedFailure => {
+                "Calls of one tool with the same descriptor failed several times, with no success of such a call in between."
+            }
+            Self::OversizedResult => "A tool returned a very large result.",
+            Self::RepeatedRead => "One file was read several times with no edit in between.",
+            Self::LowCacheHit => "Messages with a large context read little of it from the cache.",
+            Self::ContextPressure => "There was more than one compaction in the session.",
+            Self::SlowTool => "A tool call ran for a long time.",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
     pub session: SessionKey,

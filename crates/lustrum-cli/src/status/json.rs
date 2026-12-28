@@ -3,11 +3,10 @@
 //!
 //! Times are in UTC, as RFC 3339.
 
-use jiff::Timestamp;
 use lustrum_model as model;
 use serde::Serialize;
 
-use crate::output::List;
+use crate::{dates::utc as time, output::List};
 
 #[derive(Debug, Serialize)]
 pub struct Status {
@@ -190,11 +189,6 @@ impl Status {
             }),
         }
     }
-}
-
-/// `None` for a time that is too far in the past or future to be written.
-fn time(at: model::Timestamp) -> Option<String> {
-    Timestamp::from_millisecond(at).ok().map(|at| at.to_string())
 }
 
 fn first_of<T, U>(list: model::FirstOf<T>, limit: usize, convert: impl FnMut(T) -> U) -> List<U> {

@@ -1,11 +1,10 @@
 use std::path::{self, Path, PathBuf};
 
-use lustrum_model::{Source, SourceMode, SourceState};
+use lustrum_model::{CLAUDE_CODE, Source, SourceMode, SourceState};
 
 use super::{ConfigError, Surroundings, file::SourceEntry};
 use crate::same_folder::{find_same, is_spelled_alike};
 
-const CLAUDE_CODE: &str = "claude-code";
 const DEFAULT_NAME: &str = "default";
 
 /// Without any entry, the user's own Claude Code folder is the only source. An empty list means that there is none.

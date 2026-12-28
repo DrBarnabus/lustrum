@@ -5,6 +5,9 @@ use bytesize::ByteSize;
 const NANODOLLARS_PER_DOLLAR: f64 = 1e9;
 const UNITS: [&str; 4] = ["k", "M", "B", "T"];
 
+/// Explains the mark of a time.
+pub const MAY_INCLUDE_WAITING: &str = "* may include waiting for permission or for earlier calls";
+
 pub fn money(nanodollars: u64) -> String {
     let dollars = nanodollars as f64 / NANODOLLARS_PER_DOLLAR;
     if nanodollars == 0 {

@@ -10,8 +10,10 @@ use crate::{
     connection, dates,
     failure::Failure,
     filters::FilterArguments,
-    format,
+    format::{self, MAY_INCLUDE_WAITING},
     output::{self, Block, Column, Format, List, Table, Tone},
+    project::Project as ShownProject,
+    spent::unpriced_warning,
 };
 use json::{Group, Numbers, Report, ToolTotals, Usage};
 
@@ -165,28 +167,13 @@ fn blocks(report: &Report, conditions: Option<String>) -> Vec<Block> {
             ..
         } => {
             usage_blocks(&report.by, &report.shared_names, totals, rows, &mut blocks);
-            if totals.unpriced_tokens > 0 {
-                blocks.push(unpriced_warning(totals.unpriced_tokens, *omitted_unpriced_tokens));
+            if totals.spent.unpriced_tokens > 0 {
+                blocks.push(unpriced_warning(totals.spent.unpriced_tokens, *omitted_unpriced_tokens));
             }
         }
         Numbers::Tools { totals, rows } => tool_blocks(totals, rows, &mut blocks),
     }
     blocks
-}
-
-fn unpriced_warning(tokens: u64, omitted: u64) -> Block {
-    let mut warning = format!(
-        "{} tokens have no known price and aren't in any cost",
-        format::count(tokens)
-    );
-    if omitted > 0 {
-        warning = format!(
-            "{warning}, {} of them in rows that aren't shown",
-            format::count(omitted)
-        );
-    }
-    warning.push_str(". `lustrum prices list` shows the prices");
-    Block::Line(Tone::Warning, warning)
 }
 
 fn usage_blocks(
@@ -196,7 +183,7 @@ fn usage_blocks(
     rows: &List<json::UsageRow>,
     blocks: &mut Vec<Block>,
 ) {
-    let has_unpriced = totals.unpriced_tokens > 0;
+    let has_unpriced = totals.spent.unpriced_tokens > 0;
     let names = group_columns(by);
     let mut columns: Vec<_> = names.iter().map(|name| Column::text(name)).collect();
     columns.extend(["cost", "input", "output", "cache read", "cache write", "hit rate"].map(Column::number));
@@ -207,15 +194,18 @@ fn usage_blocks(
 
     let numbers = |totals: &Usage| {
         let mut cells = vec![
-            totals.cost_nanodollars.map_or_else(|| "-".to_owned(), format::money),
-            format::count(totals.input_tokens),
-            format::count(totals.output_tokens),
-            format::count(totals.cache_read_tokens),
-            format::count(totals.cache_write_5m_tokens + totals.cache_write_1h_tokens),
-            format::percentage(totals.cache_hit_rate),
+            totals
+                .spent
+                .cost_nanodollars
+                .map_or_else(|| "-".to_owned(), format::money),
+            format::count(totals.spent.input_tokens),
+            format::count(totals.spent.output_tokens),
+            format::count(totals.spent.cache_read_tokens),
+            format::count(totals.spent.cache_write_5m_tokens + totals.spent.cache_write_1h_tokens),
+            format::percentage(totals.spent.cache_hit_rate),
         ];
         if has_unpriced {
-            cells.push(format::count(totals.unpriced_tokens));
+            cells.push(format::count(totals.spent.unpriced_tokens));
         }
         cells.push(format::count(totals.sessions));
         cells.push(format::duration(totals.active_ms));
@@ -280,17 +270,15 @@ fn group_columns(by: &str) -> &'static [&'static str] {
 
 fn group_names(group: &Group, shared_names: &HashSet<String>) -> Vec<String> {
     let none = || "(none)".to_owned();
-    let project_name = |project: &Option<json::Project>| {
+    let project_name = |project: &Option<ShownProject>| {
         let Some(project) = project else {
             return none();
         };
-        match &project.host {
-            host if shared_names.contains(&project.name) => {
-                let host = host.as_ref().map(|host| format!(" on {host}"));
-                format!("{} ({}{})", project.name, project.path, host.unwrap_or_default())
-            }
-            Some(host) => format!("{} on {host}", project.name),
-            None => project.name.clone(),
+        if shared_names.contains(&project.name) {
+            let host = project.host.as_ref().map(|host| format!(" on {host}"));
+            format!("{} ({}{})", project.name, project.path, host.unwrap_or_default())
+        } else {
+            project.label()
         }
     };
     match group {
@@ -363,10 +351,7 @@ fn tool_blocks(totals: &ToolTotals, rows: &List<json::ToolRow>, blocks: &mut Vec
         ));
     }
     if totals.may_include_waiting {
-        blocks.push(Block::Line(
-            Tone::Plain,
-            "* may include waiting for permission or for earlier calls".to_owned(),
-        ));
+        blocks.push(Block::Line(Tone::Plain, MAY_INCLUDE_WAITING.to_owned()));
     }
 }
 

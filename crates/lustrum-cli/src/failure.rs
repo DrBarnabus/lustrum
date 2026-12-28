@@ -21,6 +21,7 @@ pub struct Failure {
     code: u8,
     message: String,
     next_step: Option<String>,
+    is_unknown_session: bool,
 }
 
 impl Failure {
@@ -51,7 +52,16 @@ impl Failure {
             code,
             message,
             next_step,
+            is_unknown_session: false,
         }
+    }
+
+    /// Replaces the next step if there is no such session.
+    pub fn with_next_step_if_unknown_session(mut self, next_step: impl Into<String>) -> Self {
+        if self.is_unknown_session {
+            self.next_step = Some(next_step.into());
+        }
+        self
     }
 
     pub fn report(&self) -> ExitCode {
@@ -85,6 +95,7 @@ impl From<ServiceError> for Failure {
 impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
         let message = error.to_string();
+        let is_unknown_session = matches!(error, ClientError::Refused(RequestError::UnknownSession));
         let (code, next_step) = match error {
             // One of these explains the sandbox itself, and the other has another cause.
             ClientError::Connect(ConnectError::Denied | ConnectError::OtherUser) => (UNREACHABLE, None),
@@ -93,16 +104,21 @@ impl From<ClientError> for Failure {
             ClientError::Refused(error) => of_refusal(error),
             _ => (UNEXPECTED, Some("Run `lustrum service restart`, and try again.")),
         };
-        Self::new(code, message, next_step.map(str::to_owned))
+        Self {
+            is_unknown_session,
+            ..Self::new(code, message, next_step.map(str::to_owned))
+        }
     }
 }
 
 fn of_refusal(error: RequestError) -> (u8, Option<&'static str>) {
     match error {
         RequestError::UnknownSource => (NOT_FOUND, Some("`lustrum status` lists the sources.")),
-        RequestError::UnknownSession | RequestError::SessionNotReadYet => {
-            (NOT_FOUND, Some("Check the session ID, and `lustrum status`."))
-        }
+        RequestError::UnknownSession => (NOT_FOUND, Some("Check the session ID, and `lustrum status`.")),
+        RequestError::SessionNotReadYet => (
+            NOT_FOUND,
+            Some("A source is still being read or is out of reach, which `lustrum status` shows. Try again later."),
+        ),
         RequestError::UnknownTimeZone => (
             INVALID_ARGUMENTS,
             Some("Set TZ to a name that the service knows, such as Europe/London."),
@@ -140,6 +156,21 @@ mod tests {
         let failure = Failure::not_found("no source named a\u{1b}[2J\u{202e}", "The sources are: b\nc");
 
         assert_eq!(failure.text(), "error: no source named a [2J\nThe sources are: b c\n");
+    }
+
+    #[test]
+    fn only_a_session_that_there_is_none_of_gets_the_next_step_for_one() {
+        let next_step = |error| {
+            let failure = Failure::from(refused(error)).with_next_step_if_unknown_session("It is this one.");
+            failure.next_step.unwrap()
+        };
+
+        assert_eq!(next_step(RequestError::UnknownSession), "It is this one.");
+        let not_read_yet = next_step(RequestError::SessionNotReadYet);
+        assert!(
+            not_read_yet.starts_with("A source is still being read"),
+            "{not_read_yet}"
+        );
     }
 
     #[test]

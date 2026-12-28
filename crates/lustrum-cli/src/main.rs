@@ -1,15 +1,20 @@
+mod agents;
 mod connection;
 mod dates;
 mod failure;
 mod filters;
+mod finding;
 mod format;
 mod guide;
 mod output;
 mod paths;
 mod prices;
+mod project;
 mod reindex;
 mod report;
 mod service;
+mod session;
+mod spent;
 mod status;
 
 use std::process::ExitCode;
@@ -35,6 +40,16 @@ struct Arguments {
 enum Command {
     /// Show what the service is doing, and what is wrong.
     Status {
+        #[command(flatten)]
+        output: OutputArguments,
+        #[command(flatten)]
+        list: ListArguments,
+    },
+    /// Show what one session cost, what it did and what was inefficient in it.
+    Session {
+        /// The session's ID. Without one, the session that this runs in.
+        #[arg(value_name = "ID")]
+        id: Option<String>,
         #[command(flatten)]
         output: OutputArguments,
         #[command(flatten)]
@@ -90,6 +105,7 @@ struct ListArguments {
 fn main() -> ExitCode {
     let done = match Arguments::parse().command {
         Command::Status { output, list } => status::run(Format::choose(output.json), list.limit),
+        Command::Session { id, output, list } => session::run(id, Format::choose(output.json), list.limit),
         Command::Report {
             by,
             filters,

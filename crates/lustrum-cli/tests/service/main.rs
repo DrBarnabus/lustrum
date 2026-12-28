@@ -14,6 +14,7 @@ mod installation;
 mod prices;
 mod registration;
 mod report;
+mod session;
 
 use std::{
     env,
@@ -30,6 +31,7 @@ use libtest_mimic::{Arguments, Trial};
 use lustrum_protocol::{Client, ClientError, connection::ConnectError};
 use prices::*;
 use report::*;
+use session::*;
 
 const OWN_VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"), " with protocol 2");
 
@@ -93,6 +95,15 @@ tests![
     an_unknown_source_is_not_found_unless_something_counted,
     dates_that_cannot_be_and_an_empty_source_are_refused,
     unpriced_usage_in_rows_that_are_cut_off_is_said,
+    a_session_has_every_number_in_all_three_outputs,
+    a_session_as_json_has_these_fields,
+    a_session_has_the_numbers_of_the_service,
+    a_session_includes_a_call_that_was_made_just_before,
+    without_an_id_the_session_is_the_one_that_this_runs_in,
+    the_session_of_whoever_runs_the_tests_stays_out,
+    an_unknown_session_is_not_found,
+    a_limit_cuts_the_subagents_and_the_findings_of_a_session,
+    a_session_with_nothing_but_a_prompt_has_no_lists,
     #[cfg(any(windows, target_os = "linux"))]
     an_output_that_cannot_be_written_is_a_failure,
     the_service_is_started_stopped_and_restarted,
