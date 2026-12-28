@@ -481,6 +481,79 @@ fn newer_prices_are_in_use_even_if_the_database_fails_right_afterwards() {
     service.stop();
 }
 
+#[test]
+fn a_failure_that_cannot_be_noted_stops_nothing() {
+    let host = Host::new();
+    let service = unpriced(&host);
+    service.client().update_prices().unwrap();
+    service.wait_until("it has begun", |_| host.downloads() == 1);
+    let other = service.database();
+    other
+        .execute_batch(
+            "CREATE TRIGGER fail BEFORE INSERT ON price_check
+             BEGIN SELECT RAISE(ABORT, 'broken'); END",
+        )
+        .unwrap();
+
+    host.answer(Err(DownloadError::TimedOut));
+
+    let problem = service.wait_until_checked().problem.unwrap();
+    assert_eq!(problem.kind, PriceCheckProblem::TimedOut);
+    service.append("home", MAIN, &reply(2, "msg_2"));
+    service.wait_for(MESSAGES, &"msg_1 msg_2".to_owned());
+    assert_eq!(service.log.count("newer prices went could not be stored"), 1);
+    drop(other);
+    service.stop();
+}
+
+/// Has the table begin where an index does, so that only what needs this table finds the damage.
+fn damage(database: &Connection, table: &str) {
+    let version: i64 = database
+        .query_row("PRAGMA schema_version", [], |row| row.get(0))
+        .unwrap();
+    database
+        .execute_batch(&format!(
+            "PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET rootpage = (
+                 SELECT rootpage FROM sqlite_schema WHERE name = 'session_by_change'
+             ) WHERE name = '{table}';
+             PRAGMA schema_version = {};",
+            version + 1
+        ))
+        .unwrap();
+}
+
+fn is_damaged(database: &Connection, table: &str) -> bool {
+    let read = database.query_row(&format!("SELECT max(id) FROM {table}"), [], |row| {
+        row.get::<_, Option<i64>>(0)
+    });
+    read.is_err()
+}
+
+#[test]
+fn damage_that_only_shows_when_newer_prices_are_stored_stops_it() {
+    let newer = Ok(list(&[entry(ALDER, &usual_rates(5))]));
+    for (table, answer) in [("price", newer), ("price_check", Err(DownloadError::TimedOut))] {
+        let host = Host::new();
+        let mut service = unpriced(&host);
+        service.client().update_prices().unwrap();
+        service.wait_until("it has begun", |_| host.downloads() == 1);
+        damage(&service.database(), table);
+        let tables = ["price", "price_check"];
+        assert_eq!(
+            tables.map(|other| is_damaged(&service.database(), other)),
+            tables.map(|other| other == table)
+        );
+
+        host.answer(answer);
+
+        let collecting = service.collecting.take().unwrap();
+        service.wait_until("it has stopped", |_| collecting.is_finished());
+        let error = collecting.join().unwrap().unwrap_err();
+        assert!(matches!(error, CollectError::Damaged(_)), "{table}: {error}");
+    }
+}
+
 const AUTO_UPDATE: &str = "[prices]\nauto_update = true\n";
 const HOUR: i64 = 60 * 60 * 1_000;
 
