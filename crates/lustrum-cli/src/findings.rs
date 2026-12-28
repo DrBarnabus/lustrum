@@ -5,7 +5,7 @@ use lustrum_model::{EfficiencyRequest, SessionKey};
 use crate::{
     connection, dates,
     failure::Failure,
-    filters::FilterArguments,
+    filters::{FilterArguments, WiderPeriod},
     output::{self, Block, Format, Tone},
     project::Project,
     selection, session,
@@ -59,7 +59,7 @@ fn of_filter(filters: &FilterArguments, format: Format, limit: usize) -> Result<
 /// What the text says about the filters, where they chose what is shown.
 struct Asked<'a> {
     conditions: Option<&'a str>,
-    wider_period: Option<&'a str>,
+    wider_period: Option<WiderPeriod>,
     /// Whether the period or a condition leaves anything out.
     is_partial: bool,
 }

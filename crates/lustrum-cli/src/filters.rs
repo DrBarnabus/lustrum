@@ -57,6 +57,23 @@ pub struct Chosen {
     pub notes: Vec<String>,
 }
 
+/// A period that leaves out less than the one that was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WiderPeriod {
+    AllTime,
+    WithoutUntil,
+}
+
+impl WiderPeriod {
+    /// What to try, as a hint words it.
+    pub fn options(self) -> &'static str {
+        match self {
+            Self::AllTime => "--since all",
+            Self::WithoutUntil => "without --until",
+        }
+    }
+}
+
 /// The answer to a question about what the arguments chose.
 pub struct Answered<T> {
     pub chosen: Chosen,
@@ -224,11 +241,11 @@ impl FilterArguments {
     }
 
     /// What to try for a period that leaves out less, if this one leaves out anything.
-    pub fn wider_period(&self) -> Option<&'static str> {
+    pub fn wider_period(&self) -> Option<WiderPeriod> {
         if self.since != DateArgument::All {
-            Some("--since all")
+            Some(WiderPeriod::AllTime)
         } else {
-            self.is_limited().then_some("without --until")
+            self.is_limited().then_some(WiderPeriod::WithoutUntil)
         }
     }
 
@@ -270,10 +287,10 @@ impl FilterArguments {
     }
 }
 
-fn nothing_from(unknown: &[String], configured: &[String], wider_period: Option<&str>) -> Failure {
+fn nothing_from(unknown: &[String], configured: &[String], wider_period: Option<WiderPeriod>) -> Failure {
     let (in_this_period, try_wider) = match wider_period {
-        Some("--since all") => (" in this period", "Try --since all, without --until. "),
-        Some(wider) => (" in this period", &*format!("Try {wider}. ")),
+        Some(WiderPeriod::AllTime) => (" in this period", "Try --since all, without --until. "),
+        Some(WiderPeriod::WithoutUntil) => (" in this period", "Try without --until. "),
         None => ("", ""),
     };
     let sources = if configured.is_empty() {

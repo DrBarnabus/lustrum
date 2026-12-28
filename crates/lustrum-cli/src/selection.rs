@@ -4,7 +4,7 @@ use lustrum_model as model;
 use serde::Serialize;
 
 use crate::{
-    filters::Chosen,
+    filters::{Chosen, WiderPeriod},
     output::{self, Block, Tone},
     project::Project,
 };
@@ -90,8 +90,8 @@ impl Selection {
 }
 
 /// Says that nothing matched, and what to try.
-pub fn nothing_matched(what: &str, is_filtered: bool, wider_period: Option<&str>) -> Block {
-    let hint = match (is_filtered, wider_period) {
+pub fn nothing_matched(what: &str, is_filtered: bool, wider_period: Option<WiderPeriod>) -> Block {
+    let hint = match (is_filtered, wider_period.map(WiderPeriod::options)) {
         (true, Some(wider)) => format!("Check the values, or try {wider}."),
         (true, None) => "Check the values.".to_owned(),
         (false, Some(wider)) => format!("Try {wider}, or see `lustrum status`."),

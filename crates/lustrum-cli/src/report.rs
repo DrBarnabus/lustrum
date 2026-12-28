@@ -8,7 +8,7 @@ use lustrum_model::{Dimension, ReportRequest};
 use crate::{
     dates,
     failure::Failure,
-    filters::FilterArguments,
+    filters::{FilterArguments, WiderPeriod},
     format::{self, MAY_INCLUDE_WAITING},
     output::{self, Block, Column, Format, List, Table, Tone},
     project::Project as ShownProject,
@@ -73,7 +73,7 @@ pub fn run(by: By, filters: &FilterArguments, format: Format, limit: u32) -> Res
     }
 }
 
-fn blocks(report: &Report, conditions: Option<String>, wider_period: Option<&str>) -> Vec<Block> {
+fn blocks(report: &Report, conditions: Option<String>, wider_period: Option<WiderPeriod>) -> Vec<Block> {
     let cost = match report.numbers {
         Numbers::Usage { .. } => ", API-equivalent cost",
         Numbers::Tools { .. } => "",
