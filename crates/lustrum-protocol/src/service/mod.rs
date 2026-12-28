@@ -25,7 +25,7 @@ pub const ALREADY_RUNNING: u8 = 3;
 #[cfg(windows)]
 pub const DETACHED: &str = "LUSTRUMD_DETACHED";
 
-const START_LIMIT: Duration = Duration::from_secs(5);
+const START_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 5 });
 const UPGRADE_LIMIT: Duration = Duration::from_secs(30);
 /// An upgrade that takes longer has failed, unless its marker was renewed since.
 const MARKER_LIFETIME: Duration = Duration::from_mins(5);
@@ -316,11 +316,18 @@ fn own_folder() -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
+    use std::{fs::File, iter, sync::mpsc};
 
     use tempfile::TempDir;
 
     use super::*;
+    use crate::{
+        ClientMessage, MAX_REQUEST_BYTES, ServiceMessage,
+        connection::{Listener, Stream},
+        frame::{self, Frame},
+    };
+
+    const PATIENCE: Duration = Duration::from_secs(60);
 
     fn service() -> (TempDir, Service) {
         let folder = tempfile::tempdir().unwrap();
@@ -330,6 +337,146 @@ mod tests {
         };
         let service = Service::new(home, folder.path()).unwrap();
         (folder, service)
+    }
+
+    fn listen_for(service: &Service, converse: impl FnMut(Stream) + Send + 'static) {
+        fs::create_dir(&service.state_folder).unwrap();
+        let listener = Listener::open(&service.state_folder).unwrap();
+        let clients = iter::from_fn(move || listener.accept().ok());
+        thread::spawn(move || clients.for_each(converse));
+    }
+
+    fn stop_when_asked(stream: &Stream) {
+        let mut stream = stream;
+        Hello::exchange(stream).unwrap();
+        let ClientMessage { id, .. } = frame::read(&mut stream).unwrap().unwrap();
+        let answer = Frame::new(&ServiceMessage::Stopping { id }).unwrap();
+        answer.write(&mut stream).unwrap();
+    }
+
+    fn denied() -> ClientError {
+        ClientError::Connect(ConnectError::Denied)
+    }
+
+    #[test]
+    fn what_answers_without_making_sense_does_not_lead_to_a_start() {
+        let (_folder, service) = service();
+        listen_for(&service, |stream| {
+            frame::read_body(&mut &stream, MAX_REQUEST_BYTES).unwrap();
+            Frame::new(&"nonsense").unwrap().write(&mut &stream).unwrap();
+        });
+
+        let error = service.connect().unwrap_err();
+
+        assert!(
+            matches!(error, ServiceError::Client(ClientError::InvalidAnswer)),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_service_that_hangs_up_is_asked_to_stop_again() {
+        let (_folder, service) = service();
+        let mut clients = 0;
+        listen_for(&service, move |stream| {
+            clients += 1;
+            if clients > 1 {
+                stop_when_asked(&stream);
+            }
+        });
+
+        assert!(service.stop().unwrap());
+    }
+
+    #[test]
+    fn a_service_that_always_hangs_up_is_not_asked_to_stop_for_ever() {
+        let (_folder, service) = service();
+        listen_for(&service, drop);
+        let (sender, stopped) = mpsc::channel();
+
+        thread::spawn(move || sender.send(service.stop()));
+
+        let error = stopped.recv_timeout(PATIENCE).unwrap().unwrap_err();
+        assert!(
+            matches!(error, ServiceError::Client(ClientError::Disconnected)),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn nothing_is_started_again_until_its_time_has_come() {
+        let (_folder, service) = service();
+        let not_running = || ClientError::Connect(ConnectError::NotRunning);
+        let mut start = Start {
+            may_start_at: Some(Instant::now() + PATIENCE),
+            ..Start::default()
+        };
+
+        service.go_on(&mut start, not_running()).unwrap();
+        start.may_start_at = Some(Instant::now());
+        let error = service.go_on(&mut start, not_running()).unwrap_err();
+
+        assert!(matches!(error, ServiceError::Missing(_)), "{error:?}");
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_run_is_not_called_missing() {
+        let (_folder, service) = service();
+        fs::write(&service.program, "not a program").unwrap();
+
+        let error = service.connect().unwrap_err();
+
+        assert!(matches!(error, ServiceError::NotStarted { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn a_client_that_is_kept_out_is_told_so_whatever_becomes_of_a_start() {
+        let (_folder, service) = service();
+        let program = if cfg!(windows) {
+            Path::new(&env::var_os("SystemRoot").unwrap()).join(r"System32\hostname.exe")
+        } else {
+            PathBuf::from("/usr/bin/true")
+        };
+        let mut process = Detached::start(&program, None).unwrap();
+        while process.exit_code().unwrap().is_none() {
+            thread::sleep(TIME_BETWEEN_TRIES);
+        }
+        let ended = Start {
+            process: Some(process),
+            ..Start::default()
+        };
+
+        for mut start in [Start::default(), ended] {
+            let error = service.go_on(&mut start, denied()).unwrap_err();
+
+            assert!(
+                matches!(error, ServiceError::Client(ClientError::Connect(ConnectError::Denied))),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn time_spent_waiting_for_an_upgrade_is_not_taken_from_a_start() {
+        let mut start = Start {
+            gives_up_at: Some(Instant::now()),
+            ..Start::default()
+        };
+        assert!(!start.has_time());
+
+        start.allow_for(UPGRADE_LIMIT);
+
+        assert!(start.has_time());
+    }
+
+    #[test]
+    fn a_start_that_has_ended_is_not_under_way_however_long_ago_it_was() {
+        let mut start = Start {
+            started_at: Instant::now().checked_sub(MOST_TIME_BETWEEN_STARTS * 2),
+            ..Start::default()
+        };
+
+        assert!(start.started_at.is_some() && !start.is_under_way());
     }
 
     #[test]
