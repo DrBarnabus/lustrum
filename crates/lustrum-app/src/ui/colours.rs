@@ -12,7 +12,7 @@ pub struct Colours {
     pub pop_up: Hsla,
     pub hover: Hsla,
     /// The active half of a switch.
-    #[expect(dead_code)]
+    #[cfg_attr(not(test), expect(dead_code))]
     pub switch_active: Hsla,
     /// Behind a switch, or behind the whole session.
     pub track: Hsla,
@@ -79,7 +79,7 @@ pub static DARK: LazyLock<Colours> = LazyLock::new(|| Colours {
     page: hex(0x1b1d22),
     pop_up: hex(0x25282f),
     hover: hex(0x23262c),
-    switch_active: hex(0x2b3039),
+    switch_active: hex(0x3a404b),
     track: hex(0x282c33),
     hairline: hex(0x2d3138),
     strong_line: hex(0x4a505b),

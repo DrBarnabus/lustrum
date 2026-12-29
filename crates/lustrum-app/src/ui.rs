@@ -9,6 +9,8 @@ mod icon;
 mod logo;
 mod navigation_list;
 pub mod size;
+#[cfg_attr(not(test), expect(dead_code))]
+mod switch;
 mod text;
 mod theme;
 mod title_bar;
@@ -20,8 +22,12 @@ pub use button::Button;
 pub use colours::ActiveColours;
 pub use focus_ring::{FocusRingInside, focus_ring_around};
 pub use hover_text::HoverText;
+#[expect(unused_imports)]
+pub use hover_text::hover_details;
 pub use icon::Icon;
 pub use navigation_list::{NavigationItem, NavigationList};
+#[expect(unused_imports)]
+pub use switch::Switch;
 pub use text::TextStyles;
 pub use theme::{follow_system, init};
 pub use title_bar::TitleBar;

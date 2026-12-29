@@ -14,8 +14,10 @@ pub struct Button {
     name: Option<SharedString>,
     icon: Option<Icon>,
     shortcut_of: Option<Box<dyn Action>>,
+    shortcut_context: Option<&'static str>,
     is_quiet: bool,
     focus: Option<FocusHandle>,
+    is_disabled: bool,
     on_click: OnClick,
 }
 
@@ -31,10 +33,29 @@ impl Button {
             name: None,
             icon: None,
             shortcut_of: None,
+            shortcut_context: None,
             is_quiet: false,
             focus: None,
+            is_disabled: false,
             on_click: Box::new(on_click),
         }
+    }
+
+    /// Shows only an icon. The name is shown on hover and read out.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn with_icon_only(
+        id: impl Into<ElementId>,
+        icon: Icon,
+        name: impl Into<SharedString>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self::new(id, SharedString::default(), on_click).icon(icon).name(name)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn disabled(mut self, is_disabled: bool) -> Self {
+        self.is_disabled = is_disabled;
+        self
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -67,6 +88,13 @@ impl Button {
         self.focus = Some(focus.clone());
         self
     }
+
+    /// Where the keys of the shortcut work, if not everywhere.
+    #[expect(dead_code)]
+    pub fn shortcut_context(mut self, context: &'static str) -> Self {
+        self.shortcut_context = Some(context);
+        self
+    }
 }
 
 impl RenderOnce for Button {
@@ -84,6 +112,8 @@ impl RenderOnce for Button {
         };
         let on_click = self.on_click;
         base::Button::new(self.id)
+            .disabled(self.is_disabled)
+            .styles(|styles| styles.disabled(|style| style.opacity(0.4)))
             .track_focus(&focus)
             .accessibility_label(name.clone())
             .on_click(move |click, window, cx| on_click(click, window, cx))
@@ -91,7 +121,11 @@ impl RenderOnce for Button {
             .flex_none()
             .gap(px(6.))
             .h(size::CONTROL_HEIGHT)
-            .px(if self.is_quiet { px(7.) } else { px(9.) })
+            .px(match (self.label.is_empty(), self.is_quiet) {
+                (true, _) => px(6.),
+                (false, true) => px(7.),
+                (false, false) => px(9.),
+            })
             .body()
             .whitespace_nowrap()
             .bg(colours.page)
@@ -103,12 +137,58 @@ impl RenderOnce for Button {
             .when_some(self.icon, |button, icon| {
                 button.child(icon.with_size(px(14.)).text_color(colours.quiet_text))
             })
-            .child(self.label)
+            .when(!self.label.is_empty(), |button| button.child(self.label))
             .children(focus_ring_around(&focus, window, cx))
             .map(|button| match (self.shortcut_of, self.name) {
-                (Some(action), _) => button.hover_text_with_shortcut(name, action),
+                (Some(action), _) => match self.shortcut_context {
+                    Some(context) => button.hover_text_with_shortcut_within(name, action, context),
+                    None => button.hover_text_with_shortcut(name, action),
+                },
                 (None, Some(name)) => button.hover_text(name),
                 (None, None) => button,
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{
+        AppContext, Context, Render, TestAppContext, VisualTestContext, WindowOptions, div,
+        test::{TestQueryExt, TestWindowExt},
+    };
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Counter {
+        clicks: usize,
+    }
+
+    impl Render for Counter {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let count = || cx.listener(|counter: &mut Self, _, _, _| counter.clicks += 1);
+            div()
+                .flex()
+                .child(Button::with_icon_only("more", Icon::Plus, "More", count()))
+                .child(Button::with_icon_only("less", Icon::Minus, "Less", count()).disabled(true))
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn an_icon_has_a_name_and_a_disabled_button_does_nothing(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let opening =
+            cx.update(|cx| gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Counter::default())));
+        let (window, counter) = opening.await.expect("the window opens");
+        let mut cx = VisualTestContext::from_window(window, cx);
+        for (name, clicks) in [("More", 1), ("Less", 1)] {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let bounds = window.find_by_label(name).bounds();
+                assert_eq!(bounds.size.width, size::CONTROL_HEIGHT);
+                window.drag(bounds.center(), bounds.center(), cx);
+            });
+            assert_eq!(counter.read_with(&cx, |counter, _| counter.clicks), clicks, "{name}");
+        }
     }
 }
