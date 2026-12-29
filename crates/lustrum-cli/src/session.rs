@@ -151,11 +151,11 @@ fn blocks(session: &Session, zone: &dates::LocalZone) -> Vec<Block> {
     )));
     let mut calls = format!(
         "tool calls: {}, of which {} failed",
-        format::count(session.tool_calls),
-        format::count(session.failed_tool_calls)
+        format::exact_count(session.tool_calls),
+        format::exact_count(session.failed_tool_calls)
     );
     if session.denied_tool_calls > 0 {
-        calls = format!("{calls} and {} denied", format::count(session.denied_tool_calls));
+        calls = format!("{calls} and {} denied", format::exact_count(session.denied_tool_calls));
     }
     blocks.push(plain(calls));
     call_blocks(session, &zone.zone, &mut blocks);
@@ -217,7 +217,7 @@ fn call_blocks(session: &Session, zone: &TimeZone, blocks: &mut Vec<Block>) {
         let mut columns = vec![Column::number(amount)];
         columns.extend(["tool", "descriptor", "thread", "at"].map(Column::text));
         blocks.push(Block::Table(Table {
-            title: format!("{title}, of {} tool calls", format::count(session.tool_calls)),
+            title: format!("{title}, of {} tool calls", format::exact_count(session.tool_calls)),
             columns,
             rows: calls.iter().map(row_of).collect(),
             omitted: 0,

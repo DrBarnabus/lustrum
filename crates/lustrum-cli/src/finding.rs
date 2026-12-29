@@ -580,7 +580,7 @@ mod tests {
                 },
                 None,
                 "oversized-result",
-                "a result of Read was 340.0 kB",
+                "a result of Read was 340 KB",
             ),
             (
                 Evidence::OversizedResult {
@@ -591,7 +591,7 @@ mod tests {
                 },
                 None,
                 "oversized-result",
-                "2 large results of Read, 500.0 kB in all, the largest 340.0 kB",
+                "2 large results of Read, 500 KB in all, the largest 340 KB",
             ),
             (
                 Evidence::RepeatedRead {
@@ -601,19 +601,19 @@ mod tests {
                 },
                 None,
                 "repeated-read",
-                "`/srv/pears.rs` was read 5 times, 4.2 kB each",
+                "`/srv/pears.rs` was read 5 times, 4.2 KB each",
             ),
             (
                 low(),
                 Some(1_200_000_000),
                 "low-cache-hit",
-                "3 messages read 10.0k of 400k context tokens from the cache; at most $1.20 avoidable",
+                "3 messages read 10K of 400K context tokens from the cache; at most $1.20 avoidable",
             ),
             (
                 low(),
                 None,
                 "low-cache-hit",
-                "3 messages read 10.0k of 400k context tokens from the cache; what could have been saved isn't known",
+                "3 messages read 10K of 400K context tokens from the cache; what could have been saved isn't known",
             ),
             (
                 Evidence::ContextPressure {
@@ -623,7 +623,7 @@ mod tests {
                 },
                 None,
                 "context-pressure",
-                "3 compactions, 1 of them in subagents, at up to 160k tokens",
+                "3 compactions, 1 of them in subagents, at up to 160K tokens",
             ),
             (
                 Evidence::SlowTool {
@@ -635,7 +635,7 @@ mod tests {
                 },
                 None,
                 "slow-tool",
-                "Bash took 3m 02s",
+                "Bash took 3m 2s",
             ),
             (
                 Evidence::SlowTool {
@@ -647,7 +647,7 @@ mod tests {
                 },
                 None,
                 "slow-tool",
-                "2 calls of Bash `cargo build` took 5m 10s in all, the longest 3m 02s",
+                "2 calls of Bash `cargo build` took 5m 10s in all, the longest 3m 2s",
             ),
         ] {
             assert_eq!(

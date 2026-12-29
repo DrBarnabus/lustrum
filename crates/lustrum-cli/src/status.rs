@@ -5,7 +5,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use crate::{
     connection, dates,
     failure::Failure,
-    format::size,
+    format::{exact_count, size},
     output::{self, Block, Column, Format, List, Table, Tone},
 };
 use json::{Source, Status};
@@ -76,7 +76,7 @@ fn local(at: Option<&String>, zone: &TimeZone) -> String {
 
 fn counted(count: u64, thing: &str) -> String {
     let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {thing}{plural}")
+    format!("{} {thing}{plural}", exact_count(count))
 }
 
 fn problems(status: &Status, zone: &TimeZone) -> Vec<(Tone, String)> {

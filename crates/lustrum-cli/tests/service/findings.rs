@@ -82,12 +82,12 @@ pub fn findings_are_listed_under_their_sessions_in_all_three_outputs() {
         format!(
             "2025-12-31 to {today} (UTC), API-equivalent cost\n\
              session {}, orchard: Prune the orchard\n\
-             - low-cache-hit, main thread, 2026-03-02 10:13: 1 message read 0 of 200k context tokens from the cache; at most $0.54 avoidable\n\
-             - context-pressure, whole session, 2026-03-02 10:13: 2 compactions, at up to 160k tokens\n\
-             - oversized-result, main thread, 2026-03-02 10:00: a result of Bash was 120.0 kB\n\
+             - low-cache-hit, main thread, 2026-03-02 10:13: 1 message read 0 of 200K context tokens from the cache; at most $0.54 avoidable\n\
+             - context-pressure, whole session, 2026-03-02 10:13: 2 compactions, at up to 160K tokens\n\
+             - oversized-result, main thread, 2026-03-02 10:00: a result of Bash was 120 KB\n\
              - slow-tool, main thread, 2026-03-02 10:00: Bash `cargo build` took 3m 18s\n\
              session {EARLIER}, barn\n\
-             - context-pressure, whole session, 2025-12-31 10:16 to 2025-12-31 10:17: 3 compactions, at up to 160k tokens\n\
+             - context-pressure, whole session, 2025-12-31 10:16 to 2025-12-31 10:17: 3 compactions, at up to 160K tokens\n\
              rules:\n\
              oversized-result: A tool returned a very large result. Images that were read don't count.\n\
              low-cache-hit: Messages with a large context read little of it from the cache.\n\

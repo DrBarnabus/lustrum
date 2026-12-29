@@ -136,28 +136,28 @@ pub fn a_session_has_every_number_in_all_three_outputs() {
          2026-03-02 10:00 to 2026-03-02 10:14 (UTC)\n\
          cost $0.82, API-equivalent\n\
          300 tokens have no known price and aren't in any cost. `lustrum prices list` shows the prices\n\
-         tokens: 205k input, 11.2k output, 50.0k cache read, 5.0k cache write, cache hit rate 19.2%\n\
-         context size 12.0k, active 4m 16s, subagents 30.0s combined\n\
+         tokens: 205K input, 11K output, 50K cache read, 5K cache write, cache hit rate 19.2%\n\
+         context size 12K, active 4m 16s, subagents 30.0s combined\n\
          tool calls: 4, of which 1 failed\n\
          slowest, of 4 tool calls:\n\
          time\ttool\tdescriptor\tthread\tat\n\
          3m 18s\tBash\tcargo build\tmain thread\t03-02 10:00\n\
-         2.0s*\tRead\t/srv/orchard/pears.rs\tmain thread\t03-02 10:13\n\
+         2.00s*\tRead\t/srv/orchard/pears.rs\tmain thread\t03-02 10:13\n\
          largest results, of 4 tool calls:\n\
          size\ttool\tdescriptor\tthread\tat\n\
-         120.0 kB\tBash\tcargo build\tmain thread\t03-02 10:00\n\
+         120 KB\tBash\tcargo build\tmain thread\t03-02 10:00\n\
          25 B\tAskUserQuestion\t-\tmain thread\t03-02 10:03\n\
          25 B\tRead\t/srv/orchard/pears.rs\tmain thread\t03-02 10:13\n\
          25 B\tAgent\tgeneral-purpose\tmain thread\t03-02 10:13\n\
          * may include waiting for permission or for earlier calls\n\
          by subagent:\n\
          thread\tmodel\tcost\ttokens\tunpriced\tactive\n\
-         main thread\tclaude-alder-9\t$0.78\t257k\t0\t3m 46s\n\
-         subagent general-purpose a0b1c2d3e4f5a6b7c\tclaude-larch-9\t$0.04\t14.3k\t300\t30.0s\n\
+         main thread\tclaude-alder-9\t$0.78\t257K\t0\t3m 46s\n\
+         subagent general-purpose a0b1c2d3e4f5a6b7c\tclaude-larch-9\t$0.04\t14K\t300\t30.0s\n\
          findings:\n\
-         - low-cache-hit, main thread, 03-02 10:13: 1 message read 0 of 200k context tokens from the cache; at most $0.54 avoidable\n\
-         - context-pressure, whole session, 03-02 10:13: 2 compactions, at up to 160k tokens\n\
-         - oversized-result, main thread, 03-02 10:00: a result of Bash was 120.0 kB\n\
+         - low-cache-hit, main thread, 03-02 10:13: 1 message read 0 of 200K context tokens from the cache; at most $0.54 avoidable\n\
+         - context-pressure, whole session, 03-02 10:13: 2 compactions, at up to 160K tokens\n\
+         - oversized-result, main thread, 03-02 10:00: a result of Bash was 120 KB\n\
          - slow-tool, main thread, 03-02 10:00: Bash `cargo build` took 3m 18s\n\
          rules:\n\
          oversized-result: A tool returned a very large result. Images that were read don't count.\n\
@@ -367,7 +367,7 @@ pub fn a_session_with_nothing_but_a_prompt_has_no_lists() {
          2026-03-02 10:15 to 2026-03-02 10:15 (UTC)\n\
          cost $0.00, API-equivalent\n\
          tokens: 0 input, 0 output, 0 cache read, 0 cache write, cache hit rate -\n\
-         context size -, active 0ms, subagents 0ms combined\n\
+         context size -, active 0s, subagents 0s combined\n\
          tool calls: 0, of which 0 failed\n\
          no findings\n"
     );

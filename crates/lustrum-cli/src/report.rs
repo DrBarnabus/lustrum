@@ -135,7 +135,7 @@ fn usage_blocks(
         if has_unpriced {
             cells.push(format::count(totals.spent.unpriced_tokens));
         }
-        cells.push(format::count(totals.sessions));
+        cells.push(format::exact_count(totals.sessions));
         cells.push(format::duration(totals.active_ms));
         cells
     };
@@ -240,13 +240,13 @@ fn tool_blocks(totals: &ToolTotals, rows: &List<json::ToolRow>, blocks: &mut Vec
         let size = |bytes: Option<u64>| bytes.map_or_else(|| "-".to_owned(), format::size);
         let mut cells = vec![
             name.to_owned(),
-            format::count(totals.calls),
-            format::count(totals.failed),
+            format::exact_count(totals.calls),
+            format::exact_count(totals.failed),
             format::percentage(totals.failure_rate),
-            format::count(totals.denied),
+            format::exact_count(totals.denied),
         ];
         if has_unfinished {
-            cells.push(format::count(totals.unfinished));
+            cells.push(format::exact_count(totals.unfinished));
         }
         cells.extend([
             time(totals.p50_ms),

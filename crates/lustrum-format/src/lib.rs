@@ -1,9 +1,50 @@
 //! How Lustrum writes amounts. Large ones are shortened, and the functions called `exact_` leave nothing out.
 
-use bytesize::ByteSize;
-
 const NANODOLLARS_PER_DOLLAR: u64 = 1_000_000_000;
-const UNITS: [&str; 4] = ["k", "M", "B", "T"];
+const COUNT_UNITS: [Unit; 4] = [
+    Unit::new("K", 0, 0),
+    Unit::new("M", 1, 1),
+    Unit::new("B", 2, 1),
+    Unit::new("T", 2, 1),
+];
+const SIZE_UNITS: [Unit; 4] = [
+    Unit::new(" KB", 1, 0),
+    Unit::new(" MB", 1, 1),
+    Unit::new(" GB", 1, 1),
+    Unit::new(" TB", 1, 1),
+];
+
+/// The larger a unit is, the more of its decimals matter. From 100 on, there are none.
+struct Unit {
+    name: &'static str,
+    decimals_below_10: usize,
+    decimals_below_100: usize,
+}
+
+impl Unit {
+    const fn new(name: &'static str, decimals_below_10: usize, decimals_below_100: usize) -> Self {
+        Self {
+            name,
+            decimals_below_10,
+            decimals_below_100,
+        }
+    }
+
+    fn write(&self, value: f64) -> String {
+        let decimals = if is_shown_below(10.0, value, self.decimals_below_10) {
+            self.decimals_below_10
+        } else if is_shown_below(100.0, value, self.decimals_below_100) {
+            self.decimals_below_100
+        } else {
+            0
+        };
+        format!("{value:.decimals$}{}", self.name)
+    }
+}
+
+fn is_shown_below(limit: f64, value: f64, decimals: usize) -> bool {
+    value < limit - 0.5 / 10_f64.powi(decimals as i32)
+}
 
 pub fn money(nanodollars: u64) -> String {
     let dollars = in_dollars(nanodollars);
@@ -39,11 +80,15 @@ fn in_dollars(nanodollars: u64) -> f64 {
     nanodollars as f64 / NANODOLLARS_PER_DOLLAR as f64
 }
 
+/// An amount, such as of tokens. How many there are of something, such as calls or files, is an [`exact_count`].
 pub fn count(count: u64) -> String {
     if count < 1000 {
         count.to_string()
+    } else if count < 9_995 {
+        let thousands = format!("{:.2}", count as f64 / 1000.0);
+        format!("{}K", thousands.trim_end_matches('0').trim_end_matches('.'))
     } else {
-        shortened(count as f64)
+        shortened(count, &COUNT_UNITS)
     }
 }
 
@@ -62,51 +107,60 @@ fn grouped(digits: &str) -> String {
     grouped
 }
 
-fn shortened(mut value: f64) -> String {
-    let mut unit = "";
-    for next in UNITS {
+fn shortened(amount: u64, [smallest, larger @ ..]: &[Unit; 4]) -> String {
+    let amount = amount as f64;
+    let (mut size, mut unit) = (1000.0, smallest);
+    for next in larger {
         // It would be shown as 1000.
-        if value < 999.5 {
+        if amount / size < 999.5 {
             break;
         }
-        value /= 1000.0;
+        size *= 1000.0;
         unit = next;
     }
-    let decimals = usize::from(value < 99.95);
-    format!("{value:.decimals$}{unit}")
+    unit.write(amount / size)
 }
 
+/// In seconds below a minute, then with its two largest units.
 pub fn duration(milliseconds: u64) -> String {
-    let seconds = milliseconds / 1000;
-    if milliseconds < 1000 {
-        format!("{milliseconds}ms")
-    } else if seconds < 60 {
-        format!("{seconds}.{}s", milliseconds % 1000 / 100)
-    } else if seconds < 3600 {
-        format!("{}m {:02}s", seconds / 60, seconds % 60)
-    } else {
-        format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60)
+    let seconds = milliseconds as f64 / 1000.0;
+    match milliseconds {
+        0 => "0s".to_owned(),
+        1..5 => "<0.01s".to_owned(),
+        5..9_995 => format!("{seconds:.2}s"),
+        9_995..59_950 => format!("{seconds:.1}s"),
+        _ => {
+            let seconds = seconds.round() as u64;
+            let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+            if hours == 0 {
+                format!("{minutes}m {}s", seconds % 60)
+            } else {
+                format!("{hours}h {minutes}m")
+            }
+        }
     }
 }
 
 /// With all its units, down to the millisecond.
 pub fn exact_duration(milliseconds: u64) -> String {
     let (hours, minutes) = (milliseconds / 3_600_000, milliseconds / 60_000 % 60);
-    let (seconds, rest) = (milliseconds / 1000 % 60, milliseconds % 1000);
-    if milliseconds < 1000 {
-        format!("{milliseconds}ms")
-    } else if milliseconds < 60_000 {
-        format!("{seconds}.{rest:03}s")
-    } else if milliseconds < 3_600_000 {
-        format!("{minutes}m {seconds:02}.{rest:03}s")
+    let seconds = format!("{}.{:03}s", milliseconds / 1000 % 60, milliseconds % 1000);
+    if milliseconds < 60_000 {
+        seconds
+    } else if hours == 0 {
+        format!("{minutes}m {seconds}")
     } else {
-        format!("{}h {minutes:02}m {seconds:02}.{rest:03}s", exact_count(hours))
+        format!("{}h {minutes}m {seconds}", exact_count(hours))
     }
 }
 
 /// In powers of 1000.
 pub fn size(bytes: u64) -> String {
-    ByteSize(bytes).display().si().to_string()
+    if bytes < 1000 {
+        format!("{bytes} B")
+    } else {
+        shortened(bytes, &SIZE_UNITS)
+    }
 }
 
 pub fn exact_size(bytes: u64) -> String {
@@ -182,14 +236,34 @@ mod tests {
     fn a_large_count_is_shortened_to_at_most_three_digits() {
         for (number, text) in [
             (0, "0"),
+            (980, "980"),
             (999, "999"),
-            (1000, "1.0k"),
-            (12_345, "12.3k"),
-            (99_949, "99.9k"),
-            (99_950, "100k"),
-            (999_499, "999k"),
+            (1000, "1K"),
+            (1_004, "1K"),
+            (1_420, "1.42K"),
+            (9_800, "9.8K"),
+            (9_994, "9.99K"),
+            (9_995, "10K"),
+            (23_400, "23K"),
+            (64_000, "64K"),
+            (980_000, "980K"),
+            (999_499, "999K"),
             (999_500, "1.0M"),
-            (2_500_000_000, "2.5B"),
+            (999_950, "1.0M"),
+            (1_200_000, "1.2M"),
+            (9_500_000, "9.5M"),
+            (12_000_000, "12.0M"),
+            (28_700_000, "28.7M"),
+            (99_949_999, "99.9M"),
+            (99_950_000, "100M"),
+            (121_000_000, "121M"),
+            (999_499_999, "999M"),
+            (999_500_000, "1.00B"),
+            (3_029_799_624, "3.03B"),
+            (9_994_999_999, "9.99B"),
+            (9_995_000_000, "10.0B"),
+            (12_340_000_000, "12.3B"),
+            (1_200_000_000_000, "1.20T"),
             (u64::MAX, "18446744T"),
         ] {
             assert_eq!(count(number), text, "{number}");
@@ -197,16 +271,29 @@ mod tests {
     }
 
     #[test]
-    fn a_duration_has_its_two_largest_units() {
+    fn a_duration_is_in_seconds_or_has_its_two_largest_units() {
         for (milliseconds, text) in [
-            (0, "0ms"),
-            (999, "999ms"),
-            (1000, "1.0s"),
-            (59_999, "59.9s"),
-            (60_000, "1m 00s"),
-            (3_599_999, "59m 59s"),
-            (3_600_000, "1h 00m"),
-            (445_500_000, "123h 45m"),
+            (0, "0s"),
+            (1, "<0.01s"),
+            (4, "<0.01s"),
+            (5, "0.01s"),
+            (20, "0.02s"),
+            (500, "0.50s"),
+            (2_340, "2.34s"),
+            (9_994, "9.99s"),
+            (9_995, "10.0s"),
+            (19_500, "19.5s"),
+            (59_949, "59.9s"),
+            (59_950, "1m 0s"),
+            (186_000, "3m 6s"),
+            (3_085_000, "51m 25s"),
+            (3_480_000, "58m 0s"),
+            (3_599_499, "59m 59s"),
+            (3_599_500, "1h 0m"),
+            (4_020_000, "1h 7m"),
+            (7_199_000, "1h 59m"),
+            (11_760_000, "3h 16m"),
+            (420_060_000, "116h 41m"),
         ] {
             assert_eq!(duration(milliseconds), text, "{milliseconds}");
         }
@@ -215,13 +302,13 @@ mod tests {
     #[test]
     fn an_exact_duration_has_every_unit_down_to_the_millisecond() {
         for (milliseconds, text) in [
-            (0, "0ms"),
-            (999, "999ms"),
+            (0, "0.000s"),
+            (999, "0.999s"),
             (47_213, "47.213s"),
-            (60_000, "1m 00.000s"),
+            (60_000, "1m 0.000s"),
             (3_599_999, "59m 59.999s"),
-            (445_503_004, "123h 45m 03.004s"),
-            (3_600_000_000, "1,000h 00m 00.000s"),
+            (445_503_004, "123h 45m 3.004s"),
+            (3_600_000_000, "1,000h 0m 0.000s"),
         ] {
             assert_eq!(exact_duration(milliseconds), text, "{milliseconds}");
         }
@@ -257,7 +344,23 @@ mod tests {
 
     #[test]
     fn a_size_is_in_powers_of_a_thousand() {
-        assert_eq!(size(999), "999 B");
-        assert_eq!(size(1_500), "1.5 kB");
+        for (bytes, text) in [
+            (0, "0 B"),
+            (112, "112 B"),
+            (999, "999 B"),
+            (1_000, "1.0 KB"),
+            (2_600, "2.6 KB"),
+            (9_949, "9.9 KB"),
+            (9_950, "10 KB"),
+            (18_000, "18 KB"),
+            (333_000, "333 KB"),
+            (999_499, "999 KB"),
+            (999_500, "1.0 MB"),
+            (1_400_000, "1.4 MB"),
+            (412_000_000, "412 MB"),
+            (3_500_000_000, "3.5 GB"),
+        ] {
+            assert_eq!(size(bytes), text, "{bytes}");
+        }
     }
 }

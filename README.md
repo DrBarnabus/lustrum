@@ -124,23 +124,23 @@ title: Prune the orchard
 session 5e550000-0000-4000-8000-000000000001, orchard
 2026-12-28 10:00 to 2026-12-28 11:14 (Europe/London)
 cost $2.31, API-equivalent
-tokens: 41.2k input, 30.1k output, 2.8M cache read, 210k cache write, cache hit rate 91.8%
-context size 88.0k, active 24m 10s, subagents 3m 30s combined
+tokens: 41K input, 30K output, 2.8M cache read, 210K cache write, cache hit rate 91.8%
+context size 88K, active 24m 10s, subagents 3m 30s combined
 tool calls: 57, of which 4 failed and 1 denied
 slowest, of 57 tool calls
    time  tool  descriptor   thread       at
  3m 18s  Bash  cargo build  main thread  12-28 10:02
    ...
 largest results, of 57 tool calls
-     size  tool  descriptor        thread       at
- 120.0 kB  Bash  cargo tree        main thread  12-28 10:41
+   size  tool  descriptor  thread       at
+ 120 KB  Bash  cargo tree  main thread  12-28 10:41
    ...
 by subagent
- thread                                       model           cost  tokens   active
- main thread                                  claude-alder-9  $2.02    2.6M  21m 05s
- subagent general-purpose a0b1c2d3e4f5a6b7c   claude-larch-9  $0.29    470k   3m 30s
+ thread                                      model            cost  tokens  active
+ main thread                                 claude-alder-9  $2.02    2.6M  21m 5s
+ subagent general-purpose a0b1c2d3e4f5a6b7c  claude-larch-9  $0.29    470K  3m 30s
 findings:
-- oversized-result, main thread, 12-28 10:41: a result of Bash was 120.0 kB
+- oversized-result, main thread, 12-28 10:41: a result of Bash was 120 KB
 - slow-tool, main thread, 12-28 10:02: Bash `cargo build` took 3m 18s
 rules:
 oversized-result: A tool returned a very large result. Images that were read don't count.
@@ -161,7 +161,7 @@ $ lustrum findings --since 7d --project orchard
 only: project orchard (/home/me/orchard)
 each finding is shown whole, with what is outside this period or filter
 session 5e550000-0000-4000-8000-000000000001, orchard: Prune the orchard
-- low-cache-hit, main thread, 2026-12-28 10:13: 1 message read 0 of 200k context tokens from the cache; at most $0.54 avoidable
+- low-cache-hit, main thread, 2026-12-28 10:13: 1 message read 0 of 200K context tokens from the cache; at most $0.54 avoidable
 - slow-tool, main thread, 2026-12-28 10:02: Bash `cargo build` took 3m 18s
 rules:
 low-cache-hit: Messages with a large context read little of it from the cache.
@@ -179,9 +179,9 @@ $ lustrum report --by model --since 7d
 2026-12-22 to 2026-12-28 (Europe/London), API-equivalent cost
 by model
  model             cost  input  output  cache read  cache write  hit rate  sessions   active
- claude-alder-9  $12.40  41.2k    310k       18.6M         1.1M     94.2%        14   3h 05m
- claude-larch-9   $0.85   9.8k   22.4k        1.4M         210k     86.4%         6  41m 12s
- total           $13.25  51.0k    332k       20.0M         1.3M     93.6%        15   3h 31m
+ claude-alder-9  $12.40    41K    310K       18.6M         1.1M     94.2%        14    3h 5m
+ claude-larch-9   $0.85   9.8K     22K        1.4M         210K     86.4%         6  41m 12s
+ total           $13.25    51K    332K       20.0M         1.3M     93.6%        15   3h 31m
 a session and its time can count in several rows, so these can add up to more than the total
 ```
 

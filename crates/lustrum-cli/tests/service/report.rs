@@ -218,12 +218,12 @@ pub fn a_report_adds_up_what_was_used() {
         "2026-03-01 to 2026-03-05 (UTC), API-equivalent cost\n\
          by day:\n\
          day\tcost\tinput\toutput\tcache read\tcache write\thit rate\tunpriced\tsessions\tactive\n\
-         2026-03-01\t$0.00\t0\t0\t0\t0\t-\t0\t0\t0ms\n\
-         2026-03-02\t$0.21\t5.0k\t10.0k\t50.0k\t5.0k\t83.3%\t0\t1\t46.0s\n\
-         2026-03-03\t-\t100\t200\t0\t0\t0.0%\t300\t1\t5.0s\n\
-         2026-03-04\t$0.04\t1.0k\t2.0k\t10.0k\t1.0k\t83.3%\t0\t1\t7.0s\n\
-         2026-03-05\t$0.00\t0\t0\t0\t0\t-\t0\t0\t0ms\n\
-         total\t$0.25\t6.1k\t12.2k\t60.0k\t6.0k\t83.2%\t300\t3\t58.0s\n\
+         2026-03-01\t$0.00\t0\t0\t0\t0\t-\t0\t0\t0s\n\
+         2026-03-02\t$0.21\t5K\t10K\t50K\t5K\t83.3%\t0\t1\t46.0s\n\
+         2026-03-03\t-\t100\t200\t0\t0\t0.0%\t300\t1\t5.00s\n\
+         2026-03-04\t$0.04\t1K\t2K\t10K\t1K\t83.3%\t0\t1\t7.00s\n\
+         2026-03-05\t$0.00\t0\t0\t0\t0\t-\t0\t0\t0s\n\
+         total\t$0.25\t6.1K\t12K\t60K\t6K\t83.2%\t300\t3\t58.0s\n\
          300 tokens have no known price and aren't in any cost. `lustrum prices list` shows the prices\n"
     );
 
@@ -323,9 +323,9 @@ pub fn tool_calls_are_reported_without_a_cost() {
         "2026-03-01 to 2026-03-05 (UTC)\n\
          by tool:\n\
          tool\tcalls\tfailed\tfailure rate\tdenied\tp50\tp95\ttime\tresults\tlargest\n\
-         Bash\t2\t0\t0.0%\t1\t9.0s\t9.0s\t9.0s\t25 B\t25 B\n\
-         Read\t1\t1\t100.0%\t0\t2.0s*\t2.0s*\t2.0s*\t25 B\t25 B\n\
-         total\t3\t1\t50.0%\t1\t2.0s*\t9.0s*\t11.0s*\t50 B\t25 B\n\
+         Bash\t2\t0\t0.0%\t1\t9.00s\t9.00s\t9.00s\t25 B\t25 B\n\
+         Read\t1\t1\t100.0%\t0\t2.00s*\t2.00s*\t2.00s*\t25 B\t25 B\n\
+         total\t3\t1\t50.0%\t1\t2.00s*\t9.00s*\t11.0s*\t50 B\t25 B\n\
          * may include waiting for permission or for earlier calls\n"
     );
 
