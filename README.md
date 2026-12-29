@@ -242,6 +242,14 @@ path = '\\wsl.localhost\Ubuntu\home\me\.claude'
 lustrum skill install --source wsl
 ```
 
+If `skills`, `skills/lustrum` or `SKILL.md` there is a link that was made inside WSL, as with a dotfiles repository, Windows programs can't follow it, so `install` and `uninstall` change nothing there and say so. Either install the skill on Windows, commit it, and pull it in WSL, or run the command that `install` shows, inside WSL. It is this one, with the source's own path:
+
+```sh
+skill=$(lustrum.exe skill print) && mkdir -p ~/.claude/skills/lustrum && printf '%s\n' "$skill" > ~/.claude/skills/lustrum/SKILL.md
+```
+
+It writes over whatever `SKILL.md` is there. An upgrade can't update a skill behind such a link, so do the same again after one.
+
 `~/.local/bin` of Windows has to be on the [Windows PATH](#installing), or WSL doesn't find `lustrum.exe`. As soon as `config.toml` names a source, it has to name all of them, so [list the Windows folder too](#sources-and-prices).
 
 ## Controlling the service

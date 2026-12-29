@@ -3,7 +3,10 @@
 mod file;
 pub mod text;
 
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use clap::Subcommand;
 use serde::Serialize;
@@ -60,7 +63,7 @@ struct Change {
 #[derive(Debug, Serialize)]
 struct Reason {
     message: String,
-    next_step: &'static str,
+    next_step: Cow<'static, str>,
 }
 
 pub fn run(command: SkillCommand) -> Result<(), Failure> {

@@ -392,6 +392,92 @@ fn a_link_for_all_skills_that_leads_nowhere_is_left_alone() {
     assert_eq!(source.everything(), before);
 }
 
+/// A source that answers as one inside WSL does, and whose links are those of this machine.
+fn inside_wsl(source: &Source, path: &str) -> SourceFolder {
+    SourceFolder {
+        path: source.path().to_owned(),
+        real: PathBuf::from(format!(r"\\wsl.localhost\Ubuntu{}", path.replace('/', r"\"))),
+    }
+}
+
+/// A link to a folder that is gone looks like a link of WSL that Windows can't follow.
+fn link_that_cannot_be_followed(link: &Path) {
+    let target = tempfile::tempdir().unwrap();
+    link_to_folder(target.path(), link);
+    target.close().unwrap();
+}
+
+#[test]
+fn inside_wsl_a_link_that_cannot_be_followed_is_left_alone_and_said_to_be_one() {
+    for link in ["skills", "skills/lustrum", "skills/lustrum/SKILL.md"] {
+        let source = Source::new();
+        fs::create_dir_all(source.at(link).parent().unwrap()).unwrap();
+        link_that_cannot_be_followed(&source.at(link));
+        let before = source.everything();
+        let folder = inside_wsl(&source, "/home/me/.claude");
+
+        for (goal, result) in [
+            (Goal::Install, super::install(&folder, &text())),
+            (Goal::Uninstall, super::uninstall(&folder)),
+        ] {
+            let Err(problem @ Problem::LinkInWsl { .. }) = result else {
+                panic!("{link}, {goal:?}: {result:?}");
+            };
+            assert_eq!(
+                problem.to_string(),
+                format!(
+                    "{} is a link inside WSL that Windows programs can't follow, so it was left as it is",
+                    source.at(link).display()
+                )
+            );
+            let step = match goal {
+                Goal::Install => {
+                    "To install or update the skill, run this inside WSL. It replaces any SKILL.md that is there, because \
+                     Lustrum can't see whether that was edited: skill=$(lustrum.exe skill print) && mkdir -p \
+                     '/home/me/.claude/skills/lustrum' && printf '%s\\n' \"$skill\" > \
+                     '/home/me/.claude/skills/lustrum/SKILL.md'"
+                }
+                Goal::Uninstall => {
+                    "To remove the skill, delete '/home/me/.claude/skills/lustrum/SKILL.md' inside WSL, if it is there."
+                }
+            };
+            assert_eq!(problem.next_step(), step);
+        }
+
+        assert_eq!(source.everything(), before);
+    }
+}
+
+#[test]
+fn a_path_inside_wsl_is_quoted_for_the_shell() {
+    let source = Source::new();
+    link_that_cannot_be_followed(&source.at("skills"));
+
+    let problem = super::install(&inside_wsl(&source, "/srv/me's agents"), &text()).unwrap_err();
+
+    assert!(
+        problem
+            .next_step()
+            .contains(r"mkdir -p '/srv/me'\''s agents/skills/lustrum' && "),
+        "{}",
+        problem.next_step()
+    );
+}
+
+#[test]
+fn inside_wsl_a_link_that_can_be_followed_is_treated_as_anywhere() {
+    let (source, dotfiles) = (Source::new(), Source::new());
+    link_to_folder(dotfiles.path(), &source.at("skills"));
+    let folder = inside_wsl(&source, "/home/me/.claude");
+
+    assert_eq!(super::install(&folder, &text()).unwrap(), Outcome::Installed);
+    assert_eq!(super::uninstall(&folder).unwrap(), Outcome::Removed);
+
+    link_to_folder(dotfiles.path(), &source.at("skills/lustrum"));
+    let result = super::install(&folder, &text());
+    assert_in_the_way(result, &source.at("skills/lustrum"), Obstacle::Link);
+}
+
 #[test]
 fn a_source_that_is_not_there_is_never_created() {
     let around = Source::new();
@@ -413,7 +499,10 @@ fn all_sources_are_looked_for_at_once_and_answer_in_their_order() {
 
     let reached = reach_within(Duration::from_secs(60), sources.clone(), move |path| {
         all_asked.wait();
-        Ok(SourceFolder { path })
+        Ok(SourceFolder {
+            real: path.clone(),
+            path,
+        })
     });
 
     let reached: Vec<_> = reached.into_iter().map(|folder| folder.unwrap().path).collect();
@@ -440,6 +529,17 @@ fn a_source_that_never_answers_is_given_up_on_and_the_others_are_reached() {
         ),
         "{reached:?}"
     );
+}
+
+#[test]
+fn a_source_that_is_a_link_says_where_it_leads() {
+    let (source, links) = (Source::new(), tempfile::tempdir().unwrap());
+    let link = links.path().join("claude");
+    link_to_folder(source.path(), &link);
+
+    let folder = found(&link).unwrap();
+
+    assert_eq!(folder.real, source.path().canonicalize().unwrap());
 }
 
 #[test]

@@ -58,6 +58,11 @@ pub fn checkout_around(full: &str) -> Option<String> {
     Some(tidy(&checkout.to_string_lossy()))
 }
 
+/// The path that a folder inside a WSL distribution has there.
+pub fn path_in_wsl(path: &str) -> Option<String> {
+    in_wsl(&tidy(path)).map(|(path, _)| path)
+}
+
 /// The path and the host that a folder inside a WSL distribution has there, given how Windows writes it.
 fn in_wsl(full: &str) -> Option<(String, String)> {
     let mut parts = full.strip_prefix(r"\\")?.split('\\');
@@ -171,6 +176,23 @@ mod tests {
         }
         assert_eq!(in_wsl(r"\\shed\trees\a"), None);
         assert_eq!(in_wsl(r"C:\wsl.localhost\Ubuntu"), None);
+    }
+
+    #[test]
+    fn a_folder_of_wsl_is_known_in_every_form() {
+        for (given, inside) in [
+            (r"\\wsl.localhost\Ubuntu\home\me\.claude", Some("/home/me/.claude")),
+            (r"\\WSL$\Debian-12\srv\.claude", Some("/srv/.claude")),
+            (
+                r"\\?\UNC\wsl.localhost\Ubuntu\home\me\.claude",
+                Some("/home/me/.claude"),
+            ),
+            (r"\\shed\home\me\.claude", None),
+            (r"C:\wsl.localhost\Ubuntu\.claude", None),
+            ("/mnt/c/Users/me/.claude", None),
+        ] {
+            assert_eq!(path_in_wsl(given).as_deref(), inside, "{given}");
+        }
     }
 
     #[cfg(windows)]

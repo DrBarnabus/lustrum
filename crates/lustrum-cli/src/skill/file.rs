@@ -2,6 +2,7 @@
 //! but that file, the folder that is only for it, and the folder of all skills if there is none.
 
 use std::{
+    borrow::Cow,
     fmt,
     fs::{self, File},
     io::{self, ErrorKind, Read, Write},
@@ -14,7 +15,7 @@ use std::{
 use tempfile::TempPath;
 
 use super::text;
-use crate::agents;
+use crate::{agents, paths};
 
 const OWN_FOLDER: &str = "lustrum";
 const FILE_NAME: &str = "SKILL.md";
@@ -43,8 +44,22 @@ pub enum Problem {
     /// The source's own folder can't be used.
     Source(PathBuf, io::Error),
     InTheWay(PathBuf, Obstacle),
+    /// A link inside WSL that Windows can't follow, so nothing behind it can be seen. It may also lead nowhere.
+    LinkInWsl {
+        link: PathBuf,
+        /// The skill's own folder, as it is written inside WSL.
+        own_folder: String,
+        goal: Goal,
+    },
     /// Something couldn't be done to this path.
     Failed(&'static str, PathBuf, io::Error),
+}
+
+/// What was to be done with the skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goal {
+    Install,
+    Uninstall,
 }
 
 /// Why something is left as it is.
@@ -73,22 +88,49 @@ impl fmt::Display for Problem {
                 };
                 write!(formatter, "{} {what}, so it was left as it is", path.display())
             }
+            Self::LinkInWsl { link, .. } => write!(
+                formatter,
+                "{} is a link inside WSL that Windows programs can't follow, so it was left as it is",
+                link.display()
+            ),
             Self::Failed(what, path, error) => write!(formatter, "{} can't be {what}: {error}", path.display()),
         }
     }
 }
 
 impl Problem {
-    pub fn next_step(&self) -> &'static str {
-        match self {
+    pub fn next_step(&self) -> Cow<'static, str> {
+        let step = match self {
             Self::Source(..) => "Check the source's path, and that what it is on is running, then run this again.",
             Self::InTheWay(_, Obstacle::ReadOnly) => "Make it writable, then run this again.",
             Self::InTheWay(..) => "Move it away or delete it, then run this again.",
             Self::Failed(..) => {
                 "Check who may use it, and that no other program has it open, or move it away. Then run this again."
             }
-        }
+            Self::LinkInWsl { own_folder, goal, .. } => return Cow::Owned(step_inside_wsl(own_folder, *goal)),
+        };
+        Cow::Borrowed(step)
     }
+}
+
+fn step_inside_wsl(own_folder: &str, goal: Goal) -> String {
+    let file = quoted_for_shell(&format!("{own_folder}/{FILE_NAME}"));
+    match goal {
+        Goal::Install => {
+            let folder = quoted_for_shell(own_folder);
+            // The redirection empties the file, so it may only come after the skill has been printed.
+            format!(
+                "To install or update the skill, run this inside WSL. It replaces any {FILE_NAME} that is there, \
+                 because Lustrum can't see whether that was edited: skill=$(lustrum.exe skill print) && \
+                 mkdir -p {folder} && printf '%s\\n' \"$skill\" > {file}"
+            )
+        }
+        Goal::Uninstall => format!("To remove the skill, delete {file} inside WSL, if it is there."),
+    }
+}
+
+fn quoted_for_shell(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
 }
 
 pub fn path_in(source: &Path) -> PathBuf {
@@ -99,6 +141,7 @@ pub fn path_in(source: &Path) -> PathBuf {
 #[derive(Debug)]
 pub struct SourceFolder {
     path: PathBuf,
+    real: PathBuf,
 }
 
 impl SourceFolder {
@@ -106,7 +149,34 @@ impl SourceFolder {
         if !fs::metadata(&path)?.is_dir() {
             return Err(ErrorKind::NotADirectory.into());
         }
-        Ok(Self { path })
+        // Some drives can be used, but can't say where they lead.
+        let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        Ok(Self { path, real })
+    }
+
+    /// For a source inside WSL, fails on a link on the way to the skill that can't be followed from here.
+    fn check_links_in_wsl(&self, goal: Goal) -> Result<(), Problem> {
+        let Some(source) = paths::path_in_wsl(&self.real.to_string_lossy()) else {
+            return Ok(());
+        };
+        let file = path_in(&self.path);
+        let mut on_the_way: Vec<_> = file.ancestors().take_while(|path| *path != self.path).collect();
+        on_the_way.reverse();
+        let unfollowable = on_the_way
+            .into_iter()
+            .find(|path| path.is_symlink() && fs::metadata(path).is_err());
+        match unfollowable {
+            Some(link) => {
+                let skills = agents::skills_folder(Path::new(""));
+                let own_folder = format!("{}/{}/{OWN_FOLDER}", source.trim_end_matches('/'), skills.display());
+                Err(Problem::LinkInWsl {
+                    link: link.to_owned(),
+                    own_folder,
+                    goal,
+                })
+            }
+            None => Ok(()),
+        }
     }
 }
 
@@ -159,6 +229,7 @@ fn install_with(
     let skills = agents::skills_folder(&source.path);
     let folder = skills.join(OWN_FOLDER);
     let file = folder.join(FILE_NAME);
+    source.check_links_in_wsl(Goal::Install)?;
 
     // If this fails, they are removed again, the inner one first.
     let _new_skills = NewFolder::unless(&skills, is_skills_folder)?;
@@ -194,6 +265,7 @@ fn install_with(
 pub fn uninstall(source: &SourceFolder) -> Result<Outcome, Problem> {
     let folder = agents::skills_folder(&source.path).join(OWN_FOLDER);
     let file = folder.join(FILE_NAME);
+    source.check_links_in_wsl(Goal::Uninstall)?;
     if !is_own_folder(&folder)? {
         return Ok(Outcome::NotInstalled);
     }
