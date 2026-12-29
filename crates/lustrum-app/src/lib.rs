@@ -17,6 +17,7 @@ mod test_app;
 pub mod timeline;
 mod ui;
 pub mod window;
+mod wording;
 
 use std::{error::Error, process, time::Instant};
 

@@ -20,6 +20,7 @@ mod text;
 mod theme;
 mod title_bar;
 mod top_bar;
+mod virtual_rows;
 #[cfg(windows)]
 mod window_buttons;
 
@@ -41,3 +42,4 @@ pub use text::TextStyles;
 pub use theme::{follow_system, init};
 pub use title_bar::TitleBar;
 pub use top_bar::top_bar;
+pub use virtual_rows::{RowScroll, virtual_rows};

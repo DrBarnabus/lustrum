@@ -7,14 +7,14 @@ use crate::{
     ui::{ActiveColours, Button, Icon, Message, TextStyles},
 };
 
-const DIMMED: f32 = 0.45;
+/// The opacity of a value of an older filter.
+pub const DIMMED: f32 = 0.45;
 
 /// Draws the value of a panel, or what is to be seen without one: nothing at first, and then why there is none and what
 /// helps.
 ///
 /// The value can be an older one, so whatever describes it comes from the question that `draw` is given with it, such as its
 /// labels, its order and its offset.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn panel_view<Q: Question, E: IntoElement>(
     panel: &Entity<Panel<Q>>,
     data: &Data,
@@ -41,7 +41,7 @@ pub fn panel_view<Q: Question, E: IntoElement>(
             div()
                 .flex()
                 .flex_col()
-                .children(trouble.map(|trouble| line(&trouble, panel, cx)))
+                .children(trouble.map(|trouble| trouble_line(&trouble, panel, cx)))
                 .child(if is_dimmed { drawn.opacity(DIMMED) } else { drawn })
         }
     };
@@ -67,7 +67,8 @@ fn message<Q: Question>(trouble: &Trouble, panel: &Entity<Panel<Q>>, data: &Data
         .children(log)
 }
 
-fn line<Q: Question>(trouble: &Trouble, panel: &Entity<Panel<Q>>, cx: &App) -> impl IntoElement + use<Q> {
+/// Above an older value, which it says nothing newer can replace.
+pub fn trouble_line<Q: Question>(trouble: &Trouble, panel: &Entity<Panel<Q>>, cx: &App) -> impl IntoElement + use<Q> {
     let colours = cx.colours();
     div()
         .flex()

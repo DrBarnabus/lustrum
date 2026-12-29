@@ -7,7 +7,10 @@ use gpui_kit::{
 use lustrum_model::SessionKey;
 
 use crate::{
-    data::{Data, stand_in::StandIn},
+    data::{
+        Data, Surroundings,
+        stand_in::{SetClock, StandIn},
+    },
     frame::Frame,
     navigation::Navigation,
     ui::ActiveColours,
@@ -36,7 +39,23 @@ impl App {
     }
 
     pub async fn open_after_init(service: StandIn, cx: &mut TestAppContext) -> Self {
-        let data = cx.update(|cx| service.data(cx));
+        let surroundings = service.surroundings();
+        Self::open_in(service, surroundings, cx).await
+    }
+
+    /// With a clock that the test can move.
+    pub async fn open_at(clock: &SetClock, cx: &mut TestAppContext) -> Self {
+        cx.update(crate::init);
+        let service = StandIn::default();
+        let surroundings = Surroundings {
+            clock: clock.clock(),
+            ..service.surroundings()
+        };
+        Self::open_in(service, surroundings, cx).await
+    }
+
+    async fn open_in(service: StandIn, surroundings: Surroundings, cx: &mut TestAppContext) -> Self {
+        let data = cx.update(|cx| Data::new(surroundings, cx));
         let (window, frame) = cx
             .update(|cx| window::open(window::options(cx), data.clone(), || {}, cx))
             .await

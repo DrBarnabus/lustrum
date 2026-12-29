@@ -52,10 +52,11 @@ impl Frame {
             }),
             cx.on_focus_lost(window, |frame, window, cx| frame.page_focus.focus(window, cx)),
         ];
+        let sessions = cx.new(|cx| SessionsPage::new(data.clone(), cx)).into();
         Self {
             data,
             overview: cx.new(|_| OverviewPage).into(),
-            sessions: cx.new(|_| SessionsPage).into(),
+            sessions,
             session: None,
             status,
             page_focus,

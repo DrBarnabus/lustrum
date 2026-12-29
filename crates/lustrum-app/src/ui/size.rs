@@ -12,7 +12,6 @@ pub const COLUMN_GAP: Pixels = px(36.);
 pub const TABLE_HEAD_HEIGHT: Pixels = px(24.);
 #[expect(dead_code)]
 pub const TABLE_ROW_HEIGHT: Pixels = px(25.);
-#[expect(dead_code)]
 pub const SESSION_ROW_HEIGHT: Pixels = px(33.);
 pub const CONTROL_HEIGHT: Pixels = px(28.);
 pub const CONTROL_RADIUS: Pixels = px(6.);
