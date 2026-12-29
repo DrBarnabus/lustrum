@@ -8,10 +8,11 @@ actions!(lustrum, [ScrollUp, ScrollDown]);
 /// What stays in view from before `Page Up` or `Page Down`.
 const KEPT_IN_VIEW: Pixels = px(40.);
 
-pub fn bind_scroll_keys(cx: &mut App) {
+/// `context` has to be the outermost one, so that a menu or a calendar has the keys first.
+pub fn bind_scroll_keys(context: &str, cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("pageup", ScrollUp, None),
-        KeyBinding::new("pagedown", ScrollDown, None),
+        KeyBinding::new("pageup", ScrollUp, Some(context)),
+        KeyBinding::new("pagedown", ScrollDown, Some(context)),
     ]);
 }
 

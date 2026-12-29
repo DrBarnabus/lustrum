@@ -65,7 +65,7 @@ pub fn init(cx: &mut App) {
     go_to::bind_keys(cx);
     timeline::bind_keys(cx);
     charts::bind_keys(cx);
-    ui::bind_scroll_keys(cx);
+    ui::bind_scroll_keys(navigation::KEY_CONTEXT, cx);
     #[cfg(target_os = "macos")]
     menu::set(cx);
 }
