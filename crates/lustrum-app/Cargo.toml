@@ -7,6 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 futures-lite = { workspace = true, features = ["std"] }
 gpui-kit = { workspace = true, features = ["assets", "component", "gpui-pre", "x11"] }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
@@ -23,6 +24,7 @@ tracing-subscriber = { workspace = true, features = ["fmt", "tracing-log"] }
 
 [build-dependencies]
 embed-resource.workspace = true
+lustrum-version.workspace = true
 
 [dev-dependencies]
 async-channel = { workspace = true, features = ["std"] }

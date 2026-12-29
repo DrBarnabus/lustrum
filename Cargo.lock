@@ -4776,6 +4776,7 @@ name = "lustrum-app"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "clap",
  "embed-resource",
  "futures-lite",
  "gpui-kit",
@@ -4784,6 +4785,7 @@ dependencies = [
  "lustrum-model",
  "lustrum-protocol",
  "lustrum-terminal",
+ "lustrum-version",
  "proptest",
  "rand_xoshiro",
  "serde",
