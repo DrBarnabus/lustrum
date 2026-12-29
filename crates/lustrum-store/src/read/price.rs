@@ -4,7 +4,7 @@ use lustrum_model::{ListedPrice, PriceOrigin, Timestamp};
 
 use super::Snapshot;
 use crate::{
-    ReadError, WriteError,
+    ReadError,
     price::{StoredPrice, Terms, in_force, load_multipliers},
 };
 
@@ -54,17 +54,10 @@ impl Snapshot<'_> {
                     price: price
                         .terms
                         .price(model.clone(), &price.multipliers)
-                        .map_err(while_reading)?,
+                        .map_err(|_| ReadError::UnexpectedValue)?,
                 });
             }
         }
         Ok(listed)
-    }
-}
-
-fn while_reading(error: WriteError) -> ReadError {
-    match error {
-        WriteError::Sqlite(error) => ReadError::Sqlite(error),
-        _ => ReadError::UnexpectedValue,
     }
 }
