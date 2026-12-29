@@ -1,11 +1,34 @@
-use std::sync::{Arc, LazyLock};
+use std::{
+    borrow::Cow,
+    sync::{Arc, LazyLock},
+};
 
-use gpui_kit::{FontFeatures, FontWeight, Styled, px};
+use gpui_kit::{App, FontFeatures, FontWeight, SharedString, Styled, px};
 
-/// The app's font, or `None` for the system's.
-pub const FONT: Option<&str> = None;
+const FONT: &str = "Inter";
+/// In the weights that [`TextStyles`] uses.
+const FONT_FILES: [&[u8]; 2] = [
+    include_bytes!("../../fonts/inter/Inter-Regular.ttf"),
+    include_bytes!("../../fonts/inter/Inter-SemiBold.ttf"),
+];
 
-static TABULAR_FIGURES: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
+static TABULAR_FIGURES: LazyLock<FontFeatures> = LazyLock::new(|| feature("tnum"));
+static DISTINCT_LETTERS: LazyLock<FontFeatures> = LazyLock::new(|| feature("ss04"));
+
+fn feature(name: &str) -> FontFeatures {
+    FontFeatures(Arc::new(vec![(name.to_owned(), 1)]))
+}
+
+/// Returns the app's font, or `None` if only the system's can be used.
+pub fn load_font(cx: &App) -> Option<SharedString> {
+    match cx.text_system().add_fonts(FONT_FILES.map(Cow::Borrowed).to_vec()) {
+        Ok(()) => Some(FONT.into()),
+        Err(error) => {
+            tracing::error!("could not load the font {FONT}, so the system's is used: {error}");
+            None
+        }
+    }
+}
 
 /// The sizes of text by what they are for. Whatever sets none has [`TextStyles::body`].
 pub trait TextStyles: Styled {
@@ -46,10 +69,17 @@ pub trait TextStyles: Styled {
         self.font_weight(FontWeight::SEMIBOLD)
     }
 
-    /// Digits of equal width, for numbers in a column or that change in place.
+    /// Digits of equal width, for numbers in a column or that change in place. Only for numbers, because it also widens
+    /// hyphens.
     #[expect(dead_code)]
     fn tabular_figures(self) -> Self {
         self.font_features(TABULAR_FIGURES.clone())
+    }
+
+    /// Tells 1, l and I apart. Only for the names of branches and models.
+    #[expect(dead_code)]
+    fn distinct_letters(self) -> Self {
+        self.font_features(DISTINCT_LETTERS.clone())
     }
 }
 

@@ -14,9 +14,10 @@ use super::{
 
 /// Gives GPUI Kit's own components the app's colours and font.
 pub fn init(cx: &mut App) {
+    let font = text::load_font(cx);
     Theme::update(cx, |theme| {
-        theme.light_theme = Rc::new(theme_of(ThemeMode::Light, &LIGHT));
-        theme.dark_theme = Rc::new(theme_of(ThemeMode::Dark, &DARK));
+        theme.light_theme = Rc::new(theme_of(ThemeMode::Light, &LIGHT, font.clone()));
+        theme.dark_theme = Rc::new(theme_of(ThemeMode::Dark, &DARK, font));
     });
     Theme::change(cx.window_appearance(), None, cx);
 }
@@ -27,11 +28,11 @@ pub fn follow_system(window: &mut Window, cx: &mut App) -> Subscription {
     window.observe_window_appearance(|window, cx| Theme::sync_system_appearance(Some(window), cx))
 }
 
-fn theme_of(mode: ThemeMode, colours: &Colours) -> ThemeConfig {
+fn theme_of(mode: ThemeMode, colours: &Colours, font: Option<SharedString>) -> ThemeConfig {
     let mut theme = ThemeConfig::default();
     theme.name = "Lustrum".into();
     theme.mode = mode;
-    theme.font_family = text::FONT.map(SharedString::from);
+    theme.font_family = font;
     theme.radius = Some(size::CONTROL_RADIUS.as_f32() as usize);
     theme.colors = components_colours(colours);
     theme
@@ -140,6 +141,18 @@ mod tests {
                 assert_eq!(theme.blue, colours.accent);
                 assert_eq!(theme.scrollbar, transparent_black());
                 assert_eq!(theme.radius, size::CONTROL_RADIUS);
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn light_and_dark_are_both_in_the_font_of_the_app(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                Theme::change(mode, None, cx);
+                assert_eq!(cx.theme().font_family, "Inter");
             }
         });
     }
