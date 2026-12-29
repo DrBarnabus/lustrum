@@ -52,6 +52,10 @@ prices:
 reconcile folder="":
     @cargo run --release --locked --quiet --bin reconcile -- {{ if folder == "" { "" } else { quote(folder) } }}
 
+[doc("Make the icon files of the desktop app again, after a change to the drawings of the logo")]
+icons:
+    cargo run --locked --quiet --package lustrum-icons
+
 [doc("Build this checkout and install it for you, or upgrade what is installed")]
 install:
     @scripts/install.sh

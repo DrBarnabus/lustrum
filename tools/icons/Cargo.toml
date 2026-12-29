@@ -1,0 +1,20 @@
+[package]
+name = "lustrum-icons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "icons"
+path = "src/main.rs"
+
+[dependencies]
+icns = { workspace = true, features = ["pngio"] }
+ico.workspace = true
+resvg.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

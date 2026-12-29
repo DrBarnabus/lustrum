@@ -286,6 +286,8 @@ The first start saves which configuration, data and Claude Code folders it uses 
 
 `just dev` builds a development copy and runs its service until you press Ctrl+C. It keeps everything in `target/dev-home`, so it can run beside an installed copy. To control it from another terminal, set `LUSTRUM_HOME` to that folder, and use `target/debug/lustrum`. A development build doesn't start without that variable.
 
+The icon files for Windows and macOS are made from the drawings of the logo in `crates/lustrum-app/icons/logo`. `just icons` makes them again after a change.
+
 `just check` runs every check, and `just` lists the other commands.
 
 ## Licence

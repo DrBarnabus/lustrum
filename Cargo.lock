@@ -3907,6 +3907,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "icns"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f55019ac1db606ff01afed8a9d18d91b83e6463da421084f767c89026467b619"
+dependencies = [
+ "byteorder",
+ "png",
+]
+
+[[package]]
+name = "ico"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d75e94d66081e4d8dcd098bd8dc5254800fea14a26389b298410158d834de167"
+dependencies = [
+ "byteorder",
+ "png",
+]
+
+[[package]]
 name = "icu_casemap"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4756,6 +4776,7 @@ name = "lustrum-app"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "embed-resource",
  "futures-lite",
  "gpui-kit",
  "jiff 1.1.1",
@@ -4893,6 +4914,16 @@ dependencies = [
 [[package]]
 name = "lustrum-guide"
 version = "0.0.0"
+
+[[package]]
+name = "lustrum-icons"
+version = "0.0.0"
+dependencies = [
+ "icns",
+ "ico",
+ "resvg",
+ "thiserror 2.0.24",
+]
 
 [[package]]
 name = "lustrum-model"
@@ -6668,7 +6699,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7667,7 +7698,7 @@ version = "3.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32824fab5e16e6c4d86dc1ba84489390419a39f97699852b66480bb87d297ed8"
 dependencies = [
- "dirs 5.0.1",
+ "dirs 6.0.0",
 ]
 
 [[package]]
