@@ -7,8 +7,8 @@ use gpui_kit::{
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{
-    Cost, Evidence, Finding, FirstOf, Involved, LiveSession, LiveSessionUpdate, LiveUpdate, SessionDetail, SessionKey,
-    ThreadId, Timestamp, Tokens, Tool, ToolKind, TranscriptLocation, Usage,
+    Cost, Evidence, Finding, FirstOf, Involved, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, SessionDetail,
+    SessionKey, ThreadId, Timestamp, Tokens, Tool, ToolKind, TranscriptLocation, Usage,
 };
 use lustrum_protocol::{Answer, RequestError};
 
@@ -110,10 +110,14 @@ impl App {
     }
 
     fn run(&mut self, session: &SessionKey) {
+        self.run_as(session, Some(LiveState::Busy));
+    }
+
+    fn run_as(&mut self, session: &SessionKey, state: Option<LiveState>) {
         let summary = LiveSession {
             session: session.clone(),
             sources: Vec::new(),
-            state: None,
+            state,
             title: None,
             project: None,
             started_at: None,
@@ -561,14 +565,14 @@ fn a_running_session_goes_on_until_now_and_a_long_one_names_both_days() {
         Some(words::Fact::Other(period)) => period.clone(),
         other => panic!("{other:?}"),
     };
-    assert_eq!(period(&detail, Some(AFTERNOON)), "Tue 22 Dec 2026, 14:02 to now");
+    assert_eq!(period(&detail, true), "Tue 22 Dec 2026, 14:02 to now");
     detail.ended_at = Some(AFTERNOON + DAY);
     assert_eq!(
-        period(&detail, None),
+        period(&detail, false),
         "Tue 22 Dec 2026, 14:02 to Wed 23 Dec 2026, 14:00"
     );
     detail.ended_at = None;
-    assert_eq!(period(&detail, None), "Began Tue 22 Dec 2026, 14:02, end not known");
+    assert_eq!(period(&detail, false), "Began Tue 22 Dec 2026, 14:02, end not known");
 }
 
 #[test]
@@ -1250,6 +1254,45 @@ async fn a_view_at_the_live_end_moves_along_unless_it_is_held(cx: &mut TestAppCo
     let after = app.zoom_label();
     assert!(after.ends_with("to 15:15"), "{after}");
     assert_ne!(after.split(" to ").next(), before.split(" to ").next());
+}
+
+#[gpui_kit::test]
+async fn a_session_that_is_left_open_is_not_drawn_on(cx: &mut TestAppContext) {
+    let (mut app, clock) = running_at_three(cx).await;
+    let session = afternoon_page().summary.session;
+    clock.set("2026-12-23T08:00:00+00:00[UTC]");
+    for state in [Some(LiveState::Idle), None] {
+        app.run_as(&session, state);
+
+        assert!(
+            app.zoom_label().starts_with("Timeline from 14:02 to 14:57"),
+            "{}",
+            app.zoom_label()
+        );
+        app.element("Tue 22 Dec 2026, 14:02 to now");
+        assert!(!is_ticking(&app));
+    }
+
+    for state in [LiveState::Waiting, LiveState::Background] {
+        app.run_as(&session, Some(state));
+        assert!(is_ticking(&app));
+        assert!(app.zoom_label().contains("23 Dec 08:00"), "{}", app.zoom_label());
+    }
+}
+
+#[gpui_kit::test]
+async fn a_lost_connection_leaves_a_running_session_as_it_was(cx: &mut TestAppContext) {
+    let (mut app, clock) = running_at_three(cx).await;
+    let before = app.zoom_label();
+
+    app.service.go_away();
+    app.draw();
+    clock.set("2026-12-22T15:10:00+00:00[UTC]");
+    app.pass(super::TICK);
+
+    assert_eq!(app.zoom_label(), before);
+    app.element("Tue 22 Dec 2026, 14:02 to now");
+    assert!(!is_ticking(&app));
 }
 
 #[gpui_kit::test]

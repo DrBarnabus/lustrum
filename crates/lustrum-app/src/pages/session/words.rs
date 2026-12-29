@@ -21,7 +21,7 @@ pub fn cost(cost: Cost) -> String {
     wording::cost(cost, money)
 }
 
-pub fn facts(session: &SessionDetail, now: Option<Timestamp>, zone: &TimeZone) -> Vec<Fact> {
+pub fn facts(session: &SessionDetail, is_running: bool, zone: &TimeZone) -> Vec<Fact> {
     let summary = &session.summary;
     let project = summary.project.as_ref().map_or_else(
         || "Project not known".to_owned(),
@@ -40,7 +40,12 @@ pub fn facts(session: &SessionDetail, now: Option<Timestamp>, zone: &TimeZone) -
             .iter()
             .map(|branch| Fact::Branch(one_line(branch).into_owned())),
     );
-    facts.push(Fact::Other(period(summary.started_at, session.ended_at, now, zone)));
+    facts.push(Fact::Other(period(
+        summary.started_at,
+        session.ended_at,
+        is_running,
+        zone,
+    )));
     let agent = match summary.session.agent_type.as_str() {
         CLAUDE_CODE => "Claude Code",
         other => other,
@@ -59,17 +64,17 @@ pub enum Fact {
     Other(String),
 }
 
-fn period(started: Option<Timestamp>, ended: Option<Timestamp>, now: Option<Timestamp>, zone: &TimeZone) -> String {
+fn period(started: Option<Timestamp>, ended: Option<Timestamp>, is_running: bool, zone: &TimeZone) -> String {
     const DATE: &str = "%a %-d %b %Y";
     let written = |at| clock(at, zone, &format!("{DATE}, %H:%M"));
     let Some(started) = started else {
         return "Time not known".to_owned();
     };
-    let ended = match (now, ended) {
-        (Some(_), _) => "now".to_owned(),
-        (None, None) => return format!("Began {}, end not known", written(started)),
-        (None, Some(ended)) if clock(ended, zone, DATE) == clock(started, zone, DATE) => clock(ended, zone, "%H:%M"),
-        (None, Some(ended)) => written(ended),
+    let ended = match (is_running, ended) {
+        (true, _) => "now".to_owned(),
+        (false, None) => return format!("Began {}, end not known", written(started)),
+        (false, Some(ended)) if clock(ended, zone, DATE) == clock(started, zone, DATE) => clock(ended, zone, "%H:%M"),
+        (false, Some(ended)) => written(ended),
     };
     format!("{} to {ended}", written(started))
 }

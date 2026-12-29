@@ -13,7 +13,7 @@ use gpui_kit::{
     Window, canvas, div, point, prelude::FluentBuilder, px,
 };
 use jiff::tz::TimeZone;
-use lustrum_model::{Cost, Group, SessionDetail, SessionKey, SessionRequest, Timestamp};
+use lustrum_model::{Cost, Group, LiveState, SessionDetail, SessionKey, SessionRequest, Timestamp};
 
 use crate::{
     data::{Content, Data, FilterChanged, Panel, Place},
@@ -27,7 +27,6 @@ use words::{Fact, Headline};
 
 /// Has to match the order of the children in `render`.
 const TIMELINE_PLACE: usize = 1;
-/// From this width of the page on, the headline numbers are in one row.
 const LEAST_WIDTH_FOR_ONE_ROW: f32 = 1040.;
 /// How often the present moves on for a session that runs.
 const TICK: Duration = Duration::from_secs(5);
@@ -58,6 +57,8 @@ pub struct SessionPage {
 
 struct Shown {
     detail: Arc<SessionDetail>,
+    is_running: bool,
+    /// Only while it is at work, because a session that is left open draws nothing on.
     now: Option<Timestamp>,
     timeline: Entity<Timeline>,
     places: ColourPlaces,
@@ -128,23 +129,29 @@ impl SessionPage {
         let Some(zone) = self.data.filter.read(cx).time_zone().cloned() else {
             return;
         };
-        let picture = self.data.running.read(cx).picture();
-        let is_running = picture.is_some_and(|picture| picture.sessions.contains_key(&self.session));
-        if let Some(shown) = &self.shown
-            && Arc::ptr_eq(&shown.detail, &detail)
-            && shown.now.is_some() == is_running
-            && shown.zone == zone
-        {
-            return;
+        // Without a picture of what runs, what was last known stands.
+        let known = self.data.running.read(cx).picture().map(|picture| {
+            let session = picture.sessions.get(&self.session);
+            let is_at_work = session.is_some_and(|session| is_at_work(session.summary.state));
+            (session.is_some(), is_at_work)
+        });
+        let before = self.shown.as_ref().map(|shown| (shown.is_running, shown.now.is_some()));
+        let (is_running, is_at_work) = known.or(before).unwrap_or_default();
+        let is_new = !self.shown.as_ref().is_some_and(|shown| {
+            Arc::ptr_eq(&shown.detail, &detail) && before == Some((is_running, is_at_work)) && shown.zone == zone
+        });
+        if is_new {
+            let last = self.shown.as_ref().and_then(|shown| shown.now);
+            let now = is_at_work.then(|| last.filter(|_| known.is_none()).unwrap_or_else(|| self.data.now()));
+            self.show(detail, is_running, now, zone, cx);
         }
-        let now = is_running.then(|| self.data.now());
-        self.show(detail, now, zone, cx);
         self.keep_time(cx);
     }
 
     fn keep_time(&mut self, cx: &mut Context<Self>) {
-        let is_running = self.shown.as_ref().is_some_and(|shown| shown.now.is_some());
-        if !is_running || !self.data.shown.read(cx).shows(Place::Session, cx) {
+        let is_at_work = self.shown.as_ref().is_some_and(|shown| shown.now.is_some());
+        let is_known = self.data.running.read(cx).picture().is_some();
+        if !is_at_work || !is_known || !self.data.shown.read(cx).shows(Place::Session, cx) {
             self.tick = None;
         } else if self.tick.is_none() {
             // What was last seen can be long ago.
@@ -167,11 +174,17 @@ impl SessionPage {
         };
         shown.timeline.update(cx, |timeline, cx| timeline.set_now(now, cx));
         shown.now = Some(now);
-        cx.notify();
     }
 
-    /// Shows the session, or a newer state of it. `now` is given while it runs, and times are written in `zone`.
-    fn show(&mut self, detail: Arc<SessionDetail>, now: Option<Timestamp>, zone: TimeZone, cx: &mut Context<Self>) {
+    /// Shows the session, or a newer state of it. `now` is given while it is at work, and times are written in `zone`.
+    fn show(
+        &mut self,
+        detail: Arc<SessionDetail>,
+        is_running: bool,
+        now: Option<Timestamp>,
+        zone: TimeZone,
+        cx: &mut Context<Self>,
+    ) {
         match &mut self.shown {
             Some(shown) => {
                 let path =
@@ -187,6 +200,7 @@ impl SessionPage {
                     timeline.set_model_colours(model_colours.clone(), cx);
                 });
                 shown.detail = detail;
+                shown.is_running = is_running;
                 shown.now = now;
                 shown.model_colours = model_colours;
                 shown.zone = zone;
@@ -203,6 +217,7 @@ impl SessionPage {
                 self.shown = Some(Shown {
                     is_grouped: subagents::subagents(&detail).count() > MOST_WITH_OWN_LANE,
                     detail,
+                    is_running,
                     now,
                     timeline,
                     places,
@@ -345,7 +360,7 @@ impl SessionPage {
 
     fn summary(&self, shown: &Shown, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let quiet = cx.colours().quiet_text;
-        let facts = words::facts(&shown.detail, shown.now, &shown.zone);
+        let facts = words::facts(&shown.detail, shown.is_running, &shown.zone);
         let facts = facts.into_iter().enumerate().map(|(place, fact)| {
             let (text, name, is_project, is_branch) = match fact {
                 Fact::Project(text) => (text.clone(), format!("Project: {text}"), true, false),
@@ -412,6 +427,11 @@ impl SessionPage {
 
 fn is_wide_enough(page: Pixels) -> bool {
     page >= px(LEAST_WIDTH_FOR_ONE_ROW)
+}
+
+/// Whether something of it may still be going on. One that waits for a person has a call that is open.
+fn is_at_work(state: Option<LiveState>) -> bool {
+    !matches!(state, None | Some(LiveState::Idle))
 }
 
 fn model_costs(session: &SessionDetail) -> impl Iterator<Item = (Group, Cost)> {
