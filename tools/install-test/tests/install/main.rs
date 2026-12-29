@@ -14,11 +14,11 @@ mod machine;
 #[cfg_attr(unix, path = "path_of_unix.rs")]
 mod path;
 mod script;
-#[path = "../support/mod.rs"]
+#[path = "../../../../crates/lustrum-cli/tests/support/mod.rs"]
 mod support;
-#[cfg_attr(windows, path = "../login/windows.rs")]
-#[cfg_attr(target_os = "macos", path = "../login/macos.rs")]
-#[cfg_attr(target_os = "linux", path = "../login/linux.rs")]
+#[cfg_attr(windows, path = "../../../../crates/lustrum-cli/tests/login/windows.rs")]
+#[cfg_attr(target_os = "macos", path = "../../../../crates/lustrum-cli/tests/login/macos.rs")]
+#[cfg_attr(target_os = "linux", path = "../../../../crates/lustrum-cli/tests/login/linux.rs")]
 #[allow(dead_code, reason = "the test of the login start uses the rest")]
 mod system;
 

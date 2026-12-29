@@ -106,6 +106,6 @@ jobs:
             export HOME="$RUNNER_TEMP/Zoë Müller"
           fi
           mkdir -p "$HOME"
-          cargo test --release --locked --package lustrum-cli --test install -- \
+          cargo test --locked --package lustrum-install-test --test install -- \
             --ignored --nocapture --exact the_scripts_install_upgrade_and_uninstall | tee "$RUNNER_TEMP/install.log"
           grep -q '^test result: ok. 1 passed' "$RUNNER_TEMP/install.log"

@@ -4820,7 +4820,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "sysinfo 0.40.5",
  "tempfile",
  "winreg 0.56.0",
 ]
@@ -4926,6 +4925,16 @@ dependencies = [
  "ico",
  "resvg",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "lustrum-install-test"
+version = "0.0.0"
+dependencies = [
+ "lustrum-version",
+ "portable-pty",
+ "sysinfo 0.40.5",
+ "winreg 0.56.0",
 ]
 
 [[package]]

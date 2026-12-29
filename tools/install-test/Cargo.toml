@@ -1,0 +1,20 @@
+[package]
+name = "lustrum-install-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+lustrum-version.workspace = true
+
+[dev-dependencies]
+portable-pty.workspace = true
+sysinfo = { workspace = true, features = ["system"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+winreg.workspace = true
+
+[lints]
+workspace = true
