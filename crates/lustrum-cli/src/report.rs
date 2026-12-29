@@ -285,19 +285,78 @@ fn tool_blocks(totals: &ToolTotals, rows: &List<json::ToolRow>, blocks: &mut Vec
 
 #[cfg(test)]
 mod tests {
-    use lustrum_model::{DateRange, Filter, ToolReport, ToolTotals, Totals, UsageReport};
+    use lustrum_model::{
+        Cost, DateRange, Filter, Group, Tool, ToolKind, ToolReport, ToolRow, ToolTotals, Totals, Usage, UsageReport,
+        UsageRow,
+    };
 
     use super::*;
     use crate::filters::Chosen;
 
-    fn importing(by: By, numbers: lustrum_model::Report) -> Report {
-        let chosen = Chosen {
+    fn chosen() -> Chosen {
+        Chosen {
             filter: Filter::new("UTC", DateRange::default()),
             projects: Vec::new(),
             worktrees: Vec::new(),
             notes: Vec::new(),
+        }
+    }
+
+    fn importing(by: By, numbers: lustrum_model::Report) -> Report {
+        Report::new(by.name(), numbers, chosen(), true, 10)
+    }
+
+    fn totals(sessions: u64, active_ms: u64, unpriced_tokens: u64) -> Totals {
+        let cost = Cost {
+            nanodollars: Some(1),
+            unpriced_tokens,
         };
-        Report::new(by.name(), numbers, chosen, true, 10)
+        Totals {
+            usage: Usage { cost, ..Usage::ZERO },
+            sessions,
+            active_ms,
+        }
+    }
+
+    /// Of these groups, each with the same totals.
+    fn of_usage(by: By, groups: Vec<Group>, of_each: Totals, total: Totals, limit: usize) -> Report {
+        let rows = groups.into_iter().map(|group| UsageRow { group, totals: of_each });
+        let usage = lustrum_model::Report::Usage(UsageReport {
+            period: None,
+            total,
+            rows: rows.collect(),
+        });
+        Report::new(by.name(), usage, chosen(), false, limit)
+    }
+
+    fn of_tools(tools: usize, limit: usize) -> Report {
+        let calls = ToolTotals {
+            calls: 1,
+            succeeded: 1,
+            ..ToolTotals::ZERO
+        };
+        let row = |number| ToolRow {
+            tool: Tool {
+                name: format!("tool {number}"),
+                kind: ToolKind::Other,
+                mcp_server: None,
+            },
+            totals: calls,
+        };
+        let tools = lustrum_model::Report::Tools(ToolReport {
+            period: None,
+            total: calls,
+            rows: (0..tools).map(row).collect(),
+        });
+        Report::new(By::Tool.name(), tools, chosen(), false, limit)
+    }
+
+    fn table(report: &Report) -> Table {
+        let table = blocks(report, None, None).into_iter().find_map(|block| match block {
+            Block::Table(table) => Some(table),
+            Block::Line(..) => None,
+        });
+        table.unwrap()
     }
 
     fn lines(report: &Report) -> Vec<String> {
@@ -339,12 +398,7 @@ mod tests {
                 total: totals,
                 rows: Vec::new(),
             });
-            let blocks = blocks(&importing(By::Tool, tools), None, None);
-            let table = blocks.into_iter().find_map(|block| match block {
-                Block::Table(table) => Some(table),
-                Block::Line(..) => None,
-            });
-            let table = table.unwrap();
+            let table = table(&importing(By::Tool, tools));
             let cells = table.rows.into_iter().next().unwrap();
             let cells: Vec<_> = cells.into_iter().map(|(_, cell)| cell).collect();
             (format!("{:?}", table.columns).contains("unfinished"), cells)
@@ -375,5 +429,120 @@ mod tests {
                     .to_vec()
             )
         );
+    }
+
+    #[test]
+    fn tokens_without_a_price_have_a_column_and_a_warning_only_if_there_are_any() {
+        for (unpriced_tokens, are_said) in [(0, false), (300, true)] {
+            let totals = totals(1, 1000, unpriced_tokens);
+            let report = of_usage(By::Model, vec![Group::Model(None)], totals, totals, 10);
+
+            let table = table(&report);
+
+            assert_eq!(format!("{:?}", table.columns).contains("unpriced"), are_said);
+            assert!(table.rows.iter().all(|row| row.len() == table.columns.len()));
+            let is_warned_of = lines(&report).iter().any(|line| line.contains("no known price"));
+            assert_eq!(is_warned_of, are_said);
+        }
+    }
+
+    #[test]
+    fn every_dimension_has_its_own_columns_before_the_numbers() {
+        let day = "2026-03-02".parse().unwrap();
+        let branch = Group::Branch {
+            project: None,
+            branch: None,
+        };
+        for (by, group, names) in [
+            (By::Day, Group::Day(day), &["day"][..]),
+            (By::Project, Group::Project(None), &["project"]),
+            (By::Branch, branch, &["project", "branch"]),
+            (By::Model, Group::Model(None), &["model"]),
+            (By::Skill, Group::Skill(None), &["skill"]),
+            (By::Subagent, Group::MainThread, &["thread"]),
+        ] {
+            let totals = totals(1, 1000, 0);
+
+            let table = table(&of_usage(by, vec![group], totals, totals, 10));
+
+            let expected: Vec<_> = names.iter().map(|name| Column::text(name)).collect();
+            let (texts, numbers) = table.columns.split_at(names.len());
+            assert_eq!(format!("{texts:?}"), format!("{expected:?}"));
+            assert_eq!(format!("{:?}", numbers[0]), format!("{:?}", Column::number("cost")));
+            assert!(table.rows.iter().all(|row| row.len() == table.columns.len()), "{by:?}");
+        }
+    }
+
+    #[test]
+    fn rows_that_a_limit_leaves_out_are_counted() {
+        let left_out = |report: &Report| lines(report).into_iter().find(|line| line.starts_with('('));
+        let said = |what| Some(format!("({what}, counted in the total; --limit shows more)"));
+        let of_groups = |by, group: &Group, limit| {
+            let totals = totals(3, 3000, 0);
+            of_usage(by, vec![group.clone(); 3], totals, totals, limit)
+        };
+        let day = Group::Day("2026-03-02".parse().unwrap());
+        let model = Group::Model(None);
+
+        for (report, expected) in [
+            (of_groups(By::Day, &day, 3), None),
+            (of_groups(By::Day, &day, 2), said("1 earlier day")),
+            (of_groups(By::Day, &day, 1), said("2 earlier days")),
+            (of_groups(By::Model, &model, 3), None),
+            (of_groups(By::Model, &model, 2), said("1 more row")),
+            (of_groups(By::Model, &model, 1), said("2 more rows")),
+            (of_tools(3, 3), None),
+            (of_tools(3, 2), said("1 more tool")),
+            (of_tools(3, 1), said("2 more tools")),
+        ] {
+            assert_eq!(left_out(&report), expected);
+        }
+    }
+
+    #[test]
+    fn rows_that_add_up_to_more_than_the_total_are_explained() {
+        for (total, is_said) in [
+            (totals(2, 2000, 0), false),
+            (totals(1, 2000, 0), true),
+            (totals(2, 1000, 0), true),
+        ] {
+            let groups = vec![Group::Model(None), Group::Model(Some("a".to_owned()))];
+            let report = of_usage(By::Model, groups, totals(1, 1000, 0), total, 10);
+
+            let lines = lines(&report);
+
+            assert_eq!(
+                lines.iter().any(|line| line.contains("can add up to more")),
+                is_said,
+                "{lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_report_is_only_empty_without_tokens_sessions_and_time() {
+        let mut only_tokens = Totals::ZERO;
+        only_tokens.usage.tokens.input = 1;
+        for (total, is_empty) in [
+            (Totals::ZERO, true),
+            (only_tokens, false),
+            (
+                Totals {
+                    sessions: 1,
+                    ..Totals::ZERO
+                },
+                false,
+            ),
+            (
+                Totals {
+                    active_ms: 1,
+                    ..Totals::ZERO
+                },
+                false,
+            ),
+        ] {
+            let report = of_usage(By::Day, Vec::new(), total, total, 10);
+            assert_eq!(report.is_empty(), is_empty, "{total:?}");
+        }
     }
 }

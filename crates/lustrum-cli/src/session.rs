@@ -516,4 +516,37 @@ mod tests {
         assert_eq!(unsynced_warning(Some(true)), None);
         assert_eq!(unsynced_warning(None), None);
     }
+
+    #[test]
+    fn tokens_without_a_price_have_a_column_and_a_warning_only_if_there_are_any() {
+        for (unpriced_tokens, are_said) in [(0, false), (300, true)] {
+            let mut detail = detail(vec![thread(ThreadId::Subagent("a1".to_owned()), None, Vec::new())]);
+            detail.summary.usage.cost.unpriced_tokens = unpriced_tokens;
+
+            let is_warned_of = lines(detail.clone()).iter().any(|line| line.contains("no known price"));
+            let table = tables(detail).pop().unwrap();
+
+            assert_eq!(is_warned_of, are_said);
+            assert_eq!(format!("{:?}", table.columns).contains("unpriced"), are_said);
+            assert!(table.rows.iter().all(|row| row.len() == table.columns.len()));
+        }
+    }
+
+    #[test]
+    fn the_mark_of_a_time_is_explained_only_if_there_is_one() {
+        for has_exact_start in [true, false] {
+            let call = ToolCallDetail {
+                has_exact_start,
+                result_bytes: Some(10),
+                ..call("one", "Bash", Some(1), Some(Outcome::Succeeded))
+            };
+            let detail = detail(vec![thread(ThreadId::Main, None, vec![call])]);
+
+            let is_explained = lines(detail.clone()).iter().any(|line| line == MAY_INCLUDE_WAITING);
+            let slowest = tables(detail).into_iter().next().unwrap();
+
+            assert_eq!(is_explained, !has_exact_start);
+            assert_eq!(slowest.rows[0][0].1.ends_with('*'), !has_exact_start);
+        }
+    }
 }

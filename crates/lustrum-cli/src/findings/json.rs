@@ -150,3 +150,85 @@ impl Report {
         self.has_nothing_recorded
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use lustrum_model::{
+        BucketSize, DateRange, Efficiency, EfficiencyBucket, Evidence, Filter, Finding, FirstOf, Tokens,
+    };
+
+    use super::*;
+
+    fn is_empty(buckets: Vec<EfficiencyBucket>, findings: Vec<Finding>) -> bool {
+        let efficiency = Efficiency {
+            period: None,
+            bucket_size: BucketSize::Day,
+            buckets,
+            findings: FirstOf {
+                total: findings.len() as u64,
+                first: findings,
+            },
+            sessions: Vec::new(),
+        };
+        let chosen = Chosen {
+            filter: Filter::new("UTC", DateRange::default()),
+            projects: Vec::new(),
+            worktrees: Vec::new(),
+            notes: Vec::new(),
+        };
+        Report::of_filter(efficiency, chosen, false, 10).is_empty()
+    }
+
+    #[test]
+    fn whatever_was_recorded_matched_even_without_a_finding() {
+        let nothing = EfficiencyBucket {
+            starts_at: 0,
+            tokens: Tokens::default(),
+            compactions: 0,
+            median_tokens_before_compaction: None,
+            succeeded_tool_calls: 0,
+            failed_tool_calls: 0,
+        };
+        assert!(is_empty(Vec::new(), Vec::new()));
+        assert!(is_empty(vec![nothing; 2], Vec::new()));
+
+        let tokens = Tokens {
+            output: 1,
+            ..Tokens::default()
+        };
+        for something in [
+            EfficiencyBucket { tokens, ..nothing },
+            EfficiencyBucket {
+                compactions: 1,
+                ..nothing
+            },
+            EfficiencyBucket {
+                succeeded_tool_calls: 1,
+                ..nothing
+            },
+            EfficiencyBucket {
+                failed_tool_calls: 1,
+                ..nothing
+            },
+        ] {
+            assert!(!is_empty(vec![nothing, something], Vec::new()), "{something:?}");
+        }
+        let finding = Finding {
+            session: SessionKey {
+                agent_type: "made-up".to_owned(),
+                id: "session".to_owned(),
+            },
+            thread: None,
+            evidence: Evidence::ContextPressure {
+                compactions: 2,
+                in_subagents: 0,
+                largest_tokens_before: None,
+            },
+            first_at: 0,
+            last_at: 0,
+            involved: Vec::new(),
+            avoidable_nanodollars: None,
+        };
+        assert!(!is_empty(vec![nothing], vec![finding]));
+    }
+}
