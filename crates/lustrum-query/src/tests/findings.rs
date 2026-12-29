@@ -461,24 +461,26 @@ fn first_and_last(filter: Filter, fixture: &Fixture, replica: &Replica) -> Vec<(
 
 #[test]
 fn a_finding_belongs_to_every_day_from_its_first_to_its_last_call() {
-    let row = ["2026-10-20T23:59:59.999Z", "2026-10-22T00:00Z", "2026-10-23T00:00Z"];
     let every_day = ["19", "20", "21", "22", "23", "24"].map(|day| {
         let noon = format!("2026-10-{day}T12:00Z");
         said_at(&format!("message-{day}"), &noon, Vec::new())
     });
-    let (fixture, replica) = copy_of([
-        shell_calls("row", &row),
-        Batch {
-            messages: every_day.to_vec(),
-            ..batch("every-day")
-        },
-    ]);
-    for (day, is_found) in [(19, false), (20, true), (21, true), (22, true), (23, true), (24, false)] {
-        let day = format!("2026-10-{day}");
-        let found = first_and_last(Filter::new("UTC", dates(&day, &day)), &fixture, &replica);
-        // The rule needs all three calls, so it saw those on other days.
-        let expected = is_found.then(|| (at(row[0]), at(row[2])));
-        assert_eq!(found, Vec::from_iter(expected), "{day}");
+    for first in ["2026-10-20T00:00Z", "2026-10-20T23:59:59.999Z"] {
+        let row = [first, "2026-10-22T00:00Z", "2026-10-23T00:00Z"];
+        let (fixture, replica) = copy_of([
+            shell_calls("row", &row),
+            Batch {
+                messages: every_day.to_vec(),
+                ..batch("every-day")
+            },
+        ]);
+        for (day, is_found) in [(19, false), (20, true), (21, true), (22, true), (23, true), (24, false)] {
+            let day = format!("2026-10-{day}");
+            let found = first_and_last(Filter::new("UTC", dates(&day, &day)), &fixture, &replica);
+            // The rule needs all three calls, so it saw those on other days.
+            let expected = is_found.then(|| (at(row[0]), at(row[2])));
+            assert_eq!(found, Vec::from_iter(expected), "{first} {day}");
+        }
     }
 }
 
