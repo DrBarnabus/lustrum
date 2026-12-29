@@ -5,8 +5,8 @@ use gpui_kit::{
     test::{TestQueryExt, TestWindowExt},
 };
 use lustrum_model::{
-    Cost, DateRange, Direction, Period, Project, SessionColumn, SessionKey, SessionPage, SessionRow, SessionsRequest,
-    ThreadId, Tokens, Usage,
+    Cost, DateRange, Direction, FilterOptions, Period, Project, SessionColumn, SessionKey, SessionPage, SessionRow,
+    SessionsRequest, ThreadId, Tokens, Usage, Weekday,
 };
 use lustrum_protocol::{Answer, Request, RequestError};
 
@@ -150,6 +150,24 @@ async fn no_session_says_why_and_offers_a_way_out(cx: &mut TestAppContext) {
         }
     );
     assert!(app.names_of(Role::Status, |_| true)[0].starts_with("No session has been recorded."));
+}
+
+#[gpui_kit::test]
+async fn a_day_without_sessions_offers_the_last_30_days(cx: &mut TestAppContext) {
+    let mut app = open(3, cx).await;
+    app.data.filter.clone().update(&mut app.cx, |filter, cx| {
+        let day = "2026-12-25".parse().unwrap();
+        filter.change(|chosen| chosen.dates = Dates::Between { first: day, last: day }, cx)
+    });
+    app.draw();
+    serve(&mut app, 0);
+    assert!(!app.has_button("Show all time"));
+
+    app.click("Show the last 30 days");
+
+    let asked = serve(&mut app, 3);
+    assert_eq!(asked.filter.dates.first, Some("2026-11-30".parse().unwrap()));
+    assert_eq!(count_line(&mut app), ["3 sessions"]);
 }
 
 #[gpui_kit::test]
@@ -648,4 +666,69 @@ async fn rows_that_are_on_screen_stay_when_a_scroll_turns_back(cx: &mut TestAppC
             }
         }
     }
+}
+
+/// Chooses the first model in the menus of the filter bar.
+fn add_model(app: &mut App) {
+    app.tab_to("Add filter");
+    // The models come second among the kinds of condition.
+    for key in ["enter", "down", "enter", "enter"] {
+        app.press(key);
+    }
+}
+
+#[gpui_kit::test]
+async fn the_list_follows_the_filter_bar_and_begins_at_the_top(cx: &mut TestAppContext) {
+    let mut app = open(1_000, cx).await;
+    for asked in std::mem::take(&mut app.for_names) {
+        if asked.request == Request::FilterOptions {
+            let options = FilterOptions {
+                models: vec!["claude-opus-5-6".to_owned()],
+                branches: Vec::new(),
+                worktrees: Vec::new(),
+            };
+            asked.answer(Answer::FilterOptions(options), as_of(1));
+        }
+    }
+    app.draw();
+    let follows = |app: &mut App| {
+        let asked = serve(app, 1_000);
+        assert_eq!(asked.offset, 0);
+        assert_eq!(titles_in_view(app)[0], "Session 0");
+        scroll_down(app, 33. * 500.);
+        serve(app, 1_000);
+        asked.filter.models
+    };
+    let chosen = [Some("claude-opus-5-6".to_owned())];
+    scroll_down(&mut app, 33. * 500.);
+    serve(&mut app, 1_000);
+
+    add_model(&mut app);
+    assert_eq!(follows(&mut app), chosen);
+
+    app.press("escape");
+    app.click("Remove the model filter");
+    assert!(follows(&mut app).is_empty());
+
+    add_model(&mut app);
+    assert_eq!(follows(&mut app), chosen);
+    app.press("escape");
+    app.click("Clear all");
+    assert!(follows(&mut app).is_empty());
+}
+
+#[gpui_kit::test]
+async fn the_tab_key_leads_from_the_filter_bar_to_the_heads_and_the_rows(cx: &mut TestAppContext) {
+    let mut app = open(100, cx).await;
+    app.data.filter.clone().update(&mut app.cx, |filter, cx| {
+        filter.change(|chosen| chosen.weekdays = vec![Weekday::Tuesday], cx)
+    });
+    app.draw();
+    serve(&mut app, 100);
+
+    app.tab_to("Add filter");
+    app.tab_to("Column heads");
+    app.press("tab");
+
+    assert_eq!(app.focused().as_deref(), Some("100 sessions"));
 }

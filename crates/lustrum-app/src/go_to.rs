@@ -11,6 +11,7 @@ use gpui_kit::{
     Subscription, TestSupportExt, Window, actions, div, px,
 };
 use jiff::{Timestamp, tz::TimeZone};
+use lustrum_format::one_line;
 use lustrum_model::{FindSessionsRequest, FoundSession, ProjectKey, SessionKey};
 
 use crate::{
@@ -18,6 +19,7 @@ use crate::{
     filter_bar::{Condition, Names, ProjectNames, Value},
     navigation::Page,
     ui::{Icon, ListItem, ListKind, PickEvent, PickList, floating},
+    wording::UNTITLED,
 };
 
 actions!(lustrum, [CloseGoTo, StayInGoTo]);
@@ -25,7 +27,6 @@ actions!(lustrum, [CloseGoTo, StayInGoTo]);
 const KEY_CONTEXT: &str = "GoTo";
 const MOST_SESSIONS: u32 = 8;
 const MOST_PROJECTS: usize = 5;
-const UNTITLED: &str = "Untitled session";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -210,7 +211,7 @@ impl GoTo {
             .into_iter()
             .chain(is_running.then(|| "running".to_owned()))
             .collect();
-        let title = found.title.clone().unwrap_or_else(|| UNTITLED.to_owned());
+        let title = one_line(found.title.as_deref().unwrap_or(UNTITLED)).into_owned();
         let id = format!("session {} {}", found.session.agent_type, found.session.id);
         ListItem {
             icon: Some(Icon::Sessions),
@@ -219,7 +220,7 @@ impl GoTo {
             description: found
                 .project
                 .as_ref()
-                .map(|project| project.display_name.clone().into()),
+                .map(|project| one_line(&project.display_name).into_owned().into()),
             ..ListItem::new(id, title)
         }
     }

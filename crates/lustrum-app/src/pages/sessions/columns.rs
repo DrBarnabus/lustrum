@@ -1,6 +1,6 @@
 use gpui_kit::{Pixels, SharedString, px};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
-use lustrum_format::{count, duration, exact_count, exact_duration, money, one_line, percentage};
+use lustrum_format::{branch_name, count, duration, exact_count, exact_duration, money, one_line, percentage};
 use lustrum_model::{Direction, SessionColumn, SessionRow};
 
 use crate::wording::{self, NOT_KNOWN, UNTITLED};
@@ -217,7 +217,10 @@ pub fn value(column: SessionColumn, row: &SessionRow, calendar: &Calendar) -> Ce
             value
         }
         SessionColumn::Branches => {
-            let branches = (!row.branches.is_empty()).then(|| row.branches.join(", "));
+            let branches = (!row.branches.is_empty()).then(|| {
+                let names: Vec<_> = row.branches.iter().map(|branch| branch_name(branch)).collect();
+                names.join(", ")
+            });
             named(branches.as_deref(), NOT_KNOWN)
         }
         SessionColumn::StartedAt => {
@@ -369,5 +372,7 @@ mod tests {
         row.title = Some("Pears\nand\u{202e} plums".to_owned());
         assert_eq!(text(&row, SessionColumn::StartedAt), "26 Dec 2026");
         assert_eq!(text(&row, SessionColumn::Title), "Pears and plums");
+        row.branches = vec!["HEAD".to_owned(), "main".to_owned()];
+        assert_eq!(text(&row, SessionColumn::Branches), "detached, main");
     }
 }

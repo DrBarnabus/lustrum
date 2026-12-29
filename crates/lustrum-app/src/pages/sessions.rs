@@ -16,10 +16,11 @@ use lustrum_format::counted;
 use lustrum_model::{Direction, Filter, SessionColumn, SessionKey, SessionPage, SessionsRequest};
 
 use crate::{
-    data::{Chosen, Content, Data, Dates, FilterChanged, Panel, Place, Trouble},
+    data::{Chosen, Content, Data, FilterChanged, Panel, Place, Trouble},
+    filter_bar::nothing_passes,
     navigation::Page,
     panel_view::{DIMMED, panel_view, trouble_line},
-    ui::{ActiveColours, Button, Icon, Message, RowScroll, TextStyles, size, virtual_rows},
+    ui::{ActiveColours, RowScroll, TextStyles, size, virtual_rows},
 };
 use columns::Calendar;
 use paging::{LIMIT, next_offset, row_at};
@@ -330,45 +331,6 @@ impl SessionsPage {
         }
     }
 
-    fn empty(&self, question: &SessionsRequest, value: &SessionPage) -> Message {
-        let filter = &question.filter;
-        let is_narrowed = *filter != Filter::new(filter.time_zone.clone(), filter.dates);
-        let change = |id: &'static str, label: &'static str, change: fn(&mut Chosen)| {
-            let filter = self.data.filter.clone();
-            Button::new(id, label, move |_, _, cx| {
-                filter.update(cx, |filter, cx| filter.change(change, cx));
-            })
-        };
-        if value.period.is_some() && is_narrowed {
-            return Message::new(
-                Icon::Sessions,
-                "No session passes the filters",
-                "None sent a message that all of them let through.",
-            )
-            .child(change("clear-filters", "Clear filters", |chosen| {
-                *chosen = Chosen {
-                    dates: chosen.dates,
-                    ..Chosen::default()
-                };
-            }));
-        }
-        if filter.dates.first.is_some() {
-            return Message::new(
-                Icon::Sessions,
-                "No session in these dates",
-                "No session sent a message in them.",
-            )
-            .child(change("all-time", "Show all time", |chosen| {
-                chosen.dates = Dates::AllTime
-            }));
-        }
-        Message::new(
-            Icon::Sessions,
-            "No session has been recorded",
-            "The status at the foot of the navigation says what Lustrum reads.",
-        )
-    }
-
     fn table(
         &mut self,
         question: &Rc<SessionsRequest>,
@@ -379,7 +341,7 @@ impl SessionsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if value.total == 0 {
-            return self.empty(question, value).into_any_element();
+            return nothing_passes(&self.data, &question.filter, value.period.is_some(), cx);
         }
         let total = value.total as usize;
         self.follow_view(question, value, has_failed, cx);

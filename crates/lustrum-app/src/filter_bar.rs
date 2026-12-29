@@ -23,7 +23,6 @@ use lustrum_model::{
 };
 
 pub use conditions::{Condition, Named, Names, Value, name_of};
-#[cfg_attr(not(test), expect(unused_imports))]
 pub use way_out::nothing_passes;
 
 use crate::{

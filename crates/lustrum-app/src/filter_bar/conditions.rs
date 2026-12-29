@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use lustrum_format::branch_name;
+use lustrum_format::{branch_name, one_line};
 use lustrum_model::{FilterOptions, Project, ProjectKey, ThreadKind, Weekday};
 
 use crate::data::Chosen;
@@ -150,10 +150,10 @@ impl Condition {
     }
 
     pub fn known(self, names: &Names) -> Vec<Named> {
-        let named = |value, label: &str, detail| Named {
+        let named = |value, label: &str, detail: Option<String>| Named {
             value,
-            label: label.to_owned(),
-            detail,
+            label: one_line(label).into_owned(),
+            detail: detail.map(|detail| one_line(&detail).into_owned()),
         };
         let options = names.options;
         match self {
@@ -206,14 +206,15 @@ fn projects(projects: &[Project]) -> Vec<Named> {
             .then(|| match &project.host {
                 Some(host) => format!("{} on {host}", project.root_path),
                 None => project.root_path.clone(),
-            });
+            })
+            .map(|detail| one_line(&detail).into_owned());
             let key = ProjectKey {
                 root_path: project.root_path.clone(),
                 host: project.host.clone(),
             };
             Named {
                 value: Value::Project(Some(key)),
-                label: project.display_name.clone(),
+                label: one_line(&project.display_name).into_owned(),
                 detail,
             }
         })
@@ -247,8 +248,8 @@ pub fn name_of(value: &Value, known: &[Named]) -> Named {
     };
     Named {
         value: value.clone(),
-        label,
-        detail,
+        label: one_line(&label).into_owned(),
+        detail: detail.map(|detail| one_line(&detail).into_owned()),
     }
 }
 

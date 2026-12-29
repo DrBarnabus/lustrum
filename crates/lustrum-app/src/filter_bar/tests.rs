@@ -871,31 +871,38 @@ async fn the_way_out_says_what_holds_and_drops_it(cx: &mut TestAppContext) {
         };
     });
     assert!(
-        app.summary().contains("Nothing was recorded on 25 Dec 2026"),
+        app.summary()
+            .contains("No session in these dates. No session sent a message on 25 Dec 2026."),
         "{}",
         app.summary()
     );
-    assert!(!app.has_button("Remove the filters"));
+    assert!(!app.has_button("Clear filters"));
 
     app.change(|chosen| chosen.models = vec![None]);
     let said = app.summary();
     assert!(
-        said.contains("Nothing passes the filter. 25 Dec 2026. Model: Model not known."),
+        said.contains("No session passes the filters. 25 Dec 2026. Model: Model not known."),
         "{said}"
     );
 
+    assert!(!app.has_button("Show all time"));
     app.click("Show the last 30 days");
     assert_eq!(app.chosen().dates, Dates::default());
-    app.click("Remove the filters");
-    assert_eq!(app.chosen(), Chosen::default());
     assert!(!app.has_button("Show the last 30 days"));
+    app.click("Show all time");
+    assert_eq!(app.chosen().dates, Dates::AllTime);
+    app.click("Clear filters");
+    assert!(app.chosen().models.is_empty());
+    assert!(!app.has_button("Show all time") && !app.has_button("Show the last 30 days"));
 }
 
 struct WayOut(Data);
 
 impl Render for WayOut {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        nothing_passes(&self.0, cx)
+        let filter = self.0.filter.read(cx).filter().cloned();
+        let way_out = filter.map(|filter| nothing_passes(&self.0, &filter, true, cx));
+        div().children(way_out)
     }
 }
 
@@ -932,4 +939,50 @@ async fn a_detached_checkout_is_named_so(cx: &mut TestAppContext) {
 
     assert_eq!(app.chosen().branches, [Some("HEAD".to_owned())]);
     assert!(app.has_button("Branch: detached, 1 chosen"));
+}
+
+#[gpui_kit::test]
+async fn a_name_is_put_on_one_line(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.give_names(&some_projects(), &options(branches(&["one\ntwo\u{202e}"])));
+    app.open_menu_of("Branch");
+    assert_eq!(app.row_names(), ["one two"]);
+
+    app.press("enter");
+
+    assert!(app.has_button("Branch: one two, 1 chosen"));
+}
+
+#[gpui_kit::test]
+async fn a_first_import_is_not_mistaken_for_an_empty_history(cx: &mut TestAppContext) {
+    let service = StandIn::default();
+    let mut status = healthy();
+    for source in &mut status.sources {
+        source.up_to_date_since = None;
+        source.remaining = Some(Remaining { files: 5, bytes: 5 });
+    }
+    service.set_status(status);
+    let mut app = App::open_with(service, cx).await;
+    let data = app.data.clone();
+    app.show_as_overview(move |cx| {
+        cx.observe(&data.filter, |_, _, cx| cx.notify()).detach();
+        NothingRecorded(data)
+    });
+    app.change(|chosen| {
+        chosen.dates = Dates::AllTime;
+        chosen.models = vec![None];
+    });
+
+    let said = app.summary();
+
+    assert!(said.contains("Nothing has arrived yet"), "{said}");
+}
+
+struct NothingRecorded(Data);
+
+impl Render for NothingRecorded {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let filter = self.0.filter.read(cx).filter().cloned();
+        div().children(filter.map(|filter| nothing_passes(&self.0, &filter, false, cx)))
+    }
 }
