@@ -17,7 +17,9 @@ use crate::{
     pages::{OverviewPage, SessionPage, SessionsPage},
     status_item::StatusItem,
     timeline::{Timeline, with_keys_of},
-    ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, with_scroll_keys},
+    ui::{
+        self, ActiveColours, Button, Icon, NavigationItem, NavigationList, TextStyles, TitleBar, size, with_scroll_keys,
+    },
 };
 
 pub struct Frame {
@@ -181,6 +183,25 @@ impl Frame {
         }
     }
 
+    /// Closes the search, or else lets go of what the timeline has selected, or else goes back.
+    ///
+    /// A press on the button of the search that leads to no click leaves it open with the focus outside, and the timeline's
+    /// own key for letting go doesn't reach beside the page.
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.go_to.is_some() {
+            self.close_go_to(window, cx);
+            return;
+        }
+        let timeline = self.session.as_ref().and_then(|session| session.read(cx).timeline());
+        match timeline
+            .filter(|timeline| timeline.read(cx).selection().is_some())
+            .cloned()
+        {
+            Some(timeline) => timeline.update(cx, Timeline::let_go),
+            None => self.data.navigation.update(cx, Navigation::go_back),
+        }
+    }
+
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.is_none() && self.go_to.is_none() {
             self.filter_bar.update(cx, |bar, cx| bar.focus(window, cx));
@@ -199,16 +220,15 @@ impl Frame {
             .update(cx, |navigation, cx| navigation.open_page(page, cx));
     }
 
-    /// Also from beside the page, where the timeline's own key for letting go doesn't reach.
-    fn let_go_or_go_back(&mut self, cx: &mut Context<Self>) {
-        let timeline = self.session.as_ref().and_then(|session| session.read(cx).timeline());
-        match timeline
-            .filter(|timeline| timeline.read(cx).selection().is_some())
-            .cloned()
-        {
-            Some(timeline) => timeline.update(cx, Timeline::let_go),
-            None => self.data.navigation.update(cx, Navigation::go_back),
-        }
+    fn go_to_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::with_icon_only(
+            "go-to-anything",
+            Icon::Search,
+            "Go to anything",
+            cx.listener(|frame, _, window, cx| frame.toggle_go_to(window, cx)),
+        )
+        .quiet()
+        .shortcut_of(GoToAnything)
     }
 
     fn navigation_column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -283,8 +303,8 @@ impl Render for Frame {
             )
             .on_action(cx.listener(|frame, _: &GoToAnything, window, cx| frame.toggle_go_to(window, cx)))
             .on_action(cx.listener(|frame, _: &FocusFilter, window, cx| frame.focus_filter(window, cx)))
-            .on_action(cx.listener(|frame, _: &GoBack, _, cx| frame.let_go_or_go_back(cx)))
-            .child(TitleBar::new("Lustrum"))
+            .on_action(cx.listener(|frame, _: &GoBack, window, cx| frame.go_back(window, cx)))
+            .child(TitleBar::new("Lustrum").control(self.go_to_button(cx)))
             .child(
                 div()
                     .flex()

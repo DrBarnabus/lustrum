@@ -158,7 +158,13 @@ async fn the_keys_work_after_the_focused_control_is_gone(cx: &mut TestAppContext
 async fn tab_goes_from_the_page_through_everything_and_round_again(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     app.open_session();
-    for name in ["Back to Overview", "Overview", "Status: Up to date", "Back to Overview"] {
+    for name in [
+        "Back to Overview",
+        "Go to anything",
+        "Overview",
+        "Status: Up to date",
+        "Back to Overview",
+    ] {
         app.press("tab");
         assert_eq!(app.focused().as_deref(), Some(name));
     }

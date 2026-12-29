@@ -96,7 +96,7 @@ impl Button {
         self
     }
 
-    /// Without a border.
+    /// Without a border or a fill of its own.
     pub fn quiet(mut self) -> Self {
         self.is_quiet = true;
         self
@@ -166,7 +166,7 @@ impl RenderOnce for Button {
             .body()
             .whitespace_nowrap()
             .when(self.is_faint, |button| button.text_color(colours.quiet_text))
-            .bg(colours.page)
+            .when(!self.is_quiet, |button| button.bg(colours.page))
             .border_1()
             .border_color(border)
             .rounded(size::CONTROL_RADIUS)

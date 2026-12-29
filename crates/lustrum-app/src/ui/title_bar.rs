@@ -1,4 +1,7 @@
-use gpui_kit::{App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, component, div, px};
+use gpui_kit::{
+    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce, SharedString, Styled,
+    Window, component, div, px,
+};
 
 use super::{ActiveColours, TextStyles, logo::logo};
 
@@ -6,11 +9,21 @@ use super::{ActiveColours, TextStyles, logo::logo};
 #[derive(IntoElement)]
 pub struct TitleBar {
     title: SharedString,
+    control: Option<AnyElement>,
 }
 
 impl TitleBar {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into() }
+        Self {
+            title: title.into(),
+            control: None,
+        }
+    }
+
+    /// A control at the right end of the bar, left of any window buttons there.
+    pub fn control(mut self, control: impl IntoElement) -> Self {
+        self.control = Some(control.into_any_element());
+        self
     }
 }
 
@@ -22,7 +35,20 @@ impl RenderOnce for TitleBar {
             .gap(px(8.))
             .child(logo(window))
             .child(self.title);
-        with_window_buttons(component::TitleBar::new().label().bg(cx.colours().frame).child(title))
+        let control = self.control.map(|control| {
+            div()
+                .flex()
+                .mr(px(6.))
+                // Keeps a press from moving or maximising the window, or on the top edge from resizing it.
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .child(control)
+        });
+        let bar = component::TitleBar::new().label().bg(cx.colours().frame);
+        with_window_buttons(bar.child(title).children(control))
     }
 }
 
