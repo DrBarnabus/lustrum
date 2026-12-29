@@ -165,10 +165,9 @@ impl SessionPage {
         let Some(shown) = self.shown.as_mut().filter(|shown| shown.now.is_some()) else {
             return;
         };
-        if shown.timeline.update(cx, |timeline, cx| timeline.set_now(now, cx)) {
-            shown.now = Some(now);
-            cx.notify();
-        }
+        shown.timeline.update(cx, |timeline, cx| timeline.set_now(now, cx));
+        shown.now = Some(now);
+        cx.notify();
     }
 
     /// Shows the session, or a newer state of it. `now` is given while it runs, and times are written in `zone`.

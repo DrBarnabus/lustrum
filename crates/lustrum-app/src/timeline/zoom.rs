@@ -20,11 +20,16 @@ impl Zoom {
         }
     }
 
-    pub fn set_session(&mut self, session: &Range<Timestamp>) {
+    /// With `follows_the_end`, a part that reaches the end moves along as the session grows.
+    pub fn set_session(&mut self, session: &Range<Timestamp>, follows_the_end: bool) {
         let was_whole = self.is_whole();
+        let was_at_end = self.shown.end >= self.whole.end;
+        let grown_by = whole(session).end - self.whole.end;
         self.whole = whole(session);
         if was_whole {
             self.fit();
+        } else if follows_the_end && was_at_end {
+            self.show(self.shown.start + grown_by..self.shown.end + grown_by);
         } else {
             self.show(self.shown.clone());
         }
@@ -251,7 +256,7 @@ mod tests {
                     Step::FocusOn(range) => zoom.focus_on(&range),
                     Step::Grow(by) => {
                         session.end += by;
-                        zoom.set_session(&session);
+                        zoom.set_session(&session, false);
                     }
                 }
                 let whole = whole(&session);
@@ -352,7 +357,7 @@ mod tests {
         part.zoom(2.0, 0.0);
         let shown = part.shown().clone();
         for zoom in [&mut whole, &mut part] {
-            zoom.set_session(&(0..2 * HOUR));
+            zoom.set_session(&(0..2 * HOUR), false);
         }
         assert!(whole.is_whole());
         assert_eq!(*part.shown(), shown);

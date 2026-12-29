@@ -1,8 +1,8 @@
 use std::{cell::RefCell, fs, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    Entity, InputEvent, Modifiers, Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    point, px, size,
+    Entity, InputEvent, Modifiers, MouseButton, Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
     test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
 };
 use jiff::tz::TimeZone;
@@ -1175,24 +1175,81 @@ async fn a_running_session_moves_on_without_news(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn an_earlier_part_of_a_running_session_is_left_alone(cx: &mut TestAppContext) {
+async fn an_earlier_part_of_a_running_session_stays_in_view(cx: &mut TestAppContext) {
     let (mut app, clock) = running_at_three(cx).await;
     app.click("Zoom in");
     app.click("Zoom in");
     let shown = app.zoom_label();
-    let drawn = app
-        .page()
-        .read_with(&app.cx, |page, _| page.shown.as_ref().unwrap().now);
 
     clock.set("2026-12-22T15:10:00+00:00[UTC]");
     app.pass(super::TICK);
 
     assert_eq!(app.zoom_label(), shown);
-    assert_eq!(
-        app.page()
-            .read_with(&app.cx, |page, _| page.shown.as_ref().unwrap().now),
-        drawn
-    );
+}
+
+#[gpui_kit::test]
+async fn so_far_goes_on_while_only_an_earlier_part_is_shown(cx: &mut TestAppContext) {
+    let (mut app, clock) = running_at_three(cx).await;
+    let mut session = afternoon_page();
+    let mut open = call("open", "Bash", AFTERNOON + 2 * MINUTE..AFTERNOON + 2 * MINUTE);
+    open.ended_at = None;
+    open.outcome = None;
+    session.threads[0].tool_calls.push(open);
+    session.threads[0].tool_calls.sort_by_key(|call| call.started_at);
+    app.show(session);
+    let timeline = app
+        .page()
+        .read_with(&app.cx, |page, _| page.timeline().unwrap().clone());
+    let selection = Selection::Call {
+        thread: ThreadId::Main,
+        id: "open".to_owned(),
+        started_at: AFTERNOON + 2 * MINUTE,
+    };
+    timeline.update(&mut app.cx, |timeline, cx| timeline.show(selection, cx));
+    app.click("Zoom in");
+    app.click("Zoom in");
+    let before = app.zoom_label();
+    assert!(before.contains("so far"), "{before}");
+
+    clock.set("2026-12-22T15:10:00+00:00[UTC]");
+    app.pass(super::TICK);
+
+    let after = app.zoom_label();
+    assert_ne!(after, before);
+    assert_eq!(after.split(". Selected").next(), before.split(". Selected").next());
+}
+
+#[gpui_kit::test]
+async fn a_view_at_the_live_end_moves_along_unless_it_is_held(cx: &mut TestAppContext) {
+    let (mut app, clock) = running_at_three(cx).await;
+    app.click("Zoom in");
+    app.click("Zoom in");
+    app.tab_to("Timeline from");
+    for _ in 0..20 {
+        app.press("shift-right");
+    }
+    let before = app.zoom_label();
+    assert!(before.ends_with("to 15:00"), "{before}");
+
+    let lanes = app.element("Timeline from").bounds().center();
+    app.cx
+        .simulate_mouse_down(lanes, MouseButton::Left, Modifiers::default());
+    clock.set("2026-12-22T15:05:00+00:00[UTC]");
+    app.pass(super::TICK);
+    assert_eq!(app.zoom_label(), before);
+
+    app.cx.simulate_mouse_up(lanes, MouseButton::Left, Modifiers::default());
+    app.tab_to("Timeline from");
+    for _ in 0..20 {
+        app.press("shift-right");
+    }
+    let before = app.zoom_label();
+    clock.set("2026-12-22T15:15:00+00:00[UTC]");
+    app.pass(super::TICK);
+
+    let after = app.zoom_label();
+    assert!(after.ends_with("to 15:15"), "{after}");
+    assert_ne!(after.split(" to ").next(), before.split(" to ").next());
 }
 
 #[gpui_kit::test]

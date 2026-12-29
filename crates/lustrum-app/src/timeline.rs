@@ -346,7 +346,9 @@ impl Timeline {
     pub fn set_session(&mut self, session: Arc<SessionDetail>, now: Option<Timestamp>, cx: &mut Context<Self>) {
         let pointed_at = self.hover.target().and_then(|hit| self.target(hit));
         self.layout = Layout::new(session, now);
-        self.zoom.set_session(self.layout.time());
+        // Not while somebody holds the view.
+        let follows_the_end = now.is_some() && self.drag.is_none();
+        self.zoom.set_session(self.layout.time(), follows_the_end);
         self.arrange_lanes();
         self.hover.renew(pointed_at.and_then(|target| self.find(&target)));
         self.selected = self
@@ -359,13 +361,9 @@ impl Timeline {
         cx.notify();
     }
 
-    /// Moves on to `now` what hasn't finished, unless only an earlier part is shown. Returns whether it did.
-    pub(crate) fn set_now(&mut self, now: Timestamp, cx: &mut Context<Self>) -> bool {
-        let reaches_the_end = self.shown_time().end >= self.layout.time().end;
-        if reaches_the_end {
-            self.set_session(Arc::clone(self.layout.session()), Some(now), cx);
-        }
-        reaches_the_end
+    /// Moves on to `now` what hasn't finished.
+    pub(crate) fn set_now(&mut self, now: Timestamp, cx: &mut Context<Self>) {
+        self.set_session(Arc::clone(self.layout.session()), Some(now), cx);
     }
 
     pub(crate) fn set_zone(&mut self, zone: TimeZone, cx: &mut Context<Self>) {
