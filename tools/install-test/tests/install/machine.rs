@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use std::io::ErrorKind;
 use std::{
     env::{self, consts::EXE_EXTENSION},
     ffi::OsStr,
@@ -70,14 +72,31 @@ pub fn start_over() {
         left.map(sysinfo::Process::kill).count() == 0
     });
     super::path::forget_login_start();
-    let temporary = home.parent().unwrap();
-    let folders = [DATA_HOME, OTHER_DATA, SEPARATE_COPY, THEIRS].map(|name| temporary.join(name));
-    for folder in folders.iter().chain([&home]) {
-        eventually("what is left can be deleted", || {
-            !folder.exists() || fs::remove_dir_all(folder).is_ok()
-        });
+    for name in [DATA_HOME, OTHER_DATA, SEPARATE_COPY, THEIRS] {
+        delete(&home.with_file_name(name));
     }
-    fs::create_dir(home).unwrap();
+    // Not the home itself, because the tools that a build uses keep files of their own open there.
+    for name in [".local", ".config", ".claude", ".claude-other"] {
+        delete(&home.join(name));
+    }
+    delete(entry::place(&home).parent().unwrap());
+}
+
+/// Tries for a while, because Windows can hold a program for a moment after it has ended.
+#[cfg(windows)]
+fn delete(folder: &Path) {
+    const TRIES: u32 = 60;
+    for attempt in 1..=TRIES {
+        match fs::remove_dir_all(folder) {
+            Ok(()) => return,
+            Err(error) if error.kind() == ErrorKind::NotFound => return,
+            Err(error) if attempt == TRIES => {
+                let left = files_in(folder);
+                panic!("{} can't be deleted: {error}. Left are {left:?}", folder.display());
+            }
+            Err(_) => thread::sleep(Duration::from_millis(500)),
+        }
+    }
 }
 
 impl Machine {
