@@ -21,6 +21,7 @@ dunce = "1.0.5"
 futures-lite = { version = "2.7.0", default-features = false }
 getrandom = { version = "0.4.4", default-features = false }
 gpui-kit = { version = "=1.2.0", default-features = false }
+icu_casemap = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 indexmap = { version = "2.15.0", default-features = false }
 interprocess = "2.4.11"
 jiff = { version = "1.1.1", default-features = false }

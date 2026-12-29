@@ -8,11 +8,11 @@ use std::{
 
 use lustrum_collect::Online;
 use lustrum_model::{
-    Batch, Cost, DateRange, Dimension, Filter, Following, ListedPrice, LiveEvent, LiveEventKind, LivePicture,
-    LiveSession, LiveSessionUpdate, LiveUpdate, LongContext, Message, OverviewRequest, Positions, Price, PriceOrigin,
-    PricesRequest, Project, Report, ReportRequest, SessionDetail, SessionKey, SessionRequest, Source, SourceMode,
-    SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool, ToolCallDetail, ToolKind, ToolReport, ToolRow,
-    ToolTotals,
+    Batch, Cost, DateRange, Dimension, Filter, FindSessionsRequest, Following, ListedPrice, LiveEvent, LiveEventKind,
+    LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, LongContext, Message, OverviewRequest, Positions, Price,
+    PriceOrigin, PricesRequest, Project, Report, ReportRequest, SessionDetail, SessionKey, SessionRequest, Source,
+    SourceMode, SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool, ToolCallDetail, ToolKind, ToolReport,
+    ToolRow, ToolTotals,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
@@ -1064,6 +1064,40 @@ fn nothing_stored_has_no_prices_and_no_projects() {
 
     assert_eq!((prices.value, prices.freshness), (Vec::new(), fresh(None)));
     assert_eq!((projects.value, projects.freshness), (Vec::new(), fresh(None)));
+}
+
+#[test]
+fn sessions_are_found_by_their_titles_through_a_client() {
+    let service = Service::start();
+    let orchard = project("/home/sam/orchard", None, "orchard");
+    service.store_session("session-1", |session| {
+        session.title = Some("Prune the pears".to_owned());
+        session.project = Some(orchard.clone());
+    });
+    service.store_session("session-2", |session| session.title = Some("Mend the barn".to_owned()));
+    let request = FindSessionsRequest {
+        text: "PEAR".to_owned(),
+        limit: 10,
+    };
+
+    let found = service
+        .client()
+        .find_sessions(request, Some("palette"))
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    let found: Vec<_> = found
+        .value
+        .into_iter()
+        .map(|found| (found.session.id, found.title, found.project))
+        .collect();
+    let expected = (
+        "session-1".to_owned(),
+        Some("Prune the pears".to_owned()),
+        Some(orchard),
+    );
+    assert_eq!(found, [expected]);
 }
 
 #[test]

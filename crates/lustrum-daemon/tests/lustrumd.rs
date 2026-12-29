@@ -32,11 +32,11 @@ use jiff::Timestamp;
 use lustrum_collect::claude_code::PARSER_VERSION;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
-    ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Evidence, Filter, FirstOf,
-    Following, LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure,
-    OverviewRequest, Place, PriceCheckProblem, PricesRequest, ReindexRequest, Remaining, Report, ReportRequest,
-    SelectedTool, ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest, SourceState,
-    SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
+    ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Evidence, Filter,
+    FindSessionsRequest, FirstOf, Following, LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveState, LiveUpdate,
+    MalformedLines, Measure, OverviewRequest, Place, PriceCheckProblem, PricesRequest, ReindexRequest, Remaining,
+    Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest,
+    SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Live, Pending, Request,
@@ -1134,6 +1134,7 @@ fn every_request() -> Vec<Request> {
         | Request::Efficiency(_)
         | Request::Prices(_)
         | Request::Projects
+        | Request::FindSessions(_)
         | Request::SubscribeToChanges
         | Request::SubscribeToLive
         | Request::Reindex(_)
@@ -1175,6 +1176,10 @@ fn every_request() -> Vec<Request> {
         Request::Prices(PricesRequest { now: 0 }),
         Request::Projects,
     ]);
+    for text in ["", "pEARS", CONTENT] {
+        let (text, limit) = (text.to_owned(), 10);
+        requests.push(Request::FindSessions(FindSessionsRequest { text, limit }));
+    }
     for source in [None, Some("home"), Some(CONTENT)] {
         let time_zone = if source.is_some() { "Europe/London" } else { CONTENT };
         requests.push(Request::Reindex(reindex(source, None, time_zone)));
@@ -2628,6 +2633,7 @@ fn no_content_reaches_a_file_or_the_log() {
             r#"}]},"sessions":[{"session":{"agent_type":"claude-code","id":"5e550000-0000-4000-8000-000000000001"},"title":"Pears""#,
             r#""answer":{"prices":[{"origin":"bundled""#,
             r#""answer":{"projects":[{"root_path":"#,
+            r#""answer":{"found_sessions":[{"session":{"agent_type":"claude-code","#,
             r#""evidence":{"repeated-failure":{"tool":"Bash","descriptor":"git commit","#,
             r#""status":{"program_version":"#,
             r#"{"of":"record","name":null,"#,
@@ -2648,6 +2654,11 @@ fn no_content_reaches_a_file_or_the_log() {
         drop(running);
         for log in [log, logged_by("lustrumd", &home.data())] {
             assert!(!log.contains(MARKER), "{log}");
+            // The title, the branch and the project's folder.
+            let has_stored_name = ["Pears", "feature/pears", "orchard"]
+                .iter()
+                .any(|name| log.contains(name));
+            assert!(level == "debug" || !has_stored_name, "{log}");
             assert_eq!(log.contains("5e550000"), level == "debug", "{log}");
         }
         let worker_log = logged_by("worker", &home.data());

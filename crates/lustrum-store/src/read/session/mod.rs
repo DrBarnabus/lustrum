@@ -3,6 +3,7 @@
 mod missed_cache;
 mod names;
 mod rows;
+mod search;
 #[cfg(test)]
 mod tests;
 

@@ -1,7 +1,7 @@
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, ListedPrice, LiveUpdate, Overview, OverviewRequest, PricesRequest, Project,
-    ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest,
-    Timestamp, Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, FindSessionsRequest, FoundSession, ListedPrice, LiveUpdate, Overview,
+    OverviewRequest, PricesRequest, Project, ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail,
+    SessionPage, SessionRequest, SessionsRequest, Timestamp, Tools, ToolsRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,9 @@ pub enum Request {
     /// Every project that a session belongs to, in a stable order. Answered without the analytics.
     #[serde(rename = "projects")]
     Projects,
+    /// Sessions by their titles, the latest first. Answered without the analytics.
+    #[serde(rename = "sessions.find")]
+    FindSessions(FindSessionsRequest),
     #[serde(rename = "efficiency")]
     Efficiency(EfficiencyRequest),
     /// Answered at once, and then with [`ServiceMessage::Changed`] whenever stored data has changed, an import begins or ends,
@@ -109,6 +112,7 @@ pub enum Answer {
     Efficiency(Efficiency),
     Prices(Vec<ListedPrice>),
     Projects(Vec<Project>),
+    FoundSessions(Vec<FoundSession>),
     Subscribed,
     Reindexing,
     UpdatingPrices,
@@ -258,6 +262,7 @@ mod tests {
             | Request::Efficiency(_)
             | Request::Prices(_)
             | Request::Projects
+            | Request::FindSessions(_)
             | Request::SubscribeToChanges
             | Request::SubscribeToLive
             | Request::Reindex(_)
@@ -281,6 +286,7 @@ mod tests {
             | Answer::Efficiency(_)
             | Answer::Prices(_)
             | Answer::Projects(_)
+            | Answer::FoundSessions(_)
             | Answer::Subscribed
             | Answer::Reindexing
             | Answer::UpdatingPrices => {}

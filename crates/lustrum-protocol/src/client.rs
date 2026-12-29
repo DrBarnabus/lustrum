@@ -15,9 +15,9 @@ use std::{
 
 use async_channel::{Receiver, RecvError, Sender};
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, ListedPrice, LiveUpdate, Overview, OverviewRequest, PricesRequest, Project,
-    ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest,
-    Tools, ToolsRequest,
+    Efficiency, EfficiencyRequest, FindSessionsRequest, FoundSession, ListedPrice, LiveUpdate, Overview,
+    OverviewRequest, PricesRequest, Project, ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail,
+    SessionPage, SessionRequest, SessionsRequest, Tools, ToolsRequest,
 };
 
 use crate::{
@@ -259,6 +259,15 @@ impl Client {
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn projects(&self, slot: Option<&str>) -> Result<Pending<Vec<Project>>, ClientError> {
         self.ask(Request::Projects, slot)
+    }
+
+    /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
+    pub fn find_sessions(
+        &self,
+        request: FindSessionsRequest,
+        slot: Option<&str>,
+    ) -> Result<Pending<Vec<FoundSession>>, ClientError> {
+        self.ask(Request::FindSessions(request), slot)
     }
 
     /// Everything that is stored after the first notice is told of. A second subscription of the same client ends the first.
@@ -536,6 +545,15 @@ impl FromAnswer for Vec<Project> {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
             Answer::Projects(projects) => Some(projects),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for Vec<FoundSession> {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::FoundSessions(sessions) => Some(sessions),
             _ => None,
         }
     }

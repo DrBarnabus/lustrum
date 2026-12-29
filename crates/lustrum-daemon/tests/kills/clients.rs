@@ -13,8 +13,9 @@ use std::{
 };
 
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, LiveUpdate, OverviewRequest, PricesRequest,
-    ReportRequest, SelectedTool, SessionColumn, SessionRequest, SessionsRequest, StackBy, Timestamp, ToolsRequest,
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, FindSessionsRequest, LiveUpdate, OverviewRequest,
+    PricesRequest, ReportRequest, SelectedTool, SessionColumn, SessionRequest, SessionsRequest, StackBy, Timestamp,
+    ToolsRequest,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, Freshness, Request, RequestError, Service, ServiceError, connection::ConnectError,
@@ -411,7 +412,7 @@ impl Asker<'_> {
             Dimension::Subagent,
         ];
         let filter = self.filter();
-        match self.random.below(12) {
+        match self.random.below(13) {
             0 => Request::Status,
             1 | 2 => Request::Overview(OverviewRequest {
                 filter,
@@ -445,6 +446,10 @@ impl Asker<'_> {
             8 => Request::Efficiency(EfficiencyRequest { filter }),
             9 => Request::Prices(PricesRequest { now: NOW }),
             10 => Request::Projects,
+            11 => Request::FindSessions(FindSessionsRequest {
+                text: self.random.one_of(&["", "a", "no title has this"]).to_owned(),
+                limit: 20,
+            }),
             _ => Request::Sessions(SessionsRequest {
                 filter,
                 sort_by: self.random.one_of(SessionColumn::ALL),
@@ -471,6 +476,7 @@ fn name_of(request: &Request) -> &'static str {
         Request::Reindex(_) => "reindex",
         Request::Prices(_) => "prices",
         Request::Projects => "projects",
+        Request::FindSessions(_) => "find_sessions",
         Request::UpdatePrices => "update_prices",
         Request::Stop => "stop",
     }
@@ -504,6 +510,7 @@ fn begin(client: &Client, request: Request, slot: Option<&str>) -> Result<Box<dy
         Request::Efficiency(request) => waiting!(client.efficiency(request, slot), Answer::Efficiency),
         Request::Prices(request) => waiting!(client.prices(request, slot), Answer::Prices),
         Request::Projects => waiting!(client.projects(slot), Answer::Projects),
+        Request::FindSessions(request) => waiting!(client.find_sessions(request, slot), Answer::FoundSessions),
         Request::SubscribeToChanges
         | Request::SubscribeToLive
         | Request::Reindex(_)

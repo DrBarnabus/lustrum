@@ -9,6 +9,7 @@ mod named;
 mod overview;
 mod price;
 mod report;
+mod search;
 mod session;
 mod sessions;
 mod source;
@@ -39,6 +40,7 @@ pub use price::{
 pub use report::{
     Dimension, Report, ReportRequest, ResultSizes, ToolReport, ToolRow, ToolTime, ToolTotals, UsageReport, UsageRow,
 };
+pub use search::{FindSessionsRequest, FoundSession};
 pub use session::{
     CompactionDetail, ContextSize, SessionDetail, SessionRequest, ThreadDetail, TimeSpan, ToolCallDetail,
     TranscriptLocation, TurnDetail,

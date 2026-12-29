@@ -18,9 +18,24 @@ pub const SOURCES: &str = "
                       JOIN source ON source.id = source_item.source_id
     WHERE session_part.session_id = ?1 GROUP BY source.name";
 
-pub const SESSION: &str = "
-    SELECT agent_type, external_id, title, client_version, first_event_at, last_event_at, root_path, host, display_name
-    FROM session LEFT JOIN project ON project.id = session.project_id WHERE session.id = ?1";
+macro_rules! sessions {
+    ($rest:literal) => {
+        concat!(
+            "SELECT session.id, agent_type, external_id, title, client_version, first_event_at, last_event_at, root_path, host,
+                    display_name
+             FROM session LEFT JOIN project ON project.id = session.project_id ",
+            $rest
+        )
+    };
+}
+
+pub const SESSION: &str = sessions!("WHERE session.id = ?1");
+
+pub const LATEST_FIRST: &str = sessions!("ORDER BY last_event_at DESC, first_event_at DESC, external_id, agent_type");
+
+/// Client requests are messages here, as in the session list.
+pub const HAS_MESSAGES: &str = "
+    SELECT EXISTS (SELECT 1 FROM thread JOIN message ON message.thread_id = thread.id WHERE thread.session_id = ?1)";
 
 pub const SESSION_NAME: &str = "SELECT agent_type, external_id FROM session WHERE id = ?1";
 
@@ -138,6 +153,7 @@ impl FromRow for ThreadName {
 }
 
 pub struct Session {
+    pub id: i64,
     pub key: SessionKey,
     pub title: Option<String>,
     pub project: Option<Project>,
@@ -149,6 +165,7 @@ pub struct Session {
 impl FromRow for Session {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
+            id: row.get("id")?,
             key: SessionKey {
                 agent_type: row.get("agent_type")?,
                 id: row.get("external_id")?,

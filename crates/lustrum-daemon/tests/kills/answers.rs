@@ -28,7 +28,7 @@ const TIME_TO_HEAR: Timestamp = 60_000;
 const MOST_COMPARED: usize = 6;
 const STATES_KEPT: usize = 3;
 /// How many kinds of requests get an answer.
-const ANSWERED_REQUESTS: usize = 9;
+const ANSWERED_REQUESTS: usize = 10;
 
 /// Every call in the made-up sessions uses this much.
 const TOKENS_OF_A_CALL: Tokens = Tokens {
@@ -137,6 +137,9 @@ impl State {
             }
             Request::Prices(request) => Answer::Prices(self.store.snapshot().unwrap().prices(request.now).unwrap()),
             Request::Projects => Answer::Projects(self.store.snapshot().unwrap().projects().unwrap()),
+            Request::FindSessions(request) => {
+                Answer::FoundSessions(self.store.snapshot().unwrap().find_sessions(request).unwrap())
+            }
             _ => return None,
         })
     }

@@ -4,7 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lustrum_model::{ListedPrice, PricesRequest, Project, SessionDetail, SessionRequest};
+use lustrum_model::{
+    FindSessionsRequest, FoundSession, ListedPrice, PricesRequest, Project, SessionDetail, SessionRequest,
+};
 use lustrum_protocol::{Freshness, RequestError};
 use lustrum_store::{ReadError, ReadOnlyStore, Snapshot};
 
@@ -99,6 +101,15 @@ impl Desk {
         is_wanted: impl FnOnce() -> bool,
     ) -> Result<(Vec<ListedPrice>, Freshness), RequestError> {
         self.look_up(is_wanted, |snapshot| snapshot.prices(request.now))
+    }
+
+    /// `is_wanted` is asked once the database could be read.
+    pub fn find_sessions(
+        &self,
+        request: &FindSessionsRequest,
+        is_wanted: impl FnOnce() -> bool,
+    ) -> Result<(Vec<FoundSession>, Freshness), RequestError> {
+        self.look_up(is_wanted, |snapshot| snapshot.find_sessions(request))
     }
 
     /// `is_wanted` is asked once the database could be read.

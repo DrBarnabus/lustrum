@@ -1,8 +1,8 @@
 use lustrum_model::{
-    Batch, ClientRequest, Compaction, Evidence, Finding, LongContext, Message, ModelCall, ModelCallKind, Outcome,
-    Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage, RequestPurpose, Session, SessionKey, Source,
-    SourceMode, SourceState, Thread as DescribedThread, ThreadKey, TokenRates, Tokens, ToolCall, ToolKind, ToolResult,
-    ToolStart, Turn as DescribedTurn, TurnSpan,
+    Batch, ClientRequest, Compaction, Evidence, FindSessionsRequest, Finding, FoundSession, LongContext, Message,
+    ModelCall, ModelCallKind, Outcome, Positions, Price, PriceOrigin, Project, RecordedTotal, RecordedUsage,
+    RequestPurpose, Session, SessionKey, Source, SourceMode, SourceState, Thread as DescribedThread, ThreadKey,
+    TokenRates, Tokens, ToolCall, ToolKind, ToolResult, ToolStart, Turn as DescribedTurn, TurnSpan,
 };
 use proptest::{collection::vec, prelude::*};
 use tempfile::TempDir;
@@ -277,6 +277,184 @@ proptest! {
     }
 }
 
+/// A session of the source's agent with one message.
+fn with_message(source: &str, described: Session) -> Batch {
+    let id = format!("{source}-{}", described.id);
+    let mut message = message(&id, ThreadId::Main, 0);
+    message.thread.session.clone_from(&described.id);
+    Batch {
+        sessions: vec![described],
+        messages: vec![message],
+        ..batch(source, &id)
+    }
+}
+
+/// One session for each, which did something for the last time at the given moment.
+fn titled(sessions: &[(&str, Option<&str>, Option<Timestamp>)]) -> Database {
+    Database::with(sessions.iter().map(|&(id, title, last_event_at)| {
+        let described = Session {
+            id: id.to_owned(),
+            title: title.map(str::to_owned),
+            first_event_at: last_event_at.map(|_| 0),
+            last_event_at,
+            ..session(0)
+        };
+        with_message("home", described)
+    }))
+}
+
+fn found(database: &mut Database, text: &str, limit: u32) -> Vec<String> {
+    let request = FindSessionsRequest {
+        text: text.to_owned(),
+        limit,
+    };
+    let found = database.reader.snapshot().unwrap().find_sessions(&request).unwrap();
+    found.into_iter().map(|found| found.session.id).collect()
+}
+
+#[test]
+fn the_latest_sessions_come_first_and_those_without_a_title_only_without_a_text() {
+    let mut database = titled(&[
+        ("old", Some("Pears"), Some(10)),
+        ("untitled", None, Some(30)),
+        ("new", Some("More pears"), Some(20)),
+        ("never", Some("Pears to come"), None),
+    ]);
+
+    assert_eq!(found(&mut database, "", 10), ["untitled", "new", "old", "never"]);
+    assert_eq!(found(&mut database, "pears", 10), ["new", "old", "never"]);
+    assert_eq!(found(&mut database, "pears", 2), ["new", "old"]);
+    assert_eq!(found(&mut database, "", 0), [""; 0]);
+    assert_eq!(found(&mut database, "plums", 10), [""; 0]);
+}
+
+#[test]
+fn case_is_ignored_in_every_alphabet_and_no_character_is_special() {
+    let mut database = titled(&[
+        ("french", Some("\u{c9}lagage"), Some(1)),
+        ("german", Some("Stra\u{df}e"), Some(2)),
+        ("greek", Some("\u{39f}\u{394}\u{39f}\u{3a3}"), Some(3)),
+        ("percent", Some("100% done"), Some(4)),
+        ("underscore", Some("a_b"), Some(5)),
+        ("backslash", Some("C:\\pears"), Some(6)),
+        ("plain", Some("1000 axb"), Some(7)),
+    ]);
+
+    for (text, expected) in [
+        ("\u{e9}LAG", "french"),
+        ("STRASSE", "german"),
+        ("\u{3bf}\u{3b4}\u{3bf}\u{3c3}", "greek"),
+        ("100%", "percent"),
+        ("%", "percent"),
+        ("_", "underscore"),
+        ("a_b", "underscore"),
+        ("\\", "backslash"),
+    ] {
+        assert_eq!(found(&mut database, text, 10), [expected], "{text}");
+    }
+}
+
+#[test]
+fn a_session_without_a_message_is_not_found() {
+    let described = |id: &str| Session {
+        id: id.to_owned(),
+        title: Some("Pears".to_owned()),
+        ..session(0)
+    };
+    let mut request_only = with_message("home", described("only-a-request"));
+    let thread = request_only.messages.remove(0).thread;
+    request_only.client_requests = vec![ClientRequest {
+        id: "request-1".to_owned(),
+        thread,
+        purpose: RequestPurpose::Other,
+        position: 0,
+        started_at: 0,
+        ended_at: 0,
+        turn: None,
+        location: None,
+        effort: None,
+        model_calls: Vec::new(),
+    }];
+    let title_only = Batch {
+        sessions: vec![described("only-a-title")],
+        ..batch("home", "only-a-title")
+    };
+    let mut database = Database::with([title_only, request_only]);
+
+    for text in ["", "pears"] {
+        assert_eq!(found(&mut database, text, 10), ["only-a-request"], "{text}");
+    }
+}
+
+#[test]
+fn sessions_that_ended_at_the_same_time_are_ordered_by_when_they_began_and_their_names() {
+    let described = |id: &str, first_event_at| Session {
+        id: id.to_owned(),
+        first_event_at: Some(first_event_at),
+        ..session(100)
+    };
+    let mut database = Database::with([
+        with_message("other", described("apple", 10)),
+        with_message("home", described("pear", 10)),
+        with_message("home", described("apple", 10)),
+        with_message("home", described("quince", 20)),
+    ]);
+    let request = FindSessionsRequest {
+        text: String::new(),
+        limit: 10,
+    };
+
+    let found = database.reader.snapshot().unwrap().find_sessions(&request).unwrap();
+
+    let found: Vec<_> = found
+        .into_iter()
+        .map(|found| (found.session.id, found.session.agent_type))
+        .collect();
+    let expected = [
+        ("quince", "agent-a"),
+        ("apple", "agent-a"),
+        ("apple", "agent-b"),
+        ("pear", "agent-a"),
+    ];
+    assert_eq!(
+        found,
+        expected.map(|(id, agent_type)| (id.to_owned(), agent_type.to_owned()))
+    );
+}
+
+#[test]
+fn a_found_session_has_what_opens_it() {
+    let project = Project {
+        root_path: "/home/sam/orchard".to_owned(),
+        host: Some("pi".to_owned()),
+        display_name: "orchard".to_owned(),
+    };
+    let described = Session {
+        title: Some("Pears".to_owned()),
+        project: Some(project.clone()),
+        ..session(50)
+    };
+    let mut database = Database::with([with_message("home", described)]);
+    let request = FindSessionsRequest {
+        text: String::new(),
+        limit: 1,
+    };
+
+    let found = database.reader.snapshot().unwrap().find_sessions(&request).unwrap();
+
+    let expected = FoundSession {
+        session: SessionKey {
+            agent_type: "agent-a".to_owned(),
+            id: SESSION.to_owned(),
+        },
+        title: Some("Pears".to_owned()),
+        project: Some(project),
+        started_at: Some(0),
+        ended_at: Some(50),
+    };
+    assert_eq!(found, [expected]);
+}
+
 #[test]
 fn no_table_is_read_whole() {
     let database = Database::new();
@@ -296,6 +474,7 @@ fn no_table_is_read_whole() {
         rows::STEPS_OF_MESSAGE,
         rows::TOOL_CALLS,
         rows::COMPACTIONS,
+        rows::HAS_MESSAGES,
     ] {
         let mut statement = database
             .reader
@@ -305,7 +484,10 @@ fn no_table_is_read_whole() {
         let mut steps = statement.raw_query();
         while let Some(step) = steps.next().unwrap() {
             let step: String = step.get("detail").unwrap();
-            assert!(!step.starts_with("SCAN") || step == "SCAN newest", "{step}: {query}");
+            assert!(
+                !step.starts_with("SCAN") || step == "SCAN newest" || step == "SCAN CONSTANT ROW",
+                "{step}: {query}"
+            );
         }
     }
 }
