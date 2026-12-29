@@ -535,11 +535,35 @@ mod tests {
     }
 
     #[test]
-    fn a_path_of_another_system_keeps_its_case() {
-        let projects = [project("orchard", "/home/me/Orchard", Some("shed"))];
+    fn a_path_keeps_its_case_except_on_windows_and_for_the_own_folders_of_macos() {
+        for host in [Some("shed"), None] {
+            let projects = [project("orchard", "/lustrum-made-up/Orchard", host)];
+            let in_other_case = choose(&["--project", "/lustrum-made-up/orchard"], &projects);
 
-        assert_eq!(paths(&["--project", "/home/me/Orchard/"], &projects).len(), 1);
-        assert!(choose(&["--project", "/home/me/orchard"], &projects).is_err());
+            assert_eq!(paths(&["--project", "/lustrum-made-up/Orchard/"], &projects).len(), 1);
+            assert_eq!(
+                in_other_case.is_ok(),
+                cfg!(target_os = "macos") && host.is_none(),
+                "{host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_means_every_project_at_it_and_that_is_said() {
+        let path = "/lustrum-made-up/orchard";
+        let projects = [project("orchard", path, None), project("pears", path, Some("shed"))];
+
+        let chosen = choose(&["--project", path], &projects).unwrap();
+
+        assert_eq!(chosen.projects, projects);
+        assert_eq!(
+            chosen.notes,
+            [format!(
+                "2 projects are at {path}, and all of them count: {path}, {path} on shed"
+            )]
+        );
+        assert!(choose(&["--project", path], &projects[..1]).unwrap().notes.is_empty());
     }
 
     #[test]
