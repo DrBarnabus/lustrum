@@ -4621,13 +4621,13 @@ version = "0.0.0"
 dependencies = [
  "anstream",
  "anstyle",
- "bytesize",
  "clap",
  "comfy-table",
  "jiff 1.1.1",
  "libtest-mimic",
  "lustrum-collect",
  "lustrum-daemon",
+ "lustrum-format",
  "lustrum-guide",
  "lustrum-model",
  "lustrum-protocol",
@@ -4722,6 +4722,13 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "lustrum-format"
+version = "0.0.0"
+dependencies = [
+ "bytesize",
 ]
 
 [[package]]

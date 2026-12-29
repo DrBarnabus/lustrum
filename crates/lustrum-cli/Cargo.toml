@@ -18,10 +18,10 @@ harness = false
 [dependencies]
 anstream.workspace = true
 anstyle.workspace = true
-bytesize.workspace = true
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 comfy-table = { workspace = true, features = ["tty"] }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+lustrum-format.workspace = true
 lustrum-guide.workspace = true
 lustrum-model.workspace = true
 lustrum-protocol = { workspace = true, features = ["connection"] }
