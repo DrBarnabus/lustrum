@@ -66,7 +66,7 @@ pub fn status_is_compact_text_when_it_is_piped() {
 
     assert!(!status.contains('\u{1b}') && !status.contains("  "), "{status}");
     for line in [
-        "- source shed is offline.",
+        "- shed is out of reach.",
         "malformed lines in source home:\nlines\tfiles\terror\n1\t1\t",
         "path\nprojects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/notes.txt",
         "home\tonline\t",

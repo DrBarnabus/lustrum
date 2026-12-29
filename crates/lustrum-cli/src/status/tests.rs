@@ -1,61 +1,17 @@
 use lustrum_model::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationStatus, ConfigurationWarning,
     ConfigurationWarningKind, Defect, FirstOf, Following, MalformedLines, Measure, Place, PollReason,
-    PriceCheckProblem, PricesProblem, PricesStatus, Remaining, ServiceFolders, ServiceStatus, SessionKey, SourceMode,
-    SourceState, SourceStatus, StoringFailure, StoringFailureReason, UnknownType, Unreadable, UnreadableError,
-    WaitingConfiguration, WaitingReason,
+    PriceCheckProblem, PricesProblem, PricesStatus, Remaining, ServiceStatus, SessionKey, SourceState, StoringFailure,
+    StoringFailureReason, UnknownType, Unreadable, UnreadableError, WaitingConfiguration, WaitingReason,
 };
 
 use super::*;
 use crate::output;
 
-/// 2026-12-28T09:30:00Z.
-const AT: i64 = 1_798_450_200_000;
+#[path = "../../../lustrum-format/src/problems/healthy.rs"]
+mod healthy;
 
-fn healthy() -> ServiceStatus {
-    ServiceStatus {
-        program_version: "0.1.0".to_owned(),
-        protocol_version: 1,
-        database_version: 3,
-        folders: ServiceFolders {
-            state: "/home/sam/.local/state/lustrum".to_owned(),
-            config: "/home/sam/.config/lustrum".to_owned(),
-            data: "/home/sam/.local/share/lustrum".to_owned(),
-            default_source: "/home/sam/.claude".to_owned(),
-        },
-        configuration: ConfigurationStatus {
-            problem: None,
-            waiting: None,
-            warnings: FirstOf::new(Vec::new().into_iter()),
-        },
-        sources: vec![SourceStatus {
-            name: "default".to_owned(),
-            path: "/home/sam/.claude".to_owned(),
-            mode: SourceMode::Auto,
-            state: Some(SourceState::Online),
-            following: Some(Following::Watching),
-            has_sessions_folder: Some(true),
-            up_to_date_since: Some(AT),
-            reindexing_since: None,
-            remaining: Some(Remaining::default()),
-            unreadable: FirstOf::new(Vec::new().into_iter()),
-            unrecognised_files: FirstOf::new(Vec::new().into_iter()),
-            malformed_lines: Vec::new(),
-            unknown_types: FirstOf::new(Vec::new().into_iter()),
-        }],
-        defects: Some(FirstOf::new(Vec::new().into_iter())),
-        prices: PricesStatus {
-            auto_update: false,
-            is_paused: false,
-            checking_since: None,
-            checked_at: None,
-            changed_at: None,
-            problem: None,
-            skipped_models: FirstOf::new(Vec::new().into_iter()),
-        },
-        storing_failure: None,
-    }
-}
+use healthy::{AT, healthy};
 
 fn unwell() -> ServiceStatus {
     let mut status = healthy();
@@ -157,9 +113,9 @@ fn unwell() -> ServiceStatus {
     status
 }
 
-fn lines(status: ServiceStatus, limit: usize) -> Vec<String> {
+fn lines(status: ServiceStatus, limit: u32) -> Vec<String> {
     let zone = TimeZone::get("Europe/London").unwrap();
-    let blocks = blocks(&Status::new(status, limit), &zone);
+    let blocks = blocks(status, limit, &zone);
     let mut lines = Vec::new();
     for block in blocks {
         match block {
@@ -201,7 +157,7 @@ fn a_service_that_is_well_takes_a_few_lines() {
 fn the_install_scripts_find_the_table_of_sources_by_its_header() {
     let shell = include_str!("../../../../scripts/install.sh");
     let powershell = include_str!("../../../../scripts/install.ps1");
-    let printed = |status| output::plain_text(&blocks(&Status::new(status, 10), &TimeZone::UTC));
+    let printed = |status| output::plain_text(&blocks(status, 10, &TimeZone::UTC));
     let line_of_table = |text: &str, line| {
         let mut table = text.lines().skip_while(|line| *line != "sources:").skip(1);
         table.nth(line).unwrap().to_owned()
@@ -252,15 +208,15 @@ fn everything_that_is_wrong_is_said_before_the_rest() {
     let text = lines.join("\n");
     let sources = lines.iter().position(|line| line == "sources:").unwrap();
     for wrong in [
-        "- config.toml can't be understood at line 3, column 7: extra `=`, expected nothing (since 2026-12-28 09:30). Fix",
-        "- config.toml names no source any more. The sources from before are followed for now, and then the user's",
-        "- config.toml has a key that isn't known and has no effect at line 4, column 1: source.0.colour",
-        "- nothing can be stored since 2026-12-28 09:30: the disk is full.",
-        "- source wsl is offline.",
-        "- source default has no sessions yet.",
-        "- the download of LiteLLM's price list took too long (at 2026-12-28 09:30). The prices",
-        "- the listed price of 2 models can't be right, so they kept the old one: claude-a, claude-b",
-        "- prices aren't updated until",
+        "- Nothing can be stored since 2026-12-28 09:30, because the disk is full. Free some space. It is tried again.",
+        "- wsl is out of reach. Check that its folder can be reached.",
+        "- default has no sessions yet. If it isn't new, check its path.",
+        "- config.toml has a mistake in line 3. At column 7: extra `=`, expected nothing. Since 2026-12-28 09:30, the last",
+        "- config.toml names no source any more. The sources from before are followed until 2026-12-28 09:31. Then",
+        "- config.toml has a key that isn't known and has no effect at line 4, column 1: source.0.colour. Correct it",
+        "- New prices couldn't be downloaded. The download of LiteLLM's price list took too long. The last attempt was at 2026-12-28 09:30.",
+        "- The new price of 2 models can't be right. They keep the earlier one: claude-a, claude-b. Nothing to do.",
+        "- New prices aren't looked for at the moment. That goes on once config.toml",
         "projects/orchard/a.jsonl | permission denied",
         "projects/orchard/notes.txt",
         "4 | 2 | invalid json",
@@ -313,7 +269,7 @@ fn one_of_something_is_not_called_many() {
 
     assert!(text.contains("importing, 1 file (10 B) left"), "{text}");
     assert!(
-        text.contains("the listed price of 1 model can't be right, so it kept"),
+        text.contains("The new price of 1 model can't be right. It keeps the earlier one: claude-a."),
         "{text}"
     );
 }

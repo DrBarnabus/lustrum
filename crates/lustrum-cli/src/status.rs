@@ -1,26 +1,29 @@
 mod json;
 
 use jiff::{Timestamp, tz::TimeZone};
+use lustrum_format::{Problem, ProblemKind, counted, size};
+use lustrum_model::ServiceStatus;
 
 use crate::{
-    connection, dates,
+    connection,
+    dates::{self, LONG_TIME},
     failure::Failure,
-    format::{exact_count, size},
     output::{self, Block, Column, Format, List, Table, Tone},
 };
 use json::{Source, Status};
 
 pub fn run(format: Format, limit: u32) -> Result<(), Failure> {
     let status = connection::ask(connection::status)?;
-    let status = Status::new(status, limit as usize);
     if format == Format::Json {
-        output::json("status", &status)
+        output::json("status", &Status::new(status, limit as usize))
     } else {
-        output::print(&blocks(&status, &dates::local_zone().zone), format)
+        output::print(&blocks(status, limit, &dates::local_zone().zone), format)
     }
 }
 
-fn blocks(status: &Status, zone: &TimeZone) -> Vec<Block> {
+fn blocks(status: ServiceStatus, limit: u32, zone: &TimeZone) -> Vec<Block> {
+    let problems = problems(&status, limit, zone);
+    let status = &Status::new(status, limit as usize);
     let versions = &status.service;
     let mut blocks = vec![Block::Line(
         Tone::Heading,
@@ -29,7 +32,6 @@ fn blocks(status: &Status, zone: &TimeZone) -> Vec<Block> {
             versions.program_version, versions.protocol_version, versions.database_version
         ),
     )];
-    let problems = problems(status, zone);
     let tables = findings(status);
     if problems.is_empty() && tables.is_empty() {
         let has_looked =
@@ -74,121 +76,20 @@ fn local(at: Option<&String>, zone: &TimeZone) -> String {
     )
 }
 
-fn counted(count: u64, thing: &str) -> String {
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{} {thing}{plural}", exact_count(count))
-}
-
-fn problems(status: &Status, zone: &TimeZone) -> Vec<(Tone, String)> {
-    let mut problems = Vec::new();
-    let configuration = &status.configuration;
-    if let Some(problem) = &configuration.problem {
-        problems.push((
-            Tone::Bad,
-            format!(
-                "{} (since {}). Fix it. Until then, the last configuration that could be read stays in use",
-                problem.message.trim_end_matches('.'),
-                local(problem.since.as_ref(), zone),
-            ),
-        ));
-    }
-    if let Some(waiting) = &configuration.waiting {
-        let takes_effect = waiting.takes_effect_at.as_ref();
-        let takes_effect = takes_effect.map(|at| format!(". That happens at {}", local(Some(at), zone)));
-        problems.push((
-            Tone::Warning,
-            format!("{}{}", waiting.message, takes_effect.unwrap_or_default()),
-        ));
-    }
-    for warning in &configuration.warnings.items {
-        problems.push((Tone::Warning, warning.message.clone()));
-    }
-    if configuration.warnings.omitted() > 0 {
-        let omitted = configuration.warnings.omitted();
-        let hint = if configuration.warnings.is_cut_by_limit {
-            "; --limit shows more"
-        } else {
-            ""
-        };
-        problems.push((
-            Tone::Warning,
-            format!("{} about config.toml{hint}", counted(omitted, "more warning")),
-        ));
-    }
-    if let Some(failure) = &status.storing_failure {
-        let what_to_do = match failure.reason {
-            "disk_full" => "the disk is full. Free some space",
-            "database_locked" => "another program is using the database. Close it",
-            "database_read_only" => "the database is read-only. Make it writable",
-            "disk_error" => "the database can't be read or written. Check the disk and the logs",
-            _ => "the logs, beside the database, say why",
-        };
-        problems.push((
-            Tone::Bad,
-            format!(
-                "nothing can be stored since {}: {what_to_do}. It is tried again",
-                local(failure.since.as_ref(), zone)
-            ),
-        ));
-    }
-    for source in &status.sources {
-        if source.state == Some("offline") {
-            problems.push((
-                Tone::Bad,
-                format!(
-                    "source {} is offline. Check that {} can be reached",
-                    source.name, source.path
-                ),
-            ));
-        }
-        if source.has_sessions_folder == Some(false) {
-            problems.push((
-                Tone::Warning,
-                format!(
-                    "source {} has no sessions yet. If it isn't new, check its path, {}",
-                    source.name, source.path
-                ),
-            ));
-        }
-    }
-    price_problems(status, zone, &mut problems);
-    problems
-}
-
-fn price_problems(status: &Status, zone: &TimeZone, problems: &mut Vec<(Tone, String)>) {
-    let prices = &status.prices;
-    if let Some(problem) = &prices.problem {
-        problems.push((
-            Tone::Warning,
-            format!(
-                "{} (at {}). The prices from before stay in use",
-                problem.message.trim_end_matches('.'),
-                local(problem.at.as_ref(), zone),
-            ),
-        ));
-    }
-    let skipped = &prices.skipped_models;
-    if skipped.total > 0 {
-        let more = match skipped.omitted() {
-            0 => String::new(),
-            omitted => format!(" and {omitted} more"),
-        };
-        let kept = if skipped.total == 1 { "it" } else { "they" };
-        problems.push((
-            Tone::Warning,
-            format!(
-                "the listed price of {} can't be right, so {kept} kept the old one: {}{more}",
-                counted(skipped.total, "model"),
-                skipped.items.join(", ")
-            ),
-        ));
-    }
-    if prices.is_paused {
-        problems.push((
-            Tone::Warning,
-            "prices aren't updated until config.toml is in use as it is now".to_owned(),
-        ));
-    }
+fn problems(status: &ServiceStatus, limit: u32, zone: &TimeZone) -> Vec<(Tone, String)> {
+    let at = |at| dates::local(Some(at), zone, LONG_TIME);
+    // The others have a table each.
+    let is_wanted = |kind| !matches!(kind, ProblemKind::UnreadableFiles | ProblemKind::CountsTooMuch);
+    lustrum_format::problems(status, is_wanted, limit as usize, at)
+        .into_iter()
+        .map(|Problem { kind, what, next_step }| {
+            let tone = match kind {
+                ProblemKind::NotStored | ProblemKind::SourceOffline | ProblemKind::Configuration => Tone::Bad,
+                _ => Tone::Warning,
+            };
+            (tone, format!("{what}. {next_step}"))
+        })
+        .collect()
 }
 
 fn table<T>(title: String, columns: Vec<Column>, list: &List<T>, row: impl Fn(&T) -> Vec<String>) -> Option<Table> {

@@ -4881,6 +4881,9 @@ dependencies = [
 [[package]]
 name = "lustrum-format"
 version = "0.0.0"
+dependencies = [
+ "lustrum-model",
+]
 
 [[package]]
 name = "lustrum-guide"

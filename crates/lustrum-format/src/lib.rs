@@ -1,5 +1,9 @@
 //! How Lustrum writes amounts. Large ones are shortened, and the functions called `exact_` leave nothing out.
 
+mod problems;
+
+pub use problems::{Problem, ProblemKind, problems};
+
 const NANODOLLARS_PER_DOLLAR: u64 = 1_000_000_000;
 const COUNT_UNITS: [Unit; 4] = [
     Unit::new("K", 0, 0),
@@ -94,6 +98,12 @@ pub fn count(count: u64) -> String {
 
 pub fn exact_count(count: u64) -> String {
     grouped(&count.to_string())
+}
+
+/// How many there are of something whose plural only takes an s.
+pub fn counted(count: u64, thing: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{} {thing}{plural}", exact_count(count))
 }
 
 fn grouped(digits: &str) -> String {
