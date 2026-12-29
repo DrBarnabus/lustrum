@@ -1082,6 +1082,43 @@ async fn escape_closes_a_pop_up_then_lets_go_and_then_goes_back(cx: &mut TestApp
     assert!(app.find(FAILURES).is_none());
 }
 
+fn is_searching(app: &mut App) -> bool {
+    !app.names_of(Role::Dialog).is_empty()
+}
+
+#[gpui_kit::test]
+async fn the_search_opens_from_a_session_by_its_keys(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+
+    app.press(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" });
+
+    assert!(is_searching(&mut app));
+}
+
+#[gpui_kit::test]
+async fn the_title_bar_opens_and_closes_the_search_over_a_session(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+
+    app.click("Go to anything");
+    assert!(is_searching(&mut app));
+
+    app.click("Go to anything");
+    assert!(!is_searching(&mut app));
+}
+
+#[gpui_kit::test]
+async fn escape_closes_the_search_before_it_lets_go_of_anything(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.click(FAILURES);
+    app.click("Go to anything");
+
+    app.press("escape");
+
+    assert!(!is_searching(&mut app));
+    assert!(app.selection().is_some());
+    assert!(app.find(FAILURES).is_some());
+}
+
 #[gpui_kit::test]
 async fn a_detached_checkout_is_named_so_on_its_session(cx: &mut TestAppContext) {
     let mut session = afternoon_page();
