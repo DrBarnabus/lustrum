@@ -111,7 +111,7 @@ fn summary_of(status: &ServiceStatus, problems: &[Problem]) -> Summary {
     Summary::new(Icon::Import, "Importing", Some(detail))
 }
 
-fn is_importing(source: &SourceStatus) -> bool {
+pub(crate) fn is_importing(source: &SourceStatus) -> bool {
     source.state != Some(SourceState::Offline) && source.up_to_date_since.is_none()
 }
 

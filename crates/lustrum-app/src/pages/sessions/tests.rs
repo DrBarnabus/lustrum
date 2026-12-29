@@ -231,8 +231,7 @@ async fn the_rows_in_the_middle_and_at_the_end_arrive_where_they_belong(cx: &mut
     assert!((9_800..10_000).contains(&asked.offset), "{}", asked.offset);
     assert_eq!(titles_in_view(&mut app)[0], "Session 10000");
 
-    app.press("tab");
-    app.press("tab");
+    app.tab_to("20,000 sessions");
     app.press("end");
     serve(&mut app, 20_000);
 
@@ -301,8 +300,7 @@ async fn a_new_filter_begins_at_the_top_once_its_rows_are_there(cx: &mut TestApp
 async fn new_sessions_at_the_top_leave_what_is_being_read_where_it_is(cx: &mut TestAppContext) {
     let mut app = open(1_000, cx).await;
     scroll_down(&mut app, 33. * 60. + 10.);
-    app.press("tab");
-    app.press("tab");
+    app.tab_to("1,000 sessions");
     app.press("down");
     let top = top_of(&mut app, "Session 65");
 
@@ -334,8 +332,7 @@ async fn at_the_very_top_new_sessions_come_into_view(cx: &mut TestAppContext) {
 async fn coming_back_finds_the_list_as_it_was_left(cx: &mut TestAppContext) {
     let mut app = open(1_000, cx).await;
     scroll_down(&mut app, 33. * 40.);
-    app.press("tab");
-    app.press("tab");
+    app.tab_to("1,000 sessions");
     app.press("down");
     app.press("down");
     let top = top_of(&mut app, "Session 45");
@@ -392,8 +389,7 @@ async fn rows_that_cannot_be_had_leave_placeholders_and_say_why(cx: &mut TestApp
 async fn the_heads_and_the_rows_are_each_one_stop_of_the_tab_key(cx: &mut TestAppContext) {
     let mut app = open(100, cx).await;
 
-    app.press("tab");
-    assert_eq!(app.focused().as_deref(), Some("Column heads"));
+    app.tab_to("Column heads");
     app.press("right");
     app.press("enter");
     assert_eq!(serve(&mut app, 100).sort_by, SessionColumn::Tokens);
@@ -453,8 +449,7 @@ async fn rows_that_the_screen_makes_lower_or_higher_are_still_found(cx: &mut Tes
         serve(&mut app, 20_000);
         assert_eq!(titles_in_view(&mut app)[0], "Session 15000", "{scale}");
 
-        app.press("tab");
-        app.press("tab");
+        app.tab_to("20,000 sessions");
         for _ in 0..30 {
             app.press("down");
         }
@@ -502,8 +497,7 @@ async fn a_click_across_an_update_never_opens_another_session(cx: &mut TestAppCo
 #[gpui_kit::test]
 async fn the_mark_of_selection_stays_with_its_session(cx: &mut TestAppContext) {
     let mut app = open(1_000, cx).await;
-    app.press("tab");
-    app.press("tab");
+    app.tab_to("1,000 sessions");
     for _ in 0..5 {
         app.press("down");
     }
@@ -523,8 +517,7 @@ async fn the_mark_of_selection_stays_with_its_session(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn enter_opens_the_selected_session_while_its_row_is_still_to_come(cx: &mut TestAppContext) {
     let mut app = open(20_000, cx).await;
-    app.press("tab");
-    app.press("tab");
+    app.tab_to("20,000 sessions");
     app.press("down");
     app.press("down");
 
@@ -537,8 +530,7 @@ async fn enter_opens_the_selected_session_while_its_row_is_still_to_come(cx: &mu
 #[gpui_kit::test]
 async fn with_a_selection_new_sessions_leave_the_top_where_it_is(cx: &mut TestAppContext) {
     let mut app = open(100, cx).await;
-    app.press("tab");
-    app.press("tab");
+    app.tab_to("100 sessions");
     app.press("down");
     let top = top_of(&mut app, "Session 1");
 
@@ -631,8 +623,7 @@ async fn rows_that_are_on_screen_stay_when_a_scroll_turns_back(cx: &mut TestAppC
                 };
 
                 if by_keys {
-                    app.press("tab");
-                    app.press("tab");
+                    app.tab_to("2,000 sessions");
                     for _ in 0..7 {
                         app.press(there);
                     }

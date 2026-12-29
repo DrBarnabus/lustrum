@@ -5,6 +5,7 @@ pub mod data;
 pub mod data_colours;
 #[cfg(target_os = "linux")]
 mod display_server;
+mod filter_bar;
 pub mod frame;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -59,6 +60,7 @@ pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     ui::init(cx);
     navigation::bind_keys(cx);
+    ui::bind_keys(cx);
     timeline::bind_keys(cx);
     charts::bind_keys(cx);
     ui::bind_scroll_keys(cx);

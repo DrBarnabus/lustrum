@@ -7,6 +7,7 @@
 //! A frame is everything the UI thread does for it. The made-up service answers at once, so how long a query takes isn't
 //! in any number.
 
+#[expect(dead_code, reason = "shared with the pictures, which use all of it")]
 mod made_up_service;
 
 use std::{

@@ -3,7 +3,7 @@ use lustrum_model::SessionKey;
 
 use crate::ui::Icon;
 
-actions!(lustrum, [GoToOverview, GoToSessions, GoBack]);
+actions!(lustrum, [GoToOverview, GoToSessions, GoBack, FocusFilter]);
 
 /// `Cmd` on macOS, `Ctrl` everywhere else.
 macro_rules! main_modifier {
@@ -24,6 +24,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(main_modifier!("1"), GoToOverview, None),
         KeyBinding::new(main_modifier!("3"), GoToSessions, None),
+        KeyBinding::new(main_modifier!("f"), FocusFilter, None),
         KeyBinding::new("escape", GoBack, Some(KEY_CONTEXT)),
     ]);
 }

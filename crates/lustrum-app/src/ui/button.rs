@@ -13,9 +13,14 @@ pub struct Button {
     label: SharedString,
     name: Option<SharedString>,
     icon: Option<Icon>,
+    trailing_icon: Option<Icon>,
+    read_as: Option<SharedString>,
+    is_expanded: Option<bool>,
     shortcut_of: Option<Box<dyn Action>>,
     shortcut_context: Option<&'static str>,
     is_quiet: bool,
+    is_prominent: bool,
+    is_faint: bool,
     focus: Option<FocusHandle>,
     is_disabled: bool,
     on_click: OnClick,
@@ -32,9 +37,14 @@ impl Button {
             label: label.into(),
             name: None,
             icon: None,
+            trailing_icon: None,
+            read_as: None,
+            is_expanded: None,
             shortcut_of: None,
             shortcut_context: None,
             is_quiet: false,
+            is_prominent: false,
+            is_faint: false,
             focus: None,
             is_disabled: false,
             on_click: Box::new(on_click),
@@ -61,6 +71,31 @@ impl Button {
         self
     }
 
+    pub fn trailing_icon(mut self, icon: Icon) -> Self {
+        self.trailing_icon = Some(icon);
+        self
+    }
+
+    pub fn read_as(mut self, name: impl Into<SharedString>) -> Self {
+        self.read_as = Some(name.into());
+        self
+    }
+
+    pub fn expanded(mut self, is_expanded: bool) -> Self {
+        self.is_expanded = Some(is_expanded);
+        self
+    }
+
+    pub fn prominent(mut self) -> Self {
+        self.is_prominent = true;
+        self
+    }
+
+    pub fn faint(mut self) -> Self {
+        self.is_faint = true;
+        self
+    }
+
     /// Without a border.
     pub fn quiet(mut self) -> Self {
         self.is_quiet = true;
@@ -81,7 +116,6 @@ impl Button {
 
     /// Lets the focus come back to the button after a time in which it isn't drawn. Its own handle only lasts for as
     /// long as it is.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
         self
@@ -101,9 +135,12 @@ impl RenderOnce for Button {
             let own = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
             own.read(cx).clone()
         });
-        let name = self.name.clone().unwrap_or_else(|| self.label.clone());
+        let name = self.name.clone().or_else(|| self.read_as.clone());
+        let name = name.unwrap_or_else(|| self.label.clone());
         let border = if self.is_quiet {
             transparent_black()
+        } else if self.is_prominent {
+            colours.strong_line
         } else {
             colours.hairline
         };
@@ -113,6 +150,9 @@ impl RenderOnce for Button {
             .styles(|styles| styles.disabled(|style| style.opacity(0.4)))
             .track_focus(&focus)
             .accessibility_label(name.clone())
+            .when_some(self.is_expanded, |button, is_expanded| {
+                button.aria_expanded(is_expanded)
+            })
             .on_click(move |click, window, cx| on_click(click, window, cx))
             .relative()
             .flex_none()
@@ -125,6 +165,7 @@ impl RenderOnce for Button {
             })
             .body()
             .whitespace_nowrap()
+            .when(self.is_faint, |button| button.text_color(colours.quiet_text))
             .bg(colours.page)
             .border_1()
             .border_color(border)
@@ -135,6 +176,9 @@ impl RenderOnce for Button {
                 button.child(icon.with_size(px(14.)).text_color(colours.quiet_text))
             })
             .when(!self.label.is_empty(), |button| button.child(self.label))
+            .when_some(self.trailing_icon, |button, icon| {
+                button.child(icon.with_size(px(12.)).text_color(colours.quiet_text))
+            })
             .children(focus_ring_around(&focus, window, cx))
             .map(|button| match (self.shortcut_of, self.name) {
                 (Some(action), _) => match self.shortcut_context {

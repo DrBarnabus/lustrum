@@ -2,8 +2,11 @@
 //! without touching a page.
 
 mod button;
+mod calendar;
+mod chip;
 mod colours;
 pub mod drawing;
+mod drop_down;
 mod focus_ring;
 pub mod hover;
 mod hover_text;
@@ -12,6 +15,7 @@ mod link_list;
 mod logo;
 mod message;
 mod navigation_list;
+mod pick_list;
 mod pop_up;
 mod roving;
 mod scroll_area;
@@ -29,15 +33,19 @@ mod virtual_rows;
 mod window_buttons;
 
 pub use button::Button;
+pub use calendar::{Calendar, DatesPicked};
+pub use chip::Chip;
 pub use colours::{ActiveColours, Colours};
 #[cfg(test)]
 pub use colours::{DARK, LIGHT};
+pub use drop_down::{Dismissal, DropDown};
 pub use focus_ring::{FocusRingInside, focus_ring_around};
 pub use hover_text::{HoverText, hover_details};
 pub use icon::Icon;
 pub use link_list::{Link, LinkList};
 pub use message::Message;
 pub use navigation_list::{NavigationItem, NavigationList};
+pub use pick_list::{ListItem, ListKind, PickEvent, PickList};
 pub use pop_up::PopUp;
 pub use scroll_area::{bind_scroll_keys, scroll_area, with_scroll_keys};
 pub use scroll_into_view::ScrollIntoView;
@@ -51,3 +59,9 @@ pub use theme::{follow_system, init};
 pub use title_bar::TitleBar;
 pub use top_bar::top_bar;
 pub use virtual_rows::{RowScroll, virtual_rows};
+
+pub fn bind_keys(cx: &mut gpui_kit::App) {
+    calendar::bind_keys(cx);
+    drop_down::bind_keys(cx);
+    pick_list::bind_keys(cx);
+}

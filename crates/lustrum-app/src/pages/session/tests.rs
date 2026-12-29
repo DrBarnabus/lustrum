@@ -10,7 +10,7 @@ use lustrum_model::{
     Cost, Evidence, Finding, FirstOf, Involved, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, SessionDetail,
     SessionKey, ThreadId, Timestamp, Tokens, Tool, ToolKind, TranscriptLocation, Usage,
 };
-use lustrum_protocol::{Answer, RequestError};
+use lustrum_protocol::{Answer, Request, RequestError};
 
 use super::{SessionPage, findings, subagents, words};
 use crate::{
@@ -61,6 +61,7 @@ impl App {
             data,
             service,
             cx,
+            ..
         } = app;
         Self {
             frame,
@@ -97,7 +98,8 @@ impl App {
 
     fn answer(&mut self, detail: SessionDetail) {
         let answer = Answer::Session(Box::new(detail));
-        self.service.next().answer(answer, as_of(self.told));
+        let mut asked = self.service.take(|request| matches!(request, Request::Session(_)));
+        asked.remove(0).answer(answer, as_of(self.told));
         self.draw();
     }
 

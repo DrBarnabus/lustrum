@@ -82,7 +82,8 @@ async fn a_session_leads_back_to_the_page_that_it_was_opened_from(cx: &mut TestA
 #[gpui_kit::test]
 async fn escape_does_nothing_on_a_page(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
-    app.press("tab");
+    app.press("shift-tab");
+    app.press("shift-tab");
     app.press("escape");
     assert_eq!(app.shown_page(), "Overview");
     assert_eq!(app.focused().as_deref(), Some("Overview"));
@@ -96,8 +97,7 @@ async fn the_focus_returns_to_what_opened_the_session(cx: &mut TestAppContext) {
         navigation,
         open: cx.focus_handle(),
     });
-    app.press("tab");
-    assert_eq!(app.focused().as_deref(), Some("Open a session"));
+    app.tab_to("Open a session");
 
     app.press("enter");
     assert_eq!(app.focused().as_deref(), Some("Session"));
@@ -169,7 +169,8 @@ async fn tab_goes_from_the_page_through_everything_and_round_again(cx: &mut Test
 #[gpui_kit::test]
 async fn the_arrows_move_in_the_navigation_and_enter_opens(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
-    app.press("tab");
+    app.press("shift-tab");
+    app.press("shift-tab");
     app.press("down");
     assert_eq!(app.shown_page(), "Overview");
     app.press("enter");

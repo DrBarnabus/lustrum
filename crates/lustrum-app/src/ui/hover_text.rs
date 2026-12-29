@@ -1,6 +1,6 @@
 use gpui_kit::{
-    Action, AnyView, App, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
-    component::tooltip::Tooltip, div, px,
+    Action, AnyView, App, AppContext, Empty, InteractiveElement, ParentElement, Role, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, TextLayout, Window, component::tooltip::Tooltip, div, px,
 };
 
 use super::{ActiveColours, TextStyles};
@@ -28,6 +28,17 @@ pub trait HoverText: StatefulInteractiveElement + Sized {
         self.tooltip(move |window, cx| styled(&text).action(&*action, Some(context)).build(window, cx))
     }
 
+    /// Only if one of these texts was cut short where it was last drawn.
+    fn hover_text_if_cut(self, parts: Vec<(TextLayout, SharedString)>) -> Self {
+        self.tooltip(move |window, cx| {
+            if parts.iter().all(|(layout, full)| layout.text() == full.as_ref()) {
+                return cx.new(|_| Empty).into();
+            }
+            let full: Vec<&str> = parts.iter().map(|(_, full)| full.as_ref()).collect();
+            styled(&full.join(", ").into()).build(window, cx)
+        })
+    }
+
     fn hover_details(self, title: SharedString, values: Vec<(SharedString, SharedString)>) -> Self {
         self.tooltip(move |window, cx| hover_details(title.clone(), values.clone(), window, cx))
     }
@@ -36,7 +47,18 @@ pub trait HoverText: StatefulInteractiveElement + Sized {
 impl<E: StatefulInteractiveElement> HoverText for E {}
 
 fn styled(text: &SharedString) -> Tooltip {
-    Tooltip::new(text.clone()).label().px(px(10.)).py(px(6.))
+    let text = text.clone();
+    Tooltip::element(move |_, _| {
+        div()
+            .id("hover-text")
+            .test_support()
+            .role(Role::Tooltip)
+            .aria_label(text.clone())
+            .child(text.clone())
+    })
+    .label()
+    .px(px(10.))
+    .py(px(6.))
 }
 
 /// Hover text with a title and labelled values below it.

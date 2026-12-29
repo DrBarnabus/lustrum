@@ -273,7 +273,7 @@ impl SharedFilter {
         }
     }
 
-    pub(super) fn finish_writing(&self, cx: &App) -> Task<()> {
+    pub(crate) fn finish_writing(&self, cx: &App) -> Task<()> {
         let keeper = self.keeper.clone();
         cx.background_executor().spawn(async move { keeper.write() })
     }

@@ -198,6 +198,14 @@ impl StandIn {
         self.lock().asked.pop_front().expect("something was asked")
     }
 
+    /// Takes every question that waits and is wanted, the oldest first.
+    pub fn take(&self, is_wanted: impl Fn(&Request) -> bool) -> Vec<Asked> {
+        let state = &mut *self.lock();
+        let (wanted, others) = state.asked.drain(..).partition(|asked| is_wanted(&asked.request));
+        state.asked = others;
+        Vec::from_iter::<VecDeque<Asked>>(wanted)
+    }
+
     pub fn is_asked_nothing(&self) -> bool {
         self.lock().asked.is_empty()
     }

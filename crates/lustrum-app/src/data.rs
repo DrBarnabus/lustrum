@@ -5,6 +5,7 @@
 
 mod connection;
 mod filter;
+mod kept;
 mod link;
 mod logs;
 mod panel;
@@ -22,12 +23,13 @@ use std::{path::PathBuf, sync::Arc};
 
 use gpui_kit::{App, AppContext, Entity};
 use jiff::ZonedDateTime;
-use lustrum_model::{Filter, Timestamp};
+use lustrum_model::{Filter, Project, Timestamp};
 use lustrum_protocol::Home;
 
 use crate::navigation::Navigation;
 pub use connection::{Connection, ConnectionEvent, ConnectionState};
 pub use filter::{Chosen, Clock, Dates, FilterChanged, SharedFilter, Slice, StateFolder};
+pub use kept::KeptReport;
 pub use link::{Answering, Connector, Link, Told, own_service};
 pub use panel::{Content, Panel};
 pub use question::{AskFilterOptions, AskOverview, AskProjects, AskStatus, Question, Renewal};
@@ -69,6 +71,8 @@ pub struct Data {
     pub filter: Entity<SharedFilter>,
     pub running: Entity<RunningSessions>,
     pub status: Entity<Panel<AskStatus>>,
+    /// Every project, as last heard of by the filter bar, for others that name them.
+    pub project_names: Entity<Vec<Project>>,
     instant: Instants,
     state_folder: StateFolder,
 }
@@ -84,6 +88,7 @@ impl Data {
         let filter = cx.new(|cx| SharedFilter::new(clock, state_folder.clone(), cx));
         let running = cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), cx));
         let status = cx.new(|cx| Panel::new(Place::Everywhere, &connection, &filter, &shown, |_| AskStatus, cx));
+        let project_names = cx.new(|_| Vec::new());
         cx.on_app_quit({
             // The window may have gone by then, and everything that belongs to it.
             let filter = filter.clone();
@@ -98,6 +103,7 @@ impl Data {
             running,
             status,
             instant: surroundings.instant,
+            project_names,
             state_folder,
         }
     }
@@ -122,6 +128,11 @@ impl Data {
             }
         })
         .detach();
+    }
+
+    /// For a report that only has to be asked now and then. Each needs a slot of its own.
+    pub fn kept_report(&self, slot: &'static str, cx: &mut App) -> Entity<KeptReport> {
+        cx.new(|_| KeptReport::new(self.connection.clone(), slot))
     }
 
     /// Something that is shown in one place, and isn't asked before that can be seen. `question` is called at every

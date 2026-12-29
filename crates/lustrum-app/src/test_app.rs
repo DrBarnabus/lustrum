@@ -5,11 +5,12 @@ use gpui_kit::{
     test::{ElementSnapshot, TestQueryExt, TestWindowExt},
 };
 use lustrum_model::SessionKey;
+use lustrum_protocol::Request;
 
 use crate::{
     data::{
         Data, Surroundings,
-        stand_in::{SetClock, StandIn},
+        stand_in::{Asked, SetClock, StandIn},
     },
     frame::Frame,
     navigation::Navigation,
@@ -24,6 +25,8 @@ pub struct App {
     pub frame: Entity<Frame>,
     pub data: Data,
     pub service: StandIn,
+    /// What the filter bar asked as the app connected. Tests of the bar answer it.
+    pub for_names: Vec<Asked>,
     pub cx: VisualTestContext,
 }
 
@@ -39,7 +42,16 @@ impl App {
     }
 
     pub async fn open_after_init(service: StandIn, cx: &mut TestAppContext) -> Self {
-        let surroundings = service.surroundings();
+        Self::open_with_surroundings(service, StandIn::surroundings, cx).await
+    }
+
+    /// After [`crate::init`].
+    pub async fn open_with_surroundings(
+        service: StandIn,
+        surroundings: impl Fn(&StandIn) -> Surroundings,
+        cx: &mut TestAppContext,
+    ) -> Self {
+        let surroundings = surroundings(&service);
         Self::open_in(service, surroundings, cx).await
     }
 
@@ -65,9 +77,15 @@ impl App {
             frame,
             data,
             service,
+            for_names: Vec::new(),
             cx: VisualTestContext::from_window(window, cx),
         };
+        // As the window of a person at work is, without which nothing hears that the focus has moved.
+        app.cx.update(|window, _| window.activate_window());
         app.draw();
+        app.for_names = app
+            .service
+            .take(|request| matches!(request, Request::Projects | Request::FilterOptions));
         app
     }
 
@@ -79,6 +97,17 @@ impl App {
     pub fn press(&mut self, key: &str) {
         self.cx.update(|window, cx| window.press(key, cx));
         self.draw();
+    }
+
+    /// Presses `Tab` until what has this name has the focus.
+    pub fn tab_to(&mut self, name: &str) {
+        for _ in 0..60 {
+            if self.focused().as_deref() == Some(name) {
+                return;
+            }
+            self.press("tab");
+        }
+        panic!("the keyboard doesn't reach {name}");
     }
 
     pub fn press_with_main_modifier(&mut self, key: &str) {
@@ -147,6 +176,14 @@ impl App {
         self.draw();
         let names = self.names_of(Role::Button, |_| true);
         names.into_iter().find(|name| name.starts_with("Status: "))
+    }
+
+    /// Whether anything in what a screen reader is told of says this. Activate accessibility first.
+    pub fn is_read_out(&mut self, words: &str) -> bool {
+        self.draw();
+        self.cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .is_some_and(|tree| tree.contains(words))
     }
 
     pub fn has_button(&mut self, name: &str) -> bool {

@@ -11,11 +11,12 @@ use lustrum_model::SessionKey;
 
 use crate::{
     data::Data,
-    navigation::{GoBack, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
+    filter_bar::FilterBar,
+    navigation::{FocusFilter, GoBack, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
     pages::{OverviewPage, SessionPage, SessionsPage},
     status_item::StatusItem,
     timeline::{Timeline, with_keys_of},
-    ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, top_bar, with_scroll_keys},
+    ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, with_scroll_keys},
 };
 
 pub struct Frame {
@@ -24,6 +25,7 @@ pub struct Frame {
     sessions: AnyView,
     pub(crate) session: Option<Entity<SessionPage>>,
     status: Entity<StatusItem>,
+    filter_bar: Entity<FilterBar>,
     /// Has the focus while nothing in the page does, so that the keys keep working.
     page_focus: FocusHandle,
     navigation_focus: FocusHandle,
@@ -40,6 +42,7 @@ impl Frame {
         data.shown
             .update(cx, |shown, cx| shown.set_window_visible(is_visible, cx));
         let status = cx.new(|cx| StatusItem::new(data.clone(), cx));
+        let filter_bar = cx.new(|cx| FilterBar::new(data.clone(), window, cx));
         let subscriptions = [
             ui::follow_system(window, cx),
             cx.observe_in(&data.navigation, window, |frame, _, window, cx| {
@@ -60,6 +63,7 @@ impl Frame {
             sessions,
             session: None,
             status,
+            filter_bar,
             page_focus,
             navigation_focus: cx.focus_handle(),
             opened_from: None,
@@ -104,6 +108,12 @@ impl Frame {
         self.session
             .as_ref()
             .is_some_and(|page| page.read(cx).session() == session)
+    }
+
+    fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.is_none() {
+            self.filter_bar.update(cx, |bar, cx| bar.focus(window, cx));
+        }
     }
 
     fn open_page_by_key(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -171,7 +181,8 @@ impl Frame {
             .min_w_0();
         let Some(session) = &self.session else {
             let content = div().flex_1().min_h_0();
-            return area.aria_label(page.name()).child(top_bar(cx)).child(match page {
+            let area = area.aria_label(page.name()).child(self.filter_bar.clone());
+            return area.child(match page {
                 Page::Overview => content.child(self.overview.clone()),
                 Page::Sessions => content.child(self.sessions.clone()),
             });
@@ -198,6 +209,7 @@ impl Render for Frame {
             .on_action(
                 cx.listener(|frame, _: &GoToSessions, window, cx| frame.open_page_by_key(Page::Sessions, window, cx)),
             )
+            .on_action(cx.listener(|frame, _: &FocusFilter, window, cx| frame.focus_filter(window, cx)))
             .on_action(cx.listener(|frame, _: &GoBack, _, cx| frame.let_go_or_go_back(cx)))
             .child(TitleBar::new("Lustrum"))
             .child(
