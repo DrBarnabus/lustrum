@@ -337,3 +337,84 @@ mod link {
         assert!(block_on(link.ask(Request::Projects, "names")).is_err());
     }
 }
+
+mod early {
+    use super::*;
+    use crate::data::early;
+
+    /// Leaves out only the thread, for which no test may wait in the time of GPUI.
+    fn connect_early(service: &StandIn, cx: &TestAppContext) -> Data {
+        let surroundings = service.surroundings();
+        let early = EarlyConnection(early::connect(&surroundings.connector));
+        let data = cx.update(|cx| Data::with_early_connection(surroundings, Some(early), cx));
+        cx.run_until_parked();
+        data
+    }
+
+    #[gpui_kit::test]
+    fn an_early_connection_is_the_only_one(cx: &mut TestAppContext) {
+        let service = StandIn::default();
+        let data = connect_early(&service, cx);
+
+        pass(Duration::from_mins(10), cx);
+        assert_eq!(state(&data, cx), "connected");
+        assert_eq!(service.attempts(), 1);
+        assert_eq!(service.slots(), ["analytics"]);
+    }
+
+    #[gpui_kit::test]
+    fn one_that_is_slower_than_the_window_is_waited_for(cx: &mut TestAppContext) {
+        let service = StandIn::default();
+        service.be_slow_to_connect();
+        let data = connect_early(&service, cx);
+        assert_eq!(state(&data, cx), "connecting");
+        pass(Duration::from_secs(1), cx);
+        assert_eq!(state(&data, cx), "missing");
+
+        service.let_connect();
+        cx.run_until_parked();
+        assert_eq!(state(&data, cx), "connected");
+        assert_eq!(service.attempts(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn one_that_failed_is_followed_by_others(cx: &mut TestAppContext) {
+        let service = StandIn::default();
+        service.go_away();
+        let data = connect_early(&service, cx);
+        assert_eq!(state(&data, cx), NO_ANSWER);
+        assert_eq!(service.attempts(), 1);
+
+        service.come_back();
+        pass(Duration::from_millis(100), cx);
+        assert_eq!(state(&data, cx), "connected");
+        assert_eq!(service.attempts(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn one_that_was_lost_before_the_window_opened_is_replaced_without_a_word(cx: &mut TestAppContext) {
+        let service = StandIn::default();
+        let surroundings = service.surroundings();
+        let connected = futures_lite::future::block_on(early::connect(&surroundings.connector));
+        service.restart();
+        let early = EarlyConnection(Box::pin(std::future::ready(connected)));
+
+        let data = cx.update(|cx| Data::with_early_connection(surroundings, Some(early), cx));
+        cx.run_until_parked();
+        assert_eq!(state(&data, cx), "connecting");
+        pass(Duration::from_millis(100), cx);
+        assert_eq!(state(&data, cx), "connected");
+        assert_eq!(service.attempts(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn one_to_another_version_is_said_and_not_tried_again(cx: &mut TestAppContext) {
+        let service = StandIn::default();
+        service.refuse_to_connect(|| other_version(PROTOCOL_VERSION + 1));
+        let data = connect_early(&service, cx);
+
+        pass(Duration::from_mins(10), cx);
+        assert_eq!(state(&data, cx), "other version: Lustrum has been updated");
+        assert_eq!(service.attempts(), 1);
+    }
+}

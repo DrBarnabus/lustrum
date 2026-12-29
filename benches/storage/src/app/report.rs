@@ -30,8 +30,8 @@ type Step = (&'static str, fn(&Launch) -> Duration);
 
 const STEPS: [Step; 8] = [
     ("`main` begins", |launch| launch.main),
-    ("GPUI has started", |launch| launch.begun),
     ("Connected to the service", |launch| launch.connected),
+    ("GPUI has started", |launch| launch.begun),
     ("Window open", |launch| launch.window),
     ("Overview asked for", |launch| launch.asked),
     ("First frame, without numbers", |launch| launch.first_frame),
@@ -164,8 +164,8 @@ fn print_conditions() {
 fn print_steps(launches: &Launches) {
     println!("## Where the time of a launch goes\n");
     println!(
-        "Medians in ms from the start of the process until each step, for an Overview of 30 days. The app connects \
-         while the window opens, so the steps don't add up.\n"
+        "Medians in ms from the start of the process until each step, without a refresh, for an Overview of 30 days. The \
+         app connects while GPUI starts, so the steps don't add up.\n"
     );
     let rows = STEPS.map(|(name, step)| {
         let median = |launches: &[Launch]| milliseconds(times_of(launches, step).median());

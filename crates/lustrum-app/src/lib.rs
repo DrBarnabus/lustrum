@@ -28,11 +28,13 @@ use std::{error::Error, process, time::Instant};
 use gpui_kit::{App, QuitMode, assets::Assets};
 use lustrum_terminal::ParentTerminal;
 
-use data::{Data, Surroundings};
+use data::{Data, EarlyConnection, Surroundings};
 
 /// Shows the window until it is closed. The terminal is released once there is something to see in it, because whatever
 /// ends the terminal would also end the app.
 pub fn run(started_at: Instant, terminal: ParentTerminal) {
+    let surroundings = Surroundings::own();
+    let early = EarlyConnection::begin(&surroundings.connector);
     gpui_kit::application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -41,7 +43,7 @@ pub fn run(started_at: Instant, terminal: ParentTerminal) {
             if let Err(error) = display_server::check(cx) {
                 fail(&error);
             }
-            let data = Data::new(Surroundings::own(), cx);
+            let data = Data::with_early_connection(surroundings, early, cx);
             init(cx);
             let on_first_frame = move || {
                 let elapsed_ms = started_at.elapsed().as_secs_f64() * 1000.0;

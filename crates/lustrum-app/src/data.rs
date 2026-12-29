@@ -4,6 +4,7 @@
 //! happens by itself: connecting, asking again, and resting while the page can't be seen.
 
 mod connection;
+mod early;
 mod filter;
 mod kept;
 mod link;
@@ -28,6 +29,7 @@ use lustrum_protocol::Home;
 
 use crate::navigation::Navigation;
 pub use connection::{Connection, ConnectionEvent, ConnectionState};
+pub use early::EarlyConnection;
 pub use filter::{Chosen, Clock, Dates, FilterChanged, SharedFilter, Slice, StateFolder};
 pub use kept::KeptReport;
 pub use link::{Answering, Connector, Link, Told, own_service};
@@ -80,10 +82,15 @@ pub struct Data {
 impl Data {
     /// Connects at once, so that the service gets ready while the window opens.
     pub fn new(surroundings: Surroundings, cx: &mut App) -> Self {
+        Self::with_early_connection(surroundings, None, cx)
+    }
+
+    /// Takes over the first attempt to connect, which has to be one of these surroundings.
+    pub fn with_early_connection(surroundings: Surroundings, early: Option<EarlyConnection>, cx: &mut App) -> Self {
         let state_folder = surroundings.state_folder;
         let navigation = cx.new(|_| Navigation::new());
         let shown = cx.new(|cx| Shown::new(navigation.clone(), cx));
-        let connection = cx.new(|cx| Connection::new(surroundings.connector, shown.clone(), cx));
+        let connection = cx.new(|cx| Connection::new(surroundings.connector, early, shown.clone(), cx));
         let clock = surroundings.clock;
         let filter = cx.new(|cx| SharedFilter::new(clock, state_folder.clone(), cx));
         let running = cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), cx));

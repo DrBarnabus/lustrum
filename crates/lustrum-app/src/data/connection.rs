@@ -2,11 +2,10 @@ use std::{sync::Arc, time::Duration};
 
 use futures_lite::{StreamExt, future};
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
-use jiff::civil::date;
-use lustrum_model::{DateRange, Dimension, Filter, ReportRequest};
 use lustrum_protocol::{ClientError, Freshness, Request, ServiceError};
 
 use super::{
+    early::{Connecting, EarlyConnection, connect},
     link::{Connector, Link, Told},
     pause::Pause,
     shown::Shown,
@@ -25,6 +24,8 @@ const KEEPS_STOPPING: u32 = 3;
 /// because that starts the service.
 pub struct Connection {
     connector: Connector,
+    /// The first attempt, if it has begun before this.
+    early: Option<EarlyConnection>,
     shown: Entity<Shown>,
     phase: Phase,
     pause: Pause,
@@ -85,9 +86,15 @@ pub enum ConnectionEvent {
 impl EventEmitter<ConnectionEvent> for Connection {}
 
 impl Connection {
-    pub(super) fn new(connector: Connector, shown: Entity<Shown>, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        connector: Connector,
+        early: Option<EarlyConnection>,
+        shown: Entity<Shown>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut connection = Self {
             connector,
+            early,
             _shown: cx.observe(&shown, |connection, _, cx| {
                 if matches!(connection.phase, Phase::Resting) {
                     connection.connect(cx);
@@ -150,7 +157,11 @@ impl Connection {
             self.phase = Phase::Resting;
             return;
         }
-        let connecting = cx.background_executor().spawn((self.connector)());
+        let connecting: Connecting = match self.early.take() {
+            Some(EarlyConnection(connecting)) => connecting,
+            None => connect(&self.connector),
+        };
+        let connecting = cx.background_executor().spawn(connecting);
         let task = cx.spawn(async move |connection, cx| {
             let result = match connecting.await {
                 Ok(link) => {
@@ -285,8 +296,6 @@ struct Greeted {
 }
 
 async fn greet(link: Arc<dyn Link>) -> Result<Greeted, ClientError> {
-    // The first question starts the analytics, which would otherwise wait for the first page.
-    drop(link.ask(Request::Report(cheapest_report()), "analytics"));
     let status = link.ask(Request::Status, "greeting");
     let mut changes = link.changes();
     let freshness = changes.next().await.unwrap_or(Err(ClientError::Disconnected))?;
@@ -296,13 +305,4 @@ async fn greet(link: Arc<dyn Link>) -> Result<Greeted, ClientError> {
         freshness,
         changes,
     })
-}
-
-/// Lustrum has no data from that day.
-fn cheapest_report() -> ReportRequest {
-    let day = Some(date(2000, 1, 1));
-    ReportRequest {
-        filter: Filter::new("UTC", DateRange { first: day, last: day }),
-        by: Dimension::Day,
-    }
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// How long after the process was started each step was reached. Connecting goes on while the window opens.
+/// How long after the process was started each step was reached. Connecting goes on while GPUI starts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Launch {
     pub main: Duration,

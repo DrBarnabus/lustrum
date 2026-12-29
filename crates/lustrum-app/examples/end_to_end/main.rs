@@ -19,7 +19,10 @@ use std::{
 use clap::{Parser, Subcommand};
 use gpui_kit::{WindowOptions, assets::Assets};
 use jiff::ZonedDateTime;
-use lustrum_app::{data::Data, init, window};
+use lustrum_app::{
+    data::{Data, EarlyConnection},
+    init, window,
+};
 use lustrum_protocol::Home;
 
 use app::App;
@@ -52,13 +55,15 @@ fn main() {
     if !Home::read().is_ok_and(|home| home.lustrum.is_some()) {
         fail("LUSTRUM_HOME must be set to a folder for this".into());
     }
+    let (sender, events) = async_channel::unbounded();
+    let notes = Notes(sender);
+    // In the order in which the app itself does it.
+    let surroundings = watched::surroundings(arguments.now, notes.clone());
+    let early = EarlyConnection::begin(&surroundings.connector);
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         let begun_at = Instant::now();
         let is_visible = matches!(arguments.mode, Mode::Launch { visible: true, .. });
-        let (sender, events) = async_channel::unbounded();
-        let notes = Notes(sender);
-        // In the order in which the app itself does it.
-        let data = Data::new(watched::surroundings(arguments.now, notes.clone()), cx);
+        let data = Data::with_early_connection(surroundings, early, cx);
         init(cx);
         let options = window::options(cx);
         let size = options.window_bounds.map(|bounds| bounds.get_bounds().size);
