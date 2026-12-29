@@ -13,6 +13,7 @@ pub enum Icon {
     Plus,
     Sessions,
     SessionsStrong,
+    Unreachable,
 }
 
 impl Icon {
@@ -32,6 +33,7 @@ impl Icon {
             Self::Plus => include_bytes!("../../icons/plus.svg"),
             Self::Sessions => include_bytes!("../../icons/sessions.svg"),
             Self::SessionsStrong => include_bytes!("../../icons/sessions-strong.svg"),
+            Self::Unreachable => include_bytes!("../../icons/unreachable.svg"),
         }
     }
 }

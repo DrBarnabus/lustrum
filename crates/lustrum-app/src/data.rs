@@ -1,9 +1,14 @@
 //! What the pages show, and how it gets here from the service.
+//!
+//! A page makes a [`Panel`] for each thing that it shows, and draws its [`content`](Panel::content). Everything else
+//! happens by itself: connecting, asking again, and resting while the page can't be seen.
 
 mod connection;
 mod filter;
 mod link;
+mod panel;
 mod pause;
+mod question;
 mod shown;
 #[cfg(test)]
 pub mod stand_in;
@@ -15,12 +20,15 @@ use std::sync::Arc;
 
 use gpui_kit::{App, AppContext, Entity};
 use jiff::ZonedDateTime;
+use lustrum_model::Filter;
 use lustrum_protocol::Home;
 
 use crate::navigation::Navigation;
 pub use connection::{Connection, ConnectionEvent, ConnectionState};
 pub use filter::{Chosen, Clock, Dates, FilterChanged, SharedFilter, Slice, StateFolder};
 pub use link::{Answering, Connector, Link, Told, own_service};
+pub use panel::{Content, Panel};
+pub use question::{AskOverview, AskProjects, AskStatus, Question, Renewal};
 pub use shown::{Place, Shown};
 pub use trouble::Trouble;
 
@@ -72,5 +80,16 @@ impl Data {
             connection,
             filter,
         }
+    }
+
+    /// Something that is shown in one place, and isn't asked before that can be seen. `question` is called at every
+    /// change of the filter, so it should only put the question together.
+    pub fn panel<Q: Question>(
+        &self,
+        place: Place,
+        question: impl Fn(&Filter) -> Q + 'static,
+        cx: &mut App,
+    ) -> Entity<Panel<Q>> {
+        cx.new(|cx| Panel::new(place, &self.connection, &self.filter, &self.shown, question, cx))
     }
 }

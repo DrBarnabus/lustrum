@@ -16,7 +16,7 @@ use super::{
 /// A service that is only restarted is back sooner, and nobody needs to hear of that.
 const WORTH_SAYING: Duration = Duration::from_secs(1);
 /// How long a service that works needs at most for what it has in memory.
-const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
+pub(super) const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 /// One that is lost sooner than this doesn't count as one that works.
 const WORKS_AFTER: Duration = Duration::from_secs(5);
 const KEEPS_STOPPING: u32 = 3;
@@ -31,6 +31,7 @@ pub struct Connection {
     /// How often in a row it was lost too soon to count as one that works.
     stops: u32,
     program_version: Option<String>,
+    freshness: Option<Freshness>,
     trouble: Option<Trouble>,
     is_missed: bool,
     _missing: Task<()>,
@@ -97,6 +98,7 @@ impl Connection {
             pause: Pause::default(),
             stops: 0,
             program_version: None,
+            freshness: None,
             trouble: None,
             is_missed: false,
             _missing: Task::ready(()),
@@ -124,7 +126,10 @@ impl Connection {
         }
     }
 
-    #[expect(dead_code)]
+    pub(super) fn freshness(&self) -> Option<Freshness> {
+        self.freshness
+    }
+
     pub(super) fn link(&self) -> Option<&Arc<dyn Link>> {
         match &self.phase {
             Phase::Connected { link, .. } => Some(link),
@@ -177,7 +182,10 @@ impl Connection {
         } = greeted;
         let follow = cx.spawn(async move |connection, cx| {
             while let Some(Ok(freshness)) = changes.next().await {
-                let told = connection.update(cx, |_, cx| cx.emit(ConnectionEvent::Changed(freshness)));
+                let told = connection.update(cx, |connection, cx| {
+                    connection.freshness = Some(freshness);
+                    cx.emit(ConnectionEvent::Changed(freshness));
+                });
                 if told.is_err() {
                     return;
                 }
@@ -197,6 +205,7 @@ impl Connection {
                 cx.notify();
             });
         });
+        self.freshness = Some(freshness);
         let program_version = link.program_version();
         let before = self.program_version.replace(program_version.clone());
         self.phase = Phase::Connected {
@@ -215,6 +224,13 @@ impl Connection {
             is_other_program: before.is_some_and(|before| before != program_version),
         });
         cx.notify();
+    }
+
+    pub(super) fn give_up_waiting(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.phase, Phase::Connected { .. }) {
+            self.fail(&ClientError::TimedOut.into(), cx);
+            cx.emit(ConnectionEvent::Lost);
+        }
     }
 
     fn lose(&mut self, cx: &mut Context<Self>) {

@@ -30,6 +30,11 @@ impl App {
         Self::open_after_init(StandIn::default(), cx).await
     }
 
+    pub async fn open_with(service: StandIn, cx: &mut TestAppContext) -> Self {
+        cx.update(crate::init);
+        Self::open_after_init(service, cx).await
+    }
+
     pub async fn open_after_init(service: StandIn, cx: &mut TestAppContext) -> Self {
         let data = cx.update(|cx| service.data(cx));
         let (window, frame) = cx
@@ -100,14 +105,27 @@ impl App {
         })
     }
 
-    /// Lets time pass, and then draws.
+    pub fn focused_path(&mut self, name: &str) -> Option<String> {
+        self.cx.update(|window, _| {
+            let buttons = window.find_all_by_role(Role::Button);
+            let is_focused = |button: &&ElementSnapshot| button.label() == Some(name) && button.focused() == Some(true);
+            buttons
+                .iter()
+                .find(is_focused)
+                .map(|button| format!("{:?}", button.path()))
+        })
+    }
+
     pub fn pass(&mut self, time: Duration) {
         self.cx.run_until_parked();
         self.cx.executor().advance_clock(time);
         self.draw();
     }
 
-    /// Takes the place of the Overview.
+    pub fn has_button(&mut self, name: &str) -> bool {
+        self.names_of(Role::Button, |button| button.label() == Some(name)).len() == 1
+    }
+
     pub fn show_as_overview<V: Render>(&mut self, view: impl FnOnce(&mut Context<V>) -> V) {
         self.frame.update(&mut self.cx, |frame, cx| {
             let view = cx.new(view);

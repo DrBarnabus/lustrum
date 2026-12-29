@@ -1,0 +1,377 @@
+#[cfg(test)]
+mod tests;
+
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use futures_lite::future;
+use gpui_kit::{App, Context, Entity, Subscription, Task};
+use jiff::Timestamp;
+use lustrum_model::Filter;
+use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, FromAnswer};
+
+use super::{
+    connection::{ANSWERS_WITHIN, Connection, ConnectionEvent},
+    filter::{FilterChanged, SharedFilter},
+    pause::Pause,
+    question::{Question, Renewal},
+    shown::{Place, Shown},
+    trouble::Trouble,
+};
+
+/// How long an answer may take before what is there instead looks different, so that a quick one never flickers.
+pub(super) const MOMENT: Duration = Duration::from_millis(200);
+/// As long as the command line tool. Analytics that are only being prepared are ready before that.
+const WORTH_SAYING: Duration = Duration::from_secs(5);
+
+/// Something that is asked of the service, and kept up to date for as long as it can be seen.
+///
+/// What it asks can depend on the filter. A changed question takes the place of the one before, whose answer is never
+/// shown any more. Changed data only leads to one more question once the present one is answered.
+pub struct Panel<Q: Question> {
+    question: Box<dyn Fn(&Filter) -> Q>,
+    place: Place,
+    connection: Entity<Connection>,
+    filter: Entity<SharedFilter>,
+    shown: Entity<Shown>,
+
+    /// What the answer should be to. `None` until there is a filter.
+    wanted: Option<Q>,
+    answer: Option<Answered<Q>>,
+    attempt: Attempt,
+    /// What was told while an answer was under way, which may not include it.
+    told: Option<Freshness>,
+    failing_since: Option<Instant>,
+    trouble: Option<Trouble>,
+    pause: Pause,
+    waiting: Waiting,
+    _asking_again: Task<()>,
+    _subscriptions: [Subscription; 3],
+}
+
+struct Answered<Q: Question> {
+    question: Rc<Q>,
+    value: Rc<Q::Answer>,
+    freshness: Freshness,
+    is_outdated: bool,
+}
+
+enum Attempt {
+    None,
+    UnderWay {
+        as_of: Option<Freshness>,
+        _task: Task<()>,
+    },
+    Pausing {
+        _task: Task<()>,
+    },
+    /// It would fail in the same way again, unless the data has changed since.
+    GivenUp {
+        as_of: Option<Freshness>,
+    },
+}
+
+/// Whether there is something to wait for that isn't shown in the meantime.
+enum Waiting {
+    No,
+    Yes { _task: Task<()> },
+    ForLong,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content<'a, Q: Question> {
+    /// Not even an older value. It is `slow` once it has taken so long that the emptiness needs a word.
+    Nothing {
+        is_slow: bool,
+    },
+    Failed(&'a Trouble),
+    Value {
+        /// What the value answers. For a moment, or longer if the answer takes a while, it isn't what the panel asks now.
+        question: &'a Rc<Q>,
+        value: &'a Rc<Q::Answer>,
+        freshness: Freshness,
+        /// It belongs to an older question, and the answer to the new one takes a while.
+        is_dimmed: bool,
+        /// Why there is no newer value.
+        trouble: Option<&'a Trouble>,
+    },
+}
+
+impl<Q: Question> Panel<Q> {
+    pub(super) fn new(
+        place: Place,
+        connection: &Entity<Connection>,
+        filter: &Entity<SharedFilter>,
+        shown: &Entity<Shown>,
+        question: impl Fn(&Filter) -> Q + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscriptions = [
+            cx.subscribe(connection, |panel, _, event, cx| panel.follow_connection(*event, cx)),
+            cx.subscribe(filter, |panel, _, _: &FilterChanged, cx| panel.look(cx)),
+            cx.observe(shown, |panel, _, cx| panel.look(cx)),
+        ];
+        let mut panel = Self {
+            question: Box::new(question),
+            place,
+            connection: connection.clone(),
+            filter: filter.clone(),
+            shown: shown.clone(),
+            wanted: None,
+            answer: None,
+            attempt: Attempt::None,
+            told: None,
+            failing_since: None,
+            trouble: None,
+            pause: Pause::default(),
+            waiting: Waiting::No,
+            _asking_again: Task::ready(()),
+            _subscriptions: subscriptions,
+        };
+        panel.look(cx);
+        panel
+    }
+
+    /// Asks something else from now on, such as for another order of the same rows.
+    pub fn change_question(&mut self, question: impl Fn(&Filter) -> Q + 'static, cx: &mut Context<Self>) {
+        self.question = Box::new(question);
+        self.look(cx);
+    }
+
+    /// Asks the same once more, as soon as the panel can be seen and nothing is under way.
+    pub fn ask_again(&mut self, cx: &mut Context<Self>) {
+        self.connection.update(cx, Connection::try_again);
+        self.pause = Pause::default();
+        self.renew(cx);
+    }
+
+    pub fn content<'a>(&'a self, cx: &'a App) -> Content<'a, Q> {
+        let connection = self.connection.read(cx);
+        let is_missing = self.needs_answer();
+        let trouble = connection.trouble().filter(|_| is_missing).or(self.trouble.as_ref());
+        match (&self.answer, trouble) {
+            (Some(answer), trouble) => Content::Value {
+                question: &answer.question,
+                value: &answer.value,
+                freshness: answer.freshness,
+                is_dimmed: self.is_waiting_for_long(),
+                trouble,
+            },
+            (None, Some(trouble)) => Content::Failed(trouble),
+            (None, None) => Content::Nothing {
+                is_slow: self.is_waiting_for_long(),
+            },
+        }
+    }
+
+    fn is_waiting_for_long(&self) -> bool {
+        matches!(self.waiting, Waiting::ForLong)
+    }
+
+    fn follow_connection(&mut self, event: ConnectionEvent, cx: &mut Context<Self>) {
+        match event {
+            ConnectionEvent::Connected {
+                freshness,
+                is_other_program,
+            } => {
+                self.attempt = Attempt::None;
+                self.failing_since = None;
+                self.trouble = None;
+                self.told = None;
+                if let Some(answer) = &mut self.answer {
+                    answer.is_outdated |= is_other_program || answer.is_changed_by(freshness);
+                }
+                self.look(cx);
+            }
+            ConnectionEvent::Lost => {
+                self.attempt = Attempt::None;
+                self.told = None;
+            }
+            ConnectionEvent::Changed(freshness) => self.follow_change(freshness, cx),
+        }
+    }
+
+    fn follow_change(&mut self, freshness: Freshness, cx: &mut Context<Self>) {
+        if Q::RENEWAL == Renewal::WhenTold {
+            return;
+        }
+        if let Some(answer) = &mut self.answer {
+            // Even if something else is asked at the moment, because this can be wanted again.
+            answer.is_outdated |= answer.is_changed_by(freshness);
+        }
+        match self.attempt {
+            Attempt::UnderWay { .. } => self.told = Some(freshness),
+            Attempt::GivenUp { as_of } if !is_news::<Q>(as_of, freshness) => {}
+            _ if self.needs_answer() => {
+                self.attempt = Attempt::None;
+                self.look(cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn renew(&mut self, cx: &mut Context<Self>) {
+        if let Some(answer) = &mut self.answer {
+            answer.is_outdated = true;
+        }
+        if !matches!(self.attempt, Attempt::UnderWay { .. }) {
+            self.attempt = Attempt::None;
+        }
+        self.look(cx);
+    }
+
+    fn needs_answer(&self) -> bool {
+        self.wanted.is_some()
+            && self
+                .answer
+                .as_ref()
+                .is_none_or(|answer| answer.is_outdated || Some(&*answer.question) != self.wanted.as_ref())
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let Some(wanted) = self.filter.read(cx).filter().map(&self.question) else {
+            return;
+        };
+        if self.wanted.as_ref() != Some(&wanted) {
+            self.wanted = Some(wanted);
+            self.attempt = Attempt::None;
+            self.told = None;
+            self.failing_since = None;
+            self.trouble = None;
+            self.pause = Pause::default();
+            cx.notify();
+        }
+        let is_shown = self.shown.read(cx).shows(self.place, cx);
+        if is_shown && self.needs_answer() && matches!(self.attempt, Attempt::None) {
+            self.ask(cx);
+        }
+        self.wait(is_shown, cx);
+    }
+
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        let (Some(link), Some(question)) = (self.connection.read(cx).link(), self.wanted.clone()) else {
+            return;
+        };
+        let slot = format!("panel {}", cx.entity_id());
+        let answering = link.ask(question.request(Timestamp::now()), &slot);
+        let limit = Q::IS_IN_MEMORY.then(|| cx.background_executor().timer(ANSWERS_WITHIN));
+        let task = cx.spawn(async move |panel, cx| {
+            let answer = future::or(async { Some(answering.await) }, async {
+                match limit {
+                    Some(limit) => limit.await,
+                    None => future::pending().await,
+                }
+                None
+            });
+            let answer = answer.await;
+            let _ = panel.update(cx, |panel, cx| match answer {
+                Some(answer) => panel.receive(question, answer, cx),
+                None => panel.connection.update(cx, Connection::give_up_waiting),
+            });
+        });
+        let as_of = self.connection.read(cx).freshness();
+        self.attempt = Attempt::UnderWay { as_of, _task: task };
+    }
+
+    fn receive(&mut self, question: Q, answer: Result<Fresh<Answer>, ClientError>, cx: &mut Context<Self>) {
+        let answer = answer.and_then(|Fresh { freshness, value }| {
+            let value = Q::Answer::from_answer(value).ok_or(ClientError::InvalidAnswer)?;
+            Ok(Fresh { freshness, value })
+        });
+        let told = self.told.take();
+        match answer {
+            Ok(Fresh { freshness, value }) => {
+                self.attempt = Attempt::None;
+                self.failing_since = None;
+                self.trouble = None;
+                self.pause = Pause::default();
+                if let Some(time) = Q::asks_again_after(&value) {
+                    self.ask_again_after(time, cx);
+                }
+                let mut answer = Answered {
+                    question: Rc::new(question),
+                    value: Rc::new(value),
+                    freshness,
+                    is_outdated: false,
+                };
+                answer.is_outdated = told.is_some_and(|told| answer.is_changed_by(told));
+                self.answer = Some(answer);
+            }
+            Err(error) => self.fail(&error, told, cx),
+        }
+        cx.notify();
+        self.look(cx);
+    }
+
+    fn fail(&mut self, error: &ClientError, told: Option<Freshness>, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let since = *self.failing_since.get_or_insert(now);
+        if !error.is_retryable() {
+            self.trouble = Some(Trouble::with_answer(error));
+            let as_of = match self.attempt {
+                Attempt::UnderWay { as_of, .. } => as_of,
+                _ => None,
+            };
+            self.attempt = if told.is_some_and(|told| is_news::<Q>(as_of, told)) {
+                Attempt::None
+            } else {
+                Attempt::GivenUp { as_of }
+            };
+            return;
+        }
+        if now.duration_since(since) >= WORTH_SAYING {
+            self.trouble = Some(Trouble::with_answer(error));
+        }
+        let pause = cx.background_executor().timer(self.pause.next());
+        let task = cx.spawn(async move |panel, cx| {
+            pause.await;
+            let _ = panel.update(cx, |panel, cx| {
+                panel.attempt = Attempt::None;
+                panel.look(cx);
+            });
+        });
+        self.attempt = Attempt::Pausing { _task: task };
+    }
+
+    fn ask_again_after(&mut self, time: Duration, cx: &mut Context<Self>) {
+        let wait = cx.background_executor().timer(time);
+        self._asking_again = cx.spawn(async move |panel, cx| {
+            wait.await;
+            let _ = panel.update(cx, Self::renew);
+        });
+    }
+
+    /// An answer that is only outdated is as good as it was a moment ago, so nothing is said of waiting for a newer one.
+    fn wait(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+        let answered = self.answer.as_ref().map(|answer| &*answer.question);
+        if !is_shown || answered.is_some() && answered == self.wanted.as_ref() {
+            self.waiting = Waiting::No;
+        } else if matches!(self.waiting, Waiting::No) {
+            let moment = cx.background_executor().timer(MOMENT);
+            let task = cx.spawn(async move |panel, cx| {
+                moment.await;
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.waiting = Waiting::ForLong;
+                    cx.notify();
+                });
+            });
+            self.waiting = Waiting::Yes { _task: task };
+        }
+    }
+}
+
+impl<Q: Question> Answered<Q> {
+    fn is_changed_by(&self, told: Freshness) -> bool {
+        is_news::<Q>(Some(self.freshness), told)
+    }
+}
+
+fn is_news<Q: Question>(as_of: Option<Freshness>, told: Freshness) -> bool {
+    match Q::RENEWAL {
+        Renewal::WhenDataChanges => as_of != Some(told),
+        Renewal::WhenAnythingChanges => true,
+        Renewal::WhenTold => false,
+    }
+}

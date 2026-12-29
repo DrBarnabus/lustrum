@@ -45,4 +45,17 @@ impl Trouble {
             is_in_log: true,
         }
     }
+
+    pub(super) fn with_answer(error: &ClientError) -> Self {
+        let why = sentence(&error.to_string());
+        Self {
+            what: "This can't be shown at the moment".into(),
+            next_step: if error.is_retryable() {
+                format!("{why}. Lustrum keeps trying.").into()
+            } else {
+                format!("{why}.").into()
+            },
+            is_in_log: false,
+        }
+    }
 }

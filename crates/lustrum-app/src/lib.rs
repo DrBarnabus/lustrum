@@ -8,6 +8,7 @@ pub mod frame;
 mod menu;
 pub mod navigation;
 mod pages;
+mod panel_view;
 #[cfg(test)]
 mod test_app;
 pub mod timeline;
