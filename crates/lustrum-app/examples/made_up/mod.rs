@@ -785,3 +785,34 @@ pub fn unknown_page() -> SessionDetail {
     });
     session
 }
+
+/// [`afternoon_page`] where a model has no price, with a tool of an MCP server.
+pub fn unpriced_page() -> SessionDetail {
+    let mut session = afternoon_page();
+    session.summary.usage.cost = Cost {
+        nanodollars: Some(1_040_000_000_000),
+        unpriced_tokens: 5_200_000,
+    };
+    session.unattributed_nanodollars = None;
+    if let Some(agent) = session.threads.get_mut(1) {
+        agent.usage.cost = Cost {
+            nanodollars: Some(1_035_000_000_000),
+            ..session.summary.usage.cost
+        };
+        agent.usage_with_subagents.cost = agent.usage.cost;
+    }
+    let mut mcp = tool_row(
+        "mcp__fruit_bowl__pick_the_ripest",
+        ToolKind::Mcp,
+        12,
+        0,
+        [640, 2_100, 9_800],
+        51_000,
+    );
+    mcp.tool.mcp_server = Some("fruit_bowl".to_owned());
+    if let Some(time) = &mut mcp.totals.time {
+        time.exactly_timed_calls = 7;
+    }
+    session.tools.insert(3, mcp);
+    session
+}

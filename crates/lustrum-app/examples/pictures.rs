@@ -3,9 +3,10 @@
 //! timeline of a made-up session. With `charts-` and one of `by-model`, `by-project`, `many`, `year`, `hours`,
 //! `without-prices`, `single-day` or `nothing`, it draws only the charts of the Overview, with made-up numbers.
 //!
-//! Otherwise, a made-up service answers. `session` begins on the page of a session, and `importing`, `unwell`, `away` and
-//! `updated` are states of the service. `many` gives it 20,000 sessions, and `wide` gives them long numbers. With `own`,
-//! it is the real one of the folder in `LUSTRUM_HOME`, which has to be set, and `lustrumd` has to be beside this program.
+//! Otherwise, a made-up service answers. `session`, `session-large`, `session-unpriced` and `session-unknown` begin on
+//! the page of a session, and `importing`, `unwell`, `away` and `updated` are states of the service. `many` gives it
+//! 20,000 sessions, and `wide` gives them long numbers. With `own`, it is the real one of the folder in `LUSTRUM_HOME`,
+//! which has to be set, and `lustrumd` has to be beside this program.
 //!
 //! ```sh
 //! printf 'resize 1360 960\nappearance dark\nkey tab\nscreenshot target/dark.png\n' \
@@ -29,10 +30,11 @@ use jiff::tz::TimeZone;
 use lustrum_app::{
     data::Data,
     init,
+    navigation::Page as NavigationPage,
     timeline::{ModelColours, Timeline, with_keys_of},
     window,
 };
-use lustrum_model::{BucketSize, SessionDetail, SessionKey, Timestamp};
+use lustrum_model::{BucketSize, SessionDetail, Timestamp};
 use made_up_charts::{Answer, ChartsPage};
 
 const NAVIGATION_WIDTH: f32 = 168.;
@@ -68,22 +70,27 @@ fn main() {
 }
 
 fn open_app(options: WindowOptions, arguments: &[String], cx: &mut App) {
-    let begins_on_session = arguments.iter().any(|argument| argument == "session");
+    let begins_on = arguments.iter().find_map(|argument| match argument.as_str() {
+        "session" => Some(made_up::afternoon_page()),
+        "session-large" => Some(made_up::many_subagents_page()),
+        "session-unpriced" => Some(made_up::unpriced_page()),
+        "session-unknown" => Some(made_up::unknown_page()),
+        _ => None,
+    });
     let data = Data::new(made_up_service::surroundings(arguments), cx);
     let opening = window::open(options, data.clone(), || {}, cx);
     cx.spawn(async move |cx| {
-        if opening.await.is_err() {
-            return;
-        }
+        let Ok((_, frame)) = opening.await else { return };
         // Otherwise, nothing would be asked for a window that never shows.
         data.shown.update(cx, |shown, cx| shown.set_window_visible(true, cx));
-        if begins_on_session {
-            let session = SessionKey {
-                agent_type: "claude-code".to_owned(),
-                id: "made-up".to_owned(),
-            };
-            data.navigation
-                .update(cx, |navigation, cx| navigation.open_session(session, cx));
+        if let Some(session) = begins_on {
+            data.navigation.update(cx, |navigation, cx| {
+                navigation.open_page(NavigationPage::Sessions, cx);
+                navigation.open_session(session.summary.session.clone(), cx);
+            });
+            frame.update(cx, |frame, cx| {
+                frame.show_session(Arc::new(session), None, TimeZone::UTC, cx);
+            });
         }
     })
     .detach();
