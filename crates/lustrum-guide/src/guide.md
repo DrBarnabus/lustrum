@@ -79,7 +79,7 @@ Without any `[[source]]`, the only source is `default`, which is `CLAUDE_CONFIG_
 
 ## WSL
 
-A Linux program inside WSL can't reach a Lustrum that runs on Windows. Inside WSL, unless Lustrum is installed there, run `lustrum.exe` in place of `lustrum`, for example `lustrum.exe guide`. That needs `~/.local/bin` of Windows on the Windows `PATH`. WSL doesn't hand variables to Windows programs, so give your session's ID: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
+A Linux program inside WSL can't reach a Lustrum that runs on Windows. Inside WSL, run `lustrum.exe` in place of `lustrum`, for example `lustrum.exe guide`. That needs `~/.local/bin` of Windows on the Windows `PATH`. Only if `lustrum.exe` isn't found, run `lustrum`. WSL doesn't hand variables to Windows programs, so give your session's ID: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
 
 ## Sandbox
 

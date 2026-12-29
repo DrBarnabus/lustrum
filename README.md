@@ -230,7 +230,7 @@ wsl: installed, \\wsl.localhost\Ubuntu\home\me\.claude\skills\lustrum\SKILL.md
 
 A `SKILL.md` there that Lustrum didn't write, or that you have edited since, is never replaced or removed, and neither is one that is read-only or a link. Lustrum knows its own file by a checksum in the last line. The command then says what is in the way, does the other sources, and ends with exit code 1. The same goes for a source that can't be reached.
 
-The skill is one file for every system, so you can share it between them, for example in a dotfiles repository. It tells an agent inside WSL to call `lustrum.exe`, the Windows program, unless Lustrum is installed inside WSL. To install it for agents there, add the distribution's folder as a source to `config.toml`, and install the skill for it, on Windows:
+The skill is one file for every system, so you can share it between them, for example in a dotfiles repository. It tells an agent inside WSL to call `lustrum.exe`, the Windows program, and `lustrum` only if that isn't found. Claude Code asks before it runs `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`, even if `Bash(lustrum.exe *)` is allowed, because of the variable in it, and a rule with exactly this command allows it: `Bash(lustrum.exe session "$CLAUDE_CODE_SESSION_ID")`. To install it for agents there, add the distribution's folder as a source to `config.toml`, and install the skill for it, on Windows:
 
 ```toml
 [[source]]
