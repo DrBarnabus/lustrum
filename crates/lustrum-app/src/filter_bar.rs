@@ -467,6 +467,15 @@ impl FilterBar {
         });
     }
 
+    /// Leaves the dates as they are.
+    fn clear_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(Dismissal::ClickOutside, window, cx);
+        self.add_focus.focus(window, cx);
+        self.data.filter.update(cx, |filter, cx| {
+            filter.change(Condition::clear_all, cx);
+        });
+    }
+
     fn closing(&self, cx: &mut Context<Self>) -> impl Fn(Dismissal, &mut Window, &mut App) + 'static {
         let bar = cx.entity();
         move |how, window, cx| bar.update(cx, |bar, cx| bar.close(how, window, cx))
@@ -614,6 +623,19 @@ impl FilterBar {
         }
     }
 
+    fn clear_all_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        self.has_conditions(cx).then(|| {
+            let clear = cx.listener(|bar, _, window, cx| bar.clear_all(window, cx));
+            Button::new("clear-all", "Clear all", clear).quiet().faint()
+        })
+    }
+
+    fn has_conditions(&self, cx: &App) -> bool {
+        Condition::ALL
+            .into_iter()
+            .any(|condition| self.has_values(condition, cx))
+    }
+
     fn importing_words(&self, cx: &App) -> Option<String> {
         match self.data.status.read(cx).content(cx) {
             Content::Value { value, .. } => import_words(value),
@@ -625,7 +647,7 @@ impl FilterBar {
     fn range_left_unsaid(&self, cx: &App) -> Option<String> {
         let filter = self.data.filter.read(cx);
         let is_in_button = matches!(filter.chosen().dates, Dates::Between { .. });
-        let is_displaced = self.importing_words(cx).is_some();
+        let is_displaced = self.has_conditions(cx) || self.importing_words(cx).is_some();
         let range = range_words(filter.filter()?.dates);
         (!is_in_button && is_displaced).then_some(range)
     }
@@ -637,6 +659,7 @@ impl FilterBar {
         let is_importing = importing.is_some();
         let text = match importing {
             Some(words) => words,
+            None if self.has_conditions(cx) => return None,
             None if matches!(self.data.filter.read(cx).chosen().dates, Dates::Between { .. }) => return None,
             None => range_words(self.data.filter.read(cx).filter()?.dates),
         };
@@ -669,6 +692,9 @@ impl Render for FilterBar {
             .into_iter()
             .filter_map(|condition| self.chip(condition, &names, cx))
             .collect();
+        let clear_all = self.clear_all_button(cx);
+        let summary = self.summary(cx);
+        let clear_all = clear_all.map(|button| div().when(summary.is_none(), |end| end.ml_auto()).child(button));
         div()
             .id("filter-bar")
             .test_support()
@@ -687,7 +713,8 @@ impl Render for FilterBar {
             .child(self.dates_button(cx))
             .children(chips)
             .child(self.add_button(cx))
-            .children(self.summary(cx))
+            .children(summary)
+            .children(clear_all)
     }
 }
 

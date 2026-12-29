@@ -648,7 +648,10 @@ async fn tab_leaves_a_menu_from_its_control(cx: &mut TestAppContext) {
         chosen.weekdays = vec![Weekday::Monday];
     });
     let chip = "Model: claude-opus-5-6, 1 chosen";
-    for (key, expected) in [("tab", "Remove the model filter"), ("shift-tab", "Dates: Last 30 days")] {
+    for (key, expected) in [
+        ("tab", "Remove the model filter"),
+        ("shift-tab", "Dates: Last 30 days, 30 Nov to 29 Dec 2026"),
+    ] {
         app.tab_to(chip);
         app.press("enter");
         app.press(key);
@@ -894,4 +897,26 @@ impl Render for WayOut {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         nothing_passes(&self.0, cx)
     }
+}
+
+#[gpui_kit::test]
+async fn clear_all_takes_the_place_of_the_range_and_leaves_the_dates(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.change(|chosen| chosen.dates = Dates::LastDays(7));
+    assert!(!app.has_button("Clear all"));
+    let range = app.summary();
+    app.change(|chosen| {
+        chosen.weekdays = vec![Weekday::Tuesday];
+        chosen.sources = vec!["wsl".to_owned()];
+    });
+    assert!(!app.summary().contains(&range));
+
+    app.click("Clear all");
+
+    let chosen = app.chosen();
+    assert_eq!(chosen.dates, Dates::LastDays(7));
+    assert!(chosen.weekdays.is_empty() && chosen.sources.is_empty());
+    assert!(!app.has_button("Clear all"));
+    assert!(app.summary().contains(&range));
+    assert_eq!(app.focused().as_deref(), Some("Add filter"));
 }
