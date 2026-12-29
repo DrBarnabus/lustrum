@@ -7,6 +7,7 @@ pub mod frame;
 mod menu;
 pub mod navigation;
 mod pages;
+pub mod timeline;
 mod ui;
 pub mod window;
 
@@ -47,6 +48,7 @@ pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     ui::init(cx);
     navigation::bind_keys(cx);
+    timeline::bind_keys(cx);
     #[cfg(target_os = "macos")]
     menu::set(cx);
 }

@@ -60,7 +60,6 @@ pub trait TextStyles: Styled {
     }
 
     /// The axes of a chart.
-    #[expect(dead_code)]
     fn axis(self) -> Self {
         self.text_size(px(11.)).line_height(px(14.))
     }
@@ -71,13 +70,11 @@ pub trait TextStyles: Styled {
 
     /// Digits of equal width, for numbers in a column or that change in place. Only for numbers, because it also widens
     /// hyphens.
-    #[expect(dead_code)]
     fn tabular_figures(self) -> Self {
         self.font_features(TABULAR_FIGURES.clone())
     }
 
     /// Tells 1, l and I apart. Only for the names of branches and models.
-    #[expect(dead_code)]
     fn distinct_letters(self) -> Self {
         self.font_features(DISTINCT_LETTERS.clone())
     }

@@ -12,7 +12,6 @@ pub struct Colours {
     pub pop_up: Hsla,
     pub hover: Hsla,
     /// The active half of a switch.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub switch_active: Hsla,
     /// Behind a switch, or behind the whole session.
     pub track: Hsla,
@@ -29,7 +28,6 @@ pub struct Colours {
     /// Text and marks on the accent, on a failure or on a colour of data.
     pub on_colour: Hsla,
     pub failure_mark: Hsla,
-    #[expect(dead_code)]
     pub failure_text: Hsla,
     pub attention_icon: Hsla,
     #[expect(dead_code)]
@@ -40,7 +38,6 @@ pub struct Colours {
     /// it can be told apart by people who are colour blind.
     pub data: [Hsla; 7],
     /// Every model or project after the seventh.
-    #[expect(dead_code)]
     pub others: Hsla,
     /// Bars and lines of only one kind.
     pub slate: Hsla,

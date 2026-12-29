@@ -42,7 +42,6 @@ impl Button {
     }
 
     /// Shows only an icon. The name is shown on hover and read out.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn with_icon_only(
         id: impl Into<ElementId>,
         icon: Icon,
@@ -52,7 +51,6 @@ impl Button {
         Self::new(id, SharedString::default(), on_click).icon(icon).name(name)
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn disabled(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
         self
@@ -90,7 +88,6 @@ impl Button {
     }
 
     /// Where the keys of the shortcut work, if not everywhere.
-    #[expect(dead_code)]
     pub fn shortcut_context(mut self, context: &'static str) -> Self {
         self.shortcut_context = Some(context);
         self

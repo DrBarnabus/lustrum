@@ -9,7 +9,6 @@ mod icon;
 mod logo;
 mod navigation_list;
 pub mod size;
-#[cfg_attr(not(test), expect(dead_code))]
 mod switch;
 mod text;
 mod theme;
@@ -19,14 +18,13 @@ mod top_bar;
 mod window_buttons;
 
 pub use button::Button;
-pub use colours::ActiveColours;
+pub use colours::{ActiveColours, Colours};
+#[cfg(test)]
+pub use colours::{DARK, LIGHT};
 pub use focus_ring::{FocusRingInside, focus_ring_around};
-pub use hover_text::HoverText;
-#[expect(unused_imports)]
-pub use hover_text::hover_details;
+pub use hover_text::{HoverText, hover_details};
 pub use icon::Icon;
 pub use navigation_list::{NavigationItem, NavigationList};
-#[expect(unused_imports)]
 pub use switch::Switch;
 pub use text::TextStyles;
 pub use theme::{follow_system, init};

@@ -4756,8 +4756,12 @@ name = "lustrum-app"
 version = "0.0.0"
 dependencies = [
  "gpui-kit",
+ "jiff 1.1.1",
+ "lustrum-format",
  "lustrum-model",
  "lustrum-terminal",
+ "proptest",
+ "rand_xoshiro",
  "serde_json",
  "thiserror 2.0.24",
  "tracing",

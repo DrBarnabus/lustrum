@@ -15,6 +15,7 @@ macro_rules! main_modifier {
         }
     };
 }
+pub(crate) use main_modifier;
 
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([

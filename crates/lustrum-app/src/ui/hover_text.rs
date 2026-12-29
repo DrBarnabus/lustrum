@@ -28,7 +28,6 @@ pub trait HoverText: StatefulInteractiveElement + Sized {
         self.tooltip(move |window, cx| styled(&text).action(&*action, Some(context)).build(window, cx))
     }
 
-    #[expect(dead_code)]
     fn hover_details(self, title: SharedString, values: Vec<(SharedString, SharedString)>) -> Self {
         self.tooltip(move |window, cx| hover_details(title.clone(), values.clone(), window, cx))
     }
@@ -41,7 +40,6 @@ fn styled(text: &SharedString) -> Tooltip {
 }
 
 /// Hover text with a title and labelled values below it.
-#[expect(dead_code)]
 pub fn hover_details(
     title: SharedString,
     values: Vec<(SharedString, SharedString)>,

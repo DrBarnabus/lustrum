@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 gpui-kit = { workspace = true, features = ["assets", "component", "gpui-pre", "x11"] }
+jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+lustrum-format.workspace = true
 lustrum-model.workspace = true
 lustrum-terminal.workspace = true
 serde_json.workspace = true
@@ -17,6 +19,8 @@ tracing-subscriber = { workspace = true, features = ["fmt", "tracing-log"] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["driver", "test-support"] }
+proptest = { workspace = true, features = ["std"] }
+rand_xoshiro.workspace = true
 
 [lints]
 workspace = true

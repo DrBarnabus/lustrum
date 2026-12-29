@@ -4,17 +4,12 @@ use gpui_kit::{IntoElement, Pixels, Styled, component, px};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Back,
-    #[expect(dead_code)]
     Expanded,
-    #[expect(dead_code)]
     Failed,
-    #[expect(dead_code)]
     Forward,
-    #[cfg_attr(not(test), expect(dead_code))]
     Minus,
     Overview,
     OverviewStrong,
-    #[cfg_attr(not(test), expect(dead_code))]
     Plus,
     Sessions,
     SessionsStrong,
