@@ -19,7 +19,7 @@ ctrlc = "3.5.4"
 duckdb = { version = "1.20001.0", default-features = false }
 dunce = "1.0.5"
 getrandom = { version = "0.4.4", default-features = false }
-gpui-kit = { version = "=1.1.0", default-features = false }
+gpui-kit = { version = "=1.2.0", default-features = false }
 indexmap = { version = "2.15.0", default-features = false }
 interprocess = "2.4.11"
 jiff = { version = "1.1.1", default-features = false }
