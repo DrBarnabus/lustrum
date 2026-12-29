@@ -74,6 +74,8 @@ pub struct ThreadDetail {
     pub started_at: Option<Timestamp>,
     pub ended_at: Option<Timestamp>,
     pub active_ms: u64,
+    /// When it was working, in order. No two overlap or touch, and together they last `active_ms`.
+    pub worked: Vec<TimeSpan>,
     pub usage: Usage,
     /// Includes every subagent that it is known to have started, and those that they started.
     pub usage_with_subagents: Usage,
@@ -86,6 +88,13 @@ pub struct ThreadDetail {
     pub compactions: Vec<CompactionDetail>,
     /// One for each message whose size is known.
     pub context_over_time: Vec<ContextSize>,
+}
+
+/// From `start` up to, but without, `end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeSpan {
+    pub start: Timestamp,
+    pub end: Timestamp,
 }
 
 impl ThreadDetail {

@@ -13,8 +13,8 @@ use std::{
 };
 
 use lustrum_model::{
-    ContextSize, FirstOf, SessionDetail, SessionRow, ThreadDetail, ThreadId, Timestamp, Tool, ToolCallDetail, ToolRow,
-    ToolTotals, TranscriptLocation, TurnDetail, Usage, UsageSum,
+    ContextSize, FirstOf, SessionDetail, SessionRow, ThreadDetail, ThreadId, TimeSpan, Timestamp, Tool, ToolCallDetail,
+    ToolRow, ToolTotals, TranscriptLocation, TurnDetail, Usage, UsageSum,
     activity::{Strand, has_run_throughout, length, united},
     findings::{CallFacts, CompactionFacts, Detector, StepFacts},
 };
@@ -194,6 +194,7 @@ impl Threads {
                     started_at: None,
                     ended_at: None,
                     active_ms: 0,
+                    worked: Vec::new(),
                     usage: Usage::ZERO,
                     usage_with_subagents: Usage::ZERO,
                     context_tokens: None,
@@ -418,6 +419,11 @@ impl Threads {
             let strands = thread.strands.values_mut().flat_map(Strand::finish);
             let work = united(strands.map(|stretch| stretch.time).collect());
             thread.detail.active_ms = work.iter().map(length).sum();
+            let spans = work.iter().map(|range| TimeSpan {
+                start: range.start,
+                end: range.end,
+            });
+            thread.detail.worked = spans.collect();
             worked.extend(work);
             thread.detail.usage = thread.sum.usage();
             let turns = thread.turns.into_values().map(|turn| TurnDetail {

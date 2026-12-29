@@ -6,8 +6,8 @@ use lustrum_dataset::Spec;
 use lustrum_model::{
     Batch, ClientRequest, Compaction, CompactionDetail, ContextSize, Cost, DateRange, Evidence, Filter, Finding,
     FirstOf, Involved, Message, ModelCall, Outcome, ResultSizes, Session, SessionDetail, SessionKey, SessionRow,
-    StartedBy, Thread, ThreadDetail, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolCallDetail, ToolKind, ToolRow,
-    ToolTime, ToolTotals, TranscriptLocation, Turn, TurnDetail, Usage,
+    StartedBy, Thread, ThreadDetail, ThreadId, ThreadKey, TimeSpan, Tokens, Tool, ToolCall, ToolCallDetail, ToolKind,
+    ToolRow, ToolTime, ToolTotals, TranscriptLocation, Turn, TurnDetail, Usage,
 };
 use lustrum_protocol::frame::Frame;
 use lustrum_store::MOST_LISTED_CALLS;
@@ -396,6 +396,13 @@ fn compacted(id: &str, occurred_at: &str) -> CompactionDetail {
     }
 }
 
+fn worked(from: &str, to: &str) -> TimeSpan {
+    TimeSpan {
+        start: noon(from),
+        end: noon(to),
+    }
+}
+
 fn thread(thread: ThreadId, from: &str, to: &str, active_minutes: i64, usage: Usage) -> ThreadDetail {
     ThreadDetail {
         thread,
@@ -408,6 +415,7 @@ fn thread(thread: ThreadId, from: &str, to: &str, active_minutes: i64, usage: Us
         started_at: Some(noon(from)),
         ended_at: Some(noon(to)),
         active_ms: minutes(active_minutes),
+        worked: vec![worked(from, to)],
         usage,
         usage_with_subagents: usage,
         context_tokens: None,
@@ -452,6 +460,11 @@ fn expected_threads() -> [ThreadDetail; 4] {
         ],
         compactions: vec![compacted("compaction-1", "12:11")],
         context_over_time: vec![context("12:01", 1_100), context("12:09", 1_200), context("12:12", 500)],
+        worked: vec![
+            worked("12:00", "12:10"),
+            worked("12:12", "12:13"),
+            worked("12:40", "12:41"),
+        ],
         // The recorded 10 minutes, and 12:12 to 12:13 and 12:40 to 12:41. The costs are 300, 10, 3 and 50.
         ..thread(
             ThreadId::Main,

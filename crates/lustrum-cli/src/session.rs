@@ -313,6 +313,7 @@ mod tests {
             started_at: None,
             ended_at: None,
             active_ms: 0,
+            worked: Vec::new(),
             usage,
             usage_with_subagents: usage,
             context_tokens: None,

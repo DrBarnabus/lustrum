@@ -2,8 +2,9 @@ use lustrum_model::{
     Batch, ClientRequest, Compaction, Evidence, Finding, LongContext, Message, ModelCall, ModelCallKind, Outcome,
     Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage, RequestPurpose, Session, SessionKey, Source,
     SourceMode, SourceState, Thread as DescribedThread, ThreadKey, TokenRates, Tokens, ToolCall, ToolKind, ToolResult,
-    ToolStart,
+    ToolStart, Turn as DescribedTurn, TurnSpan,
 };
+use proptest::{collection::vec, prelude::*};
 use tempfile::TempDir;
 
 use super::*;
@@ -189,6 +190,90 @@ fn transcript(source: &str, recorded_totals: Vec<RecordedTotal>) -> Batch {
         messages: vec![message("message-1", ThreadId::Main, 100)],
         recorded_totals,
         ..batch(source, "main")
+    }
+}
+
+fn spans(spans: &[(Timestamp, Timestamp)]) -> Vec<TimeSpan> {
+    let spans = spans.iter();
+    spans.map(|&(start, end)| TimeSpan { start, end }).collect()
+}
+
+#[test]
+fn a_thread_says_when_it_worked() {
+    const MINUTE: Timestamp = 60_000;
+    let wrote = |id: &str, thread: ThreadId, from: Timestamp, to: Timestamp| Message {
+        ended_at: to * MINUTE,
+        ..message(id, thread, from * MINUTE)
+    };
+    let mut database = Database::with([Batch {
+        threads: vec![started_by(1, ThreadId::Main), started_by(2, ThreadId::Main)],
+        messages: vec![
+            wrote("message-1", ThreadId::Main, 0, 2),
+            wrote("message-2", ThreadId::Main, 4, 5),
+            wrote("message-3", ThreadId::Main, 30, 31),
+            wrote("message-4", subagent(1), 10, 13),
+        ],
+        ..batch("home", "main")
+    }]);
+
+    let threads = database.session().threads;
+
+    let worked: Vec<_> = threads
+        .into_iter()
+        .map(|thread| (thread.thread, thread.worked))
+        .collect();
+    assert_eq!(
+        worked,
+        [
+            (ThreadId::Main, spans(&[(0, 5 * MINUTE), (30 * MINUTE, 31 * MINUTE)])),
+            (subagent(1), spans(&[(10 * MINUTE, 13 * MINUTE)])),
+            (subagent(2), Vec::new()),
+        ]
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn the_times_worked_are_in_order_apart_and_add_up_to_the_active_time(
+        messages in vec((0_u32..3, proptest::option::of(0_u32..3), 0_i64..3_600_000, 0_i64..900_000), 1..25),
+        durations in vec((0_u32..3, 0_i64..3_600_000, 0_u64..900_000), 0..6),
+    ) {
+        let thread = |number| if number == 0 { ThreadId::Main } else { subagent(number) };
+        let turn_id = |number: u32| format!("turn-{number}");
+        let messages = messages.into_iter().enumerate().map(|(index, (number, turn, from, length))| Message {
+            ended_at: from + length,
+            turn: turn.map(turn_id),
+            ..message(&format!("message-{index}"), thread(number), from)
+        });
+        let turns = (0..3).map(|number| DescribedTurn {
+            thread: key(ThreadId::Main),
+            id: turn_id(number),
+            started_at: Some(i64::from(number) * 1_000_000),
+            started_by: None,
+        });
+        let durations = durations.into_iter().enumerate().map(|(index, (turn, ended_at, duration_ms))| TurnSpan {
+            thread: key(ThreadId::Main),
+            turn: turn_id(turn),
+            id: format!("span-{index}"),
+            ended_at,
+            duration_ms,
+        });
+        let mut database = Database::with([Batch {
+            threads: vec![started_by(1, ThreadId::Main), started_by(2, ThreadId::Main)],
+            turns: turns.collect(),
+            turn_spans: durations.collect(),
+            messages: messages.collect(),
+            ..batch("home", "main")
+        }]);
+
+        for thread in database.session().threads {
+            prop_assert!(thread.worked.iter().all(|span| span.start < span.end));
+            prop_assert!(thread.worked.windows(2).all(|pair| pair[0].end < pair[1].start));
+            let total: i64 = thread.worked.iter().map(|span| span.end - span.start).sum();
+            prop_assert_eq!(u64::try_from(total).ok(), Some(thread.active_ms));
+        }
     }
 }
 

@@ -40,8 +40,8 @@ pub use report::{
     Dimension, Report, ReportRequest, ResultSizes, ToolReport, ToolRow, ToolTime, ToolTotals, UsageReport, UsageRow,
 };
 pub use session::{
-    CompactionDetail, ContextSize, SessionDetail, SessionRequest, ThreadDetail, ToolCallDetail, TranscriptLocation,
-    TurnDetail,
+    CompactionDetail, ContextSize, SessionDetail, SessionRequest, ThreadDetail, TimeSpan, ToolCallDetail,
+    TranscriptLocation, TurnDetail,
 };
 pub use sessions::{Direction, SessionColumn, SessionKey, SessionPage, SessionRow, SessionsRequest};
 pub use source::{CLAUDE_CODE, Following, PollReason, Remaining, Source, SourceItem, SourceMode, SourceState};

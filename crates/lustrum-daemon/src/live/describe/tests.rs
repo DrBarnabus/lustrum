@@ -24,6 +24,7 @@ fn idle(thread: ThreadId) -> ThreadDetail {
         started_at: None,
         ended_at: None,
         active_ms: 0,
+        worked: Vec::new(),
         usage: Usage::ZERO,
         usage_with_subagents: Usage::ZERO,
         context_tokens: None,
