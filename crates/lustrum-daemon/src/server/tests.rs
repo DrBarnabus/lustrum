@@ -1602,6 +1602,8 @@ fn no_session_is_read_once_the_database_must_be_closed() {
     assert!(is_refused(pending.wait(), RequestError::Stopping));
     let pending = client.projects(None).unwrap();
     assert!(is_refused(pending.wait(), RequestError::Stopping));
+    let pending = client.filter_options(None).unwrap();
+    assert!(is_refused(pending.wait(), RequestError::Stopping));
     drop(open_store(&service.folder));
     assert!(!database_in(&service.folder).with_extension("db-wal").exists());
 }
