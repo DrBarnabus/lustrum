@@ -294,6 +294,12 @@ async fn a_click_on_a_name_opens_the_session_and_the_focus_comes_back(cx: &mut T
     app.press("escape");
     assert_eq!(app.open_session(), None);
     assert_eq!(app.app.focused().as_deref(), Some("Session a"));
+
+    app.end("b");
+    app.end("c");
+    assert!(app.line().starts_with("Running now: 1 running"), "{}", app.line());
+    app.click("Session a");
+    assert_eq!(app.open_session(), Some(key("a")));
 }
 
 #[gpui_kit::test]

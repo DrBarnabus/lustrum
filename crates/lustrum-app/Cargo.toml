@@ -32,6 +32,8 @@ lustrum-version.workspace = true
 [dev-dependencies]
 async-channel = { workspace = true, features = ["std"] }
 gpui-kit = { workspace = true, features = ["driver", "test-support"] }
+lustrum-query.workspace = true
+lustrum-store.workspace = true
 proptest = { workspace = true, features = ["std"] }
 rand_xoshiro.workspace = true
 

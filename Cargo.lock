@@ -4784,6 +4784,8 @@ dependencies = [
  "lustrum-format",
  "lustrum-model",
  "lustrum-protocol",
+ "lustrum-query",
+ "lustrum-store",
  "lustrum-terminal",
  "lustrum-version",
  "proptest",
