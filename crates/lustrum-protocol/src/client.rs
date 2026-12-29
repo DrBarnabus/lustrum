@@ -5,7 +5,7 @@ use std::{
     mem,
     path::Path,
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicU64, Ordering::Relaxed},
         mpsc::{self, RecvTimeoutError},
     },
@@ -211,32 +211,32 @@ impl Client {
     }
 
     pub fn status(&self) -> Result<Pending<ServiceStatus>, ClientError> {
-        self.ask(Request::Status, None)
+        self.ask_for(Request::Status, None)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn overview(&self, request: OverviewRequest, slot: Option<&str>) -> Result<Pending<Overview>, ClientError> {
-        self.ask(Request::Overview(request), slot)
+        self.ask_for(Request::Overview(request), slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn report(&self, request: ReportRequest, slot: Option<&str>) -> Result<Pending<Report>, ClientError> {
-        self.ask(Request::Report(request), slot)
+        self.ask_for(Request::Report(request), slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn sessions(&self, request: SessionsRequest, slot: Option<&str>) -> Result<Pending<SessionPage>, ClientError> {
-        self.ask(Request::Sessions(request), slot)
+        self.ask_for(Request::Sessions(request), slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn session(&self, request: SessionRequest, slot: Option<&str>) -> Result<Pending<SessionDetail>, ClientError> {
-        self.ask(Request::Session(request), slot)
+        self.ask_for(Request::Session(request), slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn tools(&self, request: ToolsRequest, slot: Option<&str>) -> Result<Pending<Tools>, ClientError> {
-        self.ask(Request::Tools(request), slot)
+        self.ask_for(Request::Tools(request), slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
@@ -245,7 +245,7 @@ impl Client {
         request: EfficiencyRequest,
         slot: Option<&str>,
     ) -> Result<Pending<Efficiency>, ClientError> {
-        self.ask(Request::Efficiency(request), slot)
+        self.ask_for(Request::Efficiency(request), slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
@@ -253,19 +253,19 @@ impl Client {
     /// Until this start's prices are stored, it is refused with [`RequestError::Preparing`]. Ask again after a moment,
     /// because no change need be told of when that ends.
     pub fn prices(&self, request: PricesRequest, slot: Option<&str>) -> Result<Pending<Vec<ListedPrice>>, ClientError> {
-        self.ask(Request::Prices(request), slot)
+        self.ask_for(Request::Prices(request), slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn projects(&self, slot: Option<&str>) -> Result<Pending<Vec<Project>>, ClientError> {
-        self.ask(Request::Projects, slot)
+        self.ask_for(Request::Projects, slot)
     }
 
     /// It looks at every model call, so it isn't meant to be asked at every change.
     ///
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn filter_options(&self, slot: Option<&str>) -> Result<Pending<FilterOptions>, ClientError> {
-        self.ask(Request::FilterOptions, slot)
+        self.ask_for(Request::FilterOptions, slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
@@ -274,7 +274,7 @@ impl Client {
         request: FindSessionsRequest,
         slot: Option<&str>,
     ) -> Result<Pending<Vec<FoundSession>>, ClientError> {
-        self.ask(Request::FindSessions(request), slot)
+        self.ask_for(Request::FindSessions(request), slot)
     }
 
     /// Everything that is stored after the first notice is told of. A second subscription of the same client ends the first.
@@ -285,22 +285,33 @@ impl Client {
 
     /// A second subscription of the same client ends the first.
     pub fn subscribe_to_live(&self) -> Result<Live, ClientError> {
-        let messages = self.connection.ask(Request::SubscribeToLive, None)?;
-        Ok(Live { messages })
+        let slot = format!("live {}", self.connection.last_id.fetch_add(1, Relaxed));
+        let messages = self.connection.ask(Request::SubscribeToLive, Some(&slot))?;
+        Ok(Live {
+            messages,
+            slot,
+            connection: Arc::downgrade(&self.connection),
+        })
     }
 
     /// Answered once it is accepted. It is carried out in the background, and forgotten if the service stops before it has
     /// ended.
     pub fn reindex(&self, request: ReindexRequest) -> Result<Pending<()>, ClientError> {
-        self.ask(Request::Reindex(request), None)
+        self.ask_for(Request::Reindex(request), None)
     }
 
     /// Has newer prices downloaded in the background, and is answered once that has begun.
     pub fn update_prices(&self) -> Result<Pending<()>, ClientError> {
-        self.ask(Request::UpdatePrices, None)
+        self.ask_for(Request::UpdatePrices, None)
     }
 
-    fn ask<T>(&self, request: Request, slot: Option<&str>) -> Result<Pending<T>, ClientError> {
+    /// Asks for anything that is answered once, so not for a subscription. If something else is still being asked in the same
+    /// slot, that ends with [`RequestError::Superseded`].
+    pub fn ask(&self, request: Request, slot: Option<&str>) -> Result<Pending<Answer>, ClientError> {
+        self.ask_for(request, slot)
+    }
+
+    fn ask_for<T: FromAnswer>(&self, request: Request, slot: Option<&str>) -> Result<Pending<T>, ClientError> {
         let messages = self.connection.ask(request, slot)?;
         Ok(Pending {
             messages,
@@ -476,6 +487,12 @@ pub trait FromAnswer: Sized {
     fn from_answer(answer: Answer) -> Option<Self>;
 }
 
+impl FromAnswer for Answer {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        Some(answer)
+    }
+}
+
 impl FromAnswer for ServiceStatus {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
@@ -618,10 +635,23 @@ impl Changes {
 }
 
 /// What [`Request::SubscribeToLive`] tells of, at most twice a second. [`LivePicture`](lustrum_model::LivePicture) puts it
-/// together.
+/// together. Dropping it ends the subscription, so that the service needn't read the sessions any more.
 #[derive(Debug)]
 pub struct Live {
     messages: Receiver<Received>,
+    /// Its own, so that it can't end a later subscription.
+    slot: String,
+    /// The service only notices that a client has gone once nothing holds on to its connection.
+    connection: Weak<Connection>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        // Whatever is asked in the slot ends the subscription. The status is the least work.
+        if let Some(connection) = self.connection.upgrade() {
+            let _ = connection.ask(Request::Status, Some(&self.slot));
+        }
+    }
 }
 
 impl Live {
@@ -1088,7 +1118,7 @@ mod tests {
             stream
         });
         let client = Client::connect(folder.path()).unwrap();
-        let ask = || client.ask::<()>(Request::UpdatePrices, Some("page")).unwrap();
+        let ask = || client.ask_for::<()>(Request::UpdatePrices, Some("page")).unwrap();
         let first = ask();
         let started = Instant::now();
         while !client.connection.state().unsent.is_empty() {
@@ -1202,6 +1232,36 @@ mod tests {
         // An executor may move it to another thread.
         thread::spawn(|| block_on(following)).join().unwrap();
         conversation.join().unwrap();
+    }
+
+    #[test]
+    fn a_live_subscription_ends_when_it_is_dropped_and_ends_no_later_one() {
+        let (arrived, requests) = mpsc::channel();
+        let (folder, conversation) = service(PROTOCOL_VERSION, move |stream| {
+            for _ in 0..4 {
+                arrived.send(receive(&stream)).unwrap();
+            }
+        });
+        let client = Client::connect(folder.path()).unwrap();
+        // One that hasn't been sent would be replaced by its end.
+        let next = || requests.recv_timeout(PATIENCE).unwrap();
+
+        let live = client.subscribe_to_live().unwrap();
+        let first = next();
+        let later = client.subscribe_to_live().unwrap();
+        let second = next();
+        drop(live);
+        let end_of_first = next();
+        drop(later);
+        let end_of_second = next();
+
+        conversation.join().unwrap();
+        for (subscription, end) in [(&first, &end_of_first), (&second, &end_of_second)] {
+            assert_eq!(subscription["request"], "live.subscribe");
+            assert_eq!(end["request"], "status");
+            assert_eq!(subscription["slot"], end["slot"]);
+        }
+        assert_ne!(first["slot"], second["slot"]);
     }
 
     #[test]
