@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{io::ErrorKind, path::PathBuf};
 
 use winreg::{
     RegKey, RegValue,
@@ -17,6 +17,16 @@ fn environment() -> RegKey {
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags("Environment", KEY_ALL_ACCESS)
         .unwrap()
+}
+
+/// It is in the same registry.
+pub fn forget_login_start() {
+    let run = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Run", KEY_ALL_ACCESS)
+        .unwrap();
+    if let Err(error) = run.delete_value("Lustrum") {
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
 }
 
 impl Path {

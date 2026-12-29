@@ -24,6 +24,10 @@ use super::{
 /// The quote and the accent are written to `folders.toml`, which the scripts read.
 const DATA_HOME: &str = "Zoë's data";
 
+const OTHER_DATA: &str = "other data";
+const SEPARATE_COPY: &str = "separate copy";
+const THEIRS: &str = "theirs";
+
 const PROGRAMS: [&str; 3] = ["lustrum", "lustrumd", "lustrum-app"];
 
 const NOTICES: [&str; 3] = ["LICENSE-APACHE", "LICENSE-LITELLM", "LICENSE-MIT"];
@@ -41,15 +45,44 @@ pub struct Machine {
     temporary: PathBuf,
 }
 
+fn made_up_home() -> PathBuf {
+    assert_is_a_ci_machine();
+    let temporary = fs::canonicalize(env::var_os("RUNNER_TEMP").unwrap()).unwrap();
+    let home = env::home_dir().unwrap();
+    assert!(
+        fs::canonicalize(&home).unwrap().starts_with(&temporary),
+        "HOME and USERPROFILE must be a folder in RUNNER_TEMP"
+    );
+    home
+}
+
+/// After a failure, which can have left anything behind, so that the next shell finds what the first one did.
+#[cfg(windows)]
+pub fn start_over() {
+    let home = made_up_home();
+    eventually("all programs have ended", || {
+        let mut system = System::new().unwrap();
+        system.refresh_processes(ProcessesToUpdate::All, true);
+        let left = system.processes().values().filter(|process| {
+            let name = process.name();
+            name == "lustrum.exe" || name == "lustrumd.exe" || name == "lustrum-app.exe"
+        });
+        left.map(sysinfo::Process::kill).count() == 0
+    });
+    super::path::forget_login_start();
+    let temporary = home.parent().unwrap();
+    let folders = [DATA_HOME, OTHER_DATA, SEPARATE_COPY, THEIRS].map(|name| temporary.join(name));
+    for folder in folders.iter().chain([&home]) {
+        eventually("what is left can be deleted", || {
+            !folder.exists() || fs::remove_dir_all(folder).is_ok()
+        });
+    }
+    fs::create_dir(home).unwrap();
+}
+
 impl Machine {
     pub fn new() -> Self {
-        assert_is_a_ci_machine();
-        let temporary = fs::canonicalize(env::var_os("RUNNER_TEMP").unwrap()).unwrap();
-        let home = env::home_dir().unwrap();
-        assert!(
-            fs::canonicalize(&home).unwrap().starts_with(&temporary),
-            "HOME and USERPROFILE must be a folder in RUNNER_TEMP"
-        );
+        let home = made_up_home();
         let machine = Self {
             temporary: home.parent().unwrap().to_owned(),
             home,
@@ -61,13 +94,13 @@ impl Machine {
     }
 
     pub fn script(&self, shell: Shell, script: Script) -> Start {
-        Start::new(shell, script, self.temporary.join("other data"))
+        Start::new(shell, script, self.temporary.join(OTHER_DATA))
             .env("LUSTRUM_HOME", self.separate_copy())
             .env("XDG_DATA_HOME", self.data_home())
     }
 
     fn separate_copy(&self) -> PathBuf {
-        self.temporary.join("separate copy")
+        self.temporary.join(SEPARATE_COPY)
     }
 
     /// Cargo puts the programs there, without building again what is in the usual folder.
@@ -205,7 +238,7 @@ impl Machine {
     #[track_caller]
     pub fn assert_uses_the_folders_of_the_shell(&self) {
         assert!(self.database().exists());
-        assert!(!self.temporary.join("other data").exists());
+        assert!(!self.temporary.join(OTHER_DATA).exists());
     }
 
     #[track_caller]
@@ -293,7 +326,7 @@ impl Machine {
 
     /// A link of somebody else in the place of the entry.
     pub fn link_entry(&self) -> Link {
-        let theirs = self.temporary.join("theirs");
+        let theirs = self.temporary.join(THEIRS);
         fs::create_dir(&theirs).unwrap();
         let target = theirs.join("entry");
         let file = entry::add_lookalike(&target);
@@ -303,7 +336,7 @@ impl Machine {
     /// The same for one of the icons, which only Linux has.
     #[cfg(target_os = "linux")]
     pub fn link_icon(&self) -> Link {
-        let theirs = self.temporary.join("theirs");
+        let theirs = self.temporary.join(THEIRS);
         fs::create_dir(&theirs).unwrap();
         let file = theirs.join("icon");
         fs::write(&file, "their own").unwrap();
@@ -439,7 +472,10 @@ impl Machine {
             }
             answers
         });
-        BusyClient { is_done, connecting }
+        BusyClient {
+            is_done,
+            connecting: Some(connecting),
+        }
     }
 
     /// Some look like Lustrum's own, or are where those are.
@@ -566,7 +602,7 @@ impl Link {
 
     pub fn delete(self, machine: &Machine) {
         fs::remove_file(self.link).unwrap();
-        fs::remove_dir_all(machine.temporary.join("theirs")).unwrap();
+        fs::remove_dir_all(machine.temporary.join(THEIRS)).unwrap();
     }
 }
 
@@ -600,13 +636,20 @@ impl OpenApp {
 
 pub struct BusyClient {
     is_done: Arc<AtomicBool>,
-    connecting: JoinHandle<u32>,
+    connecting: Option<JoinHandle<u32>>,
+}
+
+/// Also when the test has failed, or it would start the service again and again.
+impl Drop for BusyClient {
+    fn drop(&mut self) {
+        self.is_done.store(true, Ordering::Relaxed);
+    }
 }
 
 impl BusyClient {
-    pub fn stop(self) {
+    pub fn stop(mut self) {
         self.is_done.store(true, Ordering::Relaxed);
-        let answers = self.connecting.join().unwrap();
+        let answers = self.connecting.take().unwrap().join().unwrap();
         println!("The client connected {answers} times.");
         assert!(answers > 0);
     }

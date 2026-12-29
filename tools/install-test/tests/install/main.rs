@@ -22,7 +22,7 @@ mod support;
 #[allow(dead_code, reason = "the test of the login start uses the rest")]
 mod system;
 
-use std::fs;
+use std::{fs, panic};
 
 use machine::Machine;
 use script::{Script, Shell};
@@ -363,7 +363,17 @@ fn skill(machine: &Machine, shell: Shell) {
 #[test]
 #[ignore = "it installs Lustrum for real, so it only runs on a CI machine"]
 fn the_scripts_install_upgrade_and_uninstall() {
-    for shell in Shell::all() {
-        install_upgrade_and_uninstall(*shell);
+    let mut failed = Vec::new();
+    for shell in Shell::all().iter().copied() {
+        if panic::catch_unwind(|| install_upgrade_and_uninstall(shell)).is_ok() {
+            println!("\n##### {shell:?}: passed");
+            continue;
+        }
+        println!("\n##### {shell:?}: FAILED, for the last reason above");
+        failed.push(shell);
+        // The other systems have only one shell.
+        #[cfg(windows)]
+        machine::start_over();
     }
+    assert!(failed.is_empty(), "failed in {failed:?}");
 }
