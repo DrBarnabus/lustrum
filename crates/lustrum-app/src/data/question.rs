@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use lustrum_model::{
-    Filter, Overview, OverviewRequest, Project, Report, ReportRequest, ServiceStatus, SessionDetail, SessionPage,
-    SessionRequest, SessionsRequest, StackBy,
+    Filter, FilterOptions, FindSessionsRequest, FoundSession, Overview, OverviewRequest, Project, Report,
+    ReportRequest, ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest, StackBy,
 };
 use lustrum_protocol::{FromAnswer, Request};
 
@@ -86,6 +86,29 @@ impl Question for AskProjects {
 
     fn request(&self, _: Timestamp) -> Request {
         Request::Projects
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskFilterOptions;
+
+impl Question for AskFilterOptions {
+    type Answer = FilterOptions;
+
+    const RENEWAL: Renewal = Renewal::WhenTold;
+
+    fn request(&self, _: Timestamp) -> Request {
+        Request::FilterOptions
+    }
+}
+
+impl Question for FindSessionsRequest {
+    type Answer = Vec<FoundSession>;
+
+    const RENEWAL: Renewal = Renewal::WhenTold;
+
+    fn request(&self, _: Timestamp) -> Request {
+        Request::FindSessions(self.clone())
     }
 }
 

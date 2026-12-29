@@ -1,13 +1,16 @@
 use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext};
-use lustrum_model::{Dimension, Remaining, Report, ReportRequest, SessionKey, ToolReport, ToolTotals};
+use lustrum_model::{
+    DateRange, Dimension, FilterOptions, FindSessionsRequest, Remaining, Report, ReportRequest, SessionKey,
+    SessionRequest, StackBy, ToolReport, ToolTotals,
+};
 use lustrum_protocol::{Request, RequestError};
 
 use super::*;
 use crate::{
     data::{
-        AskProjects, AskStatus, Data, Dates,
+        AskFilterOptions, AskOverview, AskProjects, AskStatus, Data, Dates,
         stand_in::{Asked, StandIn, as_of, healthy, pass},
     },
     navigation::Page,
@@ -591,6 +594,52 @@ fn names_are_only_asked_for_again_when_told(cx: &mut TestAppContext) {
     names.update(&mut cx.to_async(), Panel::ask_again);
     answer();
     assert!(shows.is_asked_nothing());
+}
+
+#[test]
+fn every_question_asks_for_what_its_answer_holds() {
+    fn fits<Q: Question>(question: &Q, request: &Request, answer: Answer) {
+        assert_eq!(question.request(Timestamp::UNIX_EPOCH), *request);
+        assert!(Q::Answer::from_answer(answer).is_some());
+    }
+
+    let titles = FindSessionsRequest {
+        text: "pear".to_owned(),
+        limit: 5,
+    };
+    let session = SessionRequest {
+        id: "a-session".to_owned(),
+        agent_type: None,
+        sync: false,
+    };
+    fits(
+        &AskFilterOptions,
+        &Request::FilterOptions,
+        Answer::FilterOptions(FilterOptions::default()),
+    );
+    fits(
+        &titles,
+        &Request::FindSessions(titles.clone()),
+        Answer::FoundSessions(Vec::new()),
+    );
+    fits(&AskProjects, &Request::Projects, Answer::Projects(Vec::new()));
+    assert_eq!(
+        session.request(Timestamp::UNIX_EPOCH),
+        Request::Session(session.clone())
+    );
+
+    let overview = AskOverview {
+        filter: Filter::new("UTC", DateRange::default()),
+        stack_by: StackBy::Model,
+    };
+    let now = Timestamp::from_millisecond(7).unwrap();
+    let Request::Overview(request) = overview.request(now) else {
+        panic!("an overview is asked for")
+    };
+    assert_eq!(
+        (request.now, request.filter, request.stack_by),
+        (7, overview.filter, overview.stack_by)
+    );
 }
 
 #[gpui_kit::test]

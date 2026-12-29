@@ -30,7 +30,7 @@ pub use connection::{Connection, ConnectionEvent, ConnectionState};
 pub use filter::{Chosen, Clock, Dates, FilterChanged, SharedFilter, Slice, StateFolder};
 pub use link::{Answering, Connector, Link, Told, own_service};
 pub use panel::{Content, Panel};
-pub use question::{AskOverview, AskProjects, AskStatus, Question, Renewal};
+pub use question::{AskFilterOptions, AskOverview, AskProjects, AskStatus, Question, Renewal};
 pub use running::RunningSessions;
 pub use shown::{Place, Shown};
 pub use trouble::Trouble;
