@@ -1120,3 +1120,22 @@ async fn the_wheel_over_the_timeline_of_the_page_zooms_pans_and_scrolls(cx: &mut
     app.wheel(Modifiers::default(), at, 9000.);
     assert_eq!(app.scrolled(), px(0.));
 }
+
+#[gpui_kit::test]
+async fn tab_brings_the_lanes_into_view_from_the_buttons_above_them(cx: &mut TestAppContext) {
+    let mut app = App::open(many_subagents_page(), cx).await;
+    app.click("One lane each");
+    app.resize(900., 520.);
+    app.tab_to("Show the whole session");
+    app.tab_to("Timeline from");
+
+    let lanes = app.element("Timeline from").bounds();
+    let seen = app.page().read_with(&app.cx, |page, _| page.scroll.bounds());
+    assert!(
+        lanes.top() >= seen.top() && lanes.bottom() <= seen.bottom(),
+        "{lanes:?} {seen:?}"
+    );
+
+    app.press("shift-tab");
+    assert!(app.is_in_sight("Show the whole session"), "{}", app.focused());
+}
