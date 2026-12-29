@@ -273,12 +273,15 @@ fn counts_too_much(defects: &[Defect]) -> Option<Problem> {
     ))
 }
 
-/// Without its full stop. The service begins its messages in lower case, or with a name that has to stay as it is.
-fn sentence(message: &str) -> String {
+/// The message of an error as a sentence of its own, but without its full stop. It keeps the case of a name that it
+/// begins with.
+pub fn sentence(message: &str) -> String {
     let message = message.trim_end_matches('.');
     let mut letters = message.chars();
     match letters.next() {
-        Some(first) if !message.starts_with("config.toml") => first.to_uppercase().chain(letters).collect(),
+        Some(first) if !["config.toml", "lustrumd"].iter().any(|name| message.starts_with(name)) => {
+            first.to_uppercase().chain(letters).collect()
+        }
         _ => message.to_owned(),
     }
 }

@@ -6,7 +6,7 @@ use gpui_kit::{
     WindowOptions, component::TitleBar, px, size,
 };
 
-use crate::{frame::Frame, navigation::Navigation};
+use crate::{data::Data, frame::Frame};
 
 /// Linux finds the launcher entry of the window by it: `io.github.drbarnabus.lustrum.desktop`.
 const APP_ID: &str = "io.github.drbarnabus.lustrum";
@@ -31,13 +31,13 @@ pub fn options(cx: &App) -> WindowOptions {
 
 pub fn open(
     options: WindowOptions,
+    data: Data,
     on_first_frame: impl FnOnce() + 'static,
     cx: &mut App,
 ) -> Task<Result<(AnyWindowHandle, Entity<Frame>), OpenError>> {
     let opening = gpui_kit::open_window(options, cx, |window, cx| {
         after_first_frame(window, on_first_frame);
-        let navigation = cx.new(|_| Navigation::new());
-        cx.new(|cx| Frame::new(navigation, window, cx))
+        cx.new(|cx| Frame::new(data, window, cx))
     });
     cx.spawn(async move |_| opening.await.map_err(|error| OpenError(error.into())))
 }

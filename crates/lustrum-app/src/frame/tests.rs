@@ -1,136 +1,20 @@
+use std::time::Duration;
+
 use gpui_kit::{
-    Hsla, Role, TestAppContext, VisualTestContext,
+    Role, TestAppContext, WindowVisibility,
     component::{ActiveTheme, Theme, ThemeMode},
-    test::{TestQueryExt, TestWindowExt},
 };
 use lustrum_model::SessionKey;
 
 use super::*;
 use crate::{
+    data::stand_in::StandIn,
+    test_app::{App, a_session},
     ui::{ActiveColours, Button},
-    window::{open, options},
 };
 
-const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-
-struct App {
-    frame: Entity<Frame>,
-    cx: VisualTestContext,
-}
-
-impl App {
-    async fn open(cx: &mut TestAppContext) -> Self {
-        cx.update(crate::init);
-        Self::open_after_init(cx).await
-    }
-
-    async fn open_after_init(cx: &mut TestAppContext) -> Self {
-        let (window, frame) = cx
-            .update(|cx| open(options(cx), || {}, cx))
-            .await
-            .expect("the window opens");
-        let mut app = Self {
-            frame,
-            cx: VisualTestContext::from_window(window, cx),
-        };
-        app.draw();
-        app
-    }
-
-    fn draw(&mut self) {
-        self.cx.run_until_parked();
-        self.cx.update(|window, cx| window.render_frame(cx));
-    }
-
-    fn press(&mut self, key: &str) {
-        self.cx.update(|window, cx| window.press(key, cx));
-        self.draw();
-    }
-
-    fn press_with_main_modifier(&mut self, key: &str) {
-        self.press(&format!("{MAIN_MODIFIER}-{key}"));
-    }
-
-    fn click(&mut self, name: &str) {
-        self.cx.update(|window, cx| {
-            let center = window.find_by_label(name).bounds().center();
-            window.drag(center, center, cx);
-        });
-        self.draw();
-    }
-
-    fn open_session(&mut self) {
-        self.navigation().update(&mut self.cx, |navigation, cx| {
-            navigation.open_session(a_session(), cx);
-        });
-        self.draw();
-    }
-
-    fn shown_session(&self) -> Option<Entity<SessionPage>> {
-        self.frame.read_with(&self.cx, |frame, _| frame.session.clone())
-    }
-
-    fn navigation(&self) -> Entity<Navigation> {
-        self.frame.read_with(&self.cx, |frame, _| frame.navigation().clone())
-    }
-
-    fn shown_page(&mut self) -> String {
-        self.cx
-            .update(|window, _| window.find("page").label().expect("a page has a name").to_owned())
-    }
-
-    fn current_in_navigation(&mut self) -> Vec<String> {
-        self.names_of(Role::Tab, |item| item.selected() == Some(true))
-    }
-
-    /// The innermost, because a page counts as focused with everything in it.
-    fn focused(&mut self) -> Option<String> {
-        self.cx.update(|window, _| {
-            window
-                .elements()
-                .into_iter()
-                .filter(|element| element.focused() == Some(true))
-                .max_by_key(|element| element.path().len())
-                .and_then(|element| element.label().map(str::to_owned))
-        })
-    }
-
-    fn names_of(&mut self, role: Role, is_wanted: impl Fn(&gpui_kit::test::ElementSnapshot) -> bool) -> Vec<String> {
-        self.cx.update(|window, _| {
-            window
-                .find_all_by_role(role)
-                .iter()
-                .filter(|element| is_wanted(element))
-                .map(|element| element.label().unwrap_or_default().to_owned())
-                .collect()
-        })
-    }
-
-    fn shows_focus(&mut self) -> bool {
-        self.cx.update(|window, cx| {
-            let ring = cx.colours().accent;
-            window
-                .painted_quads()
-                .iter()
-                .any(|quad| quad.border_color == ring && quad.border_widths.top.0 > 0.0)
-        })
-    }
-
-    fn paints(&mut self, colour: Hsla) -> bool {
-        self.cx.update(|window, _| {
-            window
-                .painted_quads()
-                .iter()
-                .any(|quad| quad.background == colour.into())
-        })
-    }
-}
-
-fn a_session() -> SessionKey {
-    SessionKey {
-        agent_type: "claude-code".to_owned(),
-        id: "a-session".to_owned(),
-    }
+fn shown_session(app: &App) -> Option<Entity<SessionPage>> {
+    app.frame.read_with(&app.cx, |frame, _| frame.session.clone())
 }
 
 /// Opens a session in the way that every page has to.
@@ -208,15 +92,10 @@ async fn escape_does_nothing_on_a_page(cx: &mut TestAppContext) {
 async fn the_focus_returns_to_what_opened_the_session(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     let navigation = app.navigation();
-    app.frame.update(&mut app.cx, |frame, cx| {
-        let page = cx.new(|cx| PageWithSession {
-            navigation,
-            open: cx.focus_handle(),
-        });
-        frame.overview = page.into();
-        cx.notify();
+    app.show_as_overview(|cx| PageWithSession {
+        navigation,
+        open: cx.focus_handle(),
     });
-    app.draw();
     app.press("tab");
     assert_eq!(app.focused().as_deref(), Some("Open a session"));
 
@@ -230,12 +109,12 @@ async fn the_focus_returns_to_what_opened_the_session(cx: &mut TestAppContext) {
 async fn a_session_keeps_its_page_until_another_is_opened(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     app.open_session();
-    let page = app.shown_session();
+    let page = shown_session(&app);
     app.press("tab");
     assert_eq!(app.focused().as_deref(), Some("Back to Overview"));
 
     app.open_session();
-    assert_eq!(app.shown_session(), page);
+    assert_eq!(shown_session(&app), page);
     assert_eq!(app.focused().as_deref(), Some("Back to Overview"));
 
     let another = SessionKey {
@@ -246,7 +125,7 @@ async fn a_session_keeps_its_page_until_another_is_opened(cx: &mut TestAppContex
         navigation.open_session(another, cx);
     });
     app.draw();
-    assert_ne!(app.shown_session(), page);
+    assert_ne!(shown_session(&app), page);
     assert_eq!(app.focused().as_deref(), Some("Session"));
 }
 
@@ -330,7 +209,7 @@ async fn the_window_opens_in_the_theme_of_the_system(cx: &mut TestAppContext) {
         crate::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
     });
-    let app = App::open_after_init(cx).await;
+    let app = App::open_after_init(StandIn::default(), cx).await;
     assert!(!app.cx.read(|cx| cx.theme().is_dark()));
 }
 
@@ -348,4 +227,23 @@ async fn light_and_dark_each_have_their_own_colours(cx: &mut TestAppContext) {
         frames.push(colours.frame);
     }
     assert_ne!(frames[0], frames[1]);
+}
+
+#[gpui_kit::test]
+async fn a_minimised_window_rests_until_it_is_shown_again(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    let is_seen = |app: &App| app.data.shown.read_with(&app.cx, |shown, _| shown.is_window_visible());
+    assert!(is_seen(&app));
+
+    app.cx.simulate_visibility_change(WindowVisibility::Hidden);
+    assert!(!is_seen(&app));
+    app.service.go_away();
+    app.service.come_back();
+    app.pass(Duration::from_mins(1));
+    assert_eq!(app.service.attempts(), 1);
+
+    app.cx.simulate_visibility_change(WindowVisibility::Visible);
+    app.draw();
+    assert!(is_seen(&app));
+    assert_eq!(app.service.attempts(), 2);
 }

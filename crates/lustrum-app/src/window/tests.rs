@@ -3,6 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 use super::*;
+use crate::data::stand_in::StandIn;
 
 #[gpui_kit::test]
 async fn reports_the_first_frame_once_and_only_after_it(cx: &mut TestAppContext) {
@@ -13,7 +14,7 @@ async fn reports_the_first_frame_once_and_only_after_it(cx: &mut TestAppContext)
         move || reports.set(reports.get() + 1)
     };
     let (window, _) = cx
-        .update(|cx| open(options(cx), on_first_frame, cx))
+        .update(|cx| open(options(cx), StandIn::default().data(cx), on_first_frame, cx))
         .await
         .expect("the window opens");
     let mut cx = VisualTestContext::from_window(window, cx);

@@ -2,7 +2,7 @@
 
 mod problems;
 
-pub use problems::{Problem, ProblemKind, problems};
+pub use problems::{Problem, ProblemKind, problems, sentence};
 
 const NANODOLLARS_PER_DOLLAR: u64 = 1_000_000_000;
 const COUNT_UNITS: [Unit; 4] = [

@@ -20,11 +20,13 @@ use gpui_kit::{
 };
 use jiff::tz::TimeZone;
 use lustrum_app::{
+    data::{Data, Surroundings},
     init,
     timeline::{ModelColours, Timeline, with_keys_of},
     window,
 };
 use lustrum_model::{SessionDetail, SessionKey, Timestamp};
+use lustrum_protocol::ServiceError;
 
 const NAVIGATION_WIDTH: f32 = 168.;
 
@@ -51,7 +53,12 @@ fn main() {
 }
 
 fn open_app(options: WindowOptions, begins_on_session: bool, cx: &mut App) {
-    let opening = window::open(options, || {}, cx);
+    // It must not find the service of an installed copy.
+    let surroundings = Surroundings {
+        connector: Arc::new(|| Box::pin(async { Err(ServiceError::Unreachable) })),
+    };
+    let data = Data::new(surroundings, cx);
+    let opening = window::open(options, data, || {}, cx);
     cx.spawn(async move |cx| {
         let Ok((_, frame)) = opening.await else { return };
         if begins_on_session {

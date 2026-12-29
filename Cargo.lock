@@ -4755,14 +4755,18 @@ dependencies = [
 name = "lustrum-app"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
+ "futures-lite",
  "gpui-kit",
  "jiff 1.1.1",
  "lustrum-format",
  "lustrum-model",
+ "lustrum-protocol",
  "lustrum-terminal",
  "proptest",
  "rand_xoshiro",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.24",
  "tracing",
  "tracing-subscriber",
