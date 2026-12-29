@@ -3,6 +3,7 @@ mod json;
 use std::collections::HashSet;
 
 use clap::ValueEnum;
+use lustrum_format::branch_name;
 use lustrum_model::{Dimension, ReportRequest};
 
 use crate::{
@@ -212,7 +213,10 @@ fn group_names(group: &Group, shared_names: &HashSet<String>) -> Vec<String> {
     match group {
         Group::Day { day } => vec![day.clone()],
         Group::Project { project } => vec![project_name(project)],
-        Group::Branch { project, branch } => vec![project_name(project), branch.clone().unwrap_or_else(none)],
+        Group::Branch { project, branch } => {
+            let branch = branch.as_deref().map(|branch| branch_name(branch).to_owned());
+            vec![project_name(project), branch.unwrap_or_else(none)]
+        }
         Group::Model { model } => vec![model.clone().unwrap_or_else(|| "(unknown)".to_owned())],
         Group::Skill { skill } => vec![skill.clone().unwrap_or_else(none)],
         Group::Subagent { subagent: None } => vec!["main thread".to_owned()],

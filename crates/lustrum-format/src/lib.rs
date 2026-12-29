@@ -180,6 +180,11 @@ pub fn exact_size(bytes: u64) -> String {
     format!("{} B", exact_count(bytes))
 }
 
+/// A branch as it is shown. A detached checkout says that its branch is `HEAD`.
+pub fn branch_name(branch: &str) -> &str {
+    if branch == "HEAD" { "detached" } else { branch }
+}
+
 /// A share from 0 to 1, or `-` if there is none. Only all of something is written as 100%, and only none of it as 0%.
 pub fn percentage(share: Option<f64>) -> String {
     let Some(share) = share else {
@@ -198,6 +203,13 @@ pub fn percentage(share: Option<f64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_detached_checkout_is_named_otherwise() {
+        assert_eq!(branch_name("HEAD"), "detached");
+        assert_eq!(branch_name("main"), "main");
+        assert_eq!(branch_name("HEADER"), "HEADER");
+    }
 
     #[test]
     fn money_has_cents_below_a_thousand_dollars() {

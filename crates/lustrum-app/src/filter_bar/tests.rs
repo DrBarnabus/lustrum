@@ -920,3 +920,16 @@ async fn clear_all_takes_the_place_of_the_range_and_leaves_the_dates(cx: &mut Te
     assert!(app.summary().contains(&range));
     assert_eq!(app.focused().as_deref(), Some("Add filter"));
 }
+
+#[gpui_kit::test]
+async fn a_detached_checkout_is_named_so(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.give_names(&some_projects(), &options(branches(&["HEAD", "main"])));
+    app.open_menu_of("Branch");
+    assert_eq!(app.row_names(), ["detached", "main"]);
+
+    app.press("enter");
+
+    assert_eq!(app.chosen().branches, [Some("HEAD".to_owned())]);
+    assert!(app.has_button("Branch: detached, 1 chosen"));
+}

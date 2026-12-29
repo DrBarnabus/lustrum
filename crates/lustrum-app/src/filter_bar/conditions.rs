@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use lustrum_format::branch_name;
 use lustrum_model::{FilterOptions, Project, ProjectKey, ThreadKind, Weekday};
 
 use crate::data::Chosen;
@@ -165,7 +166,7 @@ impl Condition {
             Self::Branch => options
                 .iter()
                 .flat_map(|options| &options.branches)
-                .map(|branch| named(Value::Branch(Some(branch.clone())), branch, None))
+                .map(|branch| named(Value::Branch(Some(branch.clone())), branch_name(branch), None))
                 .collect(),
             Self::Worktree => {
                 let mut paths: Vec<&String> = options
@@ -229,7 +230,8 @@ pub fn name_of(value: &Value, known: &[Named]) -> Named {
         Value::Project(Some(project)) => (last_part(&project.root_path).to_owned(), None),
         Value::Project(None) => ("Project not known".to_owned(), None),
         Value::Model(model) => (model.clone().unwrap_or_else(|| "Model not known".to_owned()), None),
-        Value::Branch(branch) => (branch.clone().unwrap_or_else(|| "Branch not known".to_owned()), None),
+        Value::Branch(Some(branch)) => (branch_name(branch).to_owned(), None),
+        Value::Branch(None) => ("Branch not known".to_owned(), None),
         Value::Worktree(Some(path)) => (last_part(path).to_owned(), Some(path.clone())),
         Value::Worktree(None) => ("Worktree not known".to_owned(), None),
         Value::Source(source) => (source.clone(), None),

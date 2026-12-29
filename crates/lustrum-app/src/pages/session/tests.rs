@@ -1083,6 +1083,17 @@ async fn escape_closes_a_pop_up_then_lets_go_and_then_goes_back(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+async fn a_detached_checkout_is_named_so_on_its_session(cx: &mut TestAppContext) {
+    let mut session = afternoon_page();
+    session.summary.branches = vec!["HEAD".to_owned()];
+
+    let mut app = App::open(session, cx).await;
+
+    assert!(app.find("Branch: detached").is_some());
+    assert!(app.find("Branch: HEAD").is_none());
+}
+
+#[gpui_kit::test]
 async fn two_findings_about_the_same_first_call_are_both_listed(cx: &mut TestAppContext) {
     let mut detail = afternoon_page();
     let again = detail.findings.first[1].clone();
