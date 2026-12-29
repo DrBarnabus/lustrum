@@ -351,7 +351,7 @@ async fn a_session_of_which_nothing_is_known_says_so(cx: &mut TestAppContext) {
     detail.tools.clear();
     let mut app = App::open(detail, cx).await;
     for name in [
-        "Session without a title",
+        "Untitled session",
         "Project not known",
         "Branch not known",
         "Time not known",

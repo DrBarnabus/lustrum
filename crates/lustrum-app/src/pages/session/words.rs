@@ -5,39 +5,18 @@ use jiff::tz::TimeZone;
 use lustrum_format::{count, duration, exact_count, exact_duration, exact_money, money, money_with_cents, percentage};
 use lustrum_model::{CLAUDE_CODE, Cost, SessionDetail, ThreadDetail, ThreadId, Timestamp};
 
-use crate::timeline::clock;
-
-pub const NOT_KNOWN: &str = "Not known";
-const NO_PRICE: &str = "No price";
+use crate::{
+    timeline::clock,
+    wording::{self, NOT_KNOWN, UNTITLED, exact_cost},
+};
 
 pub fn title(session: &SessionDetail) -> SharedString {
     let title = session.summary.title.clone();
-    title.map_or_else(|| "Session without a title".into(), SharedString::from)
+    title.map_or_else(|| UNTITLED.into(), SharedString::from)
 }
 
-/// Starts with "≥" if some of what was used has no price.
 pub fn cost(cost: Cost) -> String {
-    written_cost(cost, money)
-}
-
-fn written_cost(cost: Cost, written: fn(u64) -> String) -> String {
-    match cost.nanodollars {
-        None => NO_PRICE.to_owned(),
-        Some(nanodollars) if cost.unpriced_tokens > 0 => format!("≥ {}", written(nanodollars)),
-        Some(nanodollars) => written(nanodollars),
-    }
-}
-
-pub fn exact_cost(cost: Cost) -> String {
-    let written = written_cost(cost, exact_money);
-    if cost.unpriced_tokens > 0 {
-        format!(
-            "{written}, without {} tokens that have no price",
-            exact_count(cost.unpriced_tokens)
-        )
-    } else {
-        written
-    }
+    wording::cost(cost, money)
 }
 
 pub fn facts(session: &SessionDetail, now: Option<Timestamp>, zone: &TimeZone) -> Vec<Fact> {
@@ -135,7 +114,7 @@ fn total_cost(session: &SessionDetail) -> Headline {
     };
     headline(
         "Cost, API-equivalent",
-        written_cost(usage.cost, money_with_cents),
+        wording::cost(usage.cost, money_with_cents),
         second,
         exact_cost(usage.cost),
     )

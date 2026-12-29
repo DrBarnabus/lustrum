@@ -12,11 +12,12 @@ use lustrum_model::{
 use super::{
     SessionPage, Shown, findings, said,
     subagents::{Group, groups, own_cost, subagents},
-    words::{cost, exact_cost},
+    words::cost,
 };
 use crate::{
     timeline::{Selection, colour_of, type_name},
     ui::{ActiveColours, Column, Link, LinkList, Row, Table, TextStyles, Tone},
+    wording::exact_cost,
 };
 
 const LEAST_WIDTH_OF_TOOLS: f32 = 460.;
