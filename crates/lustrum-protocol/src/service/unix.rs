@@ -21,6 +21,10 @@ pub struct Detached(Option<Child>);
 
 impl Detached {
     pub fn start(program: &Path, lustrum_home: Option<&Path>) -> io::Result<Self> {
+        Ok(Self(Some(Self::command(program, lustrum_home).spawn()?)))
+    }
+
+    fn command(program: &Path, lustrum_home: Option<&Path>) -> Command {
         let mut command = Command::new(program);
         command
             .stdin(Stdio::null())
@@ -30,19 +34,19 @@ impl Detached {
         if let Some(home) = lustrum_home {
             command.env("LUSTRUM_HOME", home);
         }
-        let inherited = open_files();
+        let end = end_of_open_files();
         let detach = move || -> io::Result<()> {
             setsid()?;
-            for file in &inherited {
+            for file in 3..end {
                 // SAFETY: it is only borrowed to set a flag, which fails without any other effect if it isn't open.
-                let file = unsafe { BorrowedFd::borrow_raw(*file) };
+                let file = unsafe { BorrowedFd::borrow_raw(file) };
                 let _ = fcntl_setfd(file, FdFlags::CLOEXEC);
             }
             Ok(())
         };
         // SAFETY: `detach` only makes system calls, which is allowed between a fork and what follows it.
-        let process = unsafe { command.pre_exec(detach) }.spawn()?;
-        Ok(Self(Some(process)))
+        unsafe { command.pre_exec(detach) };
+        command
     }
 
     /// `None` while it runs.
@@ -65,16 +69,47 @@ impl Drop for Detached {
     }
 }
 
-/// All but the standard ones, which are replaced.
-fn open_files() -> Vec<RawFd> {
-    const USUAL_LIMIT: RawFd = 1024;
-    let Ok(files) = fs::read_dir("/dev/fd") else {
-        return (3..USUAL_LIMIT).collect();
-    };
+/// Beyond every file that is open now, or that another thread opens before the new process has begun. New files get the
+/// lowest numbers that are free.
+fn end_of_open_files() -> RawFd {
+    const MOST_NEW_FILES: RawFd = 1024;
+    let files = fs::read_dir("/dev/fd").into_iter().flatten();
     let numbers = files.filter_map(|file| file.ok()?.file_name().to_str()?.parse::<RawFd>().ok());
-    numbers.filter(|number| *number > 2).collect()
+    numbers.max().unwrap_or(0).saturating_add(MOST_NEW_FILES)
 }
 
 pub fn without_window(command: &mut Command) -> &mut Command {
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::Read,
+        time::{Duration, Instant},
+    };
+
+    use super::*;
+
+    /// What another thread has just opened, and hasn't yet kept from new processes. macOS can't do both at once.
+    #[test]
+    fn a_file_that_is_opened_during_a_start_is_not_passed_on() {
+        let mut command = Detached::command(Path::new("/bin/sleep"), None);
+        command.arg("5");
+        let (mut input, output) = io::pipe().unwrap();
+        fcntl_setfd(&output, FdFlags::empty()).unwrap();
+
+        let mut process = command.spawn().unwrap();
+        drop(output);
+        let started = Instant::now();
+        input.read_to_end(&mut Vec::new()).unwrap();
+        let waited = started.elapsed();
+        process.kill().unwrap();
+        process.wait().unwrap();
+
+        assert!(
+            waited < Duration::from_secs(2),
+            "the new process held it open for {waited:?}"
+        );
+    }
 }
