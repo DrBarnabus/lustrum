@@ -3,12 +3,12 @@ use lustrum_format::duration;
 use lustrum_model::{Filter, Hour, Overview, OverviewRequest, Weekday};
 
 use super::{
-    Slice,
     calendar::hours,
     details::Details,
     picture::{Canvas, Picture, Place},
     view::{Direction, Figure},
 };
+use crate::data::Slice;
 
 const LEFT: f32 = 36.0;
 const ROW_DISTANCE: f32 = 19.0;

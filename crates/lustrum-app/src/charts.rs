@@ -10,7 +10,6 @@ mod legend;
 mod picture;
 mod scale;
 mod sessions;
-mod slice;
 mod stack;
 #[cfg(test)]
 mod testing;
@@ -26,7 +25,6 @@ pub use cost::CostOverTime;
 pub use heatmap::ActivityByHour;
 pub use legend::{cost_legend, heatmap_legend};
 pub use sessions::SessionsAtOnce;
-pub use slice::Slice;
 pub use view::{Chart, Clicked};
 
 actions!(

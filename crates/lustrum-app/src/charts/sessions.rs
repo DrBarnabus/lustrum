@@ -4,7 +4,7 @@ use lustrum_format::exact_count;
 use lustrum_model::{Filter, Overview, OverviewRequest};
 
 use super::{
-    Slice, UnknownTimeZone,
+    UnknownTimeZone,
     bands::Bands,
     calendar::{Calendar, Phase, ticks},
     details::Details,
@@ -13,6 +13,7 @@ use super::{
     view::{Direction, Figure},
     zone_of,
 };
+use crate::data::Slice;
 
 const TOP: f32 = 3.0;
 const FOOT: f32 = 131.0;

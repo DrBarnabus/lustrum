@@ -20,6 +20,7 @@ use super::{
     *,
 };
 use crate::{
+    data::Slice,
     data_colours::ColourPlaces,
     ui::{ActiveColours, scroll_area},
 };

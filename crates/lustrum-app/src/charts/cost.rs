@@ -7,7 +7,7 @@ use lustrum_format::{count, money, money_with_cents};
 use lustrum_model::{Cost, Filter, Group, Overview, OverviewRequest, ProjectKey, StackBy};
 
 use super::{
-    Slice, UnknownTimeZone,
+    UnknownTimeZone,
     bands::Bands,
     calendar::{Calendar, Phase, Span, ticks},
     details::{Details, Part},
@@ -19,6 +19,7 @@ use super::{
     zone_of,
 };
 use crate::{
+    data::Slice,
     data_colours::ColourPlaces,
     ui::drawing::{LINE_HEIGHT, Shape, data_colour},
 };

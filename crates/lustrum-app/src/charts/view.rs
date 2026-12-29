@@ -9,15 +9,18 @@ use gpui_kit::{
 use lustrum_model::Filter;
 
 use super::{
-    CONTEXT, ClickMark, FirstMark, LastMark, MarkAbove, MarkAfter, MarkBefore, MarkBelow, Slice,
+    CONTEXT, ClickMark, FirstMark, LastMark, MarkAbove, MarkAfter, MarkBefore, MarkBelow,
     details::Details,
     picture::{Area, Canvas, Picture},
 };
-use crate::ui::{
-    ActiveColours, ScrollIntoView, TextStyles,
-    drawing::{Shape, paint, whole_pixels, width_of},
-    hover::{Hover, Hoverable, show_text, text_about},
-    size,
+use crate::{
+    data::Slice,
+    ui::{
+        ActiveColours, ScrollIntoView, TextStyles,
+        drawing::{Shape, paint, whole_pixels, width_of},
+        hover::{Hover, Hoverable, show_text, text_about},
+        size,
+    },
 };
 
 const RING_RADIUS: f32 = 4.0;
