@@ -4604,6 +4604,7 @@ name = "lustrum-app"
 version = "0.0.0"
 dependencies = [
  "gpui-kit",
+ "serde_json",
  "thiserror 2.0.24",
  "tracing",
  "tracing-subscriber",

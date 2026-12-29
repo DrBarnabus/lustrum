@@ -1,9 +1,9 @@
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Context, IntoElement, ParentElement, Render, Styled, Task, TitlebarOptions,
-    Window, WindowOptions, div,
+    AnyWindowHandle, App, AppContext, Context, IntoElement, ParentElement, Render, Styled, Subscription, Task,
+    TitlebarOptions, Window, WindowOptions, div,
 };
 
-use crate::ui::BarChart;
+use crate::ui::{self, BarChart};
 
 #[derive(Debug, thiserror::Error)]
 #[error("could not open the window")]
@@ -19,7 +19,9 @@ const DAILY_COSTS: [(&str, f64); 7] = [
     ("Sun", 2.60),
 ];
 
-struct CostView;
+struct CostView {
+    _follows_system: Subscription,
+}
 
 impl Render for CostView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -47,7 +49,10 @@ pub fn open(on_first_frame: impl FnOnce() + 'static, cx: &mut App) -> Task<Resul
     };
     let opening = gpui_kit::open_window(options, cx, |window, cx| {
         after_first_frame(window, on_first_frame);
-        cx.new(|_| CostView)
+        let follows_system = ui::follow_system(window, cx);
+        cx.new(|_| CostView {
+            _follows_system: follows_system,
+        })
     });
     cx.spawn(async move |_| {
         let (window, _) = opening.await.map_err(|error| OpenError(error.into()))?;
@@ -72,7 +77,7 @@ mod tests {
 
     #[gpui_kit::test]
     async fn draws_a_bar_for_each_day_in_proportion_to_its_cost(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::init);
         let window = cx.update(|cx| open(|| {}, cx)).await.expect("the window opens");
         let bar_fill: Background = cx.update(|cx| cx.theme().chart_2.into());
         let mut cx = VisualTestContext::from_window(window, cx);
@@ -102,7 +107,7 @@ mod tests {
 
     #[gpui_kit::test]
     async fn reports_the_first_frame_once_and_only_after_it(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::init);
         let reports = Rc::new(Cell::new(0));
         let on_first_frame = {
             let reports = reports.clone();
