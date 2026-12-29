@@ -3,12 +3,14 @@
 use std::{
     collections::VecDeque,
     future,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
 };
 
 use async_channel::{Receiver, Sender};
 use futures_lite::{StreamExt, future::Boxed, stream};
 use gpui_kit::{App, TestAppContext};
+use jiff::ZonedDateTime;
 use lustrum_model::{LiveSessionUpdate, LiveUpdate, ServiceStatus};
 use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, Request, RequestError, ServiceError};
 
@@ -18,6 +20,9 @@ use super::{Answering, Connector, Data, Link, Surroundings, Told};
 mod healthy;
 
 pub use healthy::healthy;
+
+/// 2026-12-29, 12:00 in London.
+pub const NOON: &str = "2026-12-29T12:00:00+00:00[Europe/London]";
 
 /// A service that runs, has nothing to report, and leaves every question but that for its status to the test.
 #[derive(Clone, Default)]
@@ -77,10 +82,12 @@ pub fn as_of(changed_at: i64) -> Freshness {
 }
 
 impl StandIn {
-    /// What the app gets instead of a service.
+    /// What the app gets instead of a service, at [`NOON`] and without a folder of its own.
     pub fn surroundings(&self) -> Surroundings {
         Surroundings {
             connector: self.connector(),
+            clock: Arc::new(|| NOON.parse().unwrap()),
+            state_folder: Arc::new(|| None),
         }
     }
 
@@ -306,6 +313,29 @@ impl Link for Connected {
 fn until_it_ends<T: Send + 'static>(messages: Receiver<Result<T, ClientError>>) -> Told<T> {
     let end = stream::once(Err(ClientError::Disconnected));
     Box::pin(Box::pin(messages).chain(end))
+}
+
+/// A clock that only the test moves.
+#[derive(Clone)]
+pub struct SetClock(Arc<Mutex<ZonedDateTime>>);
+
+impl SetClock {
+    pub fn at(time: &str) -> Self {
+        Self(Arc::new(Mutex::new(time.parse().unwrap())))
+    }
+
+    pub fn set(&self, time: &str) {
+        *self.0.lock().unwrap() = time.parse().unwrap();
+    }
+
+    pub fn clock(&self) -> super::Clock {
+        let time = self.0.clone();
+        Arc::new(move || time.lock().unwrap().clone())
+    }
+}
+
+pub fn in_folder(folder: PathBuf) -> super::StateFolder {
+    Arc::new(move || Some(folder.clone()))
 }
 
 /// Lets time pass, and everything happen that is due by then.

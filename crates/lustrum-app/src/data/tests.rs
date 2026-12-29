@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::TestAppContext;
 use lustrum_protocol::{ClientError, Hello, PROTOCOL_VERSION, ServiceError};

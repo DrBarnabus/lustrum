@@ -1,6 +1,7 @@
 //! What the pages show, and how it gets here from the service.
 
 mod connection;
+mod filter;
 mod link;
 mod pause;
 mod shown;
@@ -10,10 +11,15 @@ pub mod stand_in;
 mod tests;
 mod trouble;
 
+use std::sync::Arc;
+
 use gpui_kit::{App, AppContext, Entity};
+use jiff::ZonedDateTime;
+use lustrum_protocol::Home;
 
 use crate::navigation::Navigation;
 pub use connection::{Connection, ConnectionEvent, ConnectionState};
+pub use filter::{Chosen, Clock, Dates, FilterChanged, SharedFilter, Slice, StateFolder};
 pub use link::{Answering, Connector, Link, Told, own_service};
 pub use shown::{Place, Shown};
 pub use trouble::Trouble;
@@ -22,13 +28,18 @@ pub use trouble::Trouble;
 #[derive(Clone)]
 pub struct Surroundings {
     pub connector: Connector,
+    pub clock: Clock,
+    pub state_folder: StateFolder,
 }
 
 impl Surroundings {
-    /// Those of the program that runs. A debug build has no service unless `LUSTRUM_HOME` is set, so that it can't touch an installed copy.
+    /// Those of the program that runs. A debug build has neither a service nor a state folder unless `LUSTRUM_HOME` is
+    /// set, so that it can't touch an installed copy.
     pub fn own() -> Self {
         Self {
             connector: own_service(),
+            clock: Arc::new(ZonedDateTime::now),
+            state_folder: Arc::new(|| Home::read().and_then(|home| home.state_folder()).ok()),
         }
     }
 }
@@ -39,6 +50,7 @@ pub struct Data {
     pub navigation: Entity<Navigation>,
     pub shown: Entity<Shown>,
     pub connection: Entity<Connection>,
+    pub filter: Entity<SharedFilter>,
 }
 
 impl Data {
@@ -47,10 +59,18 @@ impl Data {
         let navigation = cx.new(|_| Navigation::new());
         let shown = cx.new(|cx| Shown::new(navigation.clone(), cx));
         let connection = cx.new(|cx| Connection::new(surroundings.connector, shown.clone(), cx));
+        let filter = cx.new(|cx| SharedFilter::new(surroundings.clock, surroundings.state_folder, cx));
+        cx.on_app_quit({
+            // The window may have gone by then, and everything that belongs to it.
+            let filter = filter.clone();
+            move |cx| filter.read(cx).finish_writing(cx)
+        })
+        .detach();
         Self {
             navigation,
             shown,
             connection,
+            filter,
         }
     }
 }

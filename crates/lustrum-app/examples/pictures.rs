@@ -56,6 +56,8 @@ fn open_app(options: WindowOptions, begins_on_session: bool, cx: &mut App) {
     // It must not find the service of an installed copy.
     let surroundings = Surroundings {
         connector: Arc::new(|| Box::pin(async { Err(ServiceError::Unreachable) })),
+        clock: Arc::new(|| jiff::Timestamp::UNIX_EPOCH.to_zoned_datetime(TimeZone::UTC)),
+        state_folder: Arc::new(|| None),
     };
     let data = Data::new(surroundings, cx);
     let opening = window::open(options, data, || {}, cx);
