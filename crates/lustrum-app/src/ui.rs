@@ -39,7 +39,7 @@ pub use link_list::{Link, LinkList};
 pub use message::Message;
 pub use navigation_list::{NavigationItem, NavigationList};
 pub use pop_up::PopUp;
-pub use scroll_area::scroll_area;
+pub use scroll_area::{bind_scroll_keys, scroll_area, with_scroll_keys};
 pub use scroll_into_view::ScrollIntoView;
 pub use scroll_on_focus::scroll_on_focus;
 pub use switch::Switch;

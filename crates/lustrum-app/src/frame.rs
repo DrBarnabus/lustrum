@@ -12,10 +12,10 @@ use lustrum_model::SessionKey;
 use crate::{
     data::Data,
     navigation::{GoBack, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
-    pages::{OverviewPage, SessionPage, SessionsPage, with_scroll_keys},
+    pages::{OverviewPage, SessionPage, SessionsPage},
     status_item::StatusItem,
     timeline::{Timeline, with_keys_of},
-    ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, top_bar},
+    ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, top_bar, with_scroll_keys},
 };
 
 pub struct Frame {
@@ -176,7 +176,10 @@ impl Frame {
                 Page::Sessions => content.child(self.sessions.clone()),
             });
         };
-        let area = with_scroll_keys(session, area.aria_label("Session").child(session.clone()));
+        let area = with_scroll_keys(
+            session.read(cx).scroll(),
+            area.aria_label("Session").child(session.clone()),
+        );
         match session.read(cx).timeline() {
             Some(timeline) => with_keys_of(timeline, area),
             None => area,

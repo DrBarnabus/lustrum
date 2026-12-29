@@ -8,9 +8,9 @@ mod words;
 use std::{collections::HashSet, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    App, AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
-    ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, TestSupportExt, Window, actions, canvas, div, point, prelude::FluentBuilder, px,
+    App, AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
+    Window, canvas, div, point, prelude::FluentBuilder, px,
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{Cost, Group, SessionDetail, SessionKey, SessionRequest, Timestamp};
@@ -31,27 +31,6 @@ const TIMELINE_PLACE: usize = 1;
 const LEAST_WIDTH_FOR_ONE_ROW: f32 = 1040.;
 /// How often the present moves on for a session that runs.
 const TICK: Duration = Duration::from_secs(5);
-
-actions!(lustrum, [ScrollUp, ScrollDown]);
-
-/// What stays in view from before `Page Up` or `Page Down`.
-const KEPT_IN_VIEW: Pixels = px(40.);
-
-pub(crate) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("pageup", ScrollUp, None),
-        KeyBinding::new("pagedown", ScrollDown, None),
-    ]);
-}
-
-/// Lets the keys that scroll the page reach it from everywhere in `element`, which has to contain whatever has the
-/// focus there.
-pub(crate) fn with_scroll_keys<E: InteractiveElement>(page: &Entity<SessionPage>, element: E) -> E {
-    let (up, down) = (page.clone(), page.clone());
-    element
-        .on_action(move |_: &ScrollUp, _, cx| up.update(cx, |page, cx| page.scroll_by_page(1., cx)))
-        .on_action(move |_: &ScrollDown, _, cx| down.update(cx, |page, cx| page.scroll_by_page(-1., cx)))
-}
 
 type Reveal = Rc<dyn Fn(&Path, &mut App)>;
 
@@ -130,6 +109,10 @@ impl SessionPage {
 
     pub fn session(&self) -> &SessionKey {
         &self.session
+    }
+
+    pub fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
     }
 
     pub fn timeline(&self) -> Option<&Entity<Timeline>> {
@@ -230,15 +213,6 @@ impl SessionPage {
                 });
             }
         }
-        cx.notify();
-    }
-
-    fn scroll_by_page(&mut self, pages: f32, cx: &mut Context<Self>) {
-        let step = (self.scroll.bounds().size.height - KEPT_IN_VIEW).max(KEPT_IN_VIEW);
-        let lowest = -self.scroll.max_offset().y;
-        let offset = self.scroll.offset();
-        let y = (offset.y + step * pages).max(lowest).min(px(0.));
-        self.scroll.set_offset(point(offset.x, y));
         cx.notify();
     }
 
