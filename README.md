@@ -2,7 +2,7 @@
 
 Simple, fast, local agent analytics for Claude Code: where did the time, tokens and money go?
 
-> **Status:** early development. Lustrum can be [installed](#installing), and shows its numbers in a desktop app and on the [command line](#reports).
+> **Status:** early development. Lustrum can be [installed](#installing), and shows its numbers in a [desktop app](#the-desktop-app) and on the [command line](#reports).
 
 Lustrum reads the session files Claude Code already writes and turns them into numbers you can explore.
 
@@ -10,7 +10,7 @@ Lustrum reads the session files Claude Code already writes and turns them into n
 - **`lustrum-app`**: a native desktop app built with [GPUI](https://gpui.rs).
 - **`lustrumd`**: a background service that collects the data and answers both.
 
-Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [show what a session did](#sessions), [list what was inefficient](#sessions), [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service). `lustrum-app` shows the same numbers in a window.
+Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [show what a session did](#sessions), [list what was inefficient](#sessions), [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service). `lustrum-app` [shows the same numbers in a window](#the-desktop-app), to click through from a total to the calls behind it.
 
 ## Principles
 
@@ -60,6 +60,22 @@ If the service fails after an upgrade, look at the latest [log](#folders) first:
 - **It doesn't say why the service stopped:** it may still be updating the database. Wait for some minutes, and run `lustrum service start`.
 - **It says that this version only supports an older schema version:** the database is fine, but comes from a newer Lustrum. Install that one again.
 - **It says that the database is damaged or could not be migrated:** to start again, run `lustrum service stop`, delete `lustrum.db`, `lustrum.db-wal`, `lustrum.db-shm` and `lustrum.db-journal` in the data folder, as far as they exist, and run `lustrum service start`. It then imports your sessions again. Claude Code deletes old sessions, so those that are gone from its folder by then are lost for good.
+
+## The desktop app
+
+Start Lustrum from the Start menu, from `~/Applications` on macOS, or from the applications of your Linux desktop. `lustrum-app` in a terminal opens the same window. It starts the service if it isn't running, and what it shows keeps up with your sessions. Light or dark follows your system.
+
+| Page | |
+|---|---|
+| Overview | Cost, tokens, active time, sessions and cache hit rate against the period before, the cost over time, breakdowns by project, model and subagent type, when you work, how many sessions ran at once, and which run now. A click on a headline number or a part of a chart opens the sessions behind it, and one on a row of a breakdown narrows the filter to that row. |
+| Sessions | Every session that the filter lets through, sorted by any column, with the most costly first |
+| A session | Opens from the list. It has the totals, a timeline of its threads with every turn, tool call and compaction and the size of the context, and below it the tools, the subagents and the [findings](#sessions). It also leads to the session's file, as long as Claude Code keeps it. |
+
+- **The filter** at the top applies to both pages: dates, projects, models, branches, worktrees, and sources if there is more than one. What is set shows as chips that you can remove, and it is there again at the next start. A session's page always shows the whole session.
+- **The timeline** zooms with `Ctrl` and the wheel, and moves sideways with `Shift` and the wheel. `Ctrl+0` shows the whole session again. A click on a call shows its numbers, and a click on a finding leads to the calls involved.
+- **Keys:** `Ctrl+K` goes to any page, project or session by name, `Ctrl+F` to the filter, and `Esc` back from a session. Hover over a control to see its key. On macOS it is `Cmd` instead of `Ctrl`.
+
+At the bottom left, the app says whether the service is up to date, importing, in trouble or out of reach. A click there names each problem and what to do about it.
 
 ## Sources and prices
 
