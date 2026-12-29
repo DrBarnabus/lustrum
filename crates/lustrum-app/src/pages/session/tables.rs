@@ -20,21 +20,21 @@ use crate::{
     wording::exact_cost,
 };
 
-const LEAST_WIDTH_OF_TOOLS: f32 = 460.;
+const LEAST_WIDTH_OF_TOOLS: f32 = 474.;
 const MOST_WIDTH_OF_TOOLS: f32 = 640.;
 const OF_PRICED_PART: &str = "of the priced part only";
 const MAY_INCLUDE_WAITING: &str = "May include waiting for permission or for earlier calls";
 const SUBAGENTS_WIDTH: f32 = 310.;
 const GROUPED_SUBAGENTS_WIDTH: f32 = 350.;
-const LEAST_WIDTH_OF_FINDINGS: f32 = 260.;
+const LEAST_WIDTH_OF_FINDINGS: f32 = 244.;
 
 pub fn tools(shown: &Shown, page: &SessionPage, cx: &App) -> impl IntoElement + use<> {
     let columns = [
         Column::text("Tool"),
         Column::number("Calls", px(53.)),
-        Column::number("Failed", px(58.)),
-        Column::number("p50", px(62.)),
-        Column::number("p95", px(62.)),
+        Column::number("Failed", px(54.)),
+        Column::number("p50", px(58.)),
+        Column::number("p95", px(58.)),
         Column::number("Total time", px(77.)),
         Column::number("Results", px(62.)),
     ];
