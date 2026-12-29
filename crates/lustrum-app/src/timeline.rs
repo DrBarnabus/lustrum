@@ -25,13 +25,13 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyView, App, Bounds, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, KeyBinding, Pixels, Point,
-    ScrollHandle, Task, TouchPhase, actions, point, px,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, KeyBinding, Pixels, Point,
+    ScrollHandle, TouchPhase, actions, point, px,
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{Involved, Rule, SessionDetail, ThreadId, Timestamp};
 
-use crate::navigation::main_modifier;
+use crate::{navigation::main_modifier, ui::hover::Hover};
 pub use drawing::ModelColours;
 use lanes::{Lanes, MOST_WITH_OWN_LANE};
 use layout::{Item, Layout, Unlisted};
@@ -235,7 +235,7 @@ pub struct Timeline {
     open_types: HashSet<Option<String>>,
     selection: Option<Selection>,
     selected: Option<Item>,
-    hover: Hover,
+    hover: Hover<Hit>,
     drag: Option<Drag>,
     swipe: Swipe,
     lanes_bounds: Bounds<Pixels>,
@@ -244,18 +244,7 @@ pub struct Timeline {
     lanes_focus: FocusHandle,
 }
 
-#[derive(Default)]
-struct Hover {
-    hit: Option<Hit>,
-    /// Still means the same when the session has changed, unlike the places in `hit`.
-    target: Option<Target>,
-    is_stale: bool,
-    pointer: Point<Pixels>,
-    text: Option<AnyView>,
-    is_due: bool,
-    opening: Option<Task<()>>,
-}
-
+/// Still means the same when the session has changed, unlike the places in a [`Hit`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     Item(Selection),
@@ -337,7 +326,7 @@ impl Timeline {
             open_types: HashSet::new(),
             selection: None,
             selected: None,
-            hover: Hover::default(),
+            hover: Hover::new(),
             drag: None,
             swipe: Swipe::default(),
             lanes_bounds: Bounds::default(),
@@ -351,11 +340,11 @@ impl Timeline {
 
     /// Replaces the session by a newer state of it. What is shown and selected stays.
     pub fn set_session(&mut self, session: Arc<SessionDetail>, now: Option<Timestamp>, cx: &mut Context<Self>) {
+        let pointed_at = self.hover.target().and_then(|hit| self.target(hit));
         self.layout = Layout::new(session, now);
         self.zoom.set_session(self.layout.time());
         self.arrange_lanes();
-        self.hover.hit = None;
-        self.hover.is_stale = true;
+        self.hover.renew(pointed_at.and_then(|target| self.find(&target)));
         self.selected = self
             .selection
             .as_ref()
@@ -418,7 +407,7 @@ impl Timeline {
     fn set_grouped(&mut self, is_grouped: bool, cx: &mut Context<Self>) {
         self.is_grouped = is_grouped;
         self.arrange_lanes();
-        self.close_hover_text();
+        self.hover.close_text();
         self.scroll_to(0.0);
         if let Some(item) = self.selected {
             self.reveal_lane(item);
@@ -432,7 +421,7 @@ impl Timeline {
             self.open_types.insert(group.subagent_type.clone());
         }
         self.arrange_lanes();
-        self.close_hover_text();
+        self.hover.close_text();
         cx.notify();
     }
 
@@ -537,7 +526,7 @@ impl Timeline {
         let before = self.zoom.clone();
         change(&mut self.zoom);
         if self.zoom != before {
-            self.forget_hover(cx);
+            self.hover.forget(cx);
             cx.notify();
         }
     }
@@ -562,20 +551,15 @@ impl Timeline {
         }
     }
 
-    fn forget_hover(&mut self, cx: &mut Context<Self>) {
-        if self.hover.target.is_some() {
-            cx.notify();
+    fn find(&self, target: &Target) -> Option<Hit> {
+        match target {
+            Target::Item(selection) => selection.find(&self.layout).map(Hit::Item),
+            Target::Group(subagent_type) => {
+                let mut groups = self.layout.groups().iter();
+                let group = groups.position(|group| group.subagent_type == *subagent_type);
+                group.map(Hit::ClosedGroup)
+            }
         }
-        self.hover = Hover {
-            pointer: self.hover.pointer,
-            ..Hover::default()
-        };
-    }
-
-    fn close_hover_text(&mut self) {
-        self.hover.text = None;
-        self.hover.is_due = false;
-        self.hover.opening = None;
     }
 
     fn shown_time(&self) -> Range<Timestamp> {

@@ -1,9 +1,9 @@
-use std::{ops::Range, rc::Rc, time::Duration};
+use std::ops::Range;
 
 use gpui_kit::{
-    AnyElement, AnyTooltip, App, Bounds, Context, CursorStyle, DispatchPhase, Div, ElementId, Entity, Hitbox,
-    HitboxBehavior, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PinchEvent, Pixels, Point, Render, Role, ScrollEvent, SharedString, Stateful,
+    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Div, ElementId, Entity, Hitbox, HitboxBehavior, Hsla,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, PinchEvent, Pixels, Point, Render, Role, ScrollEvent, SharedString, Stateful,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, canvas, component::scroll::Scrollbar, div, point,
     prelude::FluentBuilder, px,
 };
@@ -28,7 +28,9 @@ use super::{
 use crate::ui::{
     ActiveColours, Button, Colours, FocusRingInside, HoverText, Icon, Switch, TextStyles,
     drawing::{paint, square, whole_pixels},
-    focus_ring_around, hover_details, size,
+    focus_ring_around,
+    hover::{Hover, Hoverable, show_text, text_about},
+    hover_details, size,
 };
 
 const LABELS_WIDTH: Pixels = px(192.);
@@ -36,7 +38,6 @@ const OVERHANG: Pixels = px(4.);
 const GAP_AFTER_LABELS: Pixels = px(4.);
 const DETAILS_HEIGHT: Pixels = px(52.);
 const LEAST_DISTANCE_OF_TICKS: f32 = 90.0;
-const HOVER_DELAY: Duration = Duration::from_millis(300);
 const LEAST_DRAG: f32 = 3.0;
 const HANDLE_REACH: f32 = 7.0;
 const LEAST_REACH_OF_MIDDLE: f32 = 3.0;
@@ -48,6 +49,23 @@ enum Part {
     Axis,
     Lanes,
     Context,
+}
+
+impl Hoverable for Timeline {
+    type Target = Hit;
+
+    fn hover(&mut self) -> &mut Hover<Hit> {
+        &mut self.hover
+    }
+
+    fn target_at(&self, pointer: Point<Pixels>, window: &Window) -> Option<Hit> {
+        let scale_factor = window.scale_factor();
+        let axis = self.lanes_bounds;
+        let from_corner = pointer - axis.origin;
+        let scale = self.scale(axis, scale_factor);
+        let at = (from_corner.x.as_f32(), from_corner.y.as_f32());
+        hit(&self.layout, &self.lanes, &scale, scale_factor, at)
+    }
 }
 
 impl Render for Timeline {
@@ -578,19 +596,18 @@ impl Timeline {
         canvas(
             move |bounds, window, cx| {
                 let axis = axis_of(bounds, window.scale_factor());
-                let seen = window.content_mask().bounds.intersect(&bounds);
                 timeline.update(cx, |timeline, cx| match part {
                     Part::Strip => timeline.strip_bounds = axis,
                     Part::Lanes => {
-                        timeline.hover.is_stale |= timeline.lanes_bounds != axis;
                         timeline.lanes_bounds = axis;
-                        let is_in_sight = seen.contains(&timeline.hover.pointer);
-                        timeline.look_again(is_in_sight, window.scale_factor(), cx);
+                        if timeline.drag.is_none() {
+                            timeline.look_again(bounds, window, cx);
+                        }
                     }
                     Part::Axis | Part::Context => {}
                 });
                 if part == Part::Lanes {
-                    request_hover_text(&timeline, window, cx);
+                    explain(&timeline, window, cx);
                 }
                 (axis, window.insert_hitbox(bounds, HitboxBehavior::Normal))
             },
@@ -640,62 +657,8 @@ impl Timeline {
         Scale::new(self.zoom.shown(), width)
     }
 
-    fn hit(&self, pointer: Point<Pixels>, scale_factor: f32) -> Option<Hit> {
-        let axis = self.lanes_bounds;
-        let from_corner = pointer - axis.origin;
-        let scale = self.scale(axis, scale_factor);
-        let at = (from_corner.x.as_f32(), from_corner.y.as_f32());
-        hit(&self.layout, &self.lanes, &scale, scale_factor, at)
-    }
-
-    fn point_at(&mut self, pointer: Point<Pixels>, scale_factor: f32, cx: &mut Context<Self>) {
-        let hit = self.hit(pointer, scale_factor);
-        self.hover.pointer = pointer;
-        if hit != self.hover.hit {
-            self.hover_over(hit, cx);
-            return;
-        }
-        let depends_on_time = matches!(hit, Some(Hit::ClosedGroup(_)));
-        if depends_on_time && self.hover.text.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    fn hover_over(&mut self, hit: Option<Hit>, cx: &mut Context<Self>) {
-        let is_open = self.hover.text.is_some();
-        self.forget_hover(cx);
-        let Some(hit) = hit else { return };
-        self.hover.hit = Some(hit);
-        self.hover.target = self.target(hit);
-        cx.notify();
-        let delay = if is_open { Duration::ZERO } else { HOVER_DELAY };
-        self.hover.opening = Some(cx.spawn(async move |timeline, cx| {
-            cx.background_executor().timer(delay).await;
-            timeline
-                .update(cx, |timeline, cx| {
-                    timeline.hover.opening = None;
-                    timeline.hover.is_due = true;
-                    cx.notify();
-                })
-                .ok();
-        }));
-    }
-
-    fn look_again(&mut self, is_in_sight: bool, scale_factor: f32, cx: &mut Context<Self>) {
-        if self.drag.is_some() || !std::mem::take(&mut self.hover.is_stale) || self.hover.target.is_none() {
-            return;
-        }
-        let hit = self.hit(self.hover.pointer, scale_factor).filter(|_| is_in_sight);
-        if hit.and_then(|hit| self.target(hit)) == self.hover.target {
-            self.hover.hit = hit;
-            self.hover.text = None;
-        } else {
-            self.hover_over(hit, cx);
-        }
-    }
-
     pub(super) fn hover_text(&self) -> Option<(SharedString, Vec<(SharedString, SharedString)>)> {
-        match self.hover.hit? {
+        match self.hover.target()? {
             Hit::Item(item) => {
                 let details = Details::new(&self.layout, item, &self.zone)?;
                 Some((details.title.clone().into(), shared(details.values())))
@@ -705,7 +668,7 @@ impl Timeline {
                 let details = Details::of_group(group);
                 let axis = self.lanes_bounds;
                 let scale = self.scale(axis, 1.0);
-                let at = scale.time(f64::from((self.hover.pointer.x - axis.left()).as_f32())) as Timestamp;
+                let at = scale.time(f64::from((self.hover.pointer().x - axis.left()).as_f32())) as Timestamp;
                 let at_work = group.at_work.at(at).unwrap_or(0);
                 let time = clock(at, &self.zone, "%H:%M:%S");
                 let at_work = format!("{at_work} of {} at {time}", group.threads.len());
@@ -762,7 +725,7 @@ impl Timeline {
     }
 
     fn press(&mut self, pointer: Point<Pixels>, part: Part, cx: &mut Context<Self>) {
-        self.close_hover_text();
+        self.hover.close_text();
         self.drag = Some(match part {
             Part::Strip => self.press_strip(pointer, cx),
             Part::Axis | Part::Lanes | Part::Context => Drag::Axis {
@@ -832,7 +795,7 @@ impl Timeline {
                 if let Some(Drag::Axis { has_moved, .. }) = &mut self.drag {
                     *has_moved = true;
                 }
-                self.forget_hover(cx);
+                self.hover.forget(cx);
                 let share = share_of(pointer, self.lanes_bounds);
                 self.change_zoom(|zoom| zoom.hold(held_moment, share), cx);
                 self.scroll_to(-(scroll.y + moved.y).as_f32());
@@ -841,7 +804,7 @@ impl Timeline {
         }
     }
 
-    fn release(&mut self, pointer: Point<Pixels>, scale_factor: f32, cx: &mut Context<Self>) {
+    fn release(&mut self, pointer: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let drag = self.drag.take();
         cx.notify();
         let Some(Drag::Axis {
@@ -852,7 +815,8 @@ impl Timeline {
         else {
             return;
         };
-        match self.hit(pointer, scale_factor) {
+        self.point_at(pointer, window, cx);
+        match self.hover.target() {
             Some(Hit::Item(item)) => self.select_in_place(item, cx),
             Some(Hit::ClosedGroup(group)) => self.toggle_group(group, cx),
             None => self.let_go(cx),
@@ -875,7 +839,7 @@ impl Timeline {
                     Some(Grip::Middle) | None => CursorStyle::OpenHand,
                 }
             }
-            (_, Part::Lanes) if self.hover.hit.is_some() => CursorStyle::PointingHand,
+            (_, Part::Lanes) if self.hover.target().is_some() => CursorStyle::PointingHand,
             (_, Part::Axis | Part::Lanes | Part::Context) => CursorStyle::Arrow,
         }
     }
@@ -909,22 +873,15 @@ fn axis_of(bounds: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
     )
 }
 
-fn request_hover_text(timeline: &Entity<Timeline>, window: &mut Window, cx: &mut App) {
+fn explain(timeline: &Entity<Timeline>, window: &mut Window, cx: &mut App) {
     let hover = &timeline.read(cx).hover;
-    let pointer = hover.pointer;
-    if hover.is_due
-        && hover.text.is_none()
-        && let Some((title, values)) = timeline.read(cx).hover_text()
-    {
-        let text = hover_details(title, values, window, cx);
-        timeline.update(cx, |timeline, _| timeline.hover.text = Some(text));
-    }
-    if let Some(view) = timeline.read(cx).hover.text.clone() {
-        window.set_tooltip(AnyTooltip {
-            view,
-            mouse_position: pointer,
-            check_visible_and_update: Rc::new(|_, _, _| true),
-        });
+    let (hit, pointer) = (hover.explained(), hover.pointer());
+    let text = text_about(timeline, hit, window, cx, |_, window, cx| {
+        let (title, values) = timeline.read(cx).hover_text()?;
+        Some(hover_details(title, values, window, cx))
+    });
+    if let Some(text) = text {
+        show_text(text, pointer, window);
     }
 }
 
@@ -969,7 +926,6 @@ fn handle_mouse(timeline: &Entity<Timeline>, part: Part, hitbox: &Hitbox, window
             return;
         }
         let is_over = area.is_hovered(window);
-        let scale_factor = window.scale_factor();
         of_move.update(cx, |timeline, cx| match part {
             Part::Strip if is_over && timeline.drag.is_none() => cx.notify(),
             Part::Lanes if timeline.drag.is_some() && event.pressed_button.is_none() => {
@@ -977,23 +933,29 @@ fn handle_mouse(timeline: &Entity<Timeline>, part: Part, hitbox: &Hitbox, window
                 cx.notify();
             }
             Part::Lanes if timeline.drag.is_some() => timeline.drag_to(event.position, cx),
-            Part::Lanes if is_over => timeline.point_at(event.position, scale_factor, cx),
-            Part::Lanes => timeline.forget_hover(cx),
+            Part::Lanes if is_over => {
+                timeline.point_at(event.position, window, cx);
+                // What a closed group says depends on the time.
+                if matches!(timeline.hover.explained(), Some(Hit::ClosedGroup(_))) {
+                    timeline.hover.renew_text();
+                    cx.notify();
+                }
+            }
+            Part::Lanes => timeline.hover.forget(cx),
             Part::Strip | Part::Axis | Part::Context => {}
         });
     });
     if part == Part::Lanes {
         let of_exit = timeline.clone();
         window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| {
-            of_exit.update(cx, |timeline, cx| timeline.forget_hover(cx));
+            of_exit.update(cx, |timeline, cx| timeline.hover.forget(cx));
         });
         let of_release = timeline.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
-                let scale_factor = window.scale_factor();
                 of_release.update(cx, |timeline, cx| {
                     if timeline.drag.is_some() {
-                        timeline.release(event.position, scale_factor, cx);
+                        timeline.release(event.position, window, cx);
                     }
                 });
             }

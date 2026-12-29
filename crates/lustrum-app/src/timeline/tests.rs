@@ -28,11 +28,15 @@ struct Holder {
     timeline: Entity<Timeline>,
     scroll: ScrollHandle,
     elsewhere: FocusHandle,
+    is_hidden: bool,
     _subscription: Subscription,
 }
 
 impl Render for Holder {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.is_hidden {
+            return div().into_any_element();
+        }
         let page = div()
             .id("page")
             .size_full()
@@ -41,11 +45,12 @@ impl Render for Holder {
             .child(self.timeline.clone())
             .child(div().track_focus(&self.elsewhere).h(px(2000.)));
         // As the frame does around every page.
-        with_keys_of(&self.timeline, page.key_context(KEY_CONTEXT))
+        with_keys_of(&self.timeline, page.key_context(KEY_CONTEXT)).into_any_element()
     }
 }
 
 struct Page {
+    holder: Entity<Holder>,
     timeline: Entity<Timeline>,
     scroll: ScrollHandle,
     elsewhere: FocusHandle,
@@ -73,12 +78,15 @@ impl Page {
                     timeline,
                     scroll: ScrollHandle::new(),
                     elsewhere: cx.focus_handle(),
+                    is_hidden: false,
                     _subscription: subscription,
                 })
             })
         });
         let (window, holder) = opening.await.expect("the window opens");
+        let opened = holder.clone();
         let mut page = holder.read_with(cx, |holder, _| Self {
+            holder: opened,
             timeline: holder.timeline.clone(),
             scroll: holder.scroll.clone(),
             elsewhere: holder.elsewhere.clone(),
@@ -92,6 +100,14 @@ impl Page {
     fn draw(&mut self) {
         self.cx.run_until_parked();
         self.cx.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn hide(&mut self, is_hidden: bool) {
+        self.holder.update(&mut self.cx, |holder, cx| {
+            holder.is_hidden = is_hidden;
+            cx.notify();
+        });
+        self.draw();
     }
 
     fn press(&mut self, key: &str) {
@@ -213,7 +229,7 @@ impl Page {
     }
 
     fn texts_on_hover(&self) -> bool {
-        self.read(|timeline| timeline.hover.text.is_some())
+        self.read(|timeline| timeline.hover.shown().is_some())
     }
 }
 
@@ -888,6 +904,36 @@ async fn resting_on_a_call_shows_its_numbers(cx: &mut TestAppContext) {
     let nowhere = page.place(second(57), 200.0);
     page.point_at(nowhere);
     assert!(!page.texts_on_hover());
+}
+
+#[gpui_kit::test]
+async fn hover_text_does_not_outlast_a_time_in_which_the_timeline_was_hidden(cx: &mut TestAppContext) {
+    let mut page = Page::open(small(), cx).await;
+    let on_call = page.place(second(33), 30.0);
+    page.point_at(on_call);
+    page.rest();
+    assert!(page.texts_on_hover());
+
+    page.hide(true);
+    page.point_at(point(px(1.), px(1.)));
+    page.hide(false);
+    page.rest();
+    assert!(!page.texts_on_hover());
+
+    page.point_at(on_call);
+    page.rest();
+    assert!(page.texts_on_hover());
+}
+
+#[gpui_kit::test]
+async fn a_click_with_an_unsteady_hand_leaves_the_pointer_on_the_call(cx: &mut TestAppContext) {
+    let mut page = Page::open(small(), cx).await;
+    let on_call = page.place(second(33), 30.0);
+    page.point_at(on_call);
+    page.drag(on_call, on_call + point(px(1.), px(1.)));
+    assert_eq!(page.selected_call().as_deref(), Some("main-30"));
+    page.draw();
+    assert!(page.read(|timeline| timeline.hover.target().is_some()));
 }
 
 #[gpui_kit::test]

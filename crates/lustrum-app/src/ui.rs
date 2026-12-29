@@ -5,6 +5,7 @@ mod button;
 mod colours;
 pub mod drawing;
 mod focus_ring;
+pub mod hover;
 mod hover_text;
 mod icon;
 mod logo;

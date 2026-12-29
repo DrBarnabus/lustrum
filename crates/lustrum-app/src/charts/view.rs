@@ -1,10 +1,10 @@
-use std::{fmt::Debug, rc::Rc, time::Duration};
+use std::fmt::Debug;
 
 use gpui_kit::{
-    Action, AnyTooltip, AnyView, App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, Entity,
-    EventEmitter, FocusHandle, Hitbox, HitboxBehavior, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, Task, TestSupportExt, Window, canvas, div, point, px,
+    Action, AnyView, App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter,
+    FocusHandle, Hitbox, HitboxBehavior, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement,
+    Styled, TestSupportExt, Window, canvas, div, point, px,
 };
 use lustrum_model::Filter;
 
@@ -16,10 +16,10 @@ use super::{
 use crate::ui::{
     ActiveColours, ScrollIntoView, TextStyles,
     drawing::{Shape, paint, whole_pixels, width_of},
+    hover::{Hover, Hoverable, show_text, text_about},
     size,
 };
 
-const HOVER_DELAY: Duration = Duration::from_millis(300);
 const RING_RADIUS: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,20 +71,20 @@ pub struct Chart<F: Figure> {
     current: Option<F::Mark>,
     hover: Hover<F::Mark>,
     pressed: Option<F::Mark>,
-    /// The hover text that is shown, and what it is about.
-    text: Option<(F::Mark, AnyView)>,
     focus: FocusHandle,
 }
 
-struct Hover<M> {
-    mark: Option<M>,
-    pointer: Point<Pixels>,
-    is_over_chart: bool,
-    /// The pointer has rested on it for long enough.
-    is_due: bool,
-    /// What the pointer is on may have changed without it moving.
-    is_stale: bool,
-    opening: Option<Task<()>>,
+impl<F: Figure> Hoverable for Chart<F> {
+    type Target = F::Mark;
+
+    fn hover(&mut self) -> &mut Hover<F::Mark> {
+        &mut self.hover
+    }
+
+    fn target_at(&self, pointer: Point<Pixels>, _: &Window) -> Option<F::Mark> {
+        let from_corner = pointer - self.bounds.origin;
+        self.picture.at(from_corner.x.as_f32(), from_corner.y.as_f32())
+    }
 }
 
 impl<F: Figure> Chart<F> {
@@ -94,16 +94,8 @@ impl<F: Figure> Chart<F> {
             picture: Picture::default(),
             bounds: Bounds::default(),
             current: None,
-            hover: Hover {
-                mark: None,
-                pointer: Point::default(),
-                is_over_chart: false,
-                is_due: false,
-                is_stale: false,
-                opening: None,
-            },
+            hover: Hover::new(),
             pressed: None,
-            text: None,
             focus: cx.focus_handle(),
         }
     }
@@ -117,9 +109,7 @@ impl<F: Figure> Chart<F> {
         let same = |mark: Option<F::Mark>| figure.same(&self.figure, mark?);
         self.current = self.current.and_then(|mark| figure.stop_after(&self.figure, mark));
         self.pressed = same(self.pressed);
-        self.hover.mark = same(self.hover.mark);
-        self.hover.is_stale = true;
-        self.text = None;
+        self.hover.renew(same(self.hover.target()));
         // The mouse may do something before the new figure is drawn.
         self.picture.places.retain_mut(|place| {
             let mark = same(Some(place.mark));
@@ -168,68 +158,16 @@ impl<F: Figure> Chart<F> {
             colours: cx.colours(),
             measure: &measure,
         });
-        self.hover.is_stale |= self.bounds != bounds;
         self.bounds = bounds;
         // Otherwise the focus would move to whatever comes first in the next figure.
         self.current = self.stop(window).or(self.current);
-    }
-
-    fn mark_at(&self, pointer: Point<Pixels>) -> Option<F::Mark> {
-        let from_corner = pointer - self.bounds.origin;
-        self.picture.at(from_corner.x.as_f32(), from_corner.y.as_f32())
-    }
-
-    fn point_at(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
-        self.hover.pointer = pointer;
-        self.hover.is_over_chart = true;
-        self.hover_over(self.mark_at(pointer), cx);
-    }
-
-    fn stop_pointing(&mut self, cx: &mut Context<Self>) {
-        self.hover.is_over_chart = false;
-        self.hover_over(None, cx);
-    }
-
-    fn hover_over(&mut self, mark: Option<F::Mark>, cx: &mut Context<Self>) {
-        if self.hover.mark == mark {
-            return;
-        }
-        self.hover.mark = mark;
-        self.hover.opening = None;
-        cx.notify();
-        if mark.is_none() {
-            self.hover.is_due = false;
-        } else if !self.hover.is_due {
-            self.hover.opening = Some(cx.spawn(async move |chart, cx| {
-                cx.background_executor().timer(HOVER_DELAY).await;
-                chart
-                    .update(cx, |chart, cx| {
-                        chart.hover.is_due = true;
-                        cx.notify();
-                    })
-                    .ok();
-            }));
-        }
-    }
-
-    /// After something has changed without the pointer moving.
-    fn look_again(&mut self, is_in_sight: bool, window: &Window, cx: &mut Context<Self>) {
-        // While the chart was hidden, it wasn't told of the pointer.
-        if self.hover.pointer != window.mouse_position() {
-            self.stop_pointing(cx);
-            return;
-        }
-        if std::mem::take(&mut self.hover.is_stale) && self.hover.is_over_chart {
-            let mark = self.mark_at(self.hover.pointer).filter(|_| is_in_sight);
-            self.hover_over(mark, cx);
-        }
     }
 
     fn explained(&self, window: &Window) -> Option<F::Mark> {
         if window.last_input_was_keyboard() {
             self.stop(window)
         } else {
-            self.hover.mark.filter(|_| self.hover.is_due)
+            self.hover.explained()
         }
     }
 
@@ -260,7 +198,7 @@ impl<F: Figure> Chart<F> {
     }
 
     pub fn explained_name(&self) -> Option<String> {
-        self.text.as_ref().map(|(mark, _)| self.figure.name(*mark))
+        self.hover.shown().map(|mark| self.figure.name(mark))
     }
 }
 
@@ -340,10 +278,9 @@ fn drawing<F: Figure>(chart: Entity<Chart<F>>) -> impl IntoElement {
             let seen = window.content_mask().bounds.intersect(&bounds);
             chart.update(cx, |chart, cx| {
                 chart.draw(bounds, window, cx);
-                let is_in_sight = seen.contains(&chart.hover.pointer);
-                chart.look_again(is_in_sight, window, cx);
+                chart.look_again(bounds, window, cx);
             });
-            show_text(&chart, &seen, window, cx);
+            explain(&chart, &seen, window, cx);
             window.insert_hitbox(bounds, HitboxBehavior::Normal)
         },
         move |_, hitbox, window, cx| {
@@ -358,36 +295,24 @@ fn drawing<F: Figure>(chart: Entity<Chart<F>>) -> impl IntoElement {
     .size_full()
 }
 
-fn show_text<F: Figure>(chart: &Entity<Chart<F>>, seen: &Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+fn explain<F: Figure>(chart: &Entity<Chart<F>>, seen: &Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let is_by_keyboard = window.last_input_was_keyboard();
-    let explained = chart.read(cx).explained(window).and_then(|mark| {
+    let mark = chart.read(cx).explained(window);
+    let ring = mark.and_then(|mark| {
         let chart = chart.read(cx);
-        let ring = chart.picture.ring(mark)?.bounds(chart.bounds.origin);
-        (!is_by_keyboard || ring.intersects(seen)).then_some((mark, ring))
+        Some(chart.picture.ring(mark)?.bounds(chart.bounds.origin))
     });
-    let Some((mark, ring)) = explained else {
-        chart.update(cx, |chart, _| chart.text = None);
-        return;
-    };
-    let shown = chart.read(cx).text.as_ref();
-    let view = match shown.filter(|(shown, _)| *shown == mark) {
-        Some((_, view)) => view.clone(),
-        None => {
-            let view = chart.read(cx).figure.details(mark).view(window, cx);
-            chart.update(cx, |chart, _| chart.text = Some((mark, view.clone())));
-            view
-        }
-    };
-    let position = if is_by_keyboard {
-        beside(ring, &view, window, cx)
+    let ring = ring.filter(|ring| !is_by_keyboard || ring.intersects(seen));
+    let text = text_about(chart, ring.and(mark), window, cx, |mark, window, cx| {
+        Some(chart.read(cx).figure.details(mark).view(window, cx))
+    });
+    let Some((text, ring)) = text.zip(ring) else { return };
+    let pointer = if is_by_keyboard {
+        beside(ring, &text, window, cx)
     } else {
-        chart.read(cx).hover.pointer
+        chart.read(cx).hover.pointer()
     };
-    window.set_tooltip(AnyTooltip {
-        view,
-        mouse_position: position,
-        check_visible_and_update: Rc::new(|_, _, _| true),
-    });
+    show_text(text, pointer, window);
 }
 
 /// GPUI puts a text right of the pointer if there is room, and otherwise left of it.
@@ -401,7 +326,7 @@ fn beside(mark: Bounds<Pixels>, text: &AnyView, window: &mut Window, cx: &mut Ap
 }
 
 fn handle_mouse<F: Figure>(chart: &Entity<Chart<F>>, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
-    let pointed_at = chart.read(cx).hover.mark;
+    let pointed_at = chart.read(cx).hover.target();
     if pointed_at.is_some_and(|mark| chart.read(cx).is_clickable(mark)) {
         window.set_cursor_style(CursorStyle::PointingHand, hitbox);
     }
@@ -413,20 +338,20 @@ fn handle_mouse<F: Figure>(chart: &Entity<Chart<F>>, hitbox: &Hitbox, window: &m
         let is_over = area.is_hovered(window);
         of_move.update(cx, |chart, cx| {
             if is_over {
-                chart.point_at(event.position, cx);
+                chart.point_at(event.position, window, cx);
             } else {
-                chart.stop_pointing(cx);
+                chart.hover.forget(cx);
             }
         });
     });
     let of_exit = chart.clone();
     window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| {
-        of_exit.update(cx, |chart, cx| chart.stop_pointing(cx));
+        of_exit.update(cx, |chart, cx| chart.hover.forget(cx));
     });
     let (of_press, area) = (chart.clone(), hitbox.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && area.is_hovered(window) {
-            of_press.update(cx, |chart, _| chart.pressed = chart.mark_at(event.position));
+            of_press.update(cx, |chart, _| chart.pressed = chart.target_at(event.position, window));
         }
     });
     let (of_release, area) = (chart.clone(), hitbox.clone());
@@ -437,7 +362,7 @@ fn handle_mouse<F: Figure>(chart: &Entity<Chart<F>>, hitbox: &Hitbox, window: &m
         let is_over = area.is_hovered(window);
         of_release.update(cx, |chart, cx| {
             let pressed = chart.pressed.take().filter(|_| is_over);
-            if let Some(mark) = pressed.filter(|mark| chart.mark_at(event.position) == Some(*mark)) {
+            if let Some(mark) = pressed.filter(|mark| chart.target_at(event.position, window) == Some(*mark)) {
                 chart.click(mark, cx);
             }
         });
