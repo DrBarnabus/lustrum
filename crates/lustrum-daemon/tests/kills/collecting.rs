@@ -20,7 +20,7 @@ use crate::{
     answers::{Answers, State},
     campaign,
     checks::{assert_sound, duplicate},
-    clients::{Clients, Said, now},
+    clients::{Clients, now},
     facts::Facts,
     lustrumd::{PATIENCE, rebuild_reason, wait_closely},
     platform::Process,
@@ -47,9 +47,6 @@ const LATEST_AFTER_A_START: Duration = Duration::from_millis(150);
 const DATABASES_FOR_AN_UNFINISHED_FILE: u32 = 3;
 /// How many more databases are tried for something that hasn't happened yet.
 const EXTRA_DATABASES: u32 = 10;
-
-/// How much of what the clients said is told after a failure.
-const LAST_WORDS: usize = 10;
 
 const TAKES_UP: &str = "config.toml has changed, and is taken up";
 const HAS_TAKEN_UP: &str = "the changed configuration is in use";
@@ -347,7 +344,13 @@ impl<'a> Collection<'a> {
     /// They stop the service that runs.
     fn finish_clients(&mut self) {
         let began = now();
-        let last_words = self.clients.take().map(Clients::finish);
+        let (last_words, have_ended) = self.clients.take().map_or((Vec::new(), true), Clients::finish);
+        if !have_ended {
+            for said in &last_words {
+                self.answers.keep_last_words(said);
+            }
+            panic!("the clients don't end");
+        }
         let state = state_of(&self.home);
         // One that was still starting when they gave it up can't have been stopped by them.
         wait_closely("no lustrumd runs any more", || {
@@ -358,7 +361,7 @@ impl<'a> Collection<'a> {
             is_gone
         });
         self.answers.ends.push((began, now()));
-        self.answers.hear(last_words.into_iter().flatten());
+        self.answers.hear(last_words.into_iter());
         self.hear_of_running();
     }
 
@@ -808,14 +811,12 @@ impl Drop for Collection<'_> {
                 self.folder.path().display(),
                 self.home.keep().display()
             );
-            let said = self.clients.iter().flat_map(Clients::said_so_far);
-            let connections: Vec<_> = said
-                .filter(|said| matches!(said, Said::Connected(_) | Said::Failed { .. } | Said::Stopped))
-                .collect();
-            let latest = connections.len().saturating_sub(LAST_WORDS);
+            for said in self.clients.iter().flat_map(Clients::said_so_far) {
+                self.answers.keep_last_words(&said);
+            }
             eprintln!(
                 "The last that its clients said about their connections: {:#?}",
-                &connections[latest..]
+                self.answers.last_words
             );
         }
     }

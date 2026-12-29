@@ -565,19 +565,20 @@ impl Clients {
         self.said.try_iter()
     }
 
-    /// Has them stop the service and end. One that never gets an answer keeps them from it. Returns what they still said.
-    pub fn finish(mut self) -> Vec<Said> {
+    /// Has them stop the service and end. One that never gets an answer keeps them from it. Returns what they still said,
+    /// and whether they ended.
+    pub fn finish(mut self) -> (Vec<Said>, bool) {
         self.input = None;
         let mut last_words = Vec::new();
         loop {
             match self.said.recv_timeout(PATIENCE) {
                 Ok(said) => last_words.push(said),
                 Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => panic!("the clients don't end"),
+                Err(RecvTimeoutError::Timeout) => return (last_words, false),
             }
         }
         assert!(self.process.wait().unwrap().success());
-        last_words
+        (last_words, true)
     }
 }
 

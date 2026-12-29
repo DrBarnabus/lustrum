@@ -27,6 +27,8 @@ const TIME_TO_HEAR: Timestamp = 60_000;
 /// How many answers are worked out again after each kill.
 const MOST_COMPARED: usize = 6;
 const STATES_KEPT: usize = 3;
+/// How much of what the clients said about their connections is told after a failure.
+const LAST_WORDS: usize = 10;
 /// How many kinds of requests get an answer.
 const ANSWERED_REQUESTS: usize = 11;
 
@@ -163,6 +165,8 @@ pub struct Answers {
     pub costs: BTreeSet<Option<u64>>,
     /// When `config.toml` couldn't be understood.
     pub unfinished_files: Vec<Period>,
+    /// About their connections, the latest last.
+    pub last_words: VecDeque<Said>,
     pub tally: Tally,
 }
 
@@ -233,6 +237,7 @@ impl Answers {
         self.waiting.clear();
         self.ends.clear();
         self.unfinished_files.clear();
+        self.last_words.clear();
     }
 
     /// To be told as soon as nobody can have heard anything about a later state.
@@ -243,8 +248,26 @@ impl Answers {
         }
     }
 
+    /// Checks nothing, so it can also be used after a failure.
+    pub fn keep_last_words(&mut self, said: &Said) {
+        let is_about_connection = match said {
+            Said::Connected(_) | Said::Stopped => true,
+            Said::Failed { problem, .. } => !matches!(
+                problem,
+                Problem::Superseded | Problem::UnknownSession | Problem::Preparing
+            ),
+            Said::Answered(_) | Said::ToldOfChange | Said::ToldOfRunning(_) => false,
+        };
+        if is_about_connection {
+            self.last_words.push_back(said.clone());
+            let surplus = self.last_words.len().saturating_sub(LAST_WORDS);
+            self.last_words.drain(..surplus);
+        }
+    }
+
     pub fn hear(&mut self, said: impl Iterator<Item = Said>) {
         for said in said {
+            self.keep_last_words(&said);
             match said {
                 Said::Connected(_) => self.tally.connections += 1,
                 Said::ToldOfChange => self.tally.notices += 1,
