@@ -5044,6 +5044,7 @@ dependencies = [
  "lustrum-dataset",
  "lustrum-model",
  "lustrum-prices",
+ "lustrum-protocol",
  "lustrum-query",
  "lustrum-store",
  "rusqlite",

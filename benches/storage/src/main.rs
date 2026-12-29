@@ -1,6 +1,7 @@
-//! Measures the storage from end to end on the standard dataset, or the first import of a real Claude Code folder, and
-//! prints what it finds as Markdown.
+//! Measures the storage from end to end on the standard dataset, the desktop app on the same, or the first import of a
+//! real Claude Code folder, and prints what it finds as Markdown.
 
+mod app;
 mod dataset;
 mod error;
 mod events;
@@ -8,6 +9,7 @@ mod first_import;
 mod home;
 mod ids;
 mod import;
+mod interruption;
 mod live;
 mod lustrumd;
 mod machine;
@@ -25,6 +27,7 @@ use lustrum_daemon::DataFolder;
 use lustrum_dataset::{DEFAULT_EVENTS, Spec};
 use lustrum_model::Timestamp;
 
+use app::Windows;
 use dataset::Scratch;
 use error::Error;
 use events::EventsByDay;
@@ -62,25 +65,29 @@ enum Mode {
         #[arg(long)]
         folder: Option<PathBuf>,
     },
+    /// Measures how long the desktop app takes to start, and to change its page or filter, and prints Markdown.
+    App {
+        #[arg(value_enum, default_value_t = Windows::Hidden)]
+        windows: Windows,
+    },
     #[command(name = profile::MODE, hide = true)]
     Profile { data_folder: PathBuf },
 }
 
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    let spec = Spec {
+        seed: arguments.seed,
+        events: arguments.events,
+        end: END,
+    };
     let result = match arguments.mode {
         Some(Mode::Profile { data_folder }) => profile::answer_with_profiles(&DataFolder::new(data_folder)),
         Some(Mode::FirstImport { samples, folder }) => {
             Programs::find().and_then(|programs| first_import::run(&programs, folder.as_deref(), samples.max(1)))
         }
-        None => {
-            let spec = Spec {
-                seed: arguments.seed,
-                events: arguments.events,
-                end: END,
-            };
-            run(spec, arguments.samples.max(1))
-        }
+        Some(Mode::App { windows }) => app::run(windows, spec),
+        None => run(spec, arguments.samples.max(1)),
     };
     let Err(error) = result else {
         return ExitCode::SUCCESS;
@@ -102,7 +109,11 @@ impl Programs {
     }
 
     fn lustrumd(&self) -> PathBuf {
-        self.0.join("lustrumd").with_extension(env::consts::EXE_EXTENSION)
+        self.program("lustrumd")
+    }
+
+    fn program(&self, name: &str) -> PathBuf {
+        self.0.join(name).with_extension(env::consts::EXE_EXTENSION)
     }
 
     /// Where the benchmarks keep their own files.

@@ -12,11 +12,8 @@ use lustrum_model::{PriceOrigin, Source, SourceState};
 use lustrum_prices::PriceFile;
 use lustrum_store::Store;
 
-use super::{
-    interruption::Interruption,
-    transcripts::{self, Transcripts},
-};
-use crate::{dataset::empty_folder, error::Error, memory};
+use super::transcripts::{self, Transcripts};
+use crate::{dataset::empty_folder, error::Error, interruption::Interruption, memory};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Step {

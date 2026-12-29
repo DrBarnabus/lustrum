@@ -1,7 +1,6 @@
 //! Measures the first import of a real Claude Code folder. The folder is only read, and nothing that it holds is
 //! printed.
 
-mod interruption;
 mod report;
 mod steps;
 #[cfg(test)]
@@ -17,8 +16,7 @@ use std::{
 use lustrum_daemon::{Config, Environment};
 use lustrum_model::Source;
 
-use crate::{Programs, dataset::Scratch, error::Error, machine};
-use interruption::Interruption;
+use crate::{Programs, dataset::Scratch, error::Error, interruption::Interruption, machine};
 use steps::{Step, Storing};
 use transcripts::{CAN_DROP_FROM_CACHE, Transcripts};
 use whole::Whole;

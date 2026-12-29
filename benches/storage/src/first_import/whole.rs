@@ -12,11 +12,12 @@ use lustrum_daemon::DataFolder;
 use lustrum_model::Source;
 use rusqlite::{Connection, OpenFlags};
 
-use super::{interruption::Interruption, transcripts::Transcripts};
+use super::transcripts::Transcripts;
 use crate::{
     dataset::empty_folder,
     error::Error,
-    lustrumd::Lustrumd,
+    interruption::Interruption,
+    lustrumd::{Running, configuration},
     memory::{self, Watched},
 };
 
@@ -44,7 +45,7 @@ pub fn import(
     let database = DataFolder::new(home.join("data")).database();
 
     let started = Instant::now();
-    let mut lustrumd = Lustrumd::start(program, home)?;
+    let mut lustrumd = Running::lustrumd(program, home)?;
     let id = lustrumd.id();
     let (stored, used) = memory::watch(
         || Some(id),
@@ -63,12 +64,6 @@ pub fn import(
         events,
         used,
     })
-}
-
-/// Escaped as JSON, a string means the same in TOML.
-fn configuration(source: &Source) -> Result<String, Error> {
-    let [name, path] = [&source.name, &source.path].map(serde_json::to_string);
-    Ok(format!("[[source]]\nname = {}\npath = {}\n", name?, path?))
 }
 
 pub fn open(database: &Path) -> Result<Connection, Error> {

@@ -8,7 +8,7 @@ use std::{
 
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
-use crate::{error::Error, lustrumd::Lustrumd, output::mebibytes};
+use crate::{error::Error, lustrumd::Running, output::mebibytes};
 
 const TIME_BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 const TIME_TO_SETTLE: Duration = Duration::from_secs(5);
@@ -105,7 +105,7 @@ pub fn watch<T>(
 
 /// The memory of `lustrumd` some seconds after it started, with nothing asked of it.
 pub fn of_idle_lustrumd(program: &Path, home: &Path) -> Result<Memory, Error> {
-    let lustrumd = Lustrumd::start(program, home)?;
+    let lustrumd = Running::lustrumd(program, home)?;
     thread::sleep(TIME_TO_SETTLE);
     let (memory, _) =
         look_at(&mut System::new()?, lustrumd.id()).ok_or(Error::Unexpected("lustrumd stopped while idle"))?;

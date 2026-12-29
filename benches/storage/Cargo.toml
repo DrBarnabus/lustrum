@@ -21,6 +21,7 @@ lustrum-daemon.workspace = true
 lustrum-dataset.workspace = true
 lustrum-model.workspace = true
 lustrum-prices.workspace = true
+lustrum-protocol = { workspace = true, features = ["connection"] }
 lustrum-query.workspace = true
 lustrum-store.workspace = true
 rusqlite.workspace = true

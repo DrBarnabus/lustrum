@@ -7,6 +7,14 @@ pub const TIMING_COLUMNS: [&str; 4] = ["Samples", "Median", "p95", "Longest"];
 #[derive(Debug, Clone, Default)]
 pub struct Timings(Vec<Duration>);
 
+impl FromIterator<Duration> for Timings {
+    fn from_iter<T: IntoIterator<Item = Duration>>(times: T) -> Self {
+        let mut times: Vec<_> = times.into_iter().collect();
+        times.sort_unstable();
+        Self(times)
+    }
+}
+
 impl Timings {
     pub fn add(&mut self, time: Duration) {
         let position = self.0.partition_point(|other| *other <= time);
@@ -22,7 +30,7 @@ impl Timings {
     }
 
     /// The smallest time that at least this share of the samples don't exceed.
-    fn percentile(&self, percent: usize) -> Duration {
+    pub fn percentile(&self, percent: usize) -> Duration {
         let rank = (self.0.len() * percent).div_ceil(100);
         self.0.get(rank.saturating_sub(1)).copied().unwrap_or_default()
     }

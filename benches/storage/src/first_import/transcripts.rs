@@ -10,8 +10,7 @@ use std::{
 use lustrum_collect::claude_code::{Collected, Collector, Scope};
 use lustrum_model::Source;
 
-use super::interruption::Interruption;
-use crate::error::Error;
+use crate::{error::Error, interruption::Interruption};
 
 /// Whether [`Transcripts::drop_from_cache`] does anything. macOS needs administrator rights for it.
 pub const CAN_DROP_FROM_CACHE: bool = cfg!(any(windows, target_os = "linux"));

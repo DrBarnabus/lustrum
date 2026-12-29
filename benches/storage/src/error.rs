@@ -3,6 +3,7 @@ use std::{error::Error as _, io};
 use lustrum_collect::{UnreachableSource, claude_code::CollectError};
 use lustrum_daemon::{ConfigError, FolderError, RequestError};
 use lustrum_prices::PriceFileError;
+use lustrum_protocol::ClientError;
 use lustrum_query::{QueryError, ReplicaError};
 use lustrum_store::{OpenError, ReadError, WriteError};
 
@@ -19,6 +20,8 @@ pub enum Error {
     Write(#[from] WriteError),
     #[error(transparent)]
     Request(#[from] RequestError),
+    #[error(transparent)]
+    Client(#[from] ClientError),
     #[error(transparent)]
     Copy(#[from] ReplicaError),
     #[error(transparent)]
