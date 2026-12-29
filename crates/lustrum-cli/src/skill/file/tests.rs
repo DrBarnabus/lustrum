@@ -274,9 +274,10 @@ fn a_file_by_somebody_else_or_with_an_edit_is_left_alone() {
 
 #[test]
 fn what_follows_the_most_that_is_read_is_noticed() {
-    let last_line = "<!-- Lustrum's, unless edited: b6da7175941f359c -->\n";
-    let body = "-".repeat(MOST_BYTES as usize - last_line.len() - 1);
-    let longest = format!("{body}\n{last_line}");
+    let length_of_last_line = text::last_line_for(b"").len();
+    let body = "-".repeat(MOST_BYTES as usize - length_of_last_line - 1) + "\n";
+    let longest = body.clone() + &text::last_line_for(body.as_bytes());
+    assert_eq!(longest.len() as u64, MOST_BYTES);
 
     let source = Source::holding(format!("{longest}My own notes.\n"));
     assert_left_alone(&source, &source.file(), Obstacle::NotOwnOrEdited);
@@ -465,6 +466,33 @@ fn nothing_is_left_behind_if_the_skill_cannot_be_written() {
         assert!(matches!(result, Err(Problem::Failed("written", ..))), "{result:?}");
         assert_eq!(source.everything(), before);
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_new_file_that_a_program_keeps_says_what_is_wrong() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_SHARE_READ_AND_WRITE: u32 = 3;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
+    let source = Source::with_skills();
+    let mut open = None;
+
+    let result = install_with(&found(source.path()).unwrap(), &text(), |folder, text| {
+        let new = write_beside(folder, text)?;
+        let mut options = File::options();
+        options.read(true).share_mode(FILE_SHARE_READ_AND_WRITE);
+        open = Some(options.open(&new)?);
+        Ok(new)
+    });
+
+    let Err(Problem::Failed("written", _, error)) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(error.raw_os_error(), Some(ERROR_SHARING_VIOLATION), "{error}");
+    assert!(!source.file().exists());
+    drop(open);
 }
 
 #[test]

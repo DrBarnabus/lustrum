@@ -318,7 +318,6 @@ mod tests {
         }
     }
 
-    /// Of these groups, each with the same totals.
     fn of_usage(by: By, groups: Vec<Group>, of_each: Totals, total: Totals, limit: usize) -> Report {
         let rows = groups.into_iter().map(|group| UsageRow { group, totals: of_each });
         let usage = lustrum_model::Report::Usage(UsageReport {
@@ -401,7 +400,7 @@ mod tests {
             let table = table(&importing(By::Tool, tools));
             let cells = table.rows.into_iter().next().unwrap();
             let cells: Vec<_> = cells.into_iter().map(|(_, cell)| cell).collect();
-            (format!("{:?}", table.columns).contains("unfinished"), cells)
+            (table.columns.contains(&Column::number("unfinished")), cells)
         };
         let finished = ToolTotals {
             calls: 3,
@@ -439,7 +438,7 @@ mod tests {
 
             let table = table(&report);
 
-            assert_eq!(format!("{:?}", table.columns).contains("unpriced"), are_said);
+            assert_eq!(table.columns.contains(&Column::number("unpriced")), are_said);
             assert!(table.rows.iter().all(|row| row.len() == table.columns.len()));
             let is_warned_of = lines(&report).iter().any(|line| line.contains("no known price"));
             assert_eq!(is_warned_of, are_said);
@@ -467,8 +466,8 @@ mod tests {
 
             let expected: Vec<_> = names.iter().map(|name| Column::text(name)).collect();
             let (texts, numbers) = table.columns.split_at(names.len());
-            assert_eq!(format!("{texts:?}"), format!("{expected:?}"));
-            assert_eq!(format!("{:?}", numbers[0]), format!("{:?}", Column::number("cost")));
+            assert_eq!(texts, expected);
+            assert_eq!(numbers[0], Column::number("cost"));
             assert!(table.rows.iter().all(|row| row.len() == table.columns.len()), "{by:?}");
         }
     }

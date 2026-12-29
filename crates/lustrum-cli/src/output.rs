@@ -63,7 +63,7 @@ pub struct Table {
     pub limit_shows_more: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
     name: &'static str,
     is_number: bool,

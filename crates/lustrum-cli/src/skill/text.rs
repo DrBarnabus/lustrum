@@ -56,7 +56,7 @@ impl Edition {
 }
 
 /// Every version has to write and accept this same line, or it takes the skill of another one for somebody else's.
-fn last_line_for(body: &[u8]) -> String {
+pub(super) fn last_line_for(body: &[u8]) -> String {
     let hash = Sha256::digest(body);
     let checksum: String = hash
         .iter()

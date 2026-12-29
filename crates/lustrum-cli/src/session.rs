@@ -527,7 +527,7 @@ mod tests {
             let table = tables(detail).pop().unwrap();
 
             assert_eq!(is_warned_of, are_said);
-            assert_eq!(format!("{:?}", table.columns).contains("unpriced"), are_said);
+            assert_eq!(table.columns.contains(&Column::number("unpriced")), are_said);
             assert!(table.rows.iter().all(|row| row.len() == table.columns.len()));
         }
     }
