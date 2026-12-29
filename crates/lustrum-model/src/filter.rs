@@ -147,5 +147,7 @@ mod tests {
         for other in [json!(24), json!(-1), json!(9.5), json!("9")] {
             assert!(serde_json::from_value::<Hour>(other.clone()).is_err(), "{other}");
         }
+        let refused = serde_json::from_value::<Hour>(json!(24)).unwrap_err();
+        assert_eq!(refused.to_string(), "24 is not an hour from 0 to 23");
     }
 }
