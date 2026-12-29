@@ -41,7 +41,7 @@ fn theme_of(mode: ThemeMode, colours: &Colours, font: Option<SharedString>) -> T
 /// GPUI Kit derives those that aren't set from these.
 fn components_colours(colours: &Colours) -> ThemeConfigColors {
     let [blue, orange, teal, ochre, violet, ..] = colours.data;
-    let mut theme = colours_with_blue(colours.accent);
+    let mut theme = colours_with_blue(colours.text);
     for (field, colour) in [
         (&mut theme.background, colours.page),
         (&mut theme.foreground, colours.text),
@@ -138,7 +138,7 @@ mod tests {
                 assert_eq!(theme.primary, colours.accent);
                 assert_eq!(theme.danger, colours.failure_mark);
                 assert_eq!(theme.ring, colours.accent);
-                assert_eq!(theme.blue, colours.accent);
+                assert_eq!(theme.blue, colours.text);
                 assert_eq!(theme.scrollbar, transparent_black());
                 assert_eq!(theme.radius, size::CONTROL_RADIUS);
             }
