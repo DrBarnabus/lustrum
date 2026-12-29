@@ -571,6 +571,12 @@ mod tests {
             of(unpriced, None, None)[0].spoken,
             "Cost, API-equivalent US dollars: No price. 12,000 tokens have no price. No earlier data to compare with"
         );
+        let without_input = totals(Some(0), 0, tokens(0, 0), 1);
+        assert_eq!(
+            of(now, Some(without_input), None)[4].spoken,
+            "Cache hit rate: 95.3%. Exactly 95,300 of 100,000 input tokens. No input before. Compared with 31 Oct to \
+             29 Nov 2026"
+        );
         assert_eq!(
             numbers[4].exact.before,
             [(
