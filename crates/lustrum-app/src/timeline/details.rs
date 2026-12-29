@@ -142,8 +142,10 @@ pub fn type_name(subagent_type: Option<&str>) -> &str {
     subagent_type.unwrap_or("Subagent")
 }
 
-pub fn cost(nanodollars: Option<u64>) -> String {
-    nanodollars.map_or_else(|| "-".to_owned(), money)
+/// Of a lane's label. Starts with "≥" if some of what was used has no price.
+pub fn cost(nanodollars: Option<u64>, unpriced_tokens: u64) -> String {
+    let at_least = if unpriced_tokens > 0 { "≥ " } else { "" };
+    nanodollars.map_or_else(|| "-".to_owned(), |known| format!("{at_least}{}", money(known)))
 }
 
 fn known_cost(nanodollars: Option<u64>) -> String {
@@ -446,5 +448,12 @@ mod tests {
         assert_eq!(value(&details, "Context before"), "168K");
         assert_eq!(value(&details, "After"), "Not known");
         assert_eq!(value(&details, "Triggered by"), "auto");
+    }
+
+    #[test]
+    fn the_cost_in_a_lane_label_says_that_a_part_of_it_is_unknown() {
+        assert_eq!(cost(Some(1_000_000_000), 0), "$1.00");
+        assert_eq!(cost(Some(1_000_000_000), 7), "≥ $1.00");
+        assert_eq!(cost(None, 7), "-");
     }
 }

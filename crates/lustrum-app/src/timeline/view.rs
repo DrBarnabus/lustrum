@@ -396,7 +396,7 @@ impl Timeline {
     fn thread_label(&self, thread: usize, lane: &Lane, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let detail = self.layout.detail(thread)?;
         let name = details::thread_name(detail).to_owned();
-        let cost = details::cost(detail.usage.cost.nanodollars);
+        let cost = details::cost(detail.usage.cost.nanodollars, detail.usage.cost.unpriced_tokens);
         let unlisted = (detail.unlisted_tool_calls > 0).then(|| not_listed(detail.unlisted_tool_calls));
         let is_selected = self.selected.is_some_and(|item| item.thread() == thread);
         let details = Details::new(&self.layout, Item::Thread(thread), &self.zone)?;
@@ -425,7 +425,7 @@ impl Timeline {
     fn group_label(&self, place: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let group = self.layout.group(place)?;
         let details = Details::of_group(group);
-        let cost = details::cost(group.nanodollars);
+        let cost = details::cost(group.nanodollars, group.unpriced_tokens);
         let count = group.threads.len();
         let agents = if count == 1 { "agent" } else { "agents" };
         let time = format!("{} {agents}, {}", exact_count(count as u64), duration(group.active_ms));
