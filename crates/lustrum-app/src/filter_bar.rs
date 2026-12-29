@@ -124,7 +124,6 @@ impl FilterBar {
         }
     }
 
-    #[expect(dead_code)]
     pub fn projects(&self) -> &ProjectNames {
         &self.projects
     }

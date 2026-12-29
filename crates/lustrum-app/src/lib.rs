@@ -7,6 +7,7 @@ pub mod data_colours;
 mod display_server;
 mod filter_bar;
 pub mod frame;
+mod go_to;
 #[cfg(target_os = "macos")]
 mod menu;
 pub mod navigation;
@@ -61,6 +62,7 @@ pub fn init(cx: &mut App) {
     ui::init(cx);
     navigation::bind_keys(cx);
     ui::bind_keys(cx);
+    go_to::bind_keys(cx);
     timeline::bind_keys(cx);
     charts::bind_keys(cx);
     ui::bind_scroll_keys(cx);

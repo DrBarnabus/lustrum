@@ -38,7 +38,7 @@ pub use chip::Chip;
 pub use colours::{ActiveColours, Colours};
 #[cfg(test)]
 pub use colours::{DARK, LIGHT};
-pub use drop_down::{Dismissal, DropDown};
+pub use drop_down::{Dismissal, DropDown, floating};
 pub use focus_ring::{FocusRingInside, focus_ring_around};
 pub use hover_text::{HoverText, hover_details};
 pub use icon::Icon;

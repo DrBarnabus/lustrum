@@ -187,13 +187,11 @@ impl PickList {
         self
     }
 
-    #[expect(dead_code)]
     pub fn filtered_elsewhere(mut self) -> Self {
         self.filters = false;
         self
     }
 
-    #[expect(dead_code)]
     pub fn query(&self) -> &SharedString {
         &self.query
     }

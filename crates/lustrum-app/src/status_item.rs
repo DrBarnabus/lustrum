@@ -6,8 +6,9 @@ mod tests;
 use std::path::Path;
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window, div,
+    prelude::FluentBuilder, px,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use lustrum_format::{Problem, ProblemKind, counted, problems, size};
@@ -25,6 +26,9 @@ pub struct StatusItem {
     data: Data,
     /// What was said last, which stays until there is something else to say, so that the pop-up doesn't close.
     summary: Option<Summary>,
+    is_open: bool,
+    /// Of the button that opens the pop-up.
+    focus: FocusHandle,
     _subscriptions: [Subscription; 2],
 }
 
@@ -58,7 +62,18 @@ impl StatusItem {
                 cx.observe(&data.status, |_, _, cx| cx.notify()),
             ],
             summary: None,
+            is_open: false,
+            focus: cx.focus_handle().tab_stop(true),
             data,
+        }
+    }
+
+    /// For something that opens on top of everything. The button then has the focus, as it had before it opened the
+    /// pop-up.
+    pub fn close_pop_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.is_open) {
+            self.focus.focus(window, cx);
+            cx.notify();
         }
     }
 
@@ -151,9 +166,17 @@ impl Render for StatusItem {
         let data = self.data.clone();
         let name = summary.name();
         let label = label(summary, cx);
-        PopUp::new("status", name, "Status", label, px(405.), move |_, cx| {
+        let item = cx.entity();
+        let follow = move |is_open, _: &mut Window, cx: &mut App| {
+            item.update(cx, |item, cx| {
+                item.is_open = is_open;
+                cx.notify();
+            });
+        };
+        PopUp::new("status", name, "Status", label, px(405.), &self.focus, move |_, cx| {
             pop_up(&data, cx)
         })
+        .open(self.is_open, follow)
         .into_any_element()
     }
 }

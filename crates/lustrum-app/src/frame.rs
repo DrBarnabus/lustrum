@@ -4,15 +4,16 @@
 mod tests;
 
 use gpui_kit::{
-    AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    Role, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle, Window, div, px,
+    AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    Render, Role, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle, Window, div, px,
 };
 use lustrum_model::SessionKey;
 
 use crate::{
-    data::Data,
-    filter_bar::FilterBar,
-    navigation::{FocusFilter, GoBack, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
+    data::{Chosen as Filtered, Data},
+    filter_bar::{Condition, FilterBar},
+    go_to::{Chosen, GoTo, Target},
+    navigation::{FocusFilter, GoBack, GoToAnything, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
     pages::{OverviewPage, SessionPage, SessionsPage},
     status_item::StatusItem,
     timeline::{Timeline, with_keys_of},
@@ -26,12 +27,19 @@ pub struct Frame {
     pub(crate) session: Option<Entity<SessionPage>>,
     status: Entity<StatusItem>,
     filter_bar: Entity<FilterBar>,
+    go_to: Option<GoingTo>,
     /// Has the focus while nothing in the page does, so that the keys keep working.
     page_focus: FocusHandle,
     navigation_focus: FocusHandle,
     /// What had the focus when the session was opened.
     opened_from: Option<WeakFocusHandle>,
     _subscriptions: [Subscription; 4],
+}
+
+struct GoingTo {
+    view: Entity<GoTo>,
+    came_from: Option<WeakFocusHandle>,
+    _subscription: Subscription,
 }
 
 impl Frame {
@@ -64,6 +72,7 @@ impl Frame {
             session: None,
             status,
             filter_bar,
+            go_to: None,
             page_focus,
             navigation_focus: cx.focus_handle(),
             opened_from: None,
@@ -110,13 +119,76 @@ impl Frame {
             .is_some_and(|page| page.read(cx).session() == session)
     }
 
+    fn toggle_go_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.go_to.is_some() {
+            self.close_go_to(window, cx);
+            return;
+        }
+        self.filter_bar
+            .update(cx, |bar, cx| bar.close(ui::Dismissal::Escape, window, cx));
+        self.status.update(cx, |status, cx| status.close_pop_up(window, cx));
+        let came_from = window.focused(cx).map(|focus| focus.downgrade());
+        let data = self.data.clone();
+        let projects = self.filter_bar.read(cx).projects().clone();
+        let view = cx.new(|cx| GoTo::new(data, projects, window, cx));
+        let subscription = cx.subscribe_in(&view, window, |frame, _, Chosen(target), window, cx| {
+            frame.close_go_to(window, cx);
+            if let Some(target) = target {
+                frame.go_to(target, window, cx);
+            }
+        });
+        view.focus_handle(cx).focus(window, cx);
+        self.go_to = Some(GoingTo {
+            view,
+            came_from,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    fn close_go_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(going_to) = self.go_to.take() else {
+            return;
+        };
+        let came_from = going_to.came_from.and_then(|focus| focus.upgrade());
+        came_from.as_ref().unwrap_or(&self.page_focus).focus(window, cx);
+        cx.notify();
+    }
+
+    fn go_to(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            Target::Page(page) => self.open_page_by_key(*page, window, cx),
+            Target::Session(session) => {
+                let session = session.clone();
+                self.data
+                    .navigation
+                    .update(cx, |navigation, cx| navigation.open_session(session, cx));
+            }
+            Target::Project(project) => {
+                // A session's page shows no filter.
+                self.data.navigation.update(cx, Navigation::go_back);
+                let projects = vec![Some(project.clone())];
+                self.data.filter.update(cx, |filter, cx| {
+                    // Branches and worktrees belong to a project.
+                    let change = |chosen: &mut Filtered| {
+                        Condition::Branch.clear(chosen);
+                        Condition::Worktree.clear(chosen);
+                        chosen.projects = projects;
+                    };
+                    filter.change(change, cx);
+                });
+            }
+        }
+    }
+
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.is_none() {
+        if self.session.is_none() && self.go_to.is_none() {
             self.filter_bar.update(cx, |bar, cx| bar.focus(window, cx));
         }
     }
 
     fn open_page_by_key(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to = None;
         self.page_focus.focus(window, cx);
         self.open_page(page, cx);
     }
@@ -209,6 +281,7 @@ impl Render for Frame {
             .on_action(
                 cx.listener(|frame, _: &GoToSessions, window, cx| frame.open_page_by_key(Page::Sessions, window, cx)),
             )
+            .on_action(cx.listener(|frame, _: &GoToAnything, window, cx| frame.toggle_go_to(window, cx)))
             .on_action(cx.listener(|frame, _: &FocusFilter, window, cx| frame.focus_filter(window, cx)))
             .on_action(cx.listener(|frame, _: &GoBack, _, cx| frame.let_go_or_go_back(cx)))
             .child(TitleBar::new("Lustrum"))
@@ -217,8 +290,11 @@ impl Render for Frame {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    // The search covers what is below the title bar, by which the window can still be handled.
+                    .relative()
                     .child(self.navigation_column(cx))
-                    .child(self.page(cx)),
+                    .child(self.page(cx))
+                    .children(self.go_to.as_ref().map(|going_to| going_to.view.clone())),
             );
         // Out here, so that they also work from the navigation.
         match &self.session {

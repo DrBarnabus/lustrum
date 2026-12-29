@@ -1,11 +1,12 @@
 use gpui_kit::{
-    Anchor, AnyElement, App, BoxShadow, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement, Styled, Window, base, div, point, px, rgba,
+    Anchor, AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, base, px,
 };
 
-use super::{ActiveColours, FocusRingInside, TextStyles, size};
+use super::{ActiveColours, FocusRingInside, TextStyles, floating, size};
 
 type Draw = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+type OnOpenChange = Box<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// A button in the navigation that opens something above itself. `Esc` and a click anywhere else close it, and the focus
 /// then returns to the button.
@@ -18,6 +19,9 @@ pub struct PopUp {
     label: AnyElement,
     width: Pixels,
     content: Draw,
+    is_open: bool,
+    on_open_change: OnOpenChange,
+    focus: FocusHandle,
 }
 
 impl PopUp {
@@ -27,6 +31,7 @@ impl PopUp {
         title: impl Into<SharedString>,
         label: impl IntoElement,
         width: Pixels,
+        focus: &FocusHandle,
         content: impl FnOnce(&mut Window, &mut App) -> E + 'static,
     ) -> Self {
         Self {
@@ -36,7 +41,17 @@ impl PopUp {
             label: label.into_any_element(),
             width,
             content: Box::new(|window, cx| content(window, cx).into_any_element()),
+            is_open: false,
+            on_open_change: Box::new(|_, _, _| {}),
+            focus: focus.clone(),
         }
+    }
+
+    /// Whether it is open is for the one who draws it to keep, so that it can be closed from elsewhere.
+    pub fn open(mut self, is_open: bool, on_change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.is_open = is_open;
+        self.on_open_change = Box::new(on_change);
+        self
     }
 }
 
@@ -50,13 +65,19 @@ impl RenderOnce for PopUp {
             label,
             width,
             content,
+            is_open,
+            on_open_change,
+            focus,
         } = self;
         base::Popover::new((id.clone(), "pop-up"))
             .anchor(Anchor::BottomLeft)
             .offset(px(6.))
             .w_full()
+            .open(is_open)
+            .on_open_change(move |is_open, window, cx| on_open_change(*is_open, window, cx))
             .trigger_with(move |is_open, _, cx| {
                 base::Button::new(id)
+                    .track_focus(&focus)
                     .accessibility_label(name)
                     .aria_expanded(is_open)
                     // The pop-up opens by itself. This tells a screen reader that the button can be pressed.
@@ -74,26 +95,13 @@ impl RenderOnce for PopUp {
                     .into_any_element()
             })
             .content(move |_, window, cx| {
-                div()
+                floating(cx)
                     .id("pop-up-content")
                     .role(Role::Group)
                     .aria_label(title)
                     .w(width)
                     .max_h(window.viewport_size().height - px(120.))
                     .overflow_y_scroll()
-                    .bg(colours.pop_up)
-                    .border_1()
-                    .border_color(colours.hairline)
-                    .rounded(px(8.))
-                    .shadow(vec![BoxShadow {
-                        color: rgba(0x16181d29).into(),
-                        offset: point(px(0.), px(6.)),
-                        blur_radius: px(20.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .text_color(colours.text)
-                    .body()
                     .child(content(window, cx))
             })
     }
