@@ -1,14 +1,16 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
 
 use lustrum_model::{
-    FindSessionsRequest, FoundSession, ListedPrice, PricesRequest, Project, SessionDetail, SessionRequest,
+    FilterOptions, FindSessionsRequest, FoundSession, ListedPrice, PricesRequest, Project, SessionDetail,
+    SessionRequest,
 };
 use lustrum_protocol::{Freshness, RequestError};
-use lustrum_store::{ReadError, ReadOnlyStore, Snapshot};
+use lustrum_store::{OpenError, ReadError, ReadOnlyStore, Snapshot};
 
 use super::ChangeFeed;
 use crate::collecting::{Canceller, SyncNews, Syncer, Syncing};
@@ -18,19 +20,29 @@ use crate::collecting::{Canceller, SyncNews, Syncer, Syncing};
 const SYNC_LIMIT: Duration = Duration::from_secs(2);
 
 type SharedStore = Arc<Mutex<Option<ReadOnlyStore>>>;
+type SharedPath = Arc<Mutex<Option<PathBuf>>>;
 
 /// The database, open for requests that need no analytics until this is dropped.
 #[derive(Debug)]
-pub struct Lookups(SharedStore);
+pub struct Lookups {
+    store: SharedStore,
+    /// For what takes too long to make other requests wait for it.
+    database: SharedPath,
+}
 
 impl Lookups {
-    pub fn new(store: ReadOnlyStore) -> Self {
-        Self(Arc::new(Mutex::new(Some(store))))
+    pub fn open(database: PathBuf) -> Result<Self, OpenError> {
+        let store = ReadOnlyStore::open(&database)?;
+        Ok(Self {
+            store: Arc::new(Mutex::new(Some(store))),
+            database: Arc::new(Mutex::new(Some(database))),
+        })
     }
 
     pub fn desk(&self, syncer: Syncer, changes: Arc<ChangeFeed>) -> Desk {
         Desk {
-            store: Arc::clone(&self.0),
+            store: Arc::clone(&self.store),
+            database: Arc::clone(&self.database),
             syncer,
             changes,
         }
@@ -39,14 +51,17 @@ impl Lookups {
 
 impl Drop for Lookups {
     fn drop(&mut self) {
-        *lock(&self.0) = None;
+        *lock(&self.store) = None;
+        *lock(&self.database) = None;
     }
 }
 
-/// Answers requests from the database, on the thread that asks. One is read at a time, because sessions can be large.
+/// Answers requests from the database, on the thread that asks. Sessions can be large, so one is read at a time, and so
+/// is everything else but the filter options.
 #[derive(Debug, Clone)]
 pub struct Desk {
     store: SharedStore,
+    database: SharedPath,
     syncer: Syncer,
     changes: Arc<ChangeFeed>,
 }
@@ -104,6 +119,19 @@ impl Desk {
     }
 
     /// `is_wanted` is asked once the database could be read.
+    pub fn filter_options(&self, is_wanted: impl FnOnce() -> bool) -> Result<(FilterOptions, Freshness), RequestError> {
+        // Held while reading, so that a stop waits for it.
+        let database = lock(&self.database);
+        let path = database.as_ref().ok_or(RequestError::Stopping)?;
+        let mut store = ReadOnlyStore::open(path).map_err(|error| {
+            tracing::error!("the database could not be opened to answer: {error}");
+            RequestError::DatabaseFailed
+        })?;
+        self.look_up_in(&mut store, is_wanted, |snapshot| snapshot.filter_options())
+            .map_err(failure_of)?
+    }
+
+    /// `is_wanted` is asked once the database could be read.
     pub fn find_sessions(
         &self,
         request: &FindSessionsRequest,
@@ -122,15 +150,22 @@ impl Desk {
         is_wanted: impl FnOnce() -> bool,
         look_up: impl FnOnce(&Snapshot<'_>) -> Result<T, ReadError>,
     ) -> Result<(T, Freshness), RequestError> {
-        self.read(|store| {
-            let was_importing = self.changes.freshness().is_importing;
-            if !is_wanted() {
-                return Ok(Err(RequestError::Superseded));
-            }
-            let snapshot = store.snapshot()?;
-            let found = look_up(&snapshot)?;
-            Ok(Ok((found, self.freshness_of(&snapshot, was_importing))))
-        })?
+        self.read(|store| self.look_up_in(store, is_wanted, look_up))?
+    }
+
+    fn look_up_in<T>(
+        &self,
+        store: &mut ReadOnlyStore,
+        is_wanted: impl FnOnce() -> bool,
+        look_up: impl FnOnce(&Snapshot<'_>) -> Result<T, ReadError>,
+    ) -> Result<Result<(T, Freshness), RequestError>, ReadError> {
+        let was_importing = self.changes.freshness().is_importing;
+        if !is_wanted() {
+            return Ok(Err(RequestError::Superseded));
+        }
+        let snapshot = store.snapshot()?;
+        let found = look_up(&snapshot)?;
+        Ok(Ok((found, self.freshness_of(&snapshot, was_importing))))
     }
 
     fn freshness_of(&self, snapshot: &Snapshot<'_>, was_importing: bool) -> Freshness {
@@ -182,16 +217,20 @@ impl Desk {
 
     fn read<T>(&self, read: impl FnOnce(&mut ReadOnlyStore) -> Result<T, ReadError>) -> Result<T, RequestError> {
         let mut store = lock(&self.store);
-        read(store.as_mut().ok_or(RequestError::Stopping)?).map_err(|error| match error {
-            ReadError::TotalTooLarge => RequestError::TotalTooLarge,
-            error => {
-                tracing::error!("an answer could not be read from the database: {error}");
-                RequestError::DatabaseFailed
-            }
-        })
+        read(store.as_mut().ok_or(RequestError::Stopping)?).map_err(failure_of)
     }
 }
 
-fn lock(store: &SharedStore) -> MutexGuard<'_, Option<ReadOnlyStore>> {
-    store.lock().unwrap_or_else(PoisonError::into_inner)
+fn failure_of(error: ReadError) -> RequestError {
+    match error {
+        ReadError::TotalTooLarge => RequestError::TotalTooLarge,
+        error => {
+            tracing::error!("an answer could not be read from the database: {error}");
+            RequestError::DatabaseFailed
+        }
+    }
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }

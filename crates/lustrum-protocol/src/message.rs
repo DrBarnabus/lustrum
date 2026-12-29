@@ -1,5 +1,5 @@
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, FindSessionsRequest, FoundSession, ListedPrice, LiveUpdate, Overview,
+    Efficiency, EfficiencyRequest, FilterOptions, FindSessionsRequest, FoundSession, ListedPrice, LiveUpdate, Overview,
     OverviewRequest, PricesRequest, Project, ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail,
     SessionPage, SessionRequest, SessionsRequest, Timestamp, Tools, ToolsRequest,
 };
@@ -42,6 +42,10 @@ pub enum Request {
     /// Every project that a session belongs to, in a stable order. Answered without the analytics.
     #[serde(rename = "projects")]
     Projects,
+    /// What a filter can choose from, apart from the projects and sources. Answered without the analytics, but by looking
+    /// at every model call, so it isn't meant to be asked at every change.
+    #[serde(rename = "filter.options")]
+    FilterOptions,
     /// Sessions by their titles, the latest first. Answered without the analytics.
     #[serde(rename = "sessions.find")]
     FindSessions(FindSessionsRequest),
@@ -113,6 +117,7 @@ pub enum Answer {
     Prices(Vec<ListedPrice>),
     Projects(Vec<Project>),
     FoundSessions(Vec<FoundSession>),
+    FilterOptions(FilterOptions),
     Subscribed,
     Reindexing,
     UpdatingPrices,
@@ -263,6 +268,7 @@ mod tests {
             | Request::Prices(_)
             | Request::Projects
             | Request::FindSessions(_)
+            | Request::FilterOptions
             | Request::SubscribeToChanges
             | Request::SubscribeToLive
             | Request::Reindex(_)
@@ -287,6 +293,7 @@ mod tests {
             | Answer::Prices(_)
             | Answer::Projects(_)
             | Answer::FoundSessions(_)
+            | Answer::FilterOptions(_)
             | Answer::Subscribed
             | Answer::Reindexing
             | Answer::UpdatingPrices => {}

@@ -1,18 +1,18 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
-    sync::mpsc::{self, Receiver},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
     time::Instant,
 };
 
 use lustrum_collect::Online;
 use lustrum_model::{
-    Batch, Cost, DateRange, Dimension, Filter, FindSessionsRequest, Following, ListedPrice, LiveEvent, LiveEventKind,
-    LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, LongContext, Message, OverviewRequest, Positions, Price,
-    PriceOrigin, PricesRequest, Project, Report, ReportRequest, SessionDetail, SessionKey, SessionRequest, Source,
-    SourceMode, SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool, ToolCallDetail, ToolKind, ToolReport,
-    ToolRow, ToolTotals,
+    Batch, Cost, DateRange, Dimension, Filter, FilterOptions, FindSessionsRequest, Following, ListedPrice, LiveEvent,
+    LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, Location, LongContext, Message,
+    OverviewRequest, Positions, Price, PriceOrigin, PricesRequest, Project, Report, ReportRequest, SessionDetail,
+    SessionKey, SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool,
+    ToolCallDetail, ToolKind, ToolReport, ToolRow, ToolTotals,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
@@ -21,7 +21,7 @@ use lustrum_protocol::{
     frame::{self, Frame, MAX_FRAME_BYTES},
 };
 use lustrum_query::worker::{self, Failure, Refusal};
-use lustrum_store::{LastChange, ReadOnlyStore, Store};
+use lustrum_store::{LastChange, Store};
 use tempfile::TempDir;
 
 use super::{connection::*, *};
@@ -76,7 +76,7 @@ impl Service {
         status.note_prices_stored();
         changes.tell(None, &status);
         drop(open_store(&folder));
-        let lookups = Lookups::new(ReadOnlyStore::open(database_in(&folder)).unwrap());
+        let lookups = Lookups::open(database_in(&folder)).unwrap();
         let services = Services {
             analytics: Asker {
                 events,
@@ -157,7 +157,28 @@ impl Service {
         waiter
     }
 
-    /// Whatever else reads the database waits until `test` drops what it is given.
+    /// Runs `test` while the filter options are being read, which lasts until it drops what it is given.
+    fn while_the_filter_options_are_read(&self, test: impl FnOnce(mpsc::Sender<()>)) {
+        let lookups = self.lookups.as_ref().unwrap();
+        let desk = lookups.desk(self.inbox.syncer(), Arc::clone(&self.changes));
+        let (reading, is_reading) = mpsc::channel();
+        let (in_use, is_free) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                let is_wanted = || {
+                    reading.send(()).unwrap();
+                    // Not timed out, or what `test` asked for could have waited for this.
+                    assert_eq!(is_free.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
+                    false
+                };
+                let _ = desk.filter_options(is_wanted);
+            });
+            is_reading.recv_timeout(PATIENCE).unwrap();
+            test(in_use);
+        });
+    }
+
+    /// Whatever else reads the database, apart from the filter options, waits until `test` drops what it is given.
     fn while_the_database_is_in_use(&self, test: impl FnOnce(mpsc::Sender<()>)) {
         let lookups = self.lookups.as_ref().unwrap();
         let desk = lookups.desk(self.inbox.syncer(), Arc::clone(&self.changes));
@@ -1055,15 +1076,20 @@ impl Service {
 }
 
 #[test]
-fn nothing_stored_has_no_prices_and_no_projects() {
+fn nothing_stored_has_no_prices_projects_or_filter_options() {
     let service = Service::start();
     let client = service.client();
 
     let prices = client.prices(PricesRequest { now: 100 }, None).unwrap().wait().unwrap();
     let projects = client.projects(None).unwrap().wait().unwrap();
+    let options = client.filter_options(None).unwrap().wait().unwrap();
 
     assert_eq!((prices.value, prices.freshness), (Vec::new(), fresh(None)));
     assert_eq!((projects.value, projects.freshness), (Vec::new(), fresh(None)));
+    assert_eq!(
+        (options.value, options.freshness),
+        (FilterOptions::default(), fresh(None))
+    );
 }
 
 #[test]
@@ -1098,6 +1124,58 @@ fn sessions_are_found_by_their_titles_through_a_client() {
         Some(orchard),
     );
     assert_eq!(found, [expected]);
+}
+
+#[test]
+fn what_a_filter_can_choose_from_is_answered_through_a_client() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    let mut with_branch = batch("home", "session-2");
+    for message in &mut with_branch.messages {
+        message.location = Some(Location {
+            host: None,
+            directory: "/home/sam/orchard".to_owned(),
+            branch: Some("pears".to_owned()),
+            worktree: None,
+            guessed_worktree: None,
+        });
+    }
+    open_store(&service.folder).apply(&with_branch).unwrap();
+
+    let options = service
+        .client()
+        .filter_options(Some("filters"))
+        .unwrap()
+        .wait()
+        .unwrap()
+        .value;
+
+    let expected = FilterOptions {
+        branches: vec!["pears".to_owned()],
+        ..FilterOptions::default()
+    };
+    assert_eq!(options, expected);
+}
+
+#[test]
+fn a_session_is_answered_while_the_filter_options_are_read() {
+    let service = Service::start();
+    service.store_message("home", "session-1");
+    service.while_the_filter_options_are_read(|_in_use| {
+        let client = service.raw_client();
+
+        client.ask(1, None, Request::Session(session_request("session-1", false)));
+
+        let answer = client.next();
+        assert!(matches!(
+            answer,
+            Some(ServiceMessage::Answer {
+                id: 1,
+                answer: Answer::Session(_),
+                ..
+            })
+        ));
+    });
 }
 
 #[test]

@@ -1,5 +1,6 @@
 pub mod activity;
 mod batch;
+mod choices;
 mod defect;
 mod efficiency;
 mod filter;
@@ -22,6 +23,7 @@ pub use batch::{
     RecordedTotal, RecordedUsage, RequestPurpose, Session, SkipReason, Skipped, SkippedCount, StartedBy, Thread,
     ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
+pub use choices::{FilterOptions, WorktreeOption};
 pub use defect::{Defect, Measure};
 pub use efficiency::{Efficiency, EfficiencyBucket, EfficiencyRequest, NamedSession, NamedSubagent};
 pub use filter::{DateRange, Filter, Hour, NotAnHour, Period, ProjectKey, ThreadKind, Weekday};

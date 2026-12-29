@@ -15,7 +15,7 @@ use std::{
 
 use async_channel::{Receiver, RecvError, Sender};
 use lustrum_model::{
-    Efficiency, EfficiencyRequest, FindSessionsRequest, FoundSession, ListedPrice, LiveUpdate, Overview,
+    Efficiency, EfficiencyRequest, FilterOptions, FindSessionsRequest, FoundSession, ListedPrice, LiveUpdate, Overview,
     OverviewRequest, PricesRequest, Project, ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail,
     SessionPage, SessionRequest, SessionsRequest, Tools, ToolsRequest,
 };
@@ -259,6 +259,13 @@ impl Client {
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
     pub fn projects(&self, slot: Option<&str>) -> Result<Pending<Vec<Project>>, ClientError> {
         self.ask(Request::Projects, slot)
+    }
+
+    /// It looks at every model call, so it isn't meant to be asked at every change.
+    ///
+    /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
+    pub fn filter_options(&self, slot: Option<&str>) -> Result<Pending<FilterOptions>, ClientError> {
+        self.ask(Request::FilterOptions, slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
@@ -554,6 +561,15 @@ impl FromAnswer for Vec<FoundSession> {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
             Answer::FoundSessions(sessions) => Some(sessions),
+            _ => None,
+        }
+    }
+}
+
+impl FromAnswer for FilterOptions {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        match answer {
+            Answer::FilterOptions(options) => Some(options),
             _ => None,
         }
     }

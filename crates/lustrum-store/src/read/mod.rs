@@ -1,4 +1,5 @@
 pub mod comparison;
+mod filter_options;
 mod price;
 mod project;
 pub mod rows;

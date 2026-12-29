@@ -1135,6 +1135,7 @@ fn every_request() -> Vec<Request> {
         | Request::Prices(_)
         | Request::Projects
         | Request::FindSessions(_)
+        | Request::FilterOptions
         | Request::SubscribeToChanges
         | Request::SubscribeToLive
         | Request::Reindex(_)
@@ -1175,6 +1176,7 @@ fn every_request() -> Vec<Request> {
         Request::Efficiency(EfficiencyRequest { filter: filter() }),
         Request::Prices(PricesRequest { now: 0 }),
         Request::Projects,
+        Request::FilterOptions,
     ]);
     for text in ["", "pEARS", CONTENT] {
         let (text, limit) = (text.to_owned(), 10);
@@ -2633,6 +2635,8 @@ fn no_content_reaches_a_file_or_the_log() {
             r#"}]},"sessions":[{"session":{"agent_type":"claude-code","id":"5e550000-0000-4000-8000-000000000001"},"title":"Pears""#,
             r#""answer":{"prices":[{"origin":"bundled""#,
             r#""answer":{"projects":[{"root_path":"#,
+            r#""answer":{"filter_options":{"models":["#,
+            r#""branches":["feature/pears"],"worktrees":["#,
             r#""answer":{"found_sessions":[{"session":{"agent_type":"claude-code","#,
             r#""evidence":{"repeated-failure":{"tool":"Bash","descriptor":"git commit","#,
             r#""status":{"program_version":"#,

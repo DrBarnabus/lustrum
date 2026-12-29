@@ -1,9 +1,9 @@
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use lustrum_model::{
-    Batch, ClientRequest, Message, ModelCall, ModelCallKind, Positions, RecordedTotal, RecordedUsage, RequestPurpose,
-    Session, Source, SourceMode, SourceState, StartedBy, ThreadId, ThreadKey, Tokens, Tool, ToolCall, ToolKind,
-    ToolStart, Turn,
+    Batch, ClientRequest, FilterOptions, Location, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin,
+    RecordedTotal, RecordedUsage, RequestPurpose, Session, Source, SourceMode, SourceState, StartedBy, ThreadId,
+    ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolStart, Turn, WorktreeOption,
 };
 use rusqlite::{params_from_iter, types::Null};
 use tempfile::TempDir;
@@ -587,4 +587,135 @@ fn whole_tables_are_read_in_the_order_they_are_stored() {
             "{query}: {plan:?}"
         );
     }
+}
+
+/// A session with one message for each place, given as a host, a branch and a worktree, and with calls of the given
+/// models.
+fn session_in(id: &str, places: &[(Option<&str>, Option<&str>, Option<&str>)], models: &[Option<&str>]) -> Batch {
+    let messages = places.iter().enumerate().map(|(index, &(host, branch, worktree))| {
+        let mut message = message(&format!("{id}-{index}"), index as u64, &[]);
+        message.thread.session = id.to_owned();
+        message.location = Some(Location {
+            host: host.map(str::to_owned),
+            directory: worktree.unwrap_or("/home/sam/orchard").to_owned(),
+            branch: branch.map(str::to_owned),
+            worktree: None,
+            guessed_worktree: worktree.map(str::to_owned),
+        });
+        message.model_calls = models
+            .iter()
+            .map(|model| ModelCall {
+                kind: ModelCallKind::Message,
+                model: model.map(str::to_owned),
+                speed: None,
+                inference_region: None,
+                web_searches: 0,
+                tokens: Tokens::default(),
+            })
+            .collect();
+        message
+    });
+    Batch {
+        item: id.to_owned(),
+        sessions: vec![Session {
+            id: id.to_owned(),
+            holds_main_thread: true,
+            last_position: 0,
+            first_event_at: Some(100),
+            last_event_at: Some(100),
+            project: None,
+            guessed_project: None,
+            start_directory: None,
+            entrypoint: None,
+            title: None,
+            client_version: None,
+        }],
+        messages: messages.collect(),
+        ..batch()
+    }
+}
+
+fn price(model: &str) -> Price {
+    Price {
+        model: model.to_owned(),
+        starts_at: 0,
+        rates: TokenRates {
+            input: 1,
+            output: 1,
+            cache_read: None,
+            cache_write_5m: None,
+            cache_write_1h: None,
+        },
+        long_context: None,
+        web_search_nanodollars: None,
+        speed_multipliers: BTreeMap::new(),
+        inference_region_multipliers: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn a_model_whose_only_call_was_withdrawn_is_not_offered() {
+    let database = Database::new();
+    let mut store = Store::open(&database.path).unwrap();
+    let described = |position, models: &[Option<&str>]| {
+        let mut batch = session_in("session-1", &[(None, None, None)], models);
+        batch.messages[0].positions = Positions {
+            first: position,
+            last: position,
+        };
+        batch
+    };
+
+    apply(&mut store, &described(0, &[Some("model-a"), Some("model-b")]));
+    apply(&mut store, &described(1, &[Some("model-a")]));
+
+    let options = database.reader().snapshot().unwrap().filter_options().unwrap();
+    assert_eq!(options.models, ["model-a"]);
+}
+
+#[test]
+fn a_filter_can_choose_each_called_model_known_branch_and_worktree_once() {
+    let database = Database::new();
+    let mut store = Store::open(&database.path).unwrap();
+    store
+        .replace_prices(PriceOrigin::Bundled, &[price("model-only-priced")])
+        .unwrap();
+    let pears = "/home/sam/orchard/trees/pears";
+    for batch in [
+        session_in(
+            "session-1",
+            &[(None, Some("main"), None), (None, Some("Pears"), Some(pears))],
+            &[Some("model-b"), Some("Model-C"), None],
+        ),
+        session_in(
+            "session-2",
+            &[
+                (None, Some("main"), Some("/srv/barn")),
+                (Some("pi"), Some("main"), Some(pears)),
+                (None, None, None),
+            ],
+            &[Some("model-a"), Some("model-b")],
+        ),
+    ] {
+        apply(&mut store, &batch);
+    }
+
+    let options = database.reader().snapshot().unwrap().filter_options().unwrap();
+
+    let worktree = |path: &str, host: Option<&str>| WorktreeOption {
+        path: path.to_owned(),
+        host: host.map(str::to_owned),
+    };
+    assert_eq!(
+        options,
+        FilterOptions {
+            models: ["model-a", "model-b", "Model-C"].map(str::to_owned).to_vec(),
+            branches: ["main", "Pears"].map(str::to_owned).to_vec(),
+            worktrees: vec![
+                worktree(pears, None),
+                worktree(pears, Some("pi")),
+                worktree("/srv/barn", None),
+            ],
+        }
+    );
 }

@@ -412,7 +412,7 @@ impl Asker<'_> {
             Dimension::Subagent,
         ];
         let filter = self.filter();
-        match self.random.below(13) {
+        match self.random.below(14) {
             0 => Request::Status,
             1 | 2 => Request::Overview(OverviewRequest {
                 filter,
@@ -450,6 +450,7 @@ impl Asker<'_> {
                 text: self.random.one_of(&["", "a", "no title has this"]).to_owned(),
                 limit: 20,
             }),
+            12 => Request::FilterOptions,
             _ => Request::Sessions(SessionsRequest {
                 filter,
                 sort_by: self.random.one_of(SessionColumn::ALL),
@@ -477,6 +478,7 @@ fn name_of(request: &Request) -> &'static str {
         Request::Prices(_) => "prices",
         Request::Projects => "projects",
         Request::FindSessions(_) => "find_sessions",
+        Request::FilterOptions => "filter_options",
         Request::UpdatePrices => "update_prices",
         Request::Stop => "stop",
     }
@@ -510,6 +512,7 @@ fn begin(client: &Client, request: Request, slot: Option<&str>) -> Result<Box<dy
         Request::Efficiency(request) => waiting!(client.efficiency(request, slot), Answer::Efficiency),
         Request::Prices(request) => waiting!(client.prices(request, slot), Answer::Prices),
         Request::Projects => waiting!(client.projects(slot), Answer::Projects),
+        Request::FilterOptions => waiting!(client.filter_options(slot), Answer::FilterOptions),
         Request::FindSessions(request) => waiting!(client.find_sessions(request, slot), Answer::FoundSessions),
         Request::SubscribeToChanges
         | Request::SubscribeToLive

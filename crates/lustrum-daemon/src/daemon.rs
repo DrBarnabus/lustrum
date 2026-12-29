@@ -1,7 +1,7 @@
 use std::{io, path::PathBuf, sync::Arc};
 
 use lustrum_protocol::connection::ListenError;
-use lustrum_store::{OpenError, ReadOnlyStore, Store, WriteError};
+use lustrum_store::{OpenError, Store, WriteError};
 
 use crate::{
     Claim, Config, Inbox, Limits, Supervisor,
@@ -48,7 +48,7 @@ impl Daemon {
             );
         }
         let store = Store::open(folder.database())?;
-        let lookups = Lookups::new(ReadOnlyStore::open(folder.database())?);
+        let lookups = Lookups::open(folder.database())?;
         let analytics = Supervisor::start(worker_program, folder.clone(), limits).map_err(StartError::Supervisor)?;
         let status = Arc::new(StatusBoard::new(&claim.state, &claim.folders, store.schema_version()?));
         Ok(Self {

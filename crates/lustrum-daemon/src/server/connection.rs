@@ -214,6 +214,12 @@ impl Connection {
                     Ok((Answer::Projects(projects), freshness))
                 });
             }
+            Request::FilterOptions => {
+                return self.begin_lookup(id, slot, None, &services.desk, |desk, is_wanted| {
+                    let (options, freshness) = desk.filter_options(is_wanted)?;
+                    Ok((Answer::FilterOptions(options), freshness))
+                });
+            }
             Request::FindSessions(request) => {
                 return self.begin_lookup(id, slot, None, &services.desk, move |desk, is_wanted| {
                     let (sessions, freshness) = desk.find_sessions(&request, is_wanted)?;
