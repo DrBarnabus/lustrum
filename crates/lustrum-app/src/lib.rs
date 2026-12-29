@@ -1,5 +1,6 @@
 //! Lustrum's desktop app.
 
+pub mod charts;
 pub mod data;
 pub mod data_colours;
 #[cfg(target_os = "linux")]
@@ -58,6 +59,7 @@ pub fn init(cx: &mut App) {
     ui::init(cx);
     navigation::bind_keys(cx);
     timeline::bind_keys(cx);
+    charts::bind_keys(cx);
     #[cfg(target_os = "macos")]
     menu::set(cx);
 }

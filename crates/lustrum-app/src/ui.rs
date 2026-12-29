@@ -10,6 +10,8 @@ mod logo;
 mod message;
 mod navigation_list;
 mod pop_up;
+mod scroll_area;
+mod scroll_into_view;
 pub mod size;
 mod switch;
 mod text;
@@ -29,6 +31,9 @@ pub use icon::Icon;
 pub use message::Message;
 pub use navigation_list::{NavigationItem, NavigationList};
 pub use pop_up::PopUp;
+#[cfg_attr(not(test), expect(unused_imports))]
+pub use scroll_area::scroll_area;
+pub use scroll_into_view::ScrollIntoView;
 pub use switch::Switch;
 pub use text::TextStyles;
 pub use theme::{follow_system, init};

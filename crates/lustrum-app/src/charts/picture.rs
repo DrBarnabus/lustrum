@@ -1,0 +1,262 @@
+use std::ops::Range;
+
+use gpui_kit::{Hsla, SharedString};
+
+use crate::ui::Colours;
+
+pub const LINE_HEIGHT: f32 = 14.0;
+/// Between the top of a line of text and what the letters stand on.
+pub const ASCENT: f32 = 11.0;
+const RING_DISTANCE: f32 = 4.0;
+pub const LEAST_HEIGHT_IN_RING: f32 = 4.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Area {
+    pub x: Range<f32>,
+    pub y: Range<f32>,
+}
+
+impl Area {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        self.x.contains(&x) && self.y.contains(&y)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    Box {
+        area: Area,
+        colour: Hsla,
+        /// Of the corners at the top, and of those at the foot.
+        radii: (f32, f32),
+    },
+    Outline {
+        area: Area,
+        colour: Hsla,
+        width: f32,
+        radius: f32,
+    },
+    Text {
+        text: SharedString,
+        x: f32,
+        top: f32,
+        colour: Hsla,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place<K> {
+    pub mark: K,
+    /// Pointing in here means the mark, unless an earlier place is there as well.
+    pub reach: Area,
+    pub area: Area,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture<K> {
+    /// From back to front.
+    pub shapes: Vec<Shape>,
+    pub places: Vec<Place<K>>,
+}
+
+impl<K> Default for Picture<K> {
+    fn default() -> Self {
+        Self {
+            shapes: Vec::new(),
+            places: Vec::new(),
+        }
+    }
+}
+
+impl<K: Copy + PartialEq> Picture<K> {
+    pub fn at(&self, x: f32, y: f32) -> Option<K> {
+        let place = self.places.iter().find(|place| place.reach.contains(x, y));
+        place.map(|place| place.mark)
+    }
+
+    pub fn ring(&self, mark: K) -> Option<Area> {
+        let Area { x, y } = &self.places.iter().find(|place| place.mark == mark)?.area;
+        let top = y.start.min(y.end - LEAST_HEIGHT_IN_RING) - RING_DISTANCE;
+        Some(Area {
+            x: x.start - RING_DISTANCE..x.end + RING_DISTANCE,
+            y: top..y.end + RING_DISTANCE,
+        })
+    }
+}
+
+/// `None` is the one that all others share.
+pub fn data_colour(place: Option<usize>, colours: &Colours) -> Hsla {
+    let colour = place.and_then(|place| colours.data.get(place));
+    colour.copied().unwrap_or(colours.others)
+}
+
+pub struct Canvas<'a> {
+    pub width: f32,
+    pub scale_factor: f32,
+    pub colours: &'static Colours,
+    pub measure: &'a dyn Fn(&str) -> f32,
+}
+
+impl Canvas<'_> {
+    pub fn physical(&self, length: f32) -> i32 {
+        (length * self.scale_factor).round() as i32
+    }
+
+    pub fn physical_width(&self) -> i32 {
+        self.physical(self.width).max(1)
+    }
+
+    pub fn area(&self, x: Range<i32>, y: Range<i32>) -> Area {
+        let logical =
+            |pixels: Range<i32>| pixels.start as f32 / self.scale_factor..pixels.end as f32 / self.scale_factor;
+        Area {
+            x: logical(x),
+            y: logical(y),
+        }
+    }
+
+    pub fn line(&self, x: Range<f32>, y: f32, colour: Hsla) -> Shape {
+        let top = self.physical(y);
+        let thickness = self.physical(1.0).max(1);
+        Shape::Box {
+            area: self.area(self.physical(x.start)..self.physical(x.end), top..top + thickness),
+            colour,
+            radii: (0.0, 0.0),
+        }
+    }
+
+    pub fn text(&self, text: impl Into<SharedString>, x: f32, top: f32, colour: Hsla) -> Shape {
+        Shape::Text {
+            text: text.into(),
+            x,
+            top,
+            colour,
+        }
+    }
+
+    pub fn text_below(&self, text: String, middle: f32, top: f32) -> Shape {
+        let width = (self.measure)(&text);
+        self.text(text, self.beside_middle(middle, width), top, self.colours.quiet_text)
+    }
+
+    pub fn beside_middle(&self, middle: f32, width: f32) -> f32 {
+        (middle - width / 2.0).min(self.width - width).max(0.0)
+    }
+}
+
+pub struct Grid {
+    pub left: f32,
+    pub shapes: Vec<Shape>,
+}
+
+impl Grid {
+    const GAP: f32 = 8.0;
+
+    /// `heights` has the top and the foot of the bars, and `amounts` how far up each amount is, from 0 to 1.
+    pub fn new(canvas: &Canvas, least_left: f32, heights: Range<f32>, amounts: &[(f64, String)]) -> Self {
+        let widths: Vec<_> = amounts.iter().map(|(_, text)| (canvas.measure)(text)).collect();
+        let left = widths
+            .iter()
+            .fold(least_left, |left, width| left.max((width + Self::GAP).ceil()));
+        let mut shapes = Vec::new();
+        for ((share, text), width) in amounts.iter().zip(widths) {
+            let y = heights.end - (heights.end - heights.start) * *share as f32;
+            let colour = if *share == 0.0 {
+                canvas.colours.strong_line
+            } else {
+                canvas.colours.hairline
+            };
+            shapes.push(canvas.line(left..canvas.width, y, colour));
+            let x = left - Self::GAP - width;
+            shapes.push(canvas.text(text.clone(), x, y + 4.0 - ASCENT, canvas.colours.quiet_text));
+        }
+        Self { left, shapes }
+    }
+}
+
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+    use crate::ui::LIGHT;
+
+    pub fn canvas(width: f32, scale_factor: f32) -> Canvas<'static> {
+        Canvas {
+            width,
+            scale_factor,
+            colours: &LIGHT,
+            measure: &|text| 6.0 * text.chars().count() as f32,
+        }
+    }
+
+    pub fn texts<K>(picture: &Picture<K>) -> Vec<&str> {
+        let texts = picture.shapes.iter().filter_map(|shape| match shape {
+            Shape::Text { text, .. } => Some(text.as_ref()),
+            _ => None,
+        });
+        texts.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{testing::canvas, *};
+
+    #[test]
+    fn the_earlier_of_two_places_is_meant() {
+        let place = |mark, y: Range<f32>| Place {
+            mark,
+            reach: Area {
+                x: 0.0..10.0,
+                y: y.clone(),
+            },
+            area: Area { x: 2.0..8.0, y },
+        };
+        let picture = Picture {
+            shapes: Vec::new(),
+            places: vec![place('a', 5.0..10.0), place('b', 0.0..20.0)],
+        };
+        assert_eq!(picture.at(5.0, 7.0), Some('a'));
+        assert_eq!(picture.at(5.0, 12.0), Some('b'));
+        assert_eq!(picture.at(10.0, 7.0), None);
+        assert_eq!(
+            picture.ring('b').unwrap(),
+            Area {
+                x: -2.0..12.0,
+                y: -4.0..24.0
+            }
+        );
+        assert_eq!(picture.ring('c'), None);
+    }
+
+    #[test]
+    fn long_amounts_get_more_room() {
+        let canvas = canvas(600.0, 1.0);
+        let grid = |amount: &str| {
+            Grid::new(
+                &canvas,
+                40.0,
+                12.0..180.0,
+                &[(0.0, "$0".to_owned()), (1.0, amount.to_owned())],
+            )
+        };
+        assert_eq!(grid("$120").left, 40.0);
+        assert_eq!(grid("$120,000").left, 56.0);
+    }
+
+    #[test]
+    fn a_line_is_on_whole_physical_pixels() {
+        for scale_factor in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let canvas = canvas(600.0, scale_factor);
+            let Shape::Box { area, .. } = canvas.line(40.0..600.0, 12.3, canvas.colours.hairline) else {
+                panic!("a line is a box");
+            };
+            for edge in [area.x.start, area.x.end, area.y.start, area.y.end] {
+                let physical = edge * scale_factor;
+                assert!(
+                    (physical - physical.round()).abs() < 1e-3,
+                    "{physical} at {scale_factor}"
+                );
+            }
+        }
+    }
+}

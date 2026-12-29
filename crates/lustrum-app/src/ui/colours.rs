@@ -41,7 +41,6 @@ pub struct Colours {
     /// Bars and lines of only one kind.
     pub slate: Hsla,
     /// From none to most.
-    #[expect(dead_code)]
     pub heatmap: [Hsla; 6],
 }
 
