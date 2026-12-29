@@ -10,17 +10,18 @@ use std::{collections::HashSet, path::Path, rc::Rc, sync::Arc};
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window, actions, canvas, component::scroll::Scrollbar, div, point, prelude::FluentBuilder, px,
+    TestSupportExt, Window, actions, canvas, div, point, prelude::FluentBuilder, px,
 };
 use jiff::tz::TimeZone;
-use lustrum_model::{SessionDetail, SessionKey, SessionRequest, Timestamp};
+use lustrum_model::{Cost, Group, SessionDetail, SessionKey, SessionRequest, Timestamp};
 
 use crate::{
     data::{Content, Data, FilterChanged, Panel, Place},
+    data_colours::ColourPlaces,
     navigation::{GoBack, Navigation},
     panel_view::{panel_view, trouble_line},
     timeline::{MOST_WITH_OWN_LANE, ModelColours, Selection, SelectionChanged, Timeline, models_by_cost},
-    ui::{ActiveColours, Button, HoverText, Icon, TextStyles, scroll_on_focus, size, top_bar},
+    ui::{ActiveColours, Button, HoverText, Icon, TextStyles, scroll_area, size, top_bar},
 };
 use words::{Fact, Headline};
 
@@ -58,7 +59,6 @@ pub struct SessionPage {
     panel: Entity<Panel<SessionRequest>>,
     shown: Option<Shown>,
     scroll: ScrollHandle,
-    timeline_focus: FocusHandle,
     bar_focus: FocusHandle,
     had_bar_focus: bool,
     open_types: HashSet<Option<String>>,
@@ -75,8 +75,7 @@ struct Shown {
     detail: Arc<SessionDetail>,
     now: Option<Timestamp>,
     timeline: Entity<Timeline>,
-    /// The place of each is that of its colour, so it never changes while the page is open.
-    models: Vec<String>,
+    places: ColourPlaces,
     model_colours: ModelColours,
     zone: TimeZone,
     /// Never changes by itself, so that new subagents don't rearrange what somebody is looking at.
@@ -109,7 +108,6 @@ impl SessionPage {
             panel,
             shown: None,
             scroll: ScrollHandle::new(),
-            timeline_focus: cx.focus_handle(),
             bar_focus: cx.focus_handle(),
             had_bar_focus: false,
             open_types: HashSet::new(),
@@ -160,8 +158,8 @@ impl SessionPage {
                 if path(&shown.detail) != path(&detail) {
                     self.is_out_of_reach = false;
                 }
-                add_models(&mut shown.models, &detail);
-                let model_colours = colours_in_order(&shown.models);
+                shown.places.renew(model_costs(&detail));
+                let model_colours = shown.places.of_models();
                 shown.timeline.update(cx, |timeline, cx| {
                     timeline.set_zone(zone.clone(), cx);
                     timeline.set_session(detail.clone(), now, cx);
@@ -173,9 +171,9 @@ impl SessionPage {
                 shown.zone = zone;
             }
             None => {
-                let mut models = Vec::new();
-                add_models(&mut models, &detail);
-                let model_colours = colours_in_order(&models);
+                let mut places = ColourPlaces::default();
+                places.renew(model_costs(&detail));
+                let model_colours = places.of_models();
                 let timeline = cx.new(|cx| Timeline::new(detail.clone(), now, model_colours.clone(), zone.clone(), cx));
                 let subscription = cx.subscribe(&timeline, |page, _, _: &SelectionChanged, cx| {
                     page.is_selection_new = true;
@@ -186,7 +184,7 @@ impl SessionPage {
                     detail,
                     now,
                     timeline,
-                    models,
+                    places,
                     model_colours,
                     zone,
                     _subscription: subscription,
@@ -383,18 +381,16 @@ impl SessionPage {
     }
 }
 
-/// Adds those that are new, the most costly first.
-fn add_models(models: &mut Vec<String>, session: &SessionDetail) {
-    for model in models_by_cost(&session.threads) {
-        if !models.iter().any(|known| known == model) {
-            models.push(model.to_owned());
-        }
-    }
-}
-
-fn colours_in_order(models: &[String]) -> ModelColours {
-    let models = models.to_vec();
-    Rc::new(move |model| models.iter().position(|known| known == model))
+fn model_costs(session: &SessionDetail) -> impl Iterator<Item = (Group, Cost)> {
+    models_by_cost(&session.threads)
+        .into_iter()
+        .map(|(model, nanodollars)| {
+            let cost = Cost {
+                nanodollars,
+                unpriced_tokens: 0,
+            };
+            (Group::Model(Some(model.to_owned())), cost)
+        })
 }
 
 fn said<T: Into<SharedString>>(text: T) -> impl IntoElement + Styled + use<T> {
@@ -463,10 +459,8 @@ impl Render for SessionPage {
                 div()
                     .relative()
                     .flex_none()
-                    .track_focus(&self.timeline_focus)
                     .child(shown.timeline.clone())
                     .child(after_layout(cx.entity(), Self::scroll_to_lane))
-                    .child(scroll_on_focus(&self.timeline_focus, &self.scroll, window, cx))
             };
             let below = div()
                 .flex()
@@ -479,25 +473,15 @@ impl Render for SessionPage {
                 .child(tables::finding_list(shown, self, cx));
             let scrolled = div()
                 .id("session-scroll")
-                .test_support()
-                .size_full()
                 .flex()
                 .flex_col()
                 .gap(px(20.))
                 .px(size::PAGE_PADDING)
                 .py(px(20.))
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
                 .child(summary)
                 .child(timeline)
                 .child(below);
-            let scrollbar = Scrollbar::vertical(&self.scroll).id("session-scrollbar");
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(scrolled)
-                .child(div().absolute().inset_0().child(scrollbar))
+            div().flex_1().min_h_0().child(scroll_area(&self.scroll, scrolled))
         });
         let content = match content {
             Some(content) => content.into_any_element(),

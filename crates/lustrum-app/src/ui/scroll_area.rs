@@ -4,7 +4,6 @@ use gpui_kit::{
 };
 
 /// The scroll area of a page. Tab scrolls to what gets the focus, and whatever is on the page has the wheel first.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn scroll_area(scroll: &ScrollHandle, page: Stateful<Div>) -> impl IntoElement + use<> {
     div()
         .relative()

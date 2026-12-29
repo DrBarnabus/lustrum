@@ -39,7 +39,6 @@ pub use link_list::{Link, LinkList};
 pub use message::Message;
 pub use navigation_list::{NavigationItem, NavigationList};
 pub use pop_up::PopUp;
-#[cfg_attr(not(test), expect(unused_imports))]
 pub use scroll_area::scroll_area;
 pub use scroll_into_view::ScrollIntoView;
 pub use scroll_on_focus::scroll_on_focus;

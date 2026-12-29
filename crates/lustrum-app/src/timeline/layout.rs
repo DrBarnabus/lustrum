@@ -263,12 +263,13 @@ impl Layout {
     }
 
     pub fn models_by_cost(&self) -> Vec<&str> {
-        models_by_cost(&self.session.threads)
+        let models = models_by_cost(&self.session.threads);
+        models.into_iter().map(|(model, _)| model).collect()
     }
 }
 
 /// The most costly first. Those without a price come last.
-pub fn models_by_cost(threads: &[ThreadDetail]) -> Vec<&str> {
+pub fn models_by_cost(threads: &[ThreadDetail]) -> Vec<(&str, Option<u64>)> {
     let mut costs: HashMap<&str, Option<u64>> = HashMap::new();
     for thread in threads {
         if let Some(model) = &thread.model {
@@ -279,7 +280,7 @@ pub fn models_by_cost(threads: &[ThreadDetail]) -> Vec<&str> {
     }
     let mut models: Vec<_> = costs.into_iter().collect();
     models.sort_unstable_by_key(|(model, cost)| (Reverse(*cost), *model));
-    models.into_iter().map(|(model, _)| model).collect()
+    models
 }
 
 impl Thread {
