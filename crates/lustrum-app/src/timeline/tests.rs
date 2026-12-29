@@ -2,8 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
     AppContext, Entity, InputEvent, IntoElement, Modifiers, MouseButton, ParentElement, PinchEvent, Render, Role,
-    ScrollDelta, ScrollEvent, StatefulInteractiveElement, Styled, Subscription, TestAppContext, VisualTestContext,
-    Window, WindowOptions,
+    ScrollDelta, ScrollEvent, Styled, Subscription, TestAppContext, VisualTestContext, Window, WindowOptions,
     component::{Theme, ThemeMode},
     div,
     test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
@@ -11,6 +10,7 @@ use gpui_kit::{
 use lustrum_model::{Outcome, ThreadDetail, ToolCallDetail};
 
 use super::{
+    details::Details,
     made_up::{
         AFTERNOON, HOUR, MINUTE, SECOND, afternoon, call, compaction, failed, main_thread, many_subagents, session,
         subagent, thread, unfinished,
@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     navigation::KEY_CONTEXT,
-    ui::{ActiveColours, DARK, LIGHT},
+    ui::{ActiveColours, DARK, LIGHT, scroll_area},
 };
 
 const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
@@ -29,6 +29,7 @@ struct Holder {
     scroll: ScrollHandle,
     elsewhere: FocusHandle,
     is_hidden: bool,
+    space: Pixels,
     _subscription: Subscription,
 }
 
@@ -39,13 +40,13 @@ impl Render for Holder {
         }
         let page = div()
             .id("page")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .p(px(24.))
+            .child(div().h(self.space))
             .child(self.timeline.clone())
             .child(div().track_focus(&self.elsewhere).h(px(2000.)));
         // As the frame does around every page.
-        with_keys_of(&self.timeline, page.key_context(KEY_CONTEXT)).into_any_element()
+        let page = with_keys_of(&self.timeline, page.key_context(KEY_CONTEXT));
+        scroll_area(&self.scroll, page).into_any_element()
     }
 }
 
@@ -79,6 +80,7 @@ impl Page {
                     scroll: ScrollHandle::new(),
                     elsewhere: cx.focus_handle(),
                     is_hidden: false,
+                    space: px(0.),
                     _subscription: subscription,
                 })
             })
@@ -102,9 +104,9 @@ impl Page {
         self.cx.update(|window, cx| window.render_frame(cx));
     }
 
-    fn hide(&mut self, is_hidden: bool) {
+    fn change_page(&mut self, change: impl FnOnce(&mut Holder)) {
         self.holder.update(&mut self.cx, |holder, cx| {
-            holder.is_hidden = is_hidden;
+            change(holder);
             cx.notify();
         });
         self.draw();
@@ -914,15 +916,47 @@ async fn hover_text_does_not_outlast_a_time_in_which_the_timeline_was_hidden(cx:
     page.rest();
     assert!(page.texts_on_hover());
 
-    page.hide(true);
+    page.change_page(|holder| holder.is_hidden = true);
     page.point_at(point(px(1.), px(1.)));
-    page.hide(false);
+    page.change_page(|holder| holder.is_hidden = false);
     page.rest();
     assert!(!page.texts_on_hover());
 
     page.point_at(on_call);
     page.rest();
     assert!(page.texts_on_hover());
+}
+
+#[gpui_kit::test]
+async fn tab_scrolls_the_lanes_and_the_labels_of_groups_into_view(cx: &mut TestAppContext) {
+    let mut page = Page::open(many_subagents(), cx).await;
+    page.change_page(|holder| holder.space = px(1500.));
+    let groups = page.read(|timeline| {
+        let groups = timeline.layout.groups().iter();
+        groups
+            .map(|group| Details::of_group(group).sentence())
+            .collect::<Vec<_>>()
+    });
+    let is_in_lanes = |page: &mut Page| {
+        let focus = page.read(|timeline| timeline.lanes_focus.clone());
+        page.cx.update(|window, cx| focus.contains_focused(window, cx))
+    };
+    while !is_in_lanes(&mut page) {
+        page.press("tab");
+    }
+    let lanes = "Timeline from".to_owned();
+    for name in [lanes].iter().chain(&groups) {
+        assert!(is_in_lanes(&mut page));
+        let bounds = page.element(name).bounds();
+        let height = page.cx.update(|window, _| window.viewport_size().height);
+        assert!(
+            bounds.top() >= px(0.) && bounds.bottom() <= height,
+            "{name}: {bounds:?}"
+        );
+        page.change_page(|holder| holder.scroll.set_offset(Point::default()));
+        page.press("tab");
+    }
+    assert!(!is_in_lanes(&mut page));
 }
 
 #[gpui_kit::test]

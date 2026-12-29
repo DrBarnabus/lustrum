@@ -26,7 +26,7 @@ use super::{
     zoom::Scale,
 };
 use crate::ui::{
-    ActiveColours, Button, Colours, FocusRingInside, HoverText, Icon, Switch, TextStyles,
+    ActiveColours, Button, Colours, FocusRingInside, HoverText, Icon, ScrollIntoView, Switch, TextStyles,
     drawing::{paint, square, whole_pixels},
     focus_ring_around,
     hover::{Hover, Hoverable, show_text, text_about},
@@ -340,7 +340,8 @@ impl Timeline {
                             .h(px(self.lanes.height()))
                             .children(labels)
                             .child(drawing),
-                    ),
+                    )
+                    .scroll_into_view(),
             )
             .when(is_scrolled, |lanes| {
                 let scrollbar = Scrollbar::vertical(&self.scroll).id("timeline-scrollbar");
@@ -387,6 +388,7 @@ impl Timeline {
                 .top(px(top))
                 .h(px(GROUP_LABEL_HEIGHT))
                 .test_support()
+                .scroll_into_view()
                 .into_any_element(),
         )
     }
