@@ -199,6 +199,12 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_cannot_be_looked_at_is_not_taken_for_a_missing_one() {
+        // No system can look for a name with this character.
+        assert!(found(Path::new("made\0up"), GUIDE).is_err());
+    }
+
+    #[test]
     fn a_folder_of_that_name_is_somebody_elses() {
         let folder = tempfile::tempdir().unwrap();
         fs::create_dir(folder.path().join(FILE_NAME)).unwrap();

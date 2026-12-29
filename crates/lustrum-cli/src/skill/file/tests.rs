@@ -635,6 +635,48 @@ fn a_copy_that_a_program_keeps_to_itself_stays() {
     drop(open);
 }
 
+#[test]
+fn what_cannot_be_looked_at_is_not_taken_for_missing() {
+    // No system can look for a name with this character.
+    let path = Path::new("made\0up");
+
+    for result in [
+        is_skills_folder(path).map(drop),
+        is_own_folder(path).map(drop),
+        own_copy(path).map(drop),
+    ] {
+        assert!(matches!(result, Err(Problem::Failed("read", ..))), "{result:?}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_that_a_program_keeps_is_said_to_stay() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_SHARE_READ_AND_WRITE: u32 = 3;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+    let source = Source::holding(older());
+    let folder = source.at("skills/lustrum");
+    let open = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ_AND_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&folder)
+        .unwrap();
+
+    let result = uninstall(source.path());
+
+    let expected = "deleted, although the skill in it was";
+    assert!(
+        matches!(&result, Err(Problem::Failed(what, path, _)) if *what == expected && *path == folder),
+        "{result:?}"
+    );
+    assert!(folder.is_dir() && !source.file().exists());
+    drop(open);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_folder_that_cannot_be_written_to_stays_as_it_is() {
