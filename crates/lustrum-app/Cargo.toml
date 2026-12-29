@@ -16,7 +16,7 @@ tracing = { workspace = true, features = ["std"] }
 tracing-subscriber = { workspace = true, features = ["fmt", "tracing-log"] }
 
 [dev-dependencies]
-gpui-kit = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["driver", "test-support"] }
 
 [lints]
 workspace = true
