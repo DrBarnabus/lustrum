@@ -38,6 +38,7 @@ lustrum-prices = { path = "crates/lustrum-prices" }
 lustrum-protocol = { path = "crates/lustrum-protocol" }
 lustrum-query = { path = "crates/lustrum-query" }
 lustrum-store = { path = "crates/lustrum-store" }
+lustrum-terminal = { path = "crates/lustrum-terminal" }
 lustrum-version = { path = "tools/version" }
 memchr = { version = "2.8.4", default-features = false }
 next_version = "0.3.6"
