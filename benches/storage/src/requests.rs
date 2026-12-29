@@ -1,7 +1,7 @@
 use jiff::{Timestamp as Moment, ToSpan};
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, Group, Overview, OverviewRequest, ProjectKey,
-    ReportRequest, SelectedTool, SessionColumn, SessionsRequest, StackBy, Timestamp, ToolsRequest,
+    DateRange, Dimension, Direction, EfficiencyRequest, Filter, Group, Hour, Overview, OverviewRequest, ProjectKey,
+    ReportRequest, SelectedTool, SessionColumn, SessionsRequest, StackBy, ThreadKind, Timestamp, ToolsRequest, Weekday,
 };
 use lustrum_query::worker::Request;
 
@@ -75,7 +75,19 @@ pub fn last_days(days: i32, now: Timestamp) -> Result<DateRange, Error> {
     })
 }
 
-/// `everything` is the answer to an overview of all time, which names the busiest project and model.
+/// The one with the most active time.
+fn busiest_hour(everything: &Overview) -> Option<(Weekday, Hour)> {
+    let rows = Weekday::ALL.iter().zip(&everything.activity.active_ms);
+    let cells = rows.flat_map(|(&weekday, hours)| {
+        let hours = (0..).map_while(|hour| Hour::try_from(hour).ok()).zip(hours);
+        hours.map(move |(hour, active_ms)| (active_ms, weekday, hour))
+    });
+    let busiest = cells.max_by_key(|(active_ms, ..)| *active_ms);
+    busiest.map(|(_, weekday, hour)| (weekday, hour))
+}
+
+/// `everything` is the answer to an overview of all time, which names the busiest project, model, subagent type and hour
+/// of the week.
 pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) -> Result<Vec<Question>, Error> {
     let project = everything.by_project.iter().find_map(|row| match &row.group {
         Group::Project(Some(project)) => Some(ProjectKey {
@@ -88,8 +100,16 @@ pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) ->
         Group::Model(Some(model)) => Some(model.clone()),
         _ => None,
     });
-    let (Some(project), Some(model)) = (project, model) else {
-        return Err(Error::Unexpected("the dataset has no project or no model"));
+    let subagent_type = everything.by_subagent.iter().find_map(|row| match &row.group {
+        Group::SubagentType(Some(name)) => Some(ThreadKind::SubagentType(Some(name.clone()))),
+        _ => None,
+    });
+    let (Some(project), Some(model), Some(subagent_type), Some((weekday, hour))) =
+        (project, model, subagent_type, busiest_hour(everything))
+    else {
+        return Err(Error::Unexpected(
+            "the dataset has no project, model, subagent type or hour",
+        ));
     };
 
     let busiest_week = events.busiest_week()?;
@@ -119,6 +139,15 @@ pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) ->
             models: vec![Some(model.clone())],
             ..filter.clone()
         };
+        let of_hour = Filter {
+            weekdays: vec![weekday],
+            hours: vec![hour],
+            ..filter.clone()
+        };
+        let of_subagent_type = Filter {
+            threads: vec![subagent_type.clone()],
+            ..filter.clone()
+        };
         let question = |name, request| Question {
             range,
             name,
@@ -131,6 +160,8 @@ pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) ->
             question("overview", overview_of(filter.clone(), now)),
             question("overview of one project", overview_of(of_project, now)),
             question("overview of one model", overview_of(of_model.clone(), now)),
+            question("overview of one hour of one weekday", overview_of(of_hour, now)),
+            question("overview of one subagent type", overview_of(of_subagent_type, now)),
         ]);
         questions.extend(DIMENSIONS.map(|(name, by)| {
             let filter = filter.clone();
