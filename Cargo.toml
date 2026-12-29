@@ -71,6 +71,7 @@ tracing-subscriber = { version = "0.3.24", default-features = false }
 ureq = { version = "3.6.0", default-features = false }
 url = { version = "2.5.9", default-features = false }
 widestring = "1.2.1"
+windows = "0.62.2"
 windows-sys = "0.61.2"
 winreg = "0.56.0"
 

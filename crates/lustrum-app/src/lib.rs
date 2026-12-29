@@ -13,6 +13,8 @@ mod menu;
 pub mod navigation;
 mod pages;
 mod panel_view;
+#[cfg(windows)]
+pub mod shortcut;
 mod status_item;
 #[cfg(test)]
 mod test_app;
