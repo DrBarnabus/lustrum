@@ -791,18 +791,15 @@ impl Artist<'_> {
             let next = marks.get(place + 1).map_or(i32::MAX, |next| next.pixels.start);
             let room_for_next = ROOM;
             let end = self.logical(next.min(self.scale.width())) - room_for_next;
-            let fallen = thread.context.next_change(compaction.occurred_at);
-            let fallen = self.x_at(fallen.unwrap_or(compaction.occurred_at));
-            let beside = (fallen + 6.0).max(right);
-            let Some(after) = compaction.tokens_after.filter(|_| beside + ROOM <= end) else {
+            let Some(after) = compaction.tokens_after.filter(|_| right + ROOM <= end) else {
                 continue;
             };
             const DISTANCE: f32 = 14.0;
-            let below = self.time_at(beside)..self.time_at(beside + ROOM);
+            let below = self.time_at(right)..self.time_at(right + ROOM);
             let highest = thread.context.peak(&below).map_or(0, |(_, most)| most);
             if y_of(highest) > y_of(after) - DISTANCE - ASCENT + LINE_HEIGHT {
-                drawing.add(Layer::Front, [text(after, DISTANCE, beside, Align::Left)]);
-                taken = beside + ROOM;
+                drawing.add(Layer::Front, [text(after, DISTANCE, right, Align::Left)]);
+                taken = right + ROOM;
             }
         }
         drawing
@@ -1202,9 +1199,47 @@ pub mod tests {
             )
         };
         let slow = numbers(sizes(&[(0, 160_000), (30, 24_000), (90, 60_000)]));
-        assert_eq!(slow[1], ("24K".to_owned(), 288.0));
-        let steep = numbers(sizes(&[(0, 160_000), (30, 24_000), (32, 90_000)]));
+        assert_eq!(slow[1], ("24K".to_owned(), 195.0));
+        let steep = numbers(sizes(&[(0, 160_000), (22, 90_000)]));
         assert_eq!(steep.len(), 1, "{steep:?}");
+    }
+
+    #[test]
+    fn a_message_seconds_after_a_compaction_leaves_the_number_between_the_line_and_the_graph() {
+        let sizes = [(0, 573_614), (5 * HOUR + 8 * SECOND, 135_235)];
+        let sizes = sizes.map(|(occurred_at, tokens)| lustrum_model::ContextSize { occurred_at, tokens });
+        let main = ThreadDetail {
+            compactions: vec![compaction("a", 5 * HOUR, 573_614, 71_345)],
+            context_over_time: sizes.to_vec(),
+            ..main_thread(vec![call("a", "Read", 0..9 * HOUR)])
+        };
+        with_artist(
+            session(vec![main]),
+            None,
+            false,
+            |_| {},
+            |artist| {
+                let drawing = artist.context();
+                let number = drawing.shapes().find_map(|shape| match shape {
+                    Shape::Text { text, x, top, .. } if text.as_ref() == "71K" => Some((*x, *top)),
+                    _ => None,
+                });
+                let (x, top) = number.expect("the size after the compaction");
+                let marker = boxes(&drawing, LIGHT.text)[0].0.clone();
+                assert!(x > marker.end);
+                let graph = boxes(&drawing, LIGHT.slate);
+                let beside = graph
+                    .iter()
+                    .filter(|(across, _)| across.end > x && across.start < x + 34.0);
+                assert!(beside.clone().count() > 0);
+                for (_, down) in beside {
+                    assert!(down.start >= top + LINE_HEIGHT, "{down:?} under {top}");
+                }
+                let bottom = CONTEXT_BASE - 71_345.0 * (CONTEXT_BASE - CONTEXT_TOP) / 600_000.0;
+                let dips = graph.iter().filter(|(_, down)| (down.end - 1.0 - bottom).abs() < 0.01);
+                assert_eq!(dips.map(|(across, _)| across.start).collect::<Vec<_>>(), [marker.start]);
+            },
+        );
     }
 
     #[test]

@@ -290,10 +290,16 @@ impl Thread {
             Calls::new(calls.filter(|(_, call)| is_wanted(call.outcome)), open_until)
         };
         let compactions = detail.compactions.iter().map(|compaction| compaction.occurred_at);
-        let sizes = detail
+        let after_compactions = detail
+            .compactions
+            .iter()
+            .filter_map(|compaction| Some((compaction.occurred_at, compaction.tokens_after?)));
+        let of_messages = detail
             .context_over_time
             .iter()
             .map(|size| (size.occurred_at, size.tokens));
+        // Of two at once the later stays, so a message outranks a compaction.
+        let sizes = after_compactions.chain(of_messages);
         let time = time_of_thread(detail, open_until);
         Self {
             work: Spans::new(worked(detail)),
@@ -409,13 +415,13 @@ fn groups(session: &SessionDetail, threads: &[Thread], time: &Range<Timestamp>) 
 #[cfg(test)]
 #[expect(clippy::single_range_in_vec_init, reason = "ranges are what is compared")]
 mod tests {
-    use lustrum_model::Usage;
+    use lustrum_model::{CompactionDetail, ContextSize, Usage};
     use proptest::prelude::*;
 
     use super::{
         super::made_up::{
-            HOUR, MINUTE, SECOND, call, failed, main_thread, session, subagent, thread, turn, unfinished, usage,
-            working,
+            HOUR, MINUTE, SECOND, call, compaction, failed, main_thread, session, subagent, thread, turn, unfinished,
+            usage, working,
         },
         *,
     };
@@ -436,6 +442,46 @@ mod tests {
             ..working(main_thread(vec![call("a", "Read", 0..SECOND)]), &times)
         };
         assert_eq!(work_of(&layout(vec![main]), 0), times);
+    }
+
+    fn compacted(tokens_after: Option<u64>, sizes: &[(Timestamp, u64)]) -> ThreadDetail {
+        let compaction = CompactionDetail {
+            tokens_after,
+            ..compaction("a", 8 * SECOND, 555_958, 0)
+        };
+        let sizes = sizes.iter().map(|(occurred_at, tokens)| ContextSize {
+            occurred_at: *occurred_at,
+            tokens: *tokens,
+        });
+        ThreadDetail {
+            compactions: vec![compaction],
+            context_over_time: sizes.collect(),
+            ..main_thread(vec![call("a", "Read", 0..HOUR)])
+        }
+    }
+
+    #[test]
+    fn the_context_size_falls_at_a_compaction_and_not_at_the_next_message() {
+        let later = 12 * MINUTE;
+        let main = compacted(Some(60_127), &[(0, 555_958), (later, 121_736)]);
+        let context = &layout(vec![main]).threads()[0].context.clone();
+        assert_eq!(context.at(8 * SECOND - 1), Some(555_958));
+        assert_eq!(context.at(8 * SECOND), Some(60_127));
+        assert_eq!(context.at(later - 1), Some(60_127));
+        assert_eq!(context.at(later), Some(121_736));
+        assert_eq!(context.most(), 555_958);
+
+        let main = compacted(Some(60_127), &[(0, 555_958), (8 * SECOND, 121_736)]);
+        assert_eq!(layout(vec![main]).threads()[0].context.at(8 * SECOND), Some(121_736));
+    }
+
+    #[test]
+    fn a_compaction_without_a_known_size_leaves_the_context_size_until_the_next_message() {
+        let main = compacted(None, &[(0, 555_958), (12 * MINUTE, 121_736)]);
+        let layout = layout(vec![main]);
+        let context = &layout.threads()[0].context;
+        assert_eq!(context.at(8 * SECOND), Some(555_958));
+        assert_eq!(context.next_change(0), Some(12 * MINUTE));
     }
 
     #[test]
