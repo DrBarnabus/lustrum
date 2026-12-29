@@ -1,11 +1,11 @@
 //! Short ways to describe made-up work, at times that are easy to add up by hand.
 
 use lustrum_model::{
-    Batch, BreakdownRow, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyRequest, Filter, Group, Location,
-    Message, ModelCall, Outcome, Overview, OverviewRequest, Price, PriceOrigin, Project, Report, ReportRequest,
-    SelectedTool, Session, SessionColumn, SessionPage, SessionsRequest, StackBy, Thread, ThreadId, ThreadKey,
-    Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolReport, ToolResult, ToolStart, Tools, ToolsRequest,
-    Turn, TurnSpan, UsageReport,
+    Batch, BreakdownRow, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyRequest, Filter, Group, Hour,
+    Location, Message, ModelCall, Outcome, Overview, OverviewRequest, Price, PriceOrigin, Project, Report,
+    ReportRequest, SelectedTool, Session, SessionColumn, SessionPage, SessionsRequest, StackBy, Thread, ThreadId,
+    ThreadKey, Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolReport, ToolResult, ToolStart, Tools,
+    ToolsRequest, Turn, TurnSpan, UsageReport,
 };
 
 use super::{
@@ -23,6 +23,10 @@ pub fn at(moment: &str) -> Timestamp {
 
 pub fn date(date: &str) -> jiff::civil::Date {
     date.parse().unwrap()
+}
+
+pub fn hour(hour: u8) -> Hour {
+    Hour::try_from(hour).unwrap()
 }
 
 pub fn dates(first: &str, last: &str) -> DateRange {

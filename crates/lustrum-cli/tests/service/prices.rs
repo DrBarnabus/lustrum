@@ -20,7 +20,7 @@ use lustrum_model::{
     PricesStatus, ServiceFolders, ServiceStatus, TokenRates,
 };
 use lustrum_protocol::{
-    Answer, ClientMessage, Freshness, Hello, Request, RequestError, ServiceMessage,
+    Answer, ClientMessage, Freshness, Hello, PROTOCOL_VERSION, Request, RequestError, ServiceMessage,
     connection::{Listener, Stream},
     frame::{self, Frame},
 };
@@ -432,7 +432,7 @@ impl MadeUp {
         let folder = String::new;
         ServiceStatus {
             program_version: env!("CARGO_PKG_VERSION").to_owned(),
-            protocol_version: 2,
+            protocol_version: PROTOCOL_VERSION,
             database_version: 1,
             folders: ServiceFolders {
                 state: folder(),

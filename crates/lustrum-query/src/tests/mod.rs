@@ -13,6 +13,7 @@ mod rebuild;
 mod report;
 mod same_facts;
 mod sessions;
+mod slices;
 mod sums;
 mod tools;
 mod work;

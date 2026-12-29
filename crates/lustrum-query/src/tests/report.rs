@@ -1,12 +1,13 @@
 //! Every expected number here is worked out by hand from the work described.
 
 use lustrum_model::{
-    Batch, Cost, DateRange, Dimension, Filter, Group, Outcome, ResultSizes, ToolTime, ToolTotals, Totals, UsageReport,
+    Batch, Cost, DateRange, Dimension, Filter, Group, Outcome, ResultSizes, ThreadKind, ToolTime, ToolTotals, Totals,
+    UsageReport, Weekday,
 };
 
 use super::{
     facts::{batch, main_thread},
-    overview::{minutes, sunday, weekend},
+    overview::{in_hours, minutes, of_threads, of_type, sunday, weekend},
     work::*,
 };
 
@@ -53,6 +54,43 @@ fn by_day_includes_the_days_without_any_use() {
     assert_eq!(report.total.sessions, 5);
     assert_eq!(report.total.usage.cost, partly_priced(1_976, 10));
     assert_eq!(report.total.active_ms, minutes(46));
+}
+
+#[test]
+fn a_report_covers_only_the_chosen_hours_and_threads() {
+    let (_fixture, replica) = copy_of(weekend());
+    let weekend = || Filter::new(LONDON, dates("2026-10-24", "2026-10-26"));
+
+    let by_day = report(&replica, in_hours(&[], &[23, 0], weekend()), Dimension::Day);
+    let day = |day| Group::Day(date(day));
+    assert_eq!(
+        numbers(&by_day),
+        [
+            (day("2026-10-24"), priced(460), 1, 10),
+            (day("2026-10-25"), priced(1_310), 2, 26),
+            (day("2026-10-26"), Cost::ZERO, 0, 0),
+        ]
+    );
+    assert_eq!((by_day.total.sessions, by_day.total.active_ms), (2, minutes(36)));
+
+    let subagent = |name: &str| Group::SubagentType(Some(name.to_owned()));
+    let at_midnight = in_hours(&[Weekday::Sunday], &[0], weekend());
+    let by_subagent = report(&replica, at_midnight.clone(), Dimension::Subagent);
+    assert_eq!(
+        numbers(&by_subagent),
+        [
+            (Group::MainThread, priced(1_160), 2, 20),
+            (subagent("explorer"), priced(90), 1, 7),
+            (subagent("reviewer"), priced(60), 1, 8),
+        ]
+    );
+    let of_reviewer = of_threads(&[of_type("reviewer")], at_midnight);
+    let by_subagent = report(&replica, of_reviewer, Dimension::Subagent);
+    assert_eq!(numbers(&by_subagent), [(subagent("reviewer"), priced(60), 1, 8)]);
+
+    // The only call began at half past one.
+    let calls = |hour| tool_report(&replica, in_hours(&[], &[hour], weekend())).total.calls;
+    assert_eq!([0, 1, 2].map(calls), [0, 1, 0]);
 }
 
 #[test]
@@ -376,6 +414,13 @@ fn requests_and_results_survive_being_sent_as_json() {
     let (fixture, replica) = copy_of(weekend());
     let filter = Filter {
         branches: vec![None, Some("main".to_owned())],
+        weekdays: vec![Weekday::Sunday],
+        hours: vec![hour(0), hour(1)],
+        threads: vec![
+            ThreadKind::MainThread,
+            ThreadKind::SubagentType(None),
+            of_type("reviewer"),
+        ],
         ..Filter::new(LONDON, dates("2026-10-25", "2026-10-26"))
     };
     let json = serde_json::to_string(&filter).unwrap();

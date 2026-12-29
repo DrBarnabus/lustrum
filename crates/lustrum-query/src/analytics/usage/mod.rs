@@ -221,6 +221,15 @@ fn query(selection: &Selection) -> String {
             selection.of_facts()
         )
     };
+    let used = format!(
+        "SELECT occurred_at, session_id, thread_id, location_id, skill_id, model_id, true AS is_call,
+                input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_write_5m_tokens,
+                cache_write_1h_tokens, cost_nanodollars
+         FROM model_call WHERE {IN_EITHER_PERIOD} {} {}
+         {messages}",
+        selection.of_facts(),
+        selection.of_models(),
+    );
     // Only the period before is earlier than the first bucket.
     format!(
         "SELECT bucket_starts_at, session_id, thread_id, location_id, skill_id, model_id,
@@ -236,15 +245,8 @@ fn query(selection: &Selection) -> String {
                 coalesce(sum(cache_read_tokens), 0)::UBIGINT AS cache_read_tokens,
                 coalesce(sum(cache_write_5m_tokens), 0)::UBIGINT AS cache_write_5m_tokens,
                 coalesce(sum(cache_write_1h_tokens), 0)::UBIGINT AS cache_write_1h_tokens
-         FROM (
-             SELECT occurred_at, session_id, thread_id, location_id, skill_id, model_id, true AS is_call,
-                    input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_write_5m_tokens,
-                    cache_write_1h_tokens, cost_nanodollars
-             FROM model_call WHERE {IN_EITHER_PERIOD} {} {}
-             {messages}
-         ) ASOF LEFT JOIN (SELECT unnest($5::BIGINT[]) AS bucket_starts_at) ON occurred_at >= bucket_starts_at
+         FROM {} ASOF LEFT JOIN (SELECT unnest($5::BIGINT[]) AS bucket_starts_at) ON occurred_at >= bucket_starts_at
          GROUP BY bucket_starts_at, session_id, thread_id, location_id, skill_id, model_id",
-        selection.of_facts(),
-        selection.of_models(),
+        selection.in_hours(&used, "occurred_at"),
     )
 }

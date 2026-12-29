@@ -2,7 +2,7 @@
 
 use lustrum_model::{
     Batch, BucketSize, Cost, DateRange, Filter, Group, ModelCall, OverviewRequest, Period, PreviousPeriod, ProjectKey,
-    StackBy, Tokens, Totals, Usage,
+    StackBy, ThreadId, ThreadKind, Tokens, Totals, Usage, Weekday,
 };
 
 use super::{
@@ -891,19 +891,16 @@ fn a_database_without_data_has_zeros_and_no_previous_period() {
     assert_eq!(month.concurrent_sessions.peaks.len(), 30);
     assert!(month.by_project.is_empty() && month.by_model.is_empty() && month.by_subagent.is_empty());
 
-    let all_time = overview(&replica, Filter::new(LONDON, DateRange::default()));
-    assert_eq!((all_time.period, all_time.totals), (None, Totals::ZERO));
+    let everything = overview(&replica, all_time());
+    assert_eq!((everything.period, everything.totals), (None, Totals::ZERO));
+    let of_an_hour = Filter::new(LONDON, dates("2026-10-01", "2026-10-30"));
+    assert_eq!(numbers(&replica, in_hours(&[], &[9], of_an_hour)), NOTHING);
 }
 
 fn cost_with(replica: &Replica, change: impl FnOnce(&mut Filter)) -> (Option<u64>, u64, u64) {
     let mut filter = sunday();
     change(&mut filter);
-    let totals = overview(replica, filter).totals;
-    (
-        totals.usage.cost.nanodollars,
-        totals.sessions,
-        totals.active_ms / 60_000,
-    )
+    numbers(replica, filter)
 }
 
 #[test]
@@ -951,6 +948,275 @@ fn filters_apply_to_cost_sessions_and_active_time() {
     );
 }
 
+fn all_time() -> Filter {
+    Filter::new(LONDON, DateRange::default())
+}
+
+/// Cost, sessions and active minutes.
+fn numbers(replica: &Replica, filter: Filter) -> (Option<u64>, u64, u64) {
+    numbers_of(&overview(replica, filter).totals)
+}
+
+fn numbers_of(totals: &Totals) -> (Option<u64>, u64, u64) {
+    (
+        totals.usage.cost.nanodollars,
+        totals.sessions,
+        totals.active_ms / 60_000,
+    )
+}
+
+pub fn in_hours(weekdays: &[Weekday], hours: &[u8], filter: Filter) -> Filter {
+    Filter {
+        weekdays: weekdays.to_vec(),
+        hours: hours.iter().copied().map(hour).collect(),
+        ..filter
+    }
+}
+
+pub fn of_threads(threads: &[ThreadKind], filter: Filter) -> Filter {
+    Filter {
+        threads: threads.to_vec(),
+        ..filter
+    }
+}
+
+pub fn of_type(name: &str) -> ThreadKind {
+    ThreadKind::SubagentType(Some(name.to_owned()))
+}
+
+const NOTHING: (Option<u64>, u64, u64) = (Some(0), 0, 0);
+
+#[test]
+fn work_over_midnight_is_divided_between_the_weekdays_and_hours() {
+    let (_fixture, replica) = copy_of(weekend());
+    let of = |weekdays: &[Weekday], hours: &[u8]| numbers(&replica, in_hours(weekdays, hours, all_time()));
+
+    // 22:50 to 23:00
+    let saturday = (Some(460), 1, 10);
+    assert_eq!(of(&[Weekday::Saturday], &[]), saturday);
+    assert_eq!(of(&[], &[23]), saturday);
+    assert_eq!(of(&[Weekday::Saturday], &[23]), saturday);
+    // 23:00 to 23:25 and 23:30 to 23:31
+    let after_midnight = (Some(160 + 1_000 + 150), 2, 26);
+    assert_eq!(of(&[], &[0]), after_midnight);
+    assert_eq!(of(&[Weekday::Sunday], &[0]), after_midnight);
+    assert_eq!(of(&[Weekday::Saturday], &[0]), NOTHING);
+    assert_eq!(of(&[Weekday::Sunday], &[23]), NOTHING);
+
+    assert_eq!(of(&[Weekday::Sunday], &[]), numbers(&replica, sunday()));
+    // The hour from ten to eleven UTC on Friday
+    assert_eq!(of(&[Weekday::Friday], &[11]), (Some(1), 1, 0));
+    assert_eq!(of(&[Weekday::Friday], &[10]), NOTHING);
+    // Any of the weekdays goes with any of the hours.
+    let several = of(&[Weekday::Saturday, Weekday::Sunday], &[23, 1]);
+    assert_eq!(several, (Some(460 + 200 + 5), 2, 10 + 10));
+}
+
+#[test]
+fn an_hour_that_the_clocks_repeat_counts_both_times() {
+    let (_fixture, replica) = copy_of(weekend());
+    let repeated = overview(&replica, in_hours(&[], &[1], sunday()));
+    assert_eq!(
+        repeated.totals.usage.cost,
+        Cost {
+            nanodollars: Some(200 + 5),
+            unpriced_tokens: 10
+        }
+    );
+    assert_eq!(repeated.totals.sessions, 2);
+    assert_eq!(repeated.totals.active_ms, minutes(6 + 1 + 3));
+    assert_eq!(heatmap_cells(&repeated), [(6, 1, 10)]);
+    let costs = repeated.cost_over_time.buckets.iter().map(|bucket| bucket.cost);
+    let costs: Vec<_> = costs.take(4).collect();
+    let first = Cost {
+        nanodollars: Some(200),
+        unpriced_tokens: 10,
+    };
+    assert_eq!(costs, [Cost::ZERO, first, priced(5), Cost::ZERO]);
+}
+
+#[test]
+fn an_hour_that_the_clocks_skip_has_nothing() {
+    // London's clocks go from one to two at 01:00 UTC.
+    let at_one = "2026-03-29T01:00Z";
+    let (_fixture, replica) = copy_of([Batch {
+        turns: vec![turn("session-1", "turn-1", "2026-03-29T00:50Z")],
+        turn_spans: vec![span("session-1", "turn-1", "2026-03-29T01:15Z", 25)],
+        messages: vec![in_turn(
+            "turn-1",
+            said(
+                "message-1",
+                main_thread("session-1"),
+                at_one,
+                at_one,
+                vec![call("model-a", 7, 0)],
+            ),
+        )],
+        ..batch("item-1")
+    }]);
+    let of_hour = |hour| numbers(&replica, in_hours(&[Weekday::Sunday], &[hour], all_time()));
+    assert_eq!(
+        [0, 1, 2, 3].map(of_hour),
+        [(Some(0), 0, 10), NOTHING, (Some(7), 1, 15), NOTHING]
+    );
+}
+
+#[test]
+fn hours_are_those_of_a_time_zone_half_an_hour_away() {
+    let (_fixture, replica) = copy_of(weekend());
+    let of_hour = |hour| {
+        let all_time = Filter::new("Asia/Kolkata", DateRange::default());
+        numbers(&replica, in_hours(&[Weekday::Sunday], &[hour], all_time))
+    };
+    // From 22:30 to 23:30 UTC, with work from 22:50 to 23:25
+    assert_eq!(of_hour(4), (Some(460 + 160 + 1_000 + 10 + 20 + 40 + 50), 2, 35));
+    // To 00:30, with work from 23:30 to 23:31
+    assert_eq!(of_hour(5), (Some(30), 1, 1));
+}
+
+#[test]
+fn work_that_reaches_into_an_hour_is_active_there_without_a_session() {
+    let written = |id: &str, moment: &str| {
+        in_turn(
+            "turn-1",
+            said(
+                id,
+                main_thread("session-1"),
+                moment,
+                moment,
+                vec![call("model-a", 1, 0)],
+            ),
+        )
+    };
+    let (_fixture, replica) = copy_of([Batch {
+        turn_spans: vec![span("session-1", "turn-1", "2026-10-26T12:10Z", 80)],
+        messages: vec![
+            on_branch("main", written("first", "2026-10-26T10:55Z")),
+            on_branch("till", written("second", "2026-10-26T12:05Z")),
+        ],
+        ..batch("item-1")
+    }]);
+    let on_monday = |hours: &[u8]| in_hours(&[Weekday::Monday], hours, all_time());
+    assert_eq!(numbers(&replica, on_monday(&[10])), (Some(1), 1, 10));
+    assert_eq!(numbers(&replica, on_monday(&[11])), (Some(0), 0, 60));
+    assert_eq!(numbers(&replica, on_monday(&[12])), (Some(1), 1, 10));
+    assert_eq!(sessions(&replica, on_monday(&[11])).total, 0);
+    // It belongs to the message at or before it, though that started in another hour.
+    let on_main = |hours| Filter {
+        branches: vec![Some("main".to_owned())],
+        ..on_monday(hours)
+    };
+    assert_eq!(numbers(&replica, on_main(&[11])), (Some(0), 0, 60));
+    assert_eq!(numbers(&replica, on_main(&[12])), (Some(0), 0, 5));
+}
+
+#[test]
+fn a_kind_of_thread_has_only_its_own_work() {
+    let (_fixture, replica) = copy_of(weekend());
+    let of = |threads: &[ThreadKind]| numbers(&replica, of_threads(threads, sunday()));
+
+    // 23:00 to 23:20, 00:30 to 00:36, 00:45 to 00:46 and 01:30 to 01:33
+    assert_eq!(of(&[ThreadKind::MainThread]), (Some(1_365), 3, 20 + 6 + 1 + 3));
+    // 23:15 to 23:22 and 23:30 to 23:31
+    assert_eq!(of(&[of_type("reviewer")]), (Some(60), 1, 7 + 1));
+    // 23:18 to 23:25
+    assert_eq!(of(&[of_type("explorer")]), (Some(90), 1, 7));
+    assert_eq!(of(&[of_type("reviewer"), of_type("explorer")]), (Some(150), 1, 10 + 1));
+    assert_eq!(of(&[ThreadKind::SubagentType(None)]), NOTHING);
+    assert_eq!(of(&[of_type("main")]), NOTHING);
+}
+
+#[test]
+fn a_nested_subagent_and_one_of_unknown_type_are_of_their_own_kind() {
+    let threads = [
+        (main_thread("session-1"), 1),
+        (agent("session-1", "outer"), 10),
+        (agent("session-1", "inner"), 100),
+        (agent("session-2", "unknown"), 1_000),
+    ];
+    let messages = threads.map(|(thread, cost)| {
+        let (from, to) = ("2026-10-26T12:00Z", "2026-10-26T12:01Z");
+        let id = format!("message-{cost}");
+        said(&id, thread, from, to, vec![call("model-a", cost, 0)])
+    });
+    let mut inner = subagent(agent("session-1", "inner"), Some("explorer"));
+    inner.parent = Some(ThreadId::Subagent("outer".to_owned()));
+    let (_fixture, replica) = copy_of([Batch {
+        threads: vec![subagent(agent("session-1", "outer"), Some("reviewer")), inner],
+        messages: messages.to_vec(),
+        ..batch("item-1")
+    }]);
+    let cost_of = |threads: &[ThreadKind]| numbers(&replica, of_threads(threads, all_time())).0;
+    assert_eq!(cost_of(&[ThreadKind::MainThread]), Some(1));
+    assert_eq!(cost_of(&[of_type("reviewer")]), Some(10));
+    assert_eq!(cost_of(&[of_type("explorer")]), Some(100));
+    assert_eq!(cost_of(&[ThreadKind::SubagentType(None)]), Some(1_000));
+    assert_eq!(
+        cost_of(&[ThreadKind::MainThread, ThreadKind::SubagentType(None)]),
+        Some(1_001)
+    );
+}
+
+#[test]
+fn hours_and_threads_hold_together_with_every_other_condition() {
+    let (_fixture, replica) = copy_of(weekend());
+    let midnight = |change: fn(&mut Filter)| {
+        let mut filter = in_hours(&[Weekday::Sunday], &[0], all_time());
+        change(&mut filter);
+        numbers(&replica, filter)
+    };
+    // 23:10 to 23:25 and 23:30 to 23:31
+    assert_eq!(
+        midnight(|filter| filter.branches = vec![Some("till".to_owned())]),
+        (Some(160 + 150), 1, 16)
+    );
+    assert_eq!(
+        midnight(|filter| {
+            filter.branches = vec![Some("till".to_owned())];
+            filter.threads = vec![ThreadKind::MainThread];
+        }),
+        (Some(160), 1, 10)
+    );
+    assert_eq!(
+        midnight(|filter| filter.threads = vec![ThreadKind::MainThread]),
+        (Some(1_160), 2, 20)
+    );
+    assert_eq!(
+        midnight(|filter| filter.models = vec![Some("model-b".to_owned())]),
+        (Some(120), 1, 10)
+    );
+    assert_eq!(midnight(|filter| filter.projects = vec![project_key("site")]), NOTHING);
+    assert_eq!(
+        midnight(|filter| filter.sources = vec![SOURCES[0].to_owned()]),
+        (Some(1_310), 2, 26)
+    );
+    assert_eq!(
+        midnight(|filter| {
+            filter.threads = vec![of_type("reviewer")];
+            filter.branches = vec![Some("main".to_owned())];
+        }),
+        NOTHING
+    );
+}
+
+#[test]
+fn the_previous_period_has_the_same_conditions() {
+    let (_fixture, replica) = copy_of(weekend());
+    let two_days = || Filter::new(LONDON, dates(AUTUMN, "2026-10-26"));
+    let previous = |filter| numbers_of(&overview(&replica, filter).previous.unwrap().totals);
+
+    assert_eq!(previous(two_days()), (Some(461), 2, 10));
+    assert_eq!(previous(in_hours(&[], &[23], two_days())), (Some(460), 1, 10));
+    assert_eq!(previous(in_hours(&[], &[11], two_days())), (Some(1), 1, 0));
+    assert_eq!(previous(in_hours(&[Weekday::Friday], &[], two_days())), (Some(1), 1, 0));
+    assert_eq!(previous(in_hours(&[], &[0], two_days())), NOTHING);
+    assert_eq!(
+        previous(of_threads(&[ThreadKind::MainThread], two_days())),
+        (Some(461), 2, 10)
+    );
+    assert_eq!(previous(of_threads(&[of_type("reviewer")], two_days())), NOTHING);
+}
+
 #[test]
 fn a_filter_is_never_read_as_sql() {
     let (_fixture, replica) = copy_of(weekend());
@@ -970,6 +1236,10 @@ fn a_filter_is_never_read_as_sql() {
     );
     assert_eq!(
         cost_with(&replica, |filter| filter.sources = vec![name.clone()]),
+        nothing
+    );
+    assert_eq!(
+        cost_with(&replica, |filter| filter.threads = vec![of_type(&name)]),
         nothing
     );
 }

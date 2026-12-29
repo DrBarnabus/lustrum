@@ -2,12 +2,12 @@
 
 use lustrum_model::{
     Batch, BucketSize, ClientRequest, Compaction, DateRange, EfficiencyBucket, Filter, ModelCall, Outcome, ThreadKey,
-    Tokens,
+    ThreadKind, Tokens, Weekday,
 };
 
 use super::{
     facts::{SOURCES, batch, client_request, main_thread},
-    overview::{project_key, sunday},
+    overview::{in_hours, of_threads, of_type, project_key, sunday},
     work::*,
 };
 
@@ -214,6 +214,40 @@ fn a_compaction_belongs_to_the_message_before_it() {
         compactions(|filter| filter.models = vec![Some("model-c".to_owned())]),
         (1, None)
     );
+}
+
+#[test]
+fn each_day_has_only_what_happened_in_the_chosen_hours_and_threads() {
+    let (fixture, replica) = copy_of(work());
+    let days = |filter| {
+        let buckets = efficiency(&fixture, &replica, filter).buckets;
+        let compactions = compactions_of(&buckets);
+        let tokens: Vec<_> = buckets.iter().map(|bucket| bucket.tokens.total()).collect();
+        (compactions, tokens)
+    };
+    let none = (0, None);
+
+    // The request and the second message
+    let at_ten = days(in_hours(&[Weekday::Sunday], &[10], weekend()));
+    assert_eq!(at_ten, (vec![none, (1, Some(150_000)), none], vec![0, 50 + 10, 0]));
+    // Its message began at half past twelve, and still says which branch it is on.
+    let at_one = Filter {
+        branches: vec![Some("main".to_owned())],
+        ..in_hours(&[], &[13], weekend())
+    };
+    assert_eq!(days(at_one), (vec![none, (1, Some(100_000)), none], vec![0, 0, 0]));
+
+    let main_threads = days(of_threads(&[ThreadKind::MainThread], weekend()));
+    // Of 80,000 and 150,000, with one of unknown size
+    assert_eq!(main_threads.0, [none, (3, Some(80_000)), (1, None)]);
+    let reviewers = days(of_threads(&[of_type("reviewer")], weekend()));
+    assert_eq!(reviewers, (vec![none, (2, Some(90_000)), none], vec![0, 20, 0]));
+    let failures = |filter| {
+        let buckets = efficiency(&fixture, &replica, filter).buckets;
+        buckets.iter().map(|bucket| bucket.failed_tool_calls).sum::<u64>()
+    };
+    assert_eq!(failures(in_hours(&[], &[9], weekend())), 1);
+    assert_eq!(failures(in_hours(&[], &[11], weekend())), 0);
 }
 
 #[test]

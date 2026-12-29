@@ -22,7 +22,8 @@ pub fn efficiency(
 ) -> Result<Efficiency, QueryError> {
     let filter = &request.filter;
     let calendar = Calendar::new(&filter.time_zone)?;
-    let Some(period) = resolve(filter.dates, recorded(connection, &calendar)?)? else {
+    let recorded = recorded(connection, &calendar)?;
+    let Some(period) = resolve(filter.dates, recorded)? else {
         return Ok(Efficiency {
             period: None,
             bucket_size: BucketSize::Day,
@@ -35,7 +36,9 @@ pub fn efficiency(
     let bucket_size = bucket_size(period);
     let starts = calendar.buckets(period, bucket_size)?;
 
-    let selection = Selection::create(connection, filter)?;
+    // A finding can involve something from long before or after the period.
+    let everything = recorded.map_or_else(|| Ok(range.clone()), |recorded| calendar.range(recorded))?;
+    let selection = Selection::create(connection, filter, &calendar, &everything)?;
     let usage = Usage::read(connection, &selection, None, &starts, range.end)?;
     let counted = usage.sessions();
     let ids = id_list(counted.iter().copied().map(Some));

@@ -76,8 +76,10 @@ pub fn findings<'a>(
         of_session.push(compaction);
     }
 
+    let facts = facts(selection);
     let mut current: Option<Session> = None;
-    rows::try_read(&mut connection.prepare(&facts(selection))?, [sessions], |fact: Fact| {
+    rows::try_read(&mut connection.prepare(&facts)?, [sessions], |mut fact: Fact| {
+        fact.passes_filter &= selection.is_in_hours(fact.moment);
         if current.as_ref().is_none_or(|session| session.id != fact.session_id) {
             let next = search.start(fact.session_id)?;
             if let Some(finished) = current.replace(next) {

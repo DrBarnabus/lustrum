@@ -63,13 +63,14 @@ fn calls(selection: &Selection) -> String {
 
 /// Those of [`calls`] that also meet a condition, which starts with `AND`.
 fn calls_with(selection: &Selection, condition: &str) -> String {
-    format!(
-        "(SELECT *, outcome IN ('succeeded', 'failed') AS has_run,
-                 CASE WHEN has_run THEN greatest(ended_at - started_at, 0) END AS elapsed_ms
-          FROM tool_call WHERE started_at >= $1 AND started_at < $2 {condition} {} {}) AS call",
+    let calls = format!(
+        "SELECT *, outcome IN ('succeeded', 'failed') AS has_run,
+                CASE WHEN has_run THEN greatest(ended_at - started_at, 0) END AS elapsed_ms
+         FROM tool_call WHERE started_at >= $1 AND started_at < $2 {condition} {} {}",
         selection.of_facts(),
         selection.of_messages(MODEL_CALLS),
-    )
+    );
+    selection.in_hours(&calls, "started_at") + " AS call"
 }
 
 pub fn tools(connection: &Connection, request: &ToolsRequest) -> Result<Tools, QueryError> {
@@ -90,13 +91,14 @@ pub fn tools(connection: &Connection, request: &ToolsRequest) -> Result<Tools, Q
             }),
         });
     };
-    let selection = Selection::create(connection, filter)?;
+    let range = calendar.range(period)?;
+    let selection = Selection::create(connection, filter, &calendar, &range)?;
     let selected = match &request.selected {
         Some(selected) => Some(detail(connection, &selection, &calendar, period, selected)?),
         None => None,
     };
     Ok(Tools {
-        report: report(connection, &selection, period, &calendar.range(period)?)?,
+        report: report(connection, &selection, period, &range)?,
         selected,
     })
 }

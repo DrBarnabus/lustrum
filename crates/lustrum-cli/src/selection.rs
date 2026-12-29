@@ -46,6 +46,9 @@ impl Selection {
             sources,
             branches,
             worktrees,
+            weekdays: _,
+            hours: _,
+            threads: _,
         } = filter;
         let mut projects = projects.iter();
         let projects = keys

@@ -8,13 +8,14 @@ use jiff::{
     tz::TimeZone,
 };
 use lustrum_model::{
-    Batch, Compaction, Cost, DateRange, Dimension, EfficiencyBucket, Filter, Message, Outcome, Overview, ProjectKey,
-    SessionPage, ThreadKey, ToolKind, ToolResult, ToolStart, Totals, Turn, TurnSpan,
+    Batch, Compaction, Cost, DateRange, Dimension, EfficiencyBucket, Filter, Hour, Message, Outcome, Overview,
+    ProjectKey, SessionPage, ThreadKey, ThreadKind, ToolKind, ToolResult, ToolStart, Totals, Turn, TurnSpan, Weekday,
 };
 use proptest::{collection::vec, option, prelude::*, sample::select};
 
 use super::{
     facts::{SOURCES, batch, main_thread, message},
+    filtered::weekday_and_hour,
     work::*,
 };
 use crate::Replica;
@@ -36,6 +37,8 @@ pub const DIMENSIONS: [Dimension; 7] = [
 const DAYS: [&str; 2] = ["2026-03-27", "2026-10-23"];
 const MINUTES_OF_WORK: i64 = 4 * 24 * 60;
 const SESSIONS: usize = 4;
+/// Of those numbered from 1.
+const SUBAGENT_TYPES: [Option<&str>; 2] = [Some("reviewer"), None];
 
 /// What works by itself: one turn of a main thread, whatever a main thread does outside its turns, or a subagent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,6 +46,15 @@ enum Strand {
     Turn(usize),
     NoTurn,
     Subagent(usize),
+}
+
+impl Strand {
+    fn kind(self) -> ThreadKind {
+        match self {
+            Self::Turn(_) | Self::NoTurn => ThreadKind::MainThread,
+            Self::Subagent(number) => ThreadKind::SubagentType(SUBAGENT_TYPES[number - 1].map(str::to_owned)),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -245,8 +257,8 @@ impl Work {
         for (number, project) in self.projects.iter().enumerate() {
             let batch = &mut batches[source_of(number)];
             batch.sessions.push(session(&format!("session-{number}"), *project));
-            for (subagent_number, subagent_type) in [(1, Some("reviewer")), (2, None)] {
-                let key = thread_key(number, Strand::Subagent(subagent_number));
+            for (index, subagent_type) in SUBAGENT_TYPES.into_iter().enumerate() {
+                let key = thread_key(number, Strand::Subagent(index + 1));
                 batch.threads.push(subagent(key, subagent_type));
             }
         }
@@ -338,6 +350,9 @@ pub struct Choice {
     sources: Vec<&'static str>,
     branches: Vec<Option<&'static str>>,
     worktrees: Vec<Option<&'static str>>,
+    weekdays: Vec<Weekday>,
+    hours: Vec<Hour>,
+    threads: Vec<ThreadKind>,
 }
 
 fn some_of<T: Clone + std::fmt::Debug + 'static>(values: &[T]) -> impl Strategy<Value = Vec<T>> + use<T> {
@@ -356,9 +371,14 @@ prop_compose! {
         sources in some_of(&SOURCES),
         branches in some_of(&BRANCHES),
         worktrees in some_of(&WORKTREES),
+        weekdays in some_of(Weekday::ALL),
+        hours in some_of(&[23, 0, 1, 2, 3].map(hour)),
+        threads in some_of(&[Strand::NoTurn, Strand::Subagent(1), Strand::Subagent(2)].map(Strand::kind)),
     ) -> Choice {
         let now = (first + days_to_now) * 24 * 60 + time_of_day;
-        Choice { first, days, now, by, projects, models, sources, branches, worktrees }
+        Choice {
+            first, days, now, by, projects, models, sources, branches, worktrees, weekdays, hours, threads,
+        }
     }
 }
 
@@ -398,16 +418,26 @@ impl Choice {
             sources: self.sources.iter().map(|source| (*source).to_owned()).collect(),
             branches: owned(&self.branches),
             worktrees: owned(&self.worktrees),
+            weekdays: self.weekdays.clone(),
+            hours: self.hours.clone(),
+            threads: self.threads.clone(),
             ..Filter::new(LONDON, dates)
         }
     }
 
-    fn has_session(&self, work: &Work, session: usize) -> bool {
-        allows(&self.projects, &work.projects[session])
+    /// Whether the clocks show a chosen weekday and hour in this minute.
+    fn has_hour(&self, work: &Work, minute: i64) -> bool {
+        let (weekday, hour) = weekday_and_hour(work.time(minute), LONDON);
+        allows(&self.weekdays, &weekday) && allows(&self.hours, &hour)
     }
 
-    fn has_message(&self, work: &Work, session: usize, said: &Said) -> bool {
-        self.has_session(work, session)
+    fn has_thread(&self, work: &Work, session: usize, thread: &ThreadKind) -> bool {
+        allows(&self.projects, &work.projects[session]) && allows(&self.threads, thread)
+    }
+
+    /// Whenever it started.
+    fn has_message(&self, work: &Work, session: usize, thread: &ThreadKind, said: &Said) -> bool {
+        self.has_thread(work, session, thread)
             && allows(&self.sources, &SOURCES[source_of(session)])
             && allows(&self.branches, &said.branch)
             && allows(&self.worktrees, &said.worktree)
@@ -415,8 +445,8 @@ impl Choice {
     }
 
     /// Work that belongs to no message has no known source, model, branch or worktree either.
-    fn has_work_without_message(&self, work: &Work, session: usize) -> bool {
-        self.has_session(work, session)
+    fn has_work_without_message(&self, work: &Work, session: usize, thread: &ThreadKind) -> bool {
+        self.has_thread(work, session, thread)
             && self.sources.is_empty()
             && self.models.is_empty()
             && allows(&self.branches, &None)
@@ -492,7 +522,7 @@ impl Deeds<'_> {
     }
 }
 
-/// Every minute in which each session was active, found by looking at each minute of each strand in turn.
+/// Every minute of the chosen hours in which each session was active, found by looking at each minute of each strand in turn.
 fn active_minutes(work: &Work, choice: &Choice) -> BTreeSet<(i64, usize)> {
     let mut strands: BTreeMap<(usize, Strand), Deeds<'_>> = BTreeMap::new();
     for scene in &work.scenes {
@@ -511,16 +541,17 @@ fn active_minutes(work: &Work, choice: &Choice) -> BTreeSet<(i64, usize)> {
         }
     }
     let mut active = BTreeSet::new();
-    for ((session, _), mut deeds) in strands {
+    for ((session, strand), mut deeds) in strands {
+        let thread = strand.kind();
         deeds.leave_out_durations_before_the_turn();
         let events = deeds.events();
         for minute in -200..MINUTES_OF_WORK + 200 {
-            if !deeds.works_at(&events, minute) {
+            if !deeds.works_at(&events, minute) || !choice.has_hour(work, minute) {
                 continue;
             }
             let is_chosen = match deeds.owner_at(minute) {
-                Some(said) => choice.has_message(work, session, said),
-                None => choice.has_work_without_message(work, session),
+                Some(said) => choice.has_message(work, session, &thread, said),
+                None => choice.has_work_without_message(work, session, &thread),
             };
             if is_chosen {
                 active.insert((minute, session));
@@ -548,8 +579,12 @@ fn assert_totals(
     let (mut nanodollars, mut priced_calls, mut unpriced_tokens, mut tokens) = (0, 0, 0, 0);
     let mut sessions = BTreeSet::new();
     for scene in &work.scenes {
-        let said = scene.said.iter();
-        for said in said.filter(|said| is_in(said.from) && choice.has_message(work, scene.session, said)) {
+        let has_message = |said: &&Said| {
+            is_in(said.from)
+                && choice.has_hour(work, said.from)
+                && choice.has_message(work, scene.session, &scene.strand.kind(), said)
+        };
+        for said in scene.said.iter().filter(has_message) {
             sessions.insert(scene.session);
             let calls = said.model_calls.iter();
             for &(model, input, output) in calls.filter(|(model, ..)| allows(&choice.models, model)) {
@@ -659,12 +694,14 @@ fn assert_sessions_are_true(
         let (mut branches, mut subagents) = (BTreeSet::new(), BTreeSet::new());
         let (mut calls, mut failed) = (0, 0);
         for scene in &alone.scenes {
-            for said in scene.said.iter().filter(|said| choice.has_message(work, number, said)) {
-                if is_in(said.from) {
+            let has_started = |minute| is_in(minute) && choice.has_hour(work, minute);
+            let said = scene.said.iter();
+            for said in said.filter(|said| choice.has_message(work, number, &scene.strand.kind(), said)) {
+                if has_started(said.from) {
                     branches.extend(said.branch);
                     subagents.extend(matches!(scene.strand, Strand::Subagent(_)).then_some(scene.strand));
                 }
-                let started = said.tools.iter().filter(|tool| is_in(tool.starts_at()));
+                let started = said.tools.iter().filter(|tool| has_started(tool.starts_at()));
                 for tool in started {
                     calls += 1;
                     failed += u64::from(tool.has_ended_as(Outcome::Failed));
@@ -687,7 +724,7 @@ fn median(values: &[u64]) -> Option<u64> {
 fn assert_efficiency_is_true(work: &Work, choice: &Choice, buckets: &[EfficiencyBucket]) -> Result<(), TestCaseError> {
     let (first, last) = choice.dates(work);
     let bucket_of = |minute: i64| {
-        let is_in = (first..=last).contains(&work.local(minute).date());
+        let is_in = (first..=last).contains(&work.local(minute).date()) && choice.has_hour(work, minute);
         let has_begun = |bucket: &EfficiencyBucket| bucket.starts_at <= work.time(minute);
         is_in.then(|| buckets.iter().rposition(has_begun).unwrap())
     };
@@ -697,7 +734,7 @@ fn assert_efficiency_is_true(work: &Work, choice: &Choice, buckets: &[Efficiency
         let deeds = threads.entry((scene.session, scene.subagent())).or_default();
         deeds.said.extend(&scene.said);
         let said = scene.said.iter();
-        let said = said.filter(|said| choice.has_message(work, scene.session, said));
+        let said = said.filter(|said| choice.has_message(work, scene.session, &scene.strand.kind(), said));
         for tool in said.flat_map(|said| &said.tools) {
             if let Some(bucket) = bucket_of(tool.starts_at()) {
                 outcomes[bucket].0 += u64::from(tool.has_ended_as(Outcome::Succeeded));
@@ -710,8 +747,8 @@ fn assert_efficiency_is_true(work: &Work, choice: &Choice, buckets: &[Efficiency
         let deeds = &threads[&(scene.session, scene.subagent())];
         for &(minute, size) in &scene.compactions {
             let is_chosen = match deeds.owner_at(minute) {
-                Some(said) => choice.has_message(work, scene.session, said),
-                None => choice.has_work_without_message(work, scene.session),
+                Some(said) => choice.has_message(work, scene.session, &scene.strand.kind(), said),
+                None => choice.has_work_without_message(work, scene.session, &scene.strand.kind()),
             };
             if let Some(bucket) = bucket_of(minute).filter(|_| is_chosen) {
                 compactions[bucket].push(size);
@@ -727,7 +764,7 @@ fn assert_efficiency_is_true(work: &Work, choice: &Choice, buckets: &[Efficiency
     Ok(())
 }
 
-fn total_of(costs: impl IntoIterator<Item = Cost>) -> (u64, u64) {
+pub fn total_of(costs: impl IntoIterator<Item = Cost>) -> (u64, u64) {
     costs.into_iter().fold((0, 0), |(nanodollars, unpriced_tokens), cost| {
         (
             nanodollars + cost.nanodollars.unwrap_or(0),

@@ -2,12 +2,13 @@
 
 use lustrum_model::{
     Batch, BucketSize, DateRange, DescriptorRow, Filter, Message, Outcome, ResultSizes, SelectedTool, SessionKey,
-    SlowCall, ThreadId, ToolBucket, ToolCall, ToolDetail, ToolKind, ToolTime, ToolTotals, ToolsRequest,
+    SlowCall, ThreadId, ThreadKind, ToolBucket, ToolCall, ToolDetail, ToolKind, ToolTime, ToolTotals, ToolsRequest,
+    Weekday,
 };
 
 use super::{
     facts::{AGENT, SOURCES, batch, main_thread},
-    overview::{minutes, project_key, sunday},
+    overview::{in_hours, minutes, of_threads, of_type, project_key, sunday},
     work::*,
 };
 use crate::{
@@ -134,6 +135,45 @@ fn bytes(total_bytes: u64, largest_bytes: u64) -> Option<ResultSizes> {
         total_bytes,
         largest_bytes,
     })
+}
+
+#[test]
+fn a_call_counts_in_the_hour_and_thread_that_it_started_in() {
+    let (_fixture, replica) = copy_of(calls());
+    let all_time = || Filter::new(LONDON, DateRange::default());
+    let shell_calls = |filter: Filter| {
+        let totals = detail(&replica, filter, "Shell").totals;
+        (totals.calls, totals.succeeded, totals.failed, totals.denied)
+    };
+    // Its message began two days earlier, at another hour.
+    assert_eq!(shell_calls(in_hours(&[], &[10], sunday())), (2, 1, 1, 0));
+    let at_ten = detail(&replica, in_hours(&[], &[10], sunday()), "Shell");
+    assert_eq!(at_ten.by_descriptor.len(), 1);
+    let slowest: Vec<_> = at_ten.slowest.iter().map(|call| call.id.as_str()).collect();
+    assert_eq!(slowest, ["exact", "failed"]);
+    // At noon in UTC on Friday, when the clocks were an hour ahead
+    assert_eq!(
+        shell_calls(in_hours(&[Weekday::Friday], &[13], all_time())),
+        (1, 1, 0, 0)
+    );
+    let at_one = tools(&replica, in_hours(&[], &[13], all_time()), None).report;
+    assert_eq!((at_one.total.calls, at_one.rows.len()), (2, 2));
+    // What model called it doesn't depend on the hour of its message.
+    let of_model = Filter {
+        models: vec![Some("model-a".to_owned())],
+        ..in_hours(&[], &[10], sunday())
+    };
+    assert_eq!(shell_calls(of_model), (2, 1, 1, 0));
+
+    assert_eq!(shell_calls(of_threads(&[of_type("reviewer")], sunday())), (1, 1, 0, 0));
+    assert_eq!(
+        shell_calls(of_threads(&[ThreadKind::MainThread], sunday())),
+        (4, 1, 1, 1)
+    );
+    assert_eq!(
+        shell_calls(of_threads(&[ThreadKind::SubagentType(None)], sunday())).0,
+        0
+    );
 }
 
 #[test]

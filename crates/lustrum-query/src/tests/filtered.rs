@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use lustrum_model::{Filter, Finding, Involved, Rule, SessionKey, ThreadId, Timestamp};
+use lustrum_model::{Filter, Finding, Hour, Involved, Rule, SessionKey, ThreadId, ThreadKind, Timestamp, Weekday};
 
 use super::Fixture;
 
@@ -19,12 +19,25 @@ struct Said {
 }
 
 pub struct Work {
+    subagent_types: HashMap<(SessionKey, ThreadId), Option<String>>,
     messages: HashMap<String, Said>,
     message_of_call: HashMap<String, String>,
 }
 
 fn is_chosen<T: PartialEq>(chosen: &[T], value: &T) -> bool {
     chosen.is_empty() || chosen.contains(value)
+}
+
+/// What the clocks showed.
+pub fn weekday_and_hour(at: Timestamp, time_zone: &str) -> (Weekday, Hour) {
+    let moment = jiff::Timestamp::from_millisecond(at).unwrap().in_tz(time_zone).unwrap();
+    let weekday = Weekday::ALL[moment.weekday().to_monday_zero_offset() as usize];
+    (weekday, Hour::try_from(moment.hour() as u8).unwrap())
+}
+
+pub fn is_in_hours(at: Timestamp, filter: &Filter) -> bool {
+    let (weekday, hour) = weekday_and_hour(at, &filter.time_zone);
+    is_chosen(&filter.weekdays, &weekday) && is_chosen(&filter.hours, &hour)
 }
 
 impl Said {
@@ -39,6 +52,21 @@ impl Said {
 impl Work {
     pub fn read(fixture: &Fixture) -> Self {
         let database = rusqlite::Connection::open(fixture.database()).unwrap();
+        let mut subagents = database
+            .prepare(
+                "SELECT agent_type, session.external_id, thread.external_id, subagent_type
+                 FROM thread JOIN session ON session.id = session_id WHERE thread.external_id <> ''",
+            )
+            .unwrap();
+        let subagents = subagents.query_map([], |row| {
+            let session = SessionKey {
+                agent_type: row.get(0)?,
+                id: row.get(1)?,
+            };
+            Ok(((session, ThreadId::Subagent(row.get(2)?)), row.get(3)?))
+        });
+        let subagent_types = subagents.unwrap().collect::<Result<_, _>>().unwrap();
+
         let mut messages = database
             .prepare(
                 "SELECT message.external_id AS message, message.id AS row_id, agent_type, session.external_id AS session,
@@ -96,6 +124,7 @@ impl Work {
             .unwrap();
         let calls = calls.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
         Self {
+            subagent_types,
             messages,
             message_of_call: calls.unwrap().collect::<Result<_, _>>().unwrap(),
         }
@@ -122,10 +151,20 @@ impl Work {
         owner.map(|(_, said)| said)
     }
 
+    fn kind(&self, session: &SessionKey, thread: &ThreadId) -> ThreadKind {
+        match thread {
+            ThreadId::Main => ThreadKind::MainThread,
+            ThreadId::Subagent(_) => {
+                let subagent_type = &self.subagent_types[&(session.clone(), thread.clone())];
+                ThreadKind::SubagentType(subagent_type.clone())
+            }
+        }
+    }
+
     /// Whether anything involved in a finding passes a filter, apart from its dates and projects. `None` if nothing that
     /// is listed does, but not all is listed.
     pub fn passes(&self, finding: &Finding, filter: &Filter) -> Option<bool> {
-        let passes = |involved: &Involved| match finding.evidence.rule() {
+        let message_passes = |involved: &Involved| match finding.evidence.rule() {
             Rule::LowCacheHit => self.messages[&involved.id].passes(filter),
             Rule::ContextPressure => match self.message_of_compaction(&finding.session, involved) {
                 Some(said) => said.passes(filter),
@@ -137,6 +176,11 @@ impl Work {
                 }
             },
             _ => self.messages[&self.message_of_call[&involved.id]].passes(filter),
+        };
+        let passes = |involved: &Involved| {
+            is_in_hours(involved.occurred_at, filter)
+                && is_chosen(&filter.threads, &self.kind(&finding.session, &involved.thread))
+                && message_passes(involved)
         };
         if finding.involved.iter().any(passes) {
             return Some(true);

@@ -6,7 +6,8 @@ use jiff::civil::Date;
 use lustrum_dataset::Spec;
 use lustrum_model::{
     BreakdownRow, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyBucket, Filter, Finding, FirstOf, Group,
-    Overview, ProjectKey, SessionColumn, SessionDetail, SessionKey, SessionPage, Tokens, ToolReport, ToolTotals,
+    Overview, ProjectKey, SessionColumn, SessionDetail, SessionKey, SessionPage, ThreadKind, Tokens, ToolReport,
+    ToolTotals, Weekday,
 };
 
 use super::{
@@ -68,11 +69,29 @@ fn filters(replica: &Replica) -> Vec<Filter> {
         sources: vec![lustrum_dataset::sources()[0].name.clone()],
         ..all_time.clone()
     };
+    let of_type = Filter {
+        threads: vec![ThreadKind::SubagentType(busiest(
+            &everything.by_subagent,
+            |group| match group {
+                Group::SubagentType(subagent_type) => Some(subagent_type.clone()),
+                _ => None,
+            },
+        ))],
+        ..all_time.clone()
+    };
+    let of_hours = Filter {
+        weekdays: vec![Weekday::Monday, Weekday::Tuesday, Weekday::Friday],
+        hours: (8..20).map(hour).collect(),
+        ..all_time.clone()
+    };
     let of_everything = Filter {
         projects: of_project.projects.clone(),
         branches: of_branch.branches.clone(),
         models: of_model.models.clone(),
         sources: of_source.sources.clone(),
+        weekdays: Weekday::ALL[..6].to_vec(),
+        hours: (6..24).map(hour).collect(),
+        threads: vec![ThreadKind::MainThread, of_type.threads[0].clone()],
         ..all_time.clone()
     };
     let last = everything.period.unwrap().last;
@@ -88,7 +107,16 @@ fn filters(replica: &Replica) -> Vec<Filter> {
             last: Some(last),
         },
     ];
-    let filters = [all_time, of_project, of_branch, of_model, of_source, of_everything];
+    let filters = [
+        all_time,
+        of_project,
+        of_branch,
+        of_model,
+        of_source,
+        of_type,
+        of_hours,
+        of_everything,
+    ];
     let filters = filters.iter().flat_map(|filter| {
         parts.map(|dates| Filter {
             dates,
@@ -260,10 +288,10 @@ fn every_request_gives_the_same_numbers_for_the_same_filter() {
         let by_tool = tool_report(&replica, filter.clone());
         let calls = page.rows.iter().map(|row| row.tool_calls).sum::<u64>();
         let failures = page.rows.iter().map(|row| row.failed_tool_calls).sum::<u64>();
-        if filter.dates == DateRange::default() {
+        if filter.dates == DateRange::default() && filter.weekdays.is_empty() {
             assert_eq!((calls, failures), (by_tool.total.calls, by_tool.total.failed));
         } else {
-            // A call can start in the period though its session's last message was before it.
+            // A call can start in the period or hour though no message of its session did.
             assert!(calls <= by_tool.total.calls);
         }
 

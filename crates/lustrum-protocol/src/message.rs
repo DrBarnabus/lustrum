@@ -205,8 +205,8 @@ mod tests {
     use lustrum_model::{
         BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, DateRange, Dimension, Direction, Filter,
         Following, Group, LiveEventKind, LiveState, Measure, PollReason, PriceCheckProblem, PriceOrigin, ProjectKey,
-        Rule, SessionColumn, SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ToolKind,
-        UnreadableError, WaitingReason,
+        Rule, SessionColumn, SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ThreadKind, ToolKind,
+        UnreadableError, WaitingReason, Weekday,
     };
 
     use super::*;
@@ -218,7 +218,7 @@ mod tests {
     /// example, because an older program would misunderstand it.
     #[test]
     fn messages_are_as_in_the_examples_of_this_version() {
-        assert_eq!(PROTOCOL_VERSION, 2);
+        assert_eq!(PROTOCOL_VERSION, 3);
         for example in EXAMPLES.lines() {
             let again = match serde_json::from_str::<ClientMessage>(example) {
                 Ok(message) => serde_json::to_string(&message),
@@ -339,6 +339,9 @@ mod tests {
         let _ = |direction, thread| match (direction, thread) {
             (Direction::Ascending | Direction::Descending, ThreadId::Main | ThreadId::Subagent(_)) => {}
         };
+        let _ = |threads| match threads {
+            ThreadKind::MainThread | ThreadKind::SubagentType(Some(_) | None) => {}
+        };
         let _ = |following| match following {
             Following::Watching
             | Following::Polling(
@@ -354,6 +357,8 @@ mod tests {
                 "{origin:?}"
             );
         }
+        let weekdays = serde_json::to_string(Weekday::ALL).unwrap();
+        assert!(EXAMPLES.contains(&format!(r#""weekdays":{weekdays}"#)));
         for column in SessionColumn::ALL {
             let name = serde_json::to_string(column).unwrap();
             assert!(EXAMPLES.contains(&format!(r#""sort_by":{name}"#)), "{column:?}");

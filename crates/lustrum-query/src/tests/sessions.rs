@@ -2,12 +2,12 @@
 
 use lustrum_model::{
     Batch, ClientRequest, Cost, DateRange, Direction, Filter, ModelCall, Outcome, SessionColumn, SessionKey,
-    SessionPage, SessionRow, Tokens, ToolCall, Usage,
+    SessionPage, SessionRow, ThreadKind, Tokens, ToolCall, Usage, Weekday,
 };
 
 use super::{
     facts::{AGENT, SOURCES, client_request, main_thread},
-    overview::{minutes, project_key, sunday, weekend},
+    overview::{in_hours, minutes, of_threads, of_type, project_key, sunday, weekend},
     work::*,
 };
 use crate::Replica;
@@ -266,6 +266,51 @@ fn numbers_cover_only_what_passes_the_filter() {
         ..first_session()
     };
     assert_eq!(of_branch, [second, first]);
+}
+
+#[test]
+fn a_session_has_the_numbers_of_the_chosen_hours_and_threads() {
+    let (_fixture, replica) = copy_of(busier_weekend());
+    let second = SessionRow {
+        branches: names(&["main"]),
+        active_ms: minutes(10),
+        usage: used(priced(1_000), 1_000, 0),
+        ..second_session()
+    };
+    // Without the client request at ten
+    let first = SessionRow {
+        branches: names(&["till"]),
+        active_ms: minutes(25 + 1),
+        // 160 + 10 + 20 + 30 + 40 + 50
+        usage: used(priced(310), 190, 6),
+        tool_calls: 3,
+        failed_tool_calls: 1,
+        subagents: 2,
+        ..first_session()
+    };
+    let at_midnight = sessions(&replica, in_hours(&[Weekday::Sunday], &[0], sunday()));
+    assert_eq!((at_midnight.total, at_midnight.rows), (2, vec![second, first]));
+
+    let of_request = sessions(&replica, in_hours(&[], &[10], sunday()));
+    let request = SessionRow {
+        usage: used(priced(10), 5, 0),
+        ..second_session()
+    };
+    assert_eq!((of_request.total, of_request.rows), (1, vec![request]));
+
+    let reviewer = SessionRow {
+        branches: names(&["till"]),
+        active_ms: minutes(7 + 1),
+        usage: used(priced(60), 60, 0),
+        subagents: 1,
+        ..first_session()
+    };
+    let of_reviewer = sessions(&replica, of_threads(&[of_type("reviewer")], sunday()));
+    assert_eq!((of_reviewer.total, of_reviewer.rows), (1, vec![reviewer]));
+
+    let main_threads = sessions(&replica, of_threads(&[ThreadKind::MainThread], sunday()));
+    assert_eq!(main_threads.total, 5);
+    assert!(main_threads.rows.iter().all(|row| row.subagents == 0));
 }
 
 fn two_days() -> Filter {

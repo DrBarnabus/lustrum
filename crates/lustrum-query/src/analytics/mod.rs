@@ -96,7 +96,9 @@ fn overview(connection: &Connection, request: &OverviewRequest) -> Result<Overvi
     let buckets = calendar.buckets(period, bucket_size)?;
     let compared = compared(&calendar, request, period, recorded)?;
 
-    let selection = Selection::create(connection, filter)?;
+    let starts_at = compared.as_ref().map_or(range.start, |compared| compared.range.start);
+    let both_periods = starts_at..range.end;
+    let selection = Selection::create(connection, filter, &calendar, &both_periods)?;
     let usage = Usage::read(
         connection,
         &selection,
@@ -104,8 +106,6 @@ fn overview(connection: &Connection, request: &OverviewRequest) -> Result<Overvi
         &buckets,
         range.end,
     )?;
-    let starts_at = compared.as_ref().map_or(range.start, |compared| compared.range.start);
-    let both_periods = starts_at..range.end;
     let levels = Activity::read(connection, &selection, &both_periods)?.levels();
 
     let previous = match compared {
@@ -211,8 +211,9 @@ fn report(connection: &Connection, request: &ReportRequest) -> Result<Report, Qu
         Dimension::Tool => {
             return Ok(Report::Tools(match period {
                 Some(period) => {
-                    let selection = Selection::create(connection, filter)?;
-                    tools::report(connection, &selection, period, &calendar.range(period)?)?
+                    let range = calendar.range(period)?;
+                    let selection = Selection::create(connection, filter, &calendar, &range)?;
+                    tools::report(connection, &selection, period, &range)?
                 }
                 None => tools::nothing_called(),
             }));
@@ -239,7 +240,7 @@ fn usage_report(
 ) -> Result<(Totals, Vec<(Group, Totals)>), QueryError> {
     let range = calendar.range(period)?;
     let days = calendar.buckets(period, BucketSize::Day)?;
-    let selection = Selection::create(connection, filter)?;
+    let selection = Selection::create(connection, filter, calendar, &range)?;
     let usage = Usage::read(connection, &selection, None, &days, range.end)?;
     let activity = Activity::read(connection, &selection, &range)?;
     let levels = activity.levels();

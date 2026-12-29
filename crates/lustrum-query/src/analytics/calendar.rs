@@ -83,6 +83,27 @@ impl Calendar {
         Ok(starts)
     }
 
+    /// The parts of a range that are in the hours chosen, in order. None of them touch.
+    pub fn chosen_hours(
+        &self,
+        range: &Range<Timestamp>,
+        is_chosen: impl Fn(&LocalHour) -> bool,
+    ) -> Result<Vec<Range<Timestamp>>, QueryError> {
+        let mut chosen: Vec<Range<Timestamp>> = Vec::new();
+        let mut at = range.start;
+        while at < range.end {
+            let hour = self.local_hour(at)?;
+            if is_chosen(&hour) {
+                match chosen.last_mut() {
+                    Some(last) if last.end == at => last.end = hour.ends_at,
+                    _ => chosen.push(at..hour.ends_at),
+                }
+            }
+            at = hour.ends_at;
+        }
+        Ok(chosen)
+    }
+
     pub fn local_hour(&self, at: Timestamp) -> Result<LocalHour, QueryError> {
         let moment = jiff::Timestamp::from_millisecond(at)?;
         let local = self.zone.to_datetime(moment);
@@ -144,6 +165,42 @@ mod tests {
             hours[3..6],
             ["2026-04-04T13:15:00Z", "2026-04-04T14:00:00Z", "2026-04-04T14:15:00Z"]
         );
+    }
+
+    #[test]
+    fn chosen_hours_are_joined_where_they_touch() {
+        let chosen = |zone: &str, first: &str, last: &str, hours: &[usize]| {
+            let calendar = Calendar::new(zone).unwrap();
+            let period = Period {
+                first: first.parse().unwrap(),
+                last: last.parse().unwrap(),
+            };
+            let range = calendar.range(period).unwrap();
+            let chosen = calendar.chosen_hours(&range, |local| hours.contains(&local.hour));
+            let text = |at| jiff::Timestamp::from_millisecond(at).unwrap().to_string();
+            let chosen = chosen.unwrap().into_iter();
+            chosen
+                .map(|hours| (text(hours.start), text(hours.end)))
+                .collect::<Vec<_>>()
+        };
+        let hours = |start: &str, end: &str| (start.to_owned(), end.to_owned());
+        // Midnight touches the hour before it, but not those at the ends of the period.
+        assert_eq!(
+            chosen("Asia/Kolkata", "2026-10-25", "2026-10-26", &[0, 23]),
+            [
+                hours("2026-10-24T18:30:00Z", "2026-10-24T19:30:00Z"),
+                hours("2026-10-25T17:30:00Z", "2026-10-25T19:30:00Z"),
+                hours("2026-10-26T17:30:00Z", "2026-10-26T18:30:00Z"),
+            ]
+        );
+        // Lord Howe's clocks go back from 02:00 to 01:30.
+        assert_eq!(
+            chosen("Australia/Lord_Howe", "2026-04-05", "2026-04-05", &[1]),
+            [hours("2026-04-04T14:00:00Z", "2026-04-04T15:30:00Z")]
+        );
+        // London's skip from one to two.
+        assert_eq!(chosen("Europe/London", "2026-03-29", "2026-03-29", &[1]), []);
+        assert_eq!(chosen("Europe/London", "2026-03-29", "2026-03-29", &[]), []);
     }
 
     #[test]

@@ -46,7 +46,7 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
         });
     };
     let range = calendar.range(period)?;
-    let mut selection = Selection::create(connection, filter)?;
+    let mut selection = Selection::create(connection, filter, &calendar, &range)?;
     let usage = Usage::read(connection, &selection, None, &[range.start], range.end)?;
     let totals = usage.by_session()?;
     let mut sessions = in_order(connection, request.sort_by, request.direction)?;

@@ -146,7 +146,7 @@ fn query(selection: &Selection) -> String {
          strand AS (
              SELECT DISTINCT session_id, thread_id, is_main,
                              CASE WHEN is_main THEN coalesce(turn_id, 0) ELSE 0 END AS strand_turn_id
-             FROM near JOIN thread ON thread.id = thread_id WHERE true {of_sessions}
+             FROM near JOIN thread ON thread.id = thread_id WHERE true {of_sessions} {of_threads}
          ),
          {filtered_messages},
          fact AS (
@@ -170,6 +170,7 @@ fn query(selection: &Selection) -> String {
          )
          SELECT * EXCLUDE (is_main) FROM fact ORDER BY thread_id, strand_turn_id",
         of_sessions = selection.of_sessions(),
+        of_threads = selection.of_threads(),
         filtered_messages = filtered_messages(selection),
         turn_span = of_strand("turn_span"),
         message = of_strand("filtered"),

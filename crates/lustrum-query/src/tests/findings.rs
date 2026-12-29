@@ -5,8 +5,8 @@ use std::{cell::RefCell, ops::Range};
 use lustrum_model::{
     Batch, ClientRequest, Compaction, DateRange, Efficiency, EfficiencyRequest, Evidence, Filter, Finding, FirstOf,
     Location, Message, ModelCall, ModelCallKind, NamedSession, NamedSubagent, Outcome, Positions, PriceOrigin,
-    ProjectKey, Rule, Session, SessionDetail, SessionKey, SessionRow, ThreadId, ThreadKey, Timestamp, Tokens, ToolCall,
-    ToolKind,
+    ProjectKey, Rule, Session, SessionDetail, SessionKey, SessionRow, ThreadId, ThreadKey, ThreadKind, Timestamp,
+    Tokens, ToolCall, ToolKind, Weekday,
 };
 use proptest::{collection::vec, option, prelude::*, sample::select, test_runner::TestRunner};
 
@@ -351,6 +351,14 @@ prop_compose! {
         worktrees in prop_oneof![4 => Just(named(&[])), 1 => Just(named(&[None]))],
         projects in select(vec![vec![], vec![], vec![Some("shop")], vec![None]]),
         sources in prop_oneof![4 => Just(vec![]), 1 => Just(vec![SOURCES[1].to_owned()])],
+        weekdays in prop_oneof![3 => Just(vec![]), 1 => vec(select(Weekday::ALL.to_vec()), 1..4)],
+        hours in prop_oneof![3 => Just(vec![]), 1 => vec(select(vec![0, 3, 9, 12, 18, 21]).prop_map(hour), 1..4)],
+        threads in prop_oneof![
+            3 => Just(vec![]),
+            1 => Just(vec![ThreadKind::MainThread]),
+            1 => Just(vec![ThreadKind::SubagentType(Some("explore".to_owned()))]),
+            1 => Just(vec![ThreadKind::SubagentType(None)]),
+        ],
     ) -> (Filter, Range<Timestamp>) {
         let key = |name| ProjectKey { root_path: project(name).root_path, host: None };
         let filter = Filter {
@@ -359,6 +367,9 @@ prop_compose! {
             sources,
             branches,
             worktrees,
+            weekdays,
+            hours,
+            threads,
             ..Filter::new("UTC", period.dates)
         };
         (filter, period.range)
@@ -529,6 +540,83 @@ fn a_finding_counts_as_a_whole_if_one_message_with_a_call_of_it_passes_the_filte
     assert_eq!(failures(&[Some("model-c")], &[]), None);
     assert_eq!(failures(&[], &[Some("elsewhere")]), None);
     assert_eq!(failures(&[Some("model-a")], &[Some("till")]), None);
+}
+
+#[test]
+fn a_finding_of_a_session_that_counts_needs_a_call_that_started_in_the_chosen_hours() {
+    let elsewhere = |id, occurred_at| Batch {
+        messages: vec![said_at(id, occurred_at, Vec::new())],
+        ..batch(id)
+    };
+    let of_agent = super::work::said(
+        "of-agent",
+        agent(SESSION, "agent-1"),
+        "2026-10-20T12:30Z",
+        "2026-10-20T12:30Z",
+        Vec::new(),
+    );
+    // The 20th is a Tuesday.
+    let (fixture, replica) = copy_of([
+        shell_calls("row", &["2026-10-20T11:59Z", "2026-10-20T12:00Z", "2026-10-20T12:01Z"]),
+        elsewhere("at-ten", "2026-10-20T10:00Z"),
+        elsewhere("at-noon", "2026-10-20T12:00Z"),
+        elsewhere("at-one", "2026-10-20T13:00Z"),
+        elsewhere("on-wednesday", "2026-10-21T12:00Z"),
+        Batch {
+            messages: vec![of_agent],
+            ..batch("of-agent")
+        },
+    ]);
+    let found = |weekdays: &[Weekday], hours: &[u8], threads: &[ThreadKind]| {
+        let filter = Filter {
+            weekdays: weekdays.to_vec(),
+            hours: hours.iter().copied().map(hour).collect(),
+            threads: threads.to_vec(),
+            ..Filter::new("UTC", DateRange::default())
+        };
+        // Every one of these filters leaves a message, so the session counts.
+        assert_eq!(sessions(&replica, filter.clone()).total, 1);
+        let findings = efficiency(&fixture, &replica, filter).findings.first;
+        findings.first().map(|one| one.evidence.count())
+    };
+    let any_type = [ThreadKind::SubagentType(None)];
+    assert_eq!(found(&[], &[11], &[]), Some(3));
+    assert_eq!(found(&[], &[12], &[]), Some(3));
+    assert_eq!(found(&[], &[10, 13], &[]), None);
+    assert_eq!(found(&[Weekday::Tuesday], &[], &[]), Some(3));
+    assert_eq!(found(&[Weekday::Wednesday], &[], &[]), None);
+    assert_eq!(found(&[Weekday::Tuesday], &[12], &[ThreadKind::MainThread]), Some(3));
+    assert_eq!(found(&[], &[], &any_type), None);
+}
+
+#[test]
+fn a_call_in_a_chosen_hour_has_no_finding_if_no_message_of_its_session_started_then() {
+    let (fixture, replica) = copy_of([Batch {
+        messages: vec![Message {
+            tool_calls: vec![tool_call("build", "Shell", "2026-10-20T09:59:50Z")],
+            ..said_at("message-1", "2026-10-20T09:59:50Z", Vec::new())
+        }],
+        tool_starts: vec![exact_start("build", "2026-10-20T10:00:01Z")],
+        tool_results: vec![result("build", "2026-10-20T10:30Z", Outcome::Failed, None)],
+        ..batch("item-1")
+    }]);
+    // How many sessions, failed calls and slow calls there are.
+    let of_hours = |hours: &[u8]| {
+        let filter = Filter {
+            hours: hours.iter().copied().map(hour).collect(),
+            ..Filter::new("UTC", DateRange::default())
+        };
+        let findings = efficiency(&fixture, &replica, filter.clone()).findings.first;
+        let slow = findings.iter().filter(|one| one.evidence.rule() == Rule::SlowTool);
+        (
+            sessions(&replica, filter.clone()).total,
+            tool_report(&replica, filter).total.failed,
+            slow.count(),
+        )
+    };
+    assert_eq!(of_hours(&[9]), (1, 0, 0));
+    assert_eq!(of_hours(&[10]), (0, 1, 0));
+    assert_eq!(of_hours(&[9, 10]), (1, 1, 1));
 }
 
 #[test]

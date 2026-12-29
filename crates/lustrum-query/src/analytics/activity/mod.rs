@@ -74,12 +74,12 @@ impl Activity {
                     .owner
                     .map_or(has_work_without_message, |message| message.passes_filter);
                 if let Some(time) = clipped(&stretch.time, range).filter(|_| passes_filter) {
-                    work.push(Work {
+                    work.extend(selection.within_hours(time).map(|time| Work {
                         session_id: strand.session_id,
                         thread_id: strand.thread_id,
                         owner: stretch.owner,
                         time,
-                    });
+                    }));
                 }
             }
         })?;

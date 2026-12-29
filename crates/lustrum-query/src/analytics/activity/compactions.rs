@@ -20,12 +20,13 @@ pub struct Compaction {
     pub external_id: String,
     pub occurred_at: Timestamp,
     pub tokens_before: Option<u64>,
-    /// Whether the message that it belongs to does.
+    /// Whether its thread, its hour and the message that it belongs to do.
     pub passes_filter: bool,
 }
 
 rows! {
-    /// A compaction, or the first or last record of a message in the same thread.
+    /// A compaction, or the first or last record of a message in the same thread. A compaction passes here if its thread
+    /// does.
     struct Row {
         session_id: i64,
         thread_id: i64,
@@ -35,7 +36,7 @@ rows! {
         message_id: Option<i64>,
         location_id: Option<i64>,
         skill_id: Option<i64>,
-        passes_filter: Option<bool>,
+        passes_filter: bool,
     }
 }
 
@@ -45,7 +46,7 @@ impl Row {
             id,
             location_id: self.location_id,
             skill_id: self.skill_id,
-            passes_filter: self.passes_filter.unwrap_or(false),
+            passes_filter: self.passes_filter,
         })
     }
 }
@@ -71,7 +72,9 @@ pub fn compactions(
                 external_id,
                 occurred_at: row.moment,
                 tokens_before: row.tokens_before,
-                passes_filter: owner.map_or(has_work_without_message, |message| message.passes_filter),
+                passes_filter: row.passes_filter
+                    && selection.is_in_hours(row.moment)
+                    && owner.map_or(has_work_without_message, |message| message.passes_filter),
             });
         }
     };
@@ -114,7 +117,8 @@ fn query(selection: &Selection) -> String {
     // A compaction doesn't say which turn it was in, so each thread is one strand here.
     format!(
         "WITH compacted AS (
-             SELECT session_id, thread_id, external_id, occurred_at AS moment, tokens_before::UBIGINT AS tokens_before
+             SELECT session_id, thread_id, external_id, occurred_at AS moment, tokens_before::UBIGINT AS tokens_before,
+                    (true {}) AS passes_filter
              FROM compaction
              WHERE (occurred_at >= $1 AND occurred_at < $2 {}) OR session_id IN (SELECT unnest($3::BIGINT[]))
          ),
@@ -122,7 +126,7 @@ fn query(selection: &Selection) -> String {
          {messages},
          record AS (
              SELECT *, NULL::BOOLEAN AS is_first_record, NULL::BIGINT AS message_id,
-                    NULL::BIGINT AS location_id, NULL::BIGINT AS skill_id, NULL::BOOLEAN AS passes_filter
+                    NULL::BIGINT AS location_id, NULL::BIGINT AS skill_id
              FROM compacted
              {records}
          )
@@ -130,6 +134,7 @@ fn query(selection: &Selection) -> String {
                 passes_filter
          FROM record
          ORDER BY thread_id, moment, external_id IS NOT NULL, is_first_record, message_id",
+        selection.of_threads(),
         selection.of_sessions()
     )
 }
