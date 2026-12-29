@@ -2,7 +2,7 @@
 
 Simple, fast, local agent analytics for Claude Code: where did the time, tokens and money go?
 
-> **Status:** early development. The service can be [installed](#installing) and its numbers [reported on](#reports) from the command line. There is no desktop app yet.
+> **Status:** early development. Lustrum can be [installed](#installing), and shows its numbers in a desktop app and on the [command line](#reports).
 
 Lustrum reads the session files Claude Code already writes and turns them into numbers you can explore.
 
@@ -10,7 +10,7 @@ Lustrum reads the session files Claude Code already writes and turns them into n
 - **`lustrum-app`**: a native desktop app built with [GPUI](https://gpui.rs).
 - **`lustrumd`**: a background service that collects the data and answers both.
 
-Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [show what a session did](#sessions), [list what was inefficient](#sessions), [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service).
+Today `lustrumd` imports your sessions into a local database, and keeps up with new ones for as long as it runs. It also answers questions about them, about the ones that are running right now, and about how it is doing, from other programs of the same user, over a named pipe on Windows and a Unix socket elsewhere. `lustrum` can [show what a session did](#sessions), [list what was inefficient](#sessions), [report on your usage](#reports), [say what `lustrumd` is doing](#checking-on-lustrum) and [control it](#controlling-the-service). `lustrum-app` shows the same numbers in a window.
 
 ## Principles
 
@@ -30,7 +30,16 @@ git clone https://github.com/DrBarnabus/lustrum.git
 cd lustrum
 ```
 
-You also need [Rust](https://rustup.rs) and the tools for C and C++ of your system. The scripts check for both, and say what is missing. The first build takes several minutes, because it compiles DuckDB. Lustrum itself needs no administrator, but installing those tools can.
+You also need [Rust](https://rustup.rs) and the tools for C and C++ of your system. The scripts check for both, and say what is missing. The first build takes several minutes, because it compiles DuckDB and the app. Lustrum itself needs no administrator, but installing those tools can.
+
+On Linux, the app needs some libraries too. On Debian and Ubuntu they are in these packages, the first line for building it and the second for a graphics driver, which most desktops have:
+
+```sh
+sudo apt install pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+sudo apt install libvulkan1 mesa-vulkan-drivers
+```
+
+Without the libraries, as on a server, the script installs only `lustrum` and `lustrumd`, and says what the app needs. Install that and run the script again to add the app. Once the app is installed, an upgrade needs them too.
 
 The version comes from Git: `lustrum --version` says `0.1.1-preview.9+b5bcc5f` for the ninth commit after 0.1.0, which leads to 0.1.1. That needs the whole history and its tags, so a clone made with `--depth` only builds after `git fetch --unshallow --tags`. A source archive has no history and builds as 0.0.0, unless you set `LUSTRUM_VERSION` to its version.
 
@@ -39,10 +48,10 @@ The version comes from Git: `lustrum --version` says `0.1.1-preview.9+b5bcc5f` f
 | Install or upgrade | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` | `scripts/install.sh` |
 | Uninstall | `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1` | `scripts/uninstall.sh` |
 
-- **Installing** puts `lustrum` and `lustrumd` into `~/.local/bin`, and the licence notices into `~/.local/share/doc/lustrum`. It starts the service, now and whenever you log in. A first installation in a terminal then asks, for each [source](#sources-and-prices), whether to install [the agent skill](#the-skill) there, and the answer is no unless you say yes. Without a terminal it isn't installed, and the script says how to do that.
+- **Installing** puts `lustrum`, `lustrumd` and `lustrum-app` into `~/.local/bin`, and the licence notices into `~/.local/share/doc/lustrum`. It adds the app to your applications under the name Lustrum: a shortcut in the Start menu on Windows, `Lustrum.app` in `~/Applications` on macOS, and on Linux an entry in `~/.local/share/applications` with icons in `~/.local/share/icons/hicolor`. If something else is there under that name, it stays, and the script says so. The app doesn't open by itself. The script starts the service, now and whenever you log in. A first installation in a terminal then asks, for each [source](#sources-and-prices), whether to install [the agent skill](#the-skill) there, and the answer is no unless you say yes. Without a terminal it isn't installed, and the script says how to do that.
 - **PATH** is yours to change. If `~/.local/bin` isn't on it, the script ends by saying what to add and where. For zsh and Bash that is the line `export PATH="$HOME/.local/bin:$PATH"` in the start file that it names, for fish it is `fish_add_path ~/.local/bin`, and on Windows you add the folder to `Path` under "Edit environment variables for your account".
-- **Upgrading** is running `git pull`, and then the same script again. A version older than the installed one is refused, and uncommitted changes are pointed out, because the version says nothing about them. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build fails, the installed version stays as it is and keeps running. It asks nothing about the skill, but updates it where it is installed, and leaves a copy that you have edited.
-- **Uninstalling** removes the skill from every source, unless you have edited it or the source can't be reached, and then the programs, the notices and the start at login. It leaves your PATH alone, so take the folder off it yourself if no other program needs it. It asks before it deletes the configuration, the database and the logs. Without a terminal it keeps them, unless you pass `--delete-data`, or `-DeleteData` in PowerShell.
+- **Upgrading** is running `git pull`, and then the same script again. A version older than the installed one is refused, and uncommitted changes are pointed out, because the version says nothing about them. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build fails, the installed version stays as it is and keeps running. An open window of the app stays open too, with the version from before, until you close it and open it again. After `install.ps1`, that version stays in a folder beside the programs until a later upgrade. The script asks nothing about the skill, but updates it where it is installed, and leaves a copy that you have edited.
+- **Uninstalling** removes the skill from every source, unless you have edited it or the source can't be reached, and then the programs, the app's entry, the notices and the start at login. An entry of that name that isn't Lustrum's stays. It leaves your PATH alone, so take the folder off it yourself if no other program needs it. It asks before it deletes the configuration, the database, the logs and the filter that the app remembers. Without a terminal it keeps them, unless you pass `--delete-data`, or `-DeleteData` in PowerShell.
 
 `just install` runs `scripts/install.sh`, on Windows too.
 
@@ -278,13 +287,15 @@ They are the same on Windows, macOS and Linux:
 | Database and logs | `$LUSTRUM_HOME/data` | `$XDG_DATA_HOME/lustrum`, or `~/.local/share/lustrum` |
 | State | `$LUSTRUM_HOME/state` | `~/.local/state/lustrum` |
 
+The state folder also has the filter that the app remembers, in `app-filter.json`.
+
 The first start saves which configuration, data and Claude Code folders it uses in `folders.toml` in the state folder. Every later start uses the same ones, even if `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `CLAUDE_CONFIG_DIR` has changed. To use the folders that these variables name now, run `lustrum service enable`, which also restarts a service that runs with others. It doesn't move the database. If a later start finds no database in the saved data folder, it warns and creates a new one. Another `LUSTRUM_HOME` is a separate copy with folders of its own. On macOS and Linux its path can have at most 80 bytes, because a socket is created in the state folder. There, `lustrumd` also refuses to start as root if the home it would use belongs to another user, so don't run it with `sudo`.
 
 `lustrumd` logs to standard error and to the `logs` folder beside the database. It starts a new file each day in UTC, and keeps the last 7. A start that fails before it knows the data folder is logged in the `logs` folder in the state folder instead. The log never names a file unless `LUSTRUM_LOG` is set to `debug`.
 
 ## Developing
 
-`just dev` builds a development copy and runs its service until you press Ctrl+C. It keeps everything in `target/dev-home`, so it can run beside an installed copy. To control it from another terminal, set `LUSTRUM_HOME` to that folder, and use `target/debug/lustrum`. A development build doesn't start without that variable.
+`just dev` builds a development copy and runs its service until you press Ctrl+C. It keeps everything in `target/dev-home`, so it can run beside an installed copy. To control it from another terminal, set `LUSTRUM_HOME` to that folder, and use `target/debug/lustrum`. A development build doesn't start without that variable. To see the app with the same data, set it as well and run `cargo run --package lustrum-app`.
 
 The icon files for Windows and macOS are made from the drawings of the logo in `crates/lustrum-app/icons/logo`. `just icons` makes them again after a change.
 

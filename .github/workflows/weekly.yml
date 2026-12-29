@@ -52,7 +52,7 @@ jobs:
   install:
     name: Install, upgrade and uninstall (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -85,6 +85,15 @@ jobs:
           sudo loginctl enable-linger "$USER"
           sudo systemctl start "user@$(id -u).service"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+
+      - name: Install what the app needs, and a screen for it
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            desktop-file-utils libglib2.0-bin mesa-vulkan-drivers xvfb
+          Xvfb :99 -screen 0 1920x1080x24 >"$RUNNER_TEMP/xvfb.log" 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       # The programs find the real login start whatever the home folder is, so this never runs anywhere else.
       - name: Install, upgrade and uninstall, with a home folder of its own

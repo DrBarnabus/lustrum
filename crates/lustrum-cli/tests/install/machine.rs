@@ -3,7 +3,7 @@ use std::{
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -15,7 +15,7 @@ use std::{
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::{
-    checkout, eventually, output_of,
+    checkout, entry, eventually, output_of,
     script::{Run, Script, Shell, Start, forget_folders},
     support::assert_is_a_ci_machine,
     system,
@@ -24,7 +24,13 @@ use super::{
 /// The quote and the accent are written to `folders.toml`, which the scripts read.
 const DATA_HOME: &str = "Zoë's data";
 
+const PROGRAMS: [&str; 3] = ["lustrum", "lustrumd", "lustrum-app"];
+
 const NOTICES: [&str; 3] = ["LICENSE-APACHE", "LICENSE-LITELLM", "LICENSE-MIT"];
+const NOTICE_OF_APP: &str = "LICENSE-INTER";
+
+/// An app that can't show its window ends within this.
+const TIME_TO_FAIL: Duration = Duration::from_secs(5);
 
 /// A home folder that the workflow has made for this, on a computer that is otherwise real.
 pub struct Machine {
@@ -121,6 +127,10 @@ impl Machine {
         share.join("doc").join("lustrum")
     }
 
+    pub fn filter_of_app(&self) -> PathBuf {
+        self.state().join("app-filter.json")
+    }
+
     pub fn database(&self) -> PathBuf {
         self.data().join("lustrum.db")
     }
@@ -156,9 +166,28 @@ impl Machine {
 
     #[track_caller]
     pub fn assert_is_installed(&self, version: &str) {
+        self.assert_is_installed_without_app(version);
+        self.assert_says_version("lustrum-app", version);
+        entry::assert_is_valid(&self.entry());
+        let folder = self.entry().parent().unwrap().to_owned();
+        assert_eq!(names_in(&folder).len(), 1, "something is left beside the entry");
+        let notice = self.notices().join(NOTICE_OF_APP);
+        for file in entry::icons(&self.home).into_iter().chain([notice]) {
+            assert!(fs::metadata(file).unwrap().len() > 0);
+        }
+    }
+
+    #[track_caller]
+    fn assert_says_version(&self, name: &str, version: &str) {
+        let answer = output_of(Command::new(self.program(name)).arg("--version"));
+        assert_eq!(answer.trim_end(), format!("{name} {version}"));
+    }
+
+    /// Whether the app is there makes no difference to this.
+    #[track_caller]
+    pub fn assert_is_installed_without_app(&self, version: &str) {
         for name in ["lustrum", "lustrumd"] {
-            let answer = output_of(Command::new(self.program(name)).arg("--version"));
-            assert_eq!(answer.trim_end(), format!("{name} {version}"));
+            self.assert_says_version(name, version);
         }
         self.service();
         let answer = self.lustrum("start");
@@ -189,8 +218,12 @@ impl Machine {
 
     #[track_caller]
     pub fn assert_is_uninstalled(&self) {
-        for name in ["lustrum", "lustrumd"] {
+        for name in PROGRAMS {
             assert!(!self.program(name).exists());
+        }
+        self.assert_has_no_entry();
+        for folder in entry::folders(&self.home) {
+            assert!(!folder.exists(), "{} is left", folder.display());
         }
         self.assert_has_no_leftovers();
         assert!(!self.notices().exists());
@@ -216,7 +249,7 @@ impl Machine {
         self.lustrum("stop");
         let folder = self.programs().join(".lustrum-killed");
         fs::create_dir(&folder).unwrap();
-        for name in ["lustrum", "lustrumd"] {
+        for name in PROGRAMS {
             let program = self.program(name);
             fs::rename(&program, folder.join(program.file_name().unwrap())).unwrap();
         }
@@ -224,6 +257,118 @@ impl Machine {
         fs::write(self.programs().join("lustrumd.upgrading"), "upgrading").unwrap();
     }
 
+    pub fn entry(&self) -> PathBuf {
+        entry::place(&self.home)
+    }
+
+    #[track_caller]
+    pub fn assert_has_no_entry(&self) {
+        for file in entry::icons(&self.home).into_iter().chain([self.entry()]) {
+            assert!(!file.exists(), "{} is left", file.display());
+        }
+    }
+
+    pub fn add_foreign_entry(&self) -> PathBuf {
+        let entry = self.entry();
+        let file = if cfg!(target_os = "macos") {
+            entry.join("Contents/Info.plist")
+        } else {
+            entry
+        };
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "somebody else's").unwrap();
+        file
+    }
+
+    /// Half of an entry, where only some systems have one.
+    pub fn cut_off_entry(&self) {
+        if let Some(file) = entry::leftover_of_cut_off_installation(&self.entry()) {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "half").unwrap();
+        }
+    }
+
+    /// A link of somebody else in the place of the entry.
+    pub fn link_entry(&self) -> Link {
+        let theirs = self.temporary.join("theirs");
+        fs::create_dir(&theirs).unwrap();
+        let target = theirs.join("entry");
+        let file = entry::add_lookalike(&target);
+        Link::new(self.entry(), &target, file)
+    }
+
+    /// The same for one of the icons, which only Linux has.
+    #[cfg(target_os = "linux")]
+    pub fn link_icon(&self) -> Link {
+        let theirs = self.temporary.join("theirs");
+        fs::create_dir(&theirs).unwrap();
+        let file = theirs.join("icon");
+        fs::write(&file, "their own").unwrap();
+        let icon = entry::icons(&self.home).pop().unwrap();
+        Link::new(icon, &file, file.clone())
+    }
+
+    /// As versions before the app have left it.
+    pub fn delete_app(&self) {
+        fs::remove_file(self.program("lustrum-app")).unwrap();
+        fs::remove_file(self.notices().join(NOTICE_OF_APP)).unwrap();
+        for file in entry::icons(&self.home) {
+            fs::remove_file(file).unwrap();
+        }
+        let entry = self.entry();
+        if entry.is_dir() {
+            fs::remove_dir_all(entry).unwrap();
+        } else {
+            fs::remove_file(entry).unwrap();
+        }
+    }
+
+    /// Opens the entry, which must start the installed program and nothing else.
+    #[track_caller]
+    pub fn open_app(&self) -> OpenApp {
+        assert_eq!(processes("lustrum-app"), [], "the app runs already");
+        let mut opening = entry::open(&self.entry());
+        let opened = opening
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(opened.success(), "{opening:?}: {opened}");
+        eventually("the app runs", || !processes("lustrum-app").is_empty());
+        let started = processes("lustrum-app");
+        let [(id, program)] = started.as_slice() else {
+            panic!("there should be one app: {started:?}");
+        };
+        assert_eq!(
+            fs::canonicalize(program).unwrap(),
+            fs::canonicalize(self.program("lustrum-app")).unwrap()
+        );
+        entry::assert_shows_program(&self.entry(), id.as_u32());
+        let app = OpenApp { id: *id };
+        thread::sleep(TIME_TO_FAIL);
+        app.assert_is_open();
+        app
+    }
+
+    /// Windows doesn't delete a program that runs, so the script had to leave it there.
+    #[cfg(windows)]
+    pub fn delete_replaced_app(&self) {
+        let folders: Vec<_> = names_in(&self.programs())
+            .into_iter()
+            .filter(|name| name.starts_with(".lustrum-"))
+            .collect();
+        let [folder] = folders.as_slice() else {
+            panic!("there should be one folder: {folders:?}");
+        };
+        let folder = self.programs().join(folder);
+        assert_eq!(files_in(&folder), [folder.join("old").join("lustrum-app.exe")]);
+        eventually("the replaced app can be deleted", || {
+            fs::remove_dir_all(&folder).is_ok()
+        });
+    }
+
+    /// The app stays.
     pub fn delete_programs(&self) {
         self.lustrum("stop");
         for name in ["lustrum", "lustrumd"] {
@@ -289,6 +434,7 @@ impl Machine {
             fs::write(file, "").unwrap();
         }
         fs::write(self.config().join("config.toml"), "").unwrap();
+        fs::write(self.filter_of_app(), "{}").unwrap();
         for folder in [self.config(), self.state()] {
             fs::write(folder.join(".lustrum-Ab3dE9.new"), "").unwrap();
         }
@@ -373,6 +519,63 @@ impl Machine {
     }
 }
 
+pub struct Link {
+    link: PathBuf,
+    file: PathBuf,
+    content: Vec<u8>,
+}
+
+impl Link {
+    fn new(link: PathBuf, target: &Path, file: PathBuf) -> Self {
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(target, &link).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        let content = fs::read(&file).unwrap();
+        Self { link, file, content }
+    }
+
+    #[track_caller]
+    pub fn assert_is_as_before(&self) {
+        assert!(self.link.is_symlink(), "{} isn't a link any more", self.link.display());
+        assert_eq!(fs::read(&self.file).unwrap(), self.content);
+    }
+
+    pub fn delete(self, machine: &Machine) {
+        fs::remove_file(self.link).unwrap();
+        fs::remove_dir_all(machine.temporary.join("theirs")).unwrap();
+    }
+}
+
+pub struct OpenApp {
+    id: Pid,
+}
+
+impl OpenApp {
+    #[track_caller]
+    pub fn assert_is_open(&self) {
+        assert!(self.is_open(), "the app was ended");
+        let others = processes("lustrum-app").into_iter().filter(|(id, _)| *id != self.id);
+        assert_eq!(others.count(), 0, "the app was started again");
+    }
+
+    /// Goes by the name, because a program that was deleted has no path any more on some systems.
+    fn is_open(&self) -> bool {
+        let mut system = System::new().unwrap();
+        system.refresh_processes(ProcessesToUpdate::Some(&[self.id]), true);
+        let process = system.process(self.id);
+        process.is_some_and(|process| process.name().to_string_lossy().starts_with("lustrum-app"))
+    }
+
+    pub fn close(self) {
+        let mut system = System::new().unwrap();
+        system.refresh_processes(ProcessesToUpdate::Some(&[self.id]), true);
+        assert!(system.process(self.id).unwrap().kill());
+        eventually("the app has ended", || !self.is_open());
+    }
+}
+
 pub struct BusyClient {
     is_done: Arc<AtomicBool>,
     connecting: JoinHandle<u32>,
@@ -389,22 +592,34 @@ impl BusyClient {
 
 /// Without their workers, which are the same program.
 fn services() -> Vec<(Pid, PathBuf)> {
+    processes("lustrumd")
+}
+
+/// Without those that were started by another one of the same program.
+fn processes(name: &str) -> Vec<(Pid, PathBuf)> {
     let mut system = System::new().unwrap();
     let wanted = ProcessRefreshKind::nothing()
         .with_exe(UpdateKind::Always)
         .without_tasks();
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, wanted);
-    let is_service = |id: Pid| {
+    let is_wanted = |id: Pid| {
         let process = system.process(id)?;
         let program = process.exe()?;
-        (program.file_stem()? == "lustrumd").then(|| program.to_owned())
+        is_named(program, name).then(|| program.to_owned())
     };
     system
         .processes()
         .iter()
-        .filter(|(_, process)| process.parent().is_none_or(|parent| is_service(parent).is_none()))
-        .filter_map(|(id, _)| Some((*id, is_service(*id)?)))
+        .filter(|(_, process)| process.parent().is_none_or(|parent| is_wanted(parent).is_none()))
+        .filter_map(|(id, _)| Some((*id, is_wanted(*id)?)))
         .collect()
+}
+
+/// Linux adds a note to the path of a program that was deleted while it runs.
+fn is_named(program: &Path, name: &str) -> bool {
+    let file = program.with_extension("");
+    let file = file.file_name().map(|file| file.to_string_lossy().into_owned());
+    file.is_some_and(|file| file.trim_end_matches(" (deleted)") == name)
 }
 
 fn skill_in(source: &Path) -> PathBuf {

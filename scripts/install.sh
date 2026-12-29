@@ -13,6 +13,7 @@ END
 on_windows=false
 exe=''
 is_upgrade=false
+has_app=false
 is_changing=false
 is_installed=false
 has_advice_left=false
@@ -20,6 +21,10 @@ to_do=''
 staging=''
 scratch=''
 installed_version=''
+has_tried_entry=false
+names='lustrumd lustrum lustrum-app'
+app_id=io.github.drbarnabus.lustrum
+app_packages='pkg-config, libfontconfig-dev, libxcb1-dev, libxkbcommon-dev and libxkbcommon-x11-dev'
 
 say() { printf '%s\n' "$*"; }
 complain() { printf '%s\n' "$*" >&2; }
@@ -65,6 +70,38 @@ find_folders() {
     lustrum=$programs/lustrum$exe
 }
 
+# The unexpanded value, because the system's own answer leads to the real Start menu whatever the home folder is.
+start_menu() {
+    local key='HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' folder
+    folder=$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' reg.exe query "$key" /v Programs 2>/dev/null |
+        sed -n 's/^ *Programs  *REG_[A-Z_]*  *\([^\r]*\).*/\1/p') || true
+    if [[ $folder == %[Uu][Ss][Ee][Rr][Pp][Rr][Oo][Ff][Ii][Ll][Ee]%* ]]; then
+        folder=$USERPROFILE${folder:13}
+    fi
+    [[ $folder == [A-Za-z\\]*\\* && $folder != *%* ]] && folder=$(cygpath -u "$folder") && [[ -d $folder ]] ||
+        folder="$home/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+    printf '%s\n' "$folder"
+}
+
+find_launcher_entry() {
+    app_icons=$home/.local/share/icons/hicolor
+    case $(uname -s) in
+        Darwin) entry=$home/Applications/Lustrum.app ;;
+        Linux) entry=$home/.local/share/applications/$app_id.desktop ;;
+        *) entry=$(start_menu)/Lustrum.lnk ;;
+    esac
+}
+
+is_own_entry() {
+    [[ ! -L $entry ]] || return 1
+    case $entry in
+        *.app) grep -q "<string>$app_id</string>" "$entry/Contents/Info.plist" 2>/dev/null ;;
+        *.desktop) grep -q '^Exec=.*/lustrum-app"$' "$entry" 2>/dev/null ;;
+        # Some of the text in a shortcut has two bytes for each character.
+        *) [[ $(tr -d '\0' <"$entry" 2>/dev/null | LC_ALL=C grep -ac '\\[.]local\\bin\\lustrum-app[.]exe') != 0 ]] ;;
+    esac
+}
+
 ignore_separate_copy() {
     separate_copy=${LUSTRUM_HOME:-}
     unset LUSTRUM_HOME
@@ -83,22 +120,27 @@ version_of() {
 
 check_installed_programs() {
     local program file found
-    for program in lustrumd lustrum; do
+    for program in lustrumd lustrum lustrum-app; do
         file=$programs/$program$exe
         if [[ -e $file || -L $file ]]; then
             found=$(version_of "$program" "$file") ||
                 fail "$file doesn't answer as Lustrum's own does, so it may be something else. Move it away first."
-            if ! $is_upgrade || is_older "$installed_version" "$found"; then
+            if [[ -z $installed_version ]] || is_older "$installed_version" "$found"; then
                 installed_version=$found
             fi
-            is_upgrade=true
+            if [[ $program == lustrum-app ]]; then
+                has_app=true
+            else
+                is_upgrade=true
+            fi
         fi
     done
 }
 
-# Everything after this only needs `new_programs` and `new_notices`, which are lists of files.
+# Everything after this only needs `new_programs` and `new_notices`, which are lists of files, and `new_icons`.
 build_checkout() {
     local checkout program file
+    local -a packages
     checkout=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
     cd -- "$checkout"
     scratch=$(mktemp -d)
@@ -107,10 +149,12 @@ build_checkout() {
         say "This checkout has uncommitted changes, which the version to install says nothing about."
     fi
     say "Building Lustrum in $checkout. The first time takes several minutes."
-    cargo build --release --locked --package lustrum-daemon --package lustrum-cli \
+    packages=(--package lustrum-daemon --package lustrum-cli)
+    ! installs_app || packages+=(--package lustrum-app)
+    cargo build --release --locked "${packages[@]}" \
         --message-format json-render-diagnostics >"$scratch/build.json" || fail "the build failed, for the reason above."
     new_programs=()
-    for program in lustrumd lustrum; do
+    for program in $names; do
         # Cargo's configuration can put them anywhere.
         file=$(LC_ALL=C sed -n "s/.*\"executable\":\"\([^\"]*[\\\\/]$program$exe\)\".*/\1/p" "$scratch/build.json")
         if $on_windows; then
@@ -124,7 +168,11 @@ build_checkout() {
         "$checkout/LICENSE-MIT"
         "$checkout/crates/lustrum-prices/prices/LICENSE-LITELLM"
     )
+    ! installs_app || new_notices+=("$checkout/crates/lustrum-app/fonts/inter/LICENSE-INTER")
+    new_icons=$checkout/crates/lustrum-app/icons/logo
 }
+
+installs_app() { [[ $names == *lustrum-app ]]; }
 
 check_build_tools() {
     local needed found compiler
@@ -150,6 +198,13 @@ check_build_tools() {
     fi
     printf 'fn main() {}\n' | rustc --crate-name probe -o "$scratch/probe$exe" - ||
         fail "the tools for C and C++, which Rust needs too, are missing or don't work. $compiler."
+    if [[ $(uname -s) == Linux ]] && ! pkg-config --exists fontconfig xcb xkbcommon xkbcommon-x11 2>/dev/null; then
+        ! $has_app ||
+            fail "lustrum-app is installed, but some of the libraries that it is built with are missing. Install them," \
+                "such as the packages $app_packages on Debian and Ubuntu."
+        names='lustrumd lustrum'
+        say "Some of the libraries that the desktop app is built with are missing, so only the command line is installed."
+    fi
 }
 
 # A release comes after all of its previews, which are numbered.
@@ -183,13 +238,13 @@ stage_programs() {
     staging=$(mktemp -d "$programs/.lustrum-XXXXXX")
     mkdir "$staging/new" "$staging/old"
     cp "${new_programs[@]}" "$staging/new/"
-    for program in lustrumd lustrum; do
+    for program in $names; do
         version=$(version_of "$program" "$staging/new/$program$exe") ||
             fail "the new $program doesn't run on this computer."
     done
     # Again, because a build takes long enough for somebody to have put something else there.
     check_installed_programs
-    if $is_upgrade && is_older "$version" "$installed_version"; then
+    if [[ -n $installed_version ]] && is_older "$version" "$installed_version"; then
         complain "error: Lustrum $installed_version is installed, and this is the older $version."
         fail "It may not be able to use the database any more, so get a newer checkout, and run this again."
     fi
@@ -204,13 +259,25 @@ move() {
     done
 }
 
+app_is_open() {
+    local app=$programs/lustrum-app$exe
+    $has_app || return 1
+    if $on_windows; then
+        # This shell can move and even delete a program that runs, but nobody can write to it.
+        [[ -w $app ]] && ! { : >>"$app"; } 2>/dev/null
+    else
+        pgrep -u "$(id -u)" -x lustrum-app >/dev/null 2>&1
+    fi
+}
+
 replace_programs() {
-    local program
+    local program app_was_open=false
     is_changing=true
     touch "$marker"
     "$staging/new/lustrum$exe" service stop || fail "the service that runs now can't be stopped."
     touch "$marker"
-    for program in lustrumd lustrum; do
+    ! app_is_open || app_was_open=true
+    for program in $names; do
         if [[ -e $programs/$program$exe ]]; then
             move "$programs/$program$exe" "$staging/old/$program$exe" ||
                 fail "$programs/$program$exe can't be replaced. Close whatever uses it, and run this again."
@@ -225,14 +292,21 @@ replace_programs() {
     rm -f "$marker"
     # In one command, because a signal can come between two.
     is_installed=true is_changing=false
-    say "Installed lustrum and lustrumd $version in $programs."
+    if installs_app; then
+        say "Installed lustrum, lustrumd and lustrum-app $version in $programs."
+    else
+        say "Installed lustrum and lustrumd $version in $programs."
+    fi
+    if $app_was_open; then
+        say "The app is still open, with the version from before. To use the new one, close its window and open it again."
+    fi
     discard_staging
     discard_older_staging
 }
 
 put_back() {
     local program is_whole=true
-    for program in lustrumd lustrum; do
+    for program in $names; do
         if [[ ! -e $staging/new/$program$exe ]]; then
             move "$programs/$program$exe" "$staging/new/$program$exe" || is_whole=false
         fi
@@ -249,7 +323,8 @@ put_back() {
         complain "Nothing was changed. What was installed before is still there."
         "$lustrum" service start >&2 || complain "It doesn't run now."
     else
-        rm -f "$notices/LICENSE-APACHE" "$notices/LICENSE-MIT" "$notices/LICENSE-LITELLM"
+        rm -f "$notices/LICENSE-APACHE" "$notices/LICENSE-MIT" "$notices/LICENSE-LITELLM" \
+            "$notices/LICENSE-INTER"
         rmdir "$notices" 2>/dev/null
         complain "Nothing was installed."
     fi
@@ -276,6 +351,121 @@ discard_older_staging() {
             rm -rf "$old" 2>/dev/null || true
         fi
     done
+}
+
+# The programs work without it, so nothing here may make the installation fail.
+add_launcher_entry() {
+    has_tried_entry=true
+    installs_app || return 0
+    if [[ -e $entry || -L $entry ]] && ! is_own_entry; then
+        say "$entry isn't Lustrum's, so it was left as it is. Start the app with $programs/lustrum-app$exe instead."
+    elif ! mkdir -p "$(dirname -- "$entry")" || ! write_launcher_entry; then
+        complain "The app couldn't be added to your applications, for the reason above." \
+            "Start it with $programs/lustrum-app$exe instead."
+    elif $on_windows; then
+        say "The app is in the Start menu, as Lustrum."
+    elif [[ $(uname -s) == Darwin ]]; then
+        say "The app is $entry."
+    elif [[ ${XDG_DATA_HOME:-$home/.local/share} != "$home/.local/share" ]]; then
+        say "The app's entry is $entry. XDG_DATA_HOME leads to another folder, so your desktop may not show it."
+    else
+        say "The app is among the applications of your desktop, as Lustrum."
+    fi
+}
+
+write_launcher_entry() {
+    case $entry in
+        *.app) write_app_bundle ;;
+        *.desktop) write_desktop_entry ;;
+        *) "$programs/lustrum-app$exe" --write-shortcut "$(cygpath -w "$entry")" ;;
+    esac
+}
+
+# Written beside it first, because half an entry would later be taken for somebody else's.
+write_app_bundle() {
+    local new=${entry%/*}/.lustrum-new.app
+    local contents=$new/Contents
+    rm -rf "$new" &&
+        mkdir -p "$contents/MacOS" "$contents/Resources" &&
+        cat >"$contents/Info.plist" <<END &&
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>$app_id</string>
+    <key>CFBundleName</key>
+    <string>Lustrum</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleExecutable</key>
+    <string>lustrum-app</string>
+    <key>CFBundleIconFile</key>
+    <string>lustrum.icns</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${version%%[-+]*}</string>
+    <key>CFBundleVersion</key>
+    <string>${version%%[-+]*}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>12.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+END
+        cp "$new_icons/lustrum.icns" "$contents/Resources/" &&
+        ln -sf "$programs/lustrum-app" "$contents/MacOS/lustrum-app" &&
+        rm -rf "$entry" &&
+        mv "$new" "$entry"
+}
+
+write_desktop_entry() {
+    local program size new=${entry%/*}/.lustrum-new
+    # Quoted as an argument, and then as a value.
+    program=$(printf '%s\n' "$programs/lustrum-app" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')
+    for size in 16 24 32 48 64; do
+        copy_icon "tile-$size.svg" "${size}x$size" || return 1
+    done
+    copy_icon tile-64.svg scalable &&
+        # Desktops only look for new icons once the folder itself has changed.
+        touch "$app_icons" &&
+        cat >"$new" <<END &&
+[Desktop Entry]
+Type=Application
+Name=Lustrum
+Comment=Local analytics for Claude Code
+Exec="$program"
+Icon=$app_id
+Terminal=false
+Categories=Development;
+StartupWMClass=$app_id
+END
+        mv -f "$new" "$entry"
+}
+
+# A link there is somebody else's, and so is what it leads to.
+copy_icon() {
+    local icon=$app_icons/$2/apps/$app_id.svg
+    [[ -L $icon ]] || { mkdir -p "${icon%/*}" && cp "$new_icons/$1" "$icon"; }
+}
+
+explain_app_needs() {
+    if ! installs_app; then
+        say "To install the desktop app too, install the libraries that it is built with, such as the packages" \
+            "$app_packages on Debian and Ubuntu, and run this again."
+    elif [[ $(uname -s) == Linux ]] && ! has_graphics; then
+        say "The app needs a graphics driver for Vulkan or OpenGL, and none was found. Install one, such as the packages" \
+            "libvulkan1 and mesa-vulkan-drivers on Debian and Ubuntu."
+    fi
+}
+
+has_graphics() {
+    local libraries
+    # It isn't on every user's PATH.
+    libraries=$(PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2>/dev/null) || return 0
+    [[ $libraries == *libvulkan.so.1* || $libraries == *libEGL.so.1* ]]
 }
 
 start_service() {
@@ -478,6 +668,10 @@ clean_up() {
         complain "Nothing was changed."
     elif ((status != 0)) && $is_installed && [[ -n $to_do ]]; then
         complain "Lustrum $version is installed, but this is left to do: $to_do"
+        # Not after a signal, whose number is added to 128.
+        if ! $has_tried_entry && ((status < 128)); then
+            add_launcher_entry
+        fi
     fi
     # It was interrupted after the installation, and some of this is only said after a first one.
     if $has_advice_left; then
@@ -493,6 +687,7 @@ main() {
     original_path=$PATH
     parse_options "$@"
     find_folders
+    find_launcher_entry
     trap clean_up EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -505,7 +700,9 @@ main() {
     replace_programs
     start_service
     to_do=''
+    add_launcher_entry
     finish
+    explain_app_needs
     has_advice_left=true
     set_up_skill || true
     has_advice_left=false

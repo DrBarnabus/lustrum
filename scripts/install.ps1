@@ -12,7 +12,7 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
-$names = 'lustrumd.exe', 'lustrum.exe'
+$names = 'lustrumd.exe', 'lustrum.exe', 'lustrum-app.exe'
 $version = ''
 $installedVersion = ''
 $cargo = ''
@@ -20,6 +20,7 @@ $isUpgrade = $false
 $isChanging = $false
 $isInstalled = $false
 $hasSucceeded = $false
+$hasTriedEntry = $false
 $toDo = ''
 $staging = ''
 $probe = ''
@@ -64,6 +65,28 @@ function Get-Version([string] $Program) {
     return ''
 }
 
+# The unexpanded value, because the system's own answer leads to the real Start menu whatever the home folder is.
+function Get-StartMenu {
+    $key = Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction Ignore
+    $folder = if ($key) { [string] $key.GetValue('Programs', '', 'DoNotExpandEnvironmentNames') } else { '' }
+    if ($folder -like '%USERPROFILE%*') { $folder = $userFolder + $folder.Substring(13) }
+    if ($folder -and -not $folder.Contains('%') -and [IO.Directory]::Exists($folder)) { return $folder }
+    return "$userFolder\AppData\Roaming\Microsoft\Windows\Start Menu\Programs"
+}
+
+# Also a link that leads nowhere.
+function Test-HasEntry {
+    return $null -ne (Get-Item -LiteralPath $entry -Force -ErrorAction Ignore)
+}
+
+# Some of the text in a shortcut has two bytes for each character.
+function Test-IsOwnEntry {
+    if (-not [IO.File]::Exists($entry)) { return $false }
+    if ((Get-Item -LiteralPath $entry -Force).LinkType -eq 'SymbolicLink') { return $false }
+    $text = [Text.Encoding]::GetEncoding('iso-8859-1').GetString([IO.File]::ReadAllBytes($entry))
+    return $text.Replace("`0", '').Contains('\.local\bin\lustrum-app.exe')
+}
+
 function Assert-IsLustrum {
     foreach ($name in $names) {
         $file = "$programs\$name"
@@ -72,8 +95,8 @@ function Assert-IsLustrum {
         if (-not $found) {
             throw "$file doesn't answer as Lustrum's own does, so it may be something else. Move it away first."
         }
-        if (-not $isUpgrade -or (Test-IsOlder $installedVersion $found)) { $script:installedVersion = $found }
-        $script:isUpgrade = $true
+        if (-not $installedVersion -or (Test-IsOlder $installedVersion $found)) { $script:installedVersion = $found }
+        if ($name -ne 'lustrum-app.exe') { $script:isUpgrade = $true }
     }
 }
 
@@ -145,7 +168,7 @@ function Build-Checkout {
         }
         Write-Host "Building Lustrum in $checkout. The first time takes several minutes."
         $output = Read-CargoOutput 'build', '--release', '--locked', '--package', 'lustrum-daemon', '--package',
-            'lustrum-cli', '--message-format', 'json-render-diagnostics'
+            'lustrum-cli', '--package', 'lustrum-app', '--message-format', 'json-render-diagnostics'
     } finally {
         Pop-Location
     }
@@ -159,7 +182,8 @@ function Build-Checkout {
             $file
         })
         Notices = "$checkout\LICENSE-APACHE", "$checkout\LICENSE-MIT",
-            "$checkout\crates\lustrum-prices\prices\LICENSE-LITELLM"
+            "$checkout\crates\lustrum-prices\prices\LICENSE-LITELLM",
+            "$checkout\crates\lustrum-app\fonts\inter\LICENSE-INTER"
     }
 }
 
@@ -175,7 +199,7 @@ function Copy-ToStaging([string[]] $NewPrograms) {
     }
     # Again, because a build takes long enough for somebody to have put something else there.
     Assert-IsLustrum
-    if ($isUpgrade -and (Test-IsOlder $version $installedVersion)) {
+    if ($installedVersion -and (Test-IsOlder $version $installedVersion)) {
         throw ("Lustrum $installedVersion is installed, and this is the older $version. It may not be able to use " +
             'the database any more, so get a newer checkout, and run this again.')
     }
@@ -221,9 +245,35 @@ function Install-Programs([string[]] $NewNotices) {
     [IO.File]::Delete($marker)
     $script:isInstalled = $true
     $script:isChanging = $false
-    Write-Host "Installed lustrum and lustrumd $version in $programs."
+    Write-Host "Installed lustrum, lustrumd and lustrum-app $version in $programs."
     Remove-Staging
     Remove-OlderStaging
+}
+
+# The programs work without it, so nothing here may make the installation fail.
+function Add-LauncherEntry {
+    $script:hasTriedEntry = $true
+    try {
+        if ((Test-HasEntry) -and -not (Test-IsOwnEntry)) {
+            Write-Host ("$entry isn't Lustrum's, so it was left as it is. Start the app with " +
+                "$programs\lustrum-app.exe instead.")
+            return
+        }
+        [void] [IO.Directory]::CreateDirectory((Split-Path -Parent $entry))
+        $ErrorActionPreference = 'Continue'
+        # It has no console, so PowerShell only waits for it if its output is piped right here.
+        & "$programs\lustrum-app.exe" --write-shortcut $entry | Out-Host
+        $hasEntry = $LASTEXITCODE -eq 0
+    } catch {
+        Write-Problem $_.Exception.Message
+        $hasEntry = $false
+    }
+    if ($hasEntry) {
+        Write-Host 'The app is in the Start menu, as Lustrum.'
+    } else {
+        Write-Problem ('The app couldn''t be added to your applications, for the reason above. Start it with ' +
+            "$programs\lustrum-app.exe instead.")
+    }
 }
 
 function Undo-Installation {
@@ -247,7 +297,7 @@ function Undo-Installation {
         if ($LASTEXITCODE -ne 0) { Write-Problem 'It doesn''t run now.' }
     } else {
         if ([IO.Directory]::Exists($notices)) {
-            foreach ($notice in 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM') {
+            foreach ($notice in 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM', 'LICENSE-INTER') {
                 [IO.File]::Delete("$notices\$notice")
             }
             if ([IO.Directory]::GetFileSystemEntries($notices).Length -eq 0) { [IO.Directory]::Delete($notices) }
@@ -266,6 +316,10 @@ function Remove-Staging {
         } catch {
             [Threading.Thread]::Sleep(500)
         }
+    }
+    if ([IO.File]::Exists("$staging\old\lustrum-app.exe")) {
+        Write-Host ('The app is still open, with the version from before. To use the new one, close its window and ' +
+            'open it again.')
     }
     Write-Host "The old programs are still in use, so they stay in $staging until the next upgrade."
     $script:staging = ''
@@ -467,6 +521,7 @@ try {
     $notices = "$userFolder\.local\share\doc\lustrum"
     $marker = "$programs\lustrumd.upgrading"
     $lustrum = "$programs\lustrum.exe"
+    $entry = "$(Get-StartMenu)\Lustrum.lnk"
 
     $separateCopy = [string] $env:LUSTRUM_HOME
     if ($separateCopy) {
@@ -480,6 +535,7 @@ try {
     Install-Programs $new.Notices
     Start-Lustrum
     $toDo = ''
+    Add-LauncherEntry
     Write-Ending $separateCopy
     $hasSucceeded = $true
     try {
@@ -493,6 +549,7 @@ try {
     }
 } catch {
     Write-Problem "error: $($_.Exception.Message)"
+    if ($isInstalled -and -not $hasTriedEntry) { Add-LauncherEntry }
 } finally {
     if ($isChanging) {
         Undo-Installation

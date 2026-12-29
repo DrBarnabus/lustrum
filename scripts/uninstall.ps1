@@ -13,7 +13,7 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
-$names = 'lustrumd.exe', 'lustrum.exe'
+$names = 'lustrumd.exe', 'lustrum.exe', 'lustrum-app.exe'
 $isChanging = $false
 $hasTriedSkill = $false
 $hasProblem = $false
@@ -55,6 +55,28 @@ function Get-SavedFolder([string] $Name) {
     $folder = $folder.Replace('/', '\')
     if ("$folder\".Contains('\..\') -or -not $folder.EndsWith('\lustrum')) { return '' }
     return $folder
+}
+
+# The unexpanded value, because the system's own answer leads to the real Start menu whatever the home folder is.
+function Get-StartMenu {
+    $key = Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction Ignore
+    $folder = if ($key) { [string] $key.GetValue('Programs', '', 'DoNotExpandEnvironmentNames') } else { '' }
+    if ($folder -like '%USERPROFILE%*') { $folder = $userFolder + $folder.Substring(13) }
+    if ($folder -and -not $folder.Contains('%') -and [IO.Directory]::Exists($folder)) { return $folder }
+    return "$userFolder\AppData\Roaming\Microsoft\Windows\Start Menu\Programs"
+}
+
+# Also a link that leads nowhere.
+function Test-HasEntry {
+    return $null -ne (Get-Item -LiteralPath $entry -Force -ErrorAction Ignore)
+}
+
+# Some of the text in a shortcut has two bytes for each character.
+function Test-IsOwnEntry {
+    if (-not [IO.File]::Exists($entry)) { return $false }
+    if ((Get-Item -LiteralPath $entry -Force).LinkType -eq 'SymbolicLink') { return $false }
+    $text = [Text.Encoding]::GetEncoding('iso-8859-1').GetString([IO.File]::ReadAllBytes($entry))
+    return $text.Replace("`0", '').Contains('\.local\bin\lustrum-app.exe')
 }
 
 # A virus scanner or a client can hold a program for a moment.
@@ -146,12 +168,27 @@ function Remove-Skill {
     }
 }
 
+function New-Staging {
+    $script:staging = "$programs\.lustrum-" + [IO.Path]::GetRandomFileName().Substring(0, 6)
+    [void] [IO.Directory]::CreateDirectory($staging)
+}
+
 function Uninstall-Programs {
     Assert-IsLustrum
     Restore-Programs
-    $missing = @($names | Where-Object { -not [IO.File]::Exists("$programs\$_") })
-    if ($missing.Count -eq $names.Count) {
-        Write-Host "Lustrum isn't installed in $programs."
+    # Older versions have no app.
+    $hasApp = [IO.File]::Exists("$programs\lustrum-app.exe")
+    $missing = @('lustrumd.exe', 'lustrum.exe' | Where-Object { -not [IO.File]::Exists("$programs\$_") })
+    if ($missing.Count -eq 2) {
+        if ($hasApp) {
+            New-Staging
+            if (-not (Move-Program "$programs\lustrum-app.exe" "$staging\lustrum-app.exe")) {
+                throw "$programs\lustrum-app.exe can't be removed. Close whatever uses it, and run this again."
+            }
+            Write-Host "Removed lustrum-app from $programs. The other programs weren't there any more."
+        } else {
+            Write-Host "Lustrum isn't installed in $programs."
+        }
         Write-LoginStart
         return
     }
@@ -161,14 +198,14 @@ function Uninstall-Programs {
     # One that a run that was cut off has left would keep the service from starting.
     [IO.File]::Delete($marker)
     Remove-Skill
-    $script:staging = "$programs\.lustrum-" + [IO.Path]::GetRandomFileName().Substring(0, 6)
-    [void] [IO.Directory]::CreateDirectory($staging)
+    New-Staging
     $script:isChanging = $true
     Update-Marker
     Invoke-Native "$programs\lustrum.exe" 'service', 'stop'
     if ($LASTEXITCODE -ne 0) { throw 'the service can''t be stopped.' }
     Update-Marker
     foreach ($name in $names) {
+        if ($name -eq 'lustrum-app.exe' -and -not $hasApp) { continue }
         if (-not (Move-Program "$programs\$name" "$staging\$name")) {
             throw "$programs\$name can't be removed. Close whatever uses it, and run this again."
         }
@@ -180,7 +217,8 @@ function Uninstall-Programs {
     if ($LASTEXITCODE -ne 0) { throw 'Lustrum can''t be kept from starting when you log in.' }
     [IO.File]::Delete($marker)
     $script:isChanging = $false
-    Write-Host "Removed lustrum and lustrumd from $programs."
+    $removed = if ($hasApp) { 'lustrum, lustrumd and lustrum-app' } else { 'lustrum and lustrumd' }
+    Write-Host "Removed $removed from $programs."
 }
 
 function Undo-Removal {
@@ -202,6 +240,21 @@ function Undo-Removal {
     } else {
         Write-Problem "The programs couldn't be put back in $programs. They are in $staging."
         $script:staging = ''
+    }
+}
+
+function Remove-LauncherEntry {
+    if (-not (Test-HasEntry)) { return }
+    try {
+        if (-not (Test-IsOwnEntry)) {
+            Write-Host "$entry isn't Lustrum's, so it was kept."
+            return
+        }
+        [IO.File]::Delete($entry)
+        Write-Host "Removed $entry."
+    } catch {
+        $script:hasProblem = $true
+        Write-Problem "$entry can't be deleted: $($_.Exception.Message) Delete it yourself."
     }
 }
 
@@ -227,7 +280,7 @@ function Remove-Leftovers {
     }
     $script:staging = ''
     if ([IO.Directory]::Exists($notices)) {
-        foreach ($notice in 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM') {
+        foreach ($notice in 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM', 'LICENSE-INTER') {
             [IO.File]::Delete("$notices\$notice")
         }
         Remove-IfEmpty $notices
@@ -268,6 +321,9 @@ function Remove-Data {
     Write-Host "  Configuration: $($shown[0])"
     Write-Host "  Database and logs: $($shown[1])"
     Write-Host "  State: $state"
+    if ([IO.File]::Exists("$state\app-filter.json")) {
+        Write-Host "  The filter that the app remembers: $state\app-filter.json"
+    }
     if (-not $config -or -not $data) {
         if (-not $DeleteData) { return }
         throw "$state\folders.toml names a folder that can't be one of Lustrum's, so no data was deleted."
@@ -291,6 +347,7 @@ function Remove-Data {
         Remove-IfEmpty $folder
     }
     Remove-Matching $state "^(lustrumd\.(lock|pipe|pipe\.new|sock)|folders\.toml\.new|$unfinished)$"
+    Remove-Matching $state '^app-filter\.json([A-Za-z0-9]{6})?$'
     # Last, because it names the other folders, and this may have to be run again.
     Remove-Matching $state '^folders\.toml$'
     foreach ($folder in $data, $config, $state) { Remove-IfEmpty $folder }
@@ -316,6 +373,7 @@ try {
     $state = "$userFolder\.local\state\lustrum"
     $marker = "$programs\lustrumd.upgrading"
     $lustrum = "$programs\lustrum.exe"
+    $entry = "$(Get-StartMenu)\Lustrum.lnk"
     $config = "$userFolder\.config\lustrum"
     $data = "$userFolder\.local\share\lustrum"
     if ([IO.File]::Exists("$state\folders.toml")) {
@@ -328,6 +386,7 @@ try {
     }
 
     Uninstall-Programs
+    Remove-LauncherEntry
     Remove-Leftovers
     Remove-Data
     $hasSucceeded = -not $hasProblem

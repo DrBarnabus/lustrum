@@ -5,6 +5,10 @@
 )]
 
 mod checkout;
+#[cfg_attr(windows, path = "entry_of_windows.rs")]
+#[cfg_attr(target_os = "macos", path = "entry_of_macos.rs")]
+#[cfg_attr(target_os = "linux", path = "entry_of_linux.rs")]
+mod entry;
 mod machine;
 #[cfg_attr(windows, path = "path_of_windows.rs")]
 #[cfg_attr(unix, path = "path_of_unix.rs")]
@@ -47,7 +51,7 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     let uninstall = || machine.script(shell, Script::Uninstall);
 
     step(shell, "programs of somebody else with the same names");
-    for name in ["lustrum", "lustrumd"] {
+    for name in ["lustrum", "lustrumd", "lustrum-app"] {
         let foreign = machine.add_foreign_program(name);
         let before = machine.contents_of_programs();
         for run in [install().run(), uninstall().deleting_data().run()] {
@@ -58,11 +62,18 @@ fn install_upgrade_and_uninstall(shell: Shell) {
         fs::remove_file(foreign).unwrap();
     }
 
-    step(shell, "a first installation");
+    step(
+        shell,
+        "a first installation, after one that was cut off while it wrote the entry of the app",
+    );
+    machine.cut_off_entry();
     let run = install().run();
     run.assert_succeeded();
     run.assert_says("LUSTRUM_HOME is set");
     run.assert_never_says("uncommitted changes");
+    if cfg!(target_os = "linux") {
+        run.assert_says("XDG_DATA_HOME leads to another folder, so your desktop may not show it");
+    }
     path.assert_is_explained(&run);
     machine.assert_installation_names_folders(&run);
     machine.assert_is_installed(OWN);
@@ -71,15 +82,40 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     path.assert_is_as_before();
     run.assert_says(HOW_TO_INSTALL_SKILL);
     assert!(!machine.skill().exists());
-    let first = machine.service();
 
     step(shell, "following the advice about PATH");
     path.assert_advice_works(shell, install);
     path.assert_is_as_before();
 
+    step(shell, "opening the app, which the installation hasn't done by itself");
+    let first = machine.service();
+    machine.open_app().close();
+    assert_eq!(machine.service(), first, "the app has replaced the service");
+
+    #[cfg(target_os = "linux")]
+    {
+        step(shell, "a system without the libraries that the app is built with");
+        let without_libraries = || install().env("PKG_CONFIG_LIBDIR", "/nowhere");
+        let run = without_libraries().run();
+        run.assert_failed();
+        run.assert_says("lustrum-app is installed, but some of the libraries");
+        run.assert_says("Nothing was changed.");
+        machine.delete_app();
+        // Without the app, DuckDB is built again, which takes far less time like this.
+        let run = without_libraries().env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "0").run();
+        run.assert_succeeded();
+        run.assert_says("only the command line is installed");
+        run.assert_says("To install the desktop app too");
+        machine.assert_is_installed_without_app(OWN);
+        assert!(!machine.program("lustrum-app").exists());
+        machine.assert_has_no_entry();
+    }
+    #[cfg(not(target_os = "linux"))]
+    machine.delete_app();
+
     step(
         shell,
-        "the same again, with other folders in the shell, and with the programs on PATH",
+        "the same again, over a version without the app, with other folders in the shell, and with the programs on PATH",
     );
     let script = install().with_other_data_home();
     #[cfg(windows)]
@@ -96,9 +132,11 @@ fn install_upgrade_and_uninstall(shell: Shell) {
 
     step(
         shell,
-        "an upgrade while a client keeps connecting, after turning off the login start, with another build folder",
+        "an upgrade while a client keeps connecting, after turning off the login start, with another build folder, and with the app \
+         open",
     );
     machine.lustrum("disable");
+    let app = machine.open_app();
     let client = machine.keep_connecting();
     let mut script = install_version(NEWER);
     for (name, folder) in machine.other_build_output() {
@@ -107,6 +145,11 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     let run = script.run();
     client.stop();
     run.assert_succeeded();
+    run.assert_says("The app is still open, with the version from before.");
+    app.assert_is_open();
+    app.close();
+    #[cfg(windows)]
+    machine.delete_replaced_app();
     path.assert_is_explained(&run);
     machine.assert_is_installed(NEWER);
     assert!(
@@ -146,8 +189,8 @@ fn install_upgrade_and_uninstall(shell: Shell) {
 
     #[cfg(windows)]
     {
-        step(shell, "an upgrade while another program holds one of the files");
-        let holder = machine.hold("lustrum");
+        step(shell, "an upgrade while another program holds the last of the files");
+        let holder = machine.hold("lustrum-app");
         let run = install_version(NEWER).run();
         run.assert_failed();
         run.assert_says("can't be replaced");
@@ -171,11 +214,25 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     uninstall().run().assert_succeeded();
     assert!(machine.database().exists());
 
-    step(shell, "uninstalling after somebody deleted the programs");
-    install_version(NEWER).run().assert_succeeded();
+    step(
+        shell,
+        "uninstalling after somebody deleted all programs but the app, beside an entry of somebody else",
+    );
+    let foreign = machine.add_foreign_entry();
+    let run = install_version(NEWER).run();
+    run.assert_succeeded();
+    run.assert_says("isn't Lustrum's, so it was left as it is");
     machine.delete_programs();
     let run = uninstall().run();
     run.assert_failed();
+    run.assert_says("isn't Lustrum's, so it was kept");
+    assert!(!machine.program("lustrum-app").exists());
+    assert_eq!(fs::read_to_string(&foreign).unwrap(), "somebody else's");
+    if cfg!(target_os = "macos") {
+        fs::remove_dir_all(machine.entry()).unwrap();
+    } else {
+        fs::remove_file(foreign).unwrap();
+    }
     run.assert_says("Lustrum is still set to start when you log in");
     assert!(system::is_registered());
 
@@ -192,12 +249,14 @@ fn install_upgrade_and_uninstall(shell: Shell) {
         "finishing a removal that was cut off, with the data, beside files of others",
     );
     let kept = machine.add_files_of_others();
+    let filter = shell.spelling_of(&machine.filter_of_app());
     machine.install_skill();
     machine.cut_off_removal();
     assert!(machine.agent_guide().exists());
     let run = uninstall().deleting_data().run();
     run.assert_succeeded();
     machine.assert_removal_names_folders(&run, shell);
+    run.assert_names_folder("The filter that the app remembers", &filter);
     machine.assert_is_uninstalled();
     assert!(!machine.skill().exists());
     path.assert_is_as_before();
@@ -226,17 +285,30 @@ fn skill(machine: &Machine, shell: Shell) {
 
     machine.name_more_sources();
 
-    step(shell, "saying no to the skill");
+    step(shell, "saying no to the skill, beside a link of somebody else");
+    let link = machine.link_entry();
     let run = install().answer_in_terminal("n");
     run.assert_succeeded();
     run.assert_asked(2);
     assert!(!machine.skill().exists());
     assert!(!machine.other_skill().exists());
-    uninstall().run().assert_succeeded();
+    link.assert_is_as_before();
+    let run = uninstall().run();
+    run.assert_succeeded();
+    run.assert_says("isn't Lustrum's, so it was kept");
+    link.assert_is_as_before();
+    link.delete(machine);
 
     step(shell, "saying yes to the skill");
+    #[cfg(target_os = "linux")]
+    let icon = machine.link_icon();
     let run = install().answer_in_terminal("y");
     run.assert_succeeded();
+    #[cfg(target_os = "linux")]
+    {
+        icon.assert_is_as_before();
+        icon.delete(machine);
+    }
     run.assert_asked(2);
     let current = machine.printed_skill();
     assert_eq!(read_skill(), current);
