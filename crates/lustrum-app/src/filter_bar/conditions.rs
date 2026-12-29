@@ -130,6 +130,12 @@ impl Condition {
         }
     }
 
+    pub fn clear_all(chosen: &mut Chosen) {
+        for condition in Self::ALL {
+            condition.clear(chosen);
+        }
+    }
+
     /// Names for the values that are chosen, weekdays and hours in their own order.
     pub fn named(self, chosen: &Chosen, names: &Names) -> Vec<Named> {
         let mut values = self.chosen(chosen);

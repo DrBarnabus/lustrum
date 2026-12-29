@@ -852,3 +852,46 @@ async fn shift_tab_leaves_a_menu_that_nothing_was_chosen_in_for_the_chip_before(
 
     assert_eq!(app.focused().as_deref(), Some("Remove the project filter"));
 }
+
+#[gpui_kit::test]
+async fn the_way_out_says_what_holds_and_drops_it(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    let data = app.data.clone();
+    app.show_as_overview(move |cx| {
+        cx.observe(&data.filter, |_, _, cx| cx.notify()).detach();
+        WayOut(data)
+    });
+    app.change(|chosen| {
+        chosen.dates = Dates::Between {
+            first: "2026-12-25".parse().unwrap(),
+            last: "2026-12-25".parse().unwrap(),
+        };
+    });
+    assert!(
+        app.summary().contains("Nothing was recorded on 25 Dec 2026"),
+        "{}",
+        app.summary()
+    );
+    assert!(!app.has_button("Remove the filters"));
+
+    app.change(|chosen| chosen.models = vec![None]);
+    let said = app.summary();
+    assert!(
+        said.contains("Nothing passes the filter. 25 Dec 2026. Model: Model not known."),
+        "{said}"
+    );
+
+    app.click("Show the last 30 days");
+    assert_eq!(app.chosen().dates, Dates::default());
+    app.click("Remove the filters");
+    assert_eq!(app.chosen(), Chosen::default());
+    assert!(!app.has_button("Show the last 30 days"));
+}
+
+struct WayOut(Data);
+
+impl Render for WayOut {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        nothing_passes(&self.0, cx)
+    }
+}

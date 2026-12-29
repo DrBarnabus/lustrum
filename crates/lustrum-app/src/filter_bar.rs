@@ -4,6 +4,7 @@
 mod conditions;
 #[cfg(test)]
 mod tests;
+mod way_out;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -22,6 +23,8 @@ use lustrum_model::{
 };
 
 pub use conditions::{Condition, Named, Names, Value, name_of};
+#[cfg_attr(not(test), expect(unused_imports))]
+pub use way_out::nothing_passes;
 
 use crate::{
     data::{AskFilterOptions, AskProjects, Content, Data, Dates, KeptReport, Panel, Place, Question},
