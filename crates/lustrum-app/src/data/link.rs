@@ -1,4 +1,7 @@
-use std::{future, sync::Arc};
+use std::{
+    future,
+    sync::{Arc, OnceLock},
+};
 
 use futures_lite::{Stream, future::Boxed, stream};
 use lustrum_model::LiveUpdate;
@@ -27,12 +30,27 @@ pub trait Link: Send + Sync {
 pub type Connector = Arc<dyn Fn() -> Boxed<Result<Arc<dyn Link>, ServiceError>> + Send + Sync>;
 
 pub fn own_service() -> Connector {
-    Arc::new(|| {
-        Box::pin(async {
-            let client = Service::find()?.connect()?;
+    let find = Arc::new(until_found(Service::find));
+    Arc::new(move || {
+        let find = Arc::clone(&find);
+        Box::pin(async move {
+            let client = find()?.connect()?;
             Ok(Arc::new(client) as Arc<dyn Link>)
         })
     })
+}
+
+/// Looks only until something is found. On Linux, a program that is moved away while it runs would otherwise look for
+/// the service where an upgrade or a removal has put the old one.
+fn until_found<T: Clone, E>(find: impl Fn() -> Result<T, E>) -> impl Fn() -> Result<T, E> {
+    let found = OnceLock::new();
+    move || {
+        if let Some(found) = found.get() {
+            return Ok(T::clone(found));
+        }
+        let new = find()?;
+        Ok(found.get_or_init(|| new).clone())
+    }
 }
 
 impl Link for Client {
@@ -78,4 +96,25 @@ where
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn what_was_found_is_kept_but_a_failure_is_not() {
+        let answers = Cell::new([Err("not yet"), Ok("installed"), Ok("moved away")].into_iter());
+        let find = until_found(|| {
+            let mut left = answers.take();
+            let answer = left.next().unwrap();
+            answers.set(left);
+            answer
+        });
+        assert_eq!(find(), Err("not yet"));
+        assert_eq!(find(), Ok("installed"));
+        assert_eq!(find(), Ok("installed"));
+    }
 }
