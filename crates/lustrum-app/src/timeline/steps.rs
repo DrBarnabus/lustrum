@@ -257,6 +257,8 @@ mod tests {
         assert_eq!(steps.most(), 2);
         assert_eq!(steps.stretch_around(7), 0..20);
         assert_eq!(steps.stretch_around(45), 40..50);
+        let to_the_end = Steps::counting(std::iter::once(0..100), &(0..100));
+        assert_eq!(to_the_end.at(100), Some(1));
     }
 
     #[test]
@@ -266,7 +268,9 @@ mod tests {
         assert_eq!(steps.peak(&(35..100)), Some((50, 3)));
         assert_eq!(steps.peak(&(55..100)), Some((55, 3)));
         assert_eq!(steps.peak(&(95..96)), Some((95, 1)));
+        assert_eq!(steps.peak(&(0..20)), Some((10, 2)));
         assert_eq!(Steps::default().peak(&(0..100)), None);
+        assert!(Steps::default().is_empty() && !steps.is_empty());
     }
 
     proptest! {

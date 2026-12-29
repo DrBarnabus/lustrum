@@ -205,6 +205,50 @@ mod tests {
     }
 
     #[test]
+    fn the_rest_of_a_long_call_and_a_short_one_stand_alone_only_where_they_can_be_told_apart() {
+        type Drawn = &'static [(Range<i32>, Option<usize>)];
+        let cases: [(&[Range<Timestamp>], Drawn); 12] = [
+            // Behind a single call that is wide enough to be told apart, however little is left.
+            (&[0..53, 40..50], &[(0..39, Some(0)), (40..50, Some(1)), (51..53, None)]),
+            (&[0..47, 40..44], &[(0..39, Some(0)), (40..44, Some(1)), (45..47, None)]),
+            // Behind a narrower one, only if the rest is wide enough itself.
+            (&[0..47, 40..43], &[(0..39, Some(0)), (40..47, None)]),
+            (&[0..48, 40..43], &[(0..39, Some(0)), (40..43, Some(1)), (44..48, None)]),
+            // Two that began together are no single call, however wide.
+            (&[0..53, 40..50, 40..45], &[(0..39, Some(0)), (40..53, None)]),
+            // The next call ends the rest one pixel before itself, and that pixel doesn't count.
+            (
+                &[0..100, 40..43, 48..58],
+                &[(0..39, Some(0)), (40..47, None), (48..58, Some(2)), (59..100, None)],
+            ),
+            (
+                &[0..100, 40..43, 49..59],
+                &[
+                    (0..39, Some(0)),
+                    (40..43, Some(1)),
+                    (44..48, None),
+                    (49..59, Some(2)),
+                    (60..100, None),
+                ],
+            ),
+            // A call is joined to the one before if that one began too close to be told apart.
+            (&[0..100, 3..13], &[(0..100, None)]),
+            (&[0..100, 4..14], &[(0..3, Some(0)), (4..14, Some(1)), (15..100, None)]),
+            // After several that are drawn as one, a narrow call joins them and a wider one doesn't.
+            (&[10..20, 10..20, 18..21], &[(10..21, None)]),
+            (&[10..20, 10..20, 18..22], &[(10..17, None), (18..22, Some(2))]),
+            // Those that begin on one pixel are judged together.
+            (&[10..20, 10..20, 18..19, 18..40], &[(10..17, None), (18..40, None)]),
+        ];
+        for (times, expected) in cases {
+            let spans = Spans::new(times.to_vec());
+            let drawn = spans.marks(&Scale::new(&(0.0..100.0), 100), NARROWEST);
+            let drawn: Vec<_> = drawn.into_iter().map(|mark| (mark.pixels, mark.only)).collect();
+            assert_eq!(drawn, expected, "{times:?}");
+        }
+    }
+
+    #[test]
     fn many_short_ones_during_a_long_one_are_not_a_fence() {
         let short = (0..30).map(|number| 10 + number * 3..10 + number * 3);
         let times: Vec<_> = [0..200].into_iter().chain(short).collect();
@@ -254,6 +298,15 @@ mod tests {
         ] {
             let found = spans.at(position, &scale, NARROWEST, reach);
             assert_eq!(found, expected, "{position} with {reach}");
+        }
+    }
+
+    #[test]
+    fn beside_two_calls_the_nearer_one_is_found_and_the_later_one_between_them() {
+        let spans = Spans::new([0..10, 20..30]);
+        let scale = Scale::new(&(0.0..100.0), 100);
+        for (position, expected) in [(13.0, 0), (15.0, 1), (17.0, 1)] {
+            assert_eq!(spans.at(position, &scale, NARROWEST, 8.0), Some(expected), "{position}");
         }
     }
 

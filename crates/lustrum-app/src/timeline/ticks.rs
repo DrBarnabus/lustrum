@@ -155,6 +155,18 @@ mod tests {
                 ],
             ),
             (
+                "2026-12-22T09:12:01",
+                "2026-12-22T09:12:07",
+                &[
+                    "09:12:01", "09:12:02", "09:12:03", "09:12:04", "09:12:05", "09:12:06", "09:12:07",
+                ],
+            ),
+            (
+                "2026-12-22T09:12",
+                "2026-12-22T09:18",
+                &["09:12", "09:13", "09:14", "09:15", "09:16", "09:17", "09:18"],
+            ),
+            (
                 "2026-12-22T21:00",
                 "2026-12-24T05:00",
                 &["23 Dec", "06:00", "12:00", "18:00", "24 Dec"],
@@ -184,6 +196,40 @@ mod tests {
     #[test]
     fn a_session_of_years_still_has_an_axis() {
         assert!(!labels("2020-01-01T00:00", "2026-12-25T00:00", 7).is_empty());
+    }
+
+    /// From less than a second to decades, a few per cent apart, so that every distance between ticks is chosen.
+    #[test]
+    fn each_label_is_the_time_of_its_tick_and_the_ticks_are_about_as_close_as_there_is_room_for() {
+        const MOST: usize = 40;
+        let mut length = 200.0;
+        let mut start = 1_797_948_000_089_i64;
+        while length < MOST as f64 * (364 * DAY) as f64 {
+            let shown = start as f64..start as f64 + length;
+            let ticks = ticks(&shown, &TimeZone::UTC, MOST);
+
+            for tick in &ticks {
+                let of_day = tick.at.rem_euclid(DAY);
+                let units = [HOUR, MINUTE, SECOND];
+                let written = tick.label.split(':').zip(units);
+                let written =
+                    written.map(|(part, unit)| part.parse::<f64>().map(|part| (part * unit as f64).round() as i64));
+                let written = written.sum::<Result<i64, _>>().unwrap_or(0);
+                assert_eq!(written, of_day, "{} of {length}", tick.label);
+            }
+            let room = length / MOST as f64;
+            let days = room / DAY as f64;
+            let farthest = if (2.0..7.0).contains(&days) || (28.0..91.0).contains(&days) {
+                3.5
+            } else {
+                2.5
+            };
+            let least = (length / (room * farthest).max(100.0)) as usize;
+            assert!((least..=MOST + 1).contains(&ticks.len()), "{} of {length}", ticks.len());
+
+            length *= 1.03;
+            start += 1_234_567;
+        }
     }
 
     proptest! {

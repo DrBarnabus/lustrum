@@ -249,6 +249,16 @@ mod tests {
             let lanes = Lanes::new(&layout, is_grouped, |group| group % 2 == 0);
             for pair in lanes.lanes.windows(2) {
                 assert_eq!(pair[0].bottom(), pair[1].top);
+                assert_eq!(lanes.within(pair[0].top..pair[1].top), &pair[..1]);
+            }
+            for lane in &lanes.lanes {
+                let rows: Vec<_> = lane.rows().collect();
+                for pair in rows.windows(2) {
+                    assert_eq!(pair[0].top + pair[0].height, pair[1].top);
+                }
+                if let Content::OpenGroup { .. } = lane.content {
+                    assert_eq!(rows.first().map(|row| row.top), Some(lane.top + GROUP_PADDING));
+                }
             }
             for row in lanes.rows() {
                 let lane = lanes.at(row.middle()).unwrap();

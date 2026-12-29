@@ -1137,6 +1137,49 @@ async fn light_and_dark_each_draw_with_their_own_colours(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn the_key_explains_signs_for_denied_and_unfinished_calls_only_if_there_are_any(cx: &mut TestAppContext) {
+    let denied = ToolCallDetail {
+        outcome: Some(Outcome::Denied),
+        ..call("denied", "Bash", AFTERNOON..AFTERNOON)
+    };
+    let open = unfinished(call("open", "Bash", AFTERNOON..AFTERNOON));
+    for (calls, are_there) in [(vec![denied, open], true), (Vec::new(), false)] {
+        let mut page = Page::open(session(vec![main_thread(calls)]), cx).await;
+        let strip = page.read(|timeline| timeline.strip_bounds);
+        let signs = page.cx.update(|window, cx| {
+            let slate = cx.colours().slate;
+            let scale = window.scale_factor();
+            let mut key = window.painted_quads();
+            key.retain(|quad| quad.bounds.origin.y < strip.top().scale(scale));
+            let denied = key.iter().any(|quad| quad.border_color == slate);
+            let unfinished = key
+                .iter()
+                .any(|quad| quad.background == slate.into() && quad.bounds.size.width == px(2.).scale(scale));
+            (denied, unfinished)
+        });
+        assert_eq!(signs, (are_there, are_there));
+    }
+}
+
+#[gpui_kit::test]
+async fn calls_that_are_not_listed_are_noted_only_if_there_are_any(cx: &mut TestAppContext) {
+    for unlisted in [0, 5] {
+        let main = ThreadDetail {
+            unlisted_tool_calls: unlisted,
+            ..main_thread(vec![call("a", "Read", AFTERNOON..AFTERNOON + MINUTE)])
+        };
+        let mut page = Page::open(session(vec![main]), cx).await;
+        let lanes = page.read(|timeline| timeline.lanes_bounds);
+        page.point_at(point(lanes.left() - px(180.), lanes.top() - px(20.)));
+        page.rest();
+        let is_noted = page
+            .cx
+            .update(|window, _| !window.find_all_by_role(Role::Tooltip).is_empty());
+        assert_eq!(is_noted, unlisted > 0);
+    }
+}
+
+#[gpui_kit::test]
 async fn odd_sessions_can_be_looked_at_from_everywhere(cx: &mut TestAppContext) {
     let at_once = |count: i64| (0..count).map(|number| call(number.to_string(), "Read", AFTERNOON..AFTERNOON));
     let days = [0, 1, 40, 41, 100].map(|hours| {

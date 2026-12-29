@@ -327,6 +327,18 @@ mod tests {
     fn a_call_that_has_not_finished_or_never_ran_says_so() {
         let long = call("a", "Bash", AFTERNOON..AFTERNOON + MINUTE);
         let open = unfinished(long.clone());
+        let without_end = ToolCallDetail {
+            ended_at: None,
+            has_exact_start: false,
+            ..long.clone()
+        };
+        let running = of_call(without_end, Some(AFTERNOON + 3 * MINUTE));
+        assert_eq!(value(&running, "Took"), "No end recorded");
+        let never_finished = ToolCallDetail {
+            has_exact_start: false,
+            ..open.clone()
+        };
+        assert_eq!(value(&of_call(never_finished, None), "Took"), "No end recorded");
         for (call, now, outcome, took) in [
             (open.clone(), None, "Not finished", "No end recorded"),
             (open, Some(AFTERNOON + 3 * MINUTE), "Not finished", "3m 0s so far"),
@@ -378,6 +390,7 @@ mod tests {
         assert_eq!(of_alone.title, "Explore");
         assert_eq!(value(&of_alone, "Share of the session"), "25.0%");
         assert_eq!(value(&of_alone, "Cost"), "$1.00");
+        assert!(of_alone.values().all(|(label, _)| label != "Unpriced"));
         assert_eq!(
             value(&of_alone, "Tool calls"),
             "1,001, at least 1 failed, 1,000 not listed"
@@ -389,6 +402,15 @@ mod tests {
         };
         let of_both = details(vec![main, with_others], None, Item::Thread(1));
         assert_eq!(value(&of_both, "Cost"), "$1.00, $2.00 with its subagents");
+    }
+
+    #[test]
+    fn a_thread_says_nothing_of_failures_or_unlisted_calls_that_there_are_none_of() {
+        let read = || call("a", "Read", AFTERNOON..AFTERNOON + 1);
+        for (calls, expected) in [(vec![read()], "1"), (vec![failed(read()), read()], "2, 1 failed")] {
+            let details = details(vec![main_thread(calls)], None, Item::Thread(0));
+            assert_eq!(value(&details, "Tool calls"), expected);
+        }
     }
 
     #[test]

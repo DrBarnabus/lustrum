@@ -504,6 +504,8 @@ mod tests {
         for (now, end_of_call, end) in [(None, MINUTE, 2 * MINUTE), (Some(HOUR), HOUR, HOUR)] {
             let layout = Layout::new(detail.clone(), now);
             assert_eq!(layout.threads()[0].unfinished.spans.times(), [MINUTE..end_of_call]);
+            let open = Item::Call { thread: 0, call: 0 };
+            assert_eq!(layout.time_of(open), Some(MINUTE..end_of_call));
             assert_eq!(*layout.time(), 0..end);
         }
     }
@@ -624,6 +626,22 @@ mod tests {
         let parents: Vec<_> = layout.threads().iter().map(|thread| thread.parent).collect();
         assert_eq!(parents, [None, Some(0), Some(1), None]);
         assert_eq!(layout.detail(0).map(|main| main.usage), Some(Usage::ZERO));
+    }
+
+    #[test]
+    fn subagents_share_a_row_only_with_more_than_a_little_room_between_them() {
+        let little = HOUR / 200;
+        for (start, rows) in [
+            (MINUTE + little, vec![vec![1], vec![2]]),
+            (MINUTE + little + 1, vec![vec![1, 2]]),
+        ] {
+            let layout = layout(vec![
+                main_thread(vec![call("a", "Read", 0..HOUR)]),
+                subagent("one", "Explore", vec![call("a", "Read", 0..MINUTE)]),
+                subagent("two", "Explore", vec![call("a", "Read", start..start + MINUTE)]),
+            ]);
+            assert_eq!(layout.packed_subagents(), rows, "{start}");
+        }
     }
 
     proptest! {
