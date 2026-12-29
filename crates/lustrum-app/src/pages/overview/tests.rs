@@ -892,10 +892,10 @@ fn nine_projects() -> Made {
     }
 }
 
-/// How far the foot of the last part is below what can be seen.
+/// How far the foot of the last part is below what can be seen of the page above the running sessions.
 fn hidden_below(app: &mut App) -> Pixels {
     app.cx
-        .update(|window, _| window.find("Activity").bounds().bottom() - window.find("page").bounds().bottom())
+        .update(|window, _| window.find("Activity").bounds().bottom() - window.find("running").bounds().top())
 }
 
 #[track_caller]

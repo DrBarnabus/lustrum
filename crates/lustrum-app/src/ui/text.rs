@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use gpui_kit::{App, FontFeatures, FontWeight, SharedString, Styled, px};
+use gpui_kit::{App, FontFeatures, FontWeight, Pixels, SharedString, Styled, TextRun, Window, px, transparent_black};
 
 const FONT: &str = "Inter";
 /// In the weights that [`TextStyles`] uses.
@@ -78,3 +78,21 @@ pub trait TextStyles: Styled {
 }
 
 impl<E: Styled> TextStyles for E {}
+
+/// How wide a line in [`TextStyles::body`] is, in the font of what is being drawn.
+pub fn width_of_body(text: &str, is_strong: bool, window: &Window) -> Pixels {
+    let mut font = window.text_style().font();
+    if is_strong {
+        font.weight = FontWeight::SEMIBOLD;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: transparent_black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let text = SharedString::from(text.to_owned());
+    window.text_system().shape_line(text, px(13.), &[run], None).width()
+}

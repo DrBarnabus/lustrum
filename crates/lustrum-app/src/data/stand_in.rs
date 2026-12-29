@@ -363,6 +363,11 @@ impl SetClock {
         *self.0.lock().unwrap() = time.parse().unwrap();
     }
 
+    pub fn advance(&self, by: std::time::Duration) {
+        let time = &mut *self.0.lock().unwrap();
+        *time = time.checked_add(by).unwrap();
+    }
+
     pub fn clock(&self) -> super::Clock {
         let time = self.0.clone();
         Arc::new(move || time.lock().unwrap().clone())

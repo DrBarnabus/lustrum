@@ -24,6 +24,10 @@ impl Roving {
         Some(handle.clone().tab_stop(self.current.as_ref() == Some(row)))
     }
 
+    pub fn current(&self) -> Option<FocusHandle> {
+        self.handles.get(self.current.as_ref()?).cloned()
+    }
+
     /// Has to be called before each frame that shows them. If the one with the focus has gone, a neighbour gets it.
     pub fn arrange(&mut self, rows: &[ElementId], window: &mut Window, cx: &mut Context<Self>) {
         let gone = self.order.iter().position(|row| {
@@ -74,6 +78,19 @@ impl Roving {
             _ => return,
         };
         cx.stop_propagation();
+        Self::go(roving, rows, to, window, cx);
+    }
+
+    /// Moves by this many rows, and never beyond the first or the last.
+    pub fn go_by(roving: &Entity<Self>, rows: &[ElementId], by: isize, window: &mut Window, cx: &mut App) {
+        let current = roving.read(cx).current.as_ref();
+        if let Some(at) = rows.iter().position(|row| Some(row) == current) {
+            let to = at.saturating_add_signed(by).min(rows.len().saturating_sub(1));
+            Self::go(roving, rows, to, window, cx);
+        }
+    }
+
+    fn go(roving: &Entity<Self>, rows: &[ElementId], to: usize, window: &mut Window, cx: &mut App) {
         let Some(row) = rows.get(to) else { return };
         let Some(handle) = roving.read(cx).handles.get(row).cloned() else {
             return;

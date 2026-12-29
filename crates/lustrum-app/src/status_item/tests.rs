@@ -54,7 +54,10 @@ async fn open_with(status: ServiceStatus, cx: &mut TestAppContext) -> App {
 
 /// What the pop-up says, line by line, or nothing while it is closed.
 fn said(app: &mut App) -> Vec<String> {
-    app.names_of(Role::Group, |element| element.label() != Some("Status"))
+    app.names_of(Role::Group, |element| {
+        let is_in_pop_up = element.path().contains(&"pop-up-content".into());
+        is_in_pop_up && element.label() != Some("Status")
+    })
 }
 
 #[gpui_kit::test]
@@ -124,20 +127,17 @@ async fn without_a_service_the_pop_up_helps(cx: &mut TestAppContext) {
     app.show_as_overview(|_| EmptyView);
     app.click("Status: No service, Starting it again");
 
-    let said = said(&mut app);
+    let trouble = said(&mut app);
     assert!(
-        said[0].starts_with("Lustrum's service doesn't answer. Another lustrumd is running"),
-        "{said:?}"
+        trouble[0].starts_with("Lustrum's service doesn't answer. Another lustrumd is running"),
+        "{trouble:?}"
     );
     app.cx.update(|window, _| window.find_by_label("Open the log folder"));
 
     app.service.come_back();
     app.click("Try again");
     assert_eq!(app.status().unwrap(), "Status: Up to date");
-    assert_eq!(
-        app.names_of(Role::Group, |element| element.label() != Some("Status")),
-        ["default: Up to date, /home/sam/.claude"]
-    );
+    assert_eq!(said(&mut app), ["default: Up to date, /home/sam/.claude"]);
 }
 
 #[gpui_kit::test]

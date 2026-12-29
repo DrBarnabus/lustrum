@@ -32,7 +32,7 @@ use jiff::tz::TimeZone;
 use lustrum_model::{Involved, Rule, SessionDetail, ThreadId, Timestamp};
 
 use crate::{navigation::main_modifier, ui::hover::Hover};
-pub(crate) use details::{clock, thread_name, type_name};
+pub(crate) use details::{clock, short_name, thread_name, type_name};
 pub use drawing::ModelColours;
 pub(crate) use drawing::colour_of;
 use lanes::Lanes;

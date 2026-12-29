@@ -9,5 +9,6 @@ mod session;
 mod sessions;
 
 pub use overview::OverviewPage;
+pub(crate) use overview::bind_keys;
 pub use session::SessionPage;
 pub use sessions::SessionsPage;

@@ -1,5 +1,6 @@
 mod breakdowns;
 mod headlines;
+mod running;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +30,7 @@ use crate::{
 };
 use breakdowns::{Breakdown, OnClick};
 use headlines::{Change, Headline, Verdict, Way, headlines};
+use running::RunningLine;
 
 const COST_WIDTH: Pixels = px(440.);
 /// Of the page without its padding. With less, the cost has a row of its own.
@@ -40,14 +42,18 @@ const TITLE_HEIGHT: Pixels = px(28.);
 const EDGE: Pixels = px(6.);
 const GAP_BETWEEN_NUMBERS: Pixels = px(2.);
 
+pub(crate) use running::bind_keys;
+
 pub struct OverviewPage {
     numbers: Entity<Numbers>,
+    running: Entity<RunningLine>,
 }
 
 impl OverviewPage {
     pub fn new(data: Data, scroll: ScrollHandle, cx: &mut Context<Self>) -> Self {
         Self {
-            numbers: cx.new(|cx| Numbers::new(data, scroll, cx)),
+            numbers: cx.new(|cx| Numbers::new(data.clone(), scroll, cx)),
+            running: cx.new(|cx| RunningLine::new(data, cx)),
         }
     }
 }
@@ -60,10 +66,10 @@ impl Render for OverviewPage {
             .flex_col()
             .size_full()
             .child(cached(self.numbers.clone().into(), style, window))
+            .child(self.running.clone())
     }
 }
 
-/// Everything that comes from the answer of the service.
 struct Numbers {
     data: Data,
     panel: Entity<Panel<AskOverview>>,
@@ -174,7 +180,6 @@ impl Numbers {
         });
     }
 
-    /// Those there are keep the focus and what is pointed at.
     fn charts(
         &self,
         charts: Option<Charts>,

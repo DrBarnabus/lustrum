@@ -1002,6 +1002,7 @@ async fn a_running_session_is_followed_only_while_it_can_be_seen(cx: &mut TestAp
     app.answer(afternoon_page());
 
     app.click(BACK);
+    app.click("Sessions");
     assert_eq!(app.service.followers_of_live(), 0);
 }
 

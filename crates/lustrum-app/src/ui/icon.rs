@@ -5,17 +5,22 @@ use gpui_kit::{IntoElement, Pixels, Styled, component, px};
 pub enum Icon {
     Attention,
     Back,
+    Background,
+    Busy,
     Calendar,
     Check,
     ChevronDown,
+    ChevronUp,
     Expanded,
     Failed,
     Folder,
     Forward,
+    Idle,
     Import,
     Less,
     Minus,
     More,
+    NotKnown,
     Overview,
     OverviewStrong,
     Plus,
@@ -24,6 +29,7 @@ pub enum Icon {
     Sessions,
     SessionsStrong,
     Unreachable,
+    Waiting,
 }
 
 impl Icon {
@@ -35,17 +41,22 @@ impl Icon {
         match self {
             Self::Attention => include_bytes!("../../icons/attention.svg"),
             Self::Back => include_bytes!("../../icons/back.svg"),
+            Self::Background => include_bytes!("../../icons/background.svg"),
+            Self::Busy => include_bytes!("../../icons/busy.svg"),
             Self::Calendar => include_bytes!("../../icons/calendar.svg"),
             Self::Check => include_bytes!("../../icons/check.svg"),
             Self::ChevronDown => include_bytes!("../../icons/chevron-down.svg"),
+            Self::ChevronUp => include_bytes!("../../icons/chevron-up.svg"),
             Self::Expanded => include_bytes!("../../icons/expanded.svg"),
             Self::Failed => include_bytes!("../../icons/failed.svg"),
             Self::Folder => include_bytes!("../../icons/folder.svg"),
             Self::Forward => include_bytes!("../../icons/forward.svg"),
+            Self::Idle => include_bytes!("../../icons/idle.svg"),
             Self::Import => include_bytes!("../../icons/import.svg"),
             Self::Less => include_bytes!("../../icons/less.svg"),
             Self::Minus => include_bytes!("../../icons/minus.svg"),
             Self::More => include_bytes!("../../icons/more.svg"),
+            Self::NotKnown => include_bytes!("../../icons/not-known.svg"),
             Self::Overview => include_bytes!("../../icons/overview.svg"),
             Self::OverviewStrong => include_bytes!("../../icons/overview-strong.svg"),
             Self::Plus => include_bytes!("../../icons/plus.svg"),
@@ -54,6 +65,7 @@ impl Icon {
             Self::Sessions => include_bytes!("../../icons/sessions.svg"),
             Self::SessionsStrong => include_bytes!("../../icons/sessions-strong.svg"),
             Self::Unreachable => include_bytes!("../../icons/unreachable.svg"),
+            Self::Waiting => include_bytes!("../../icons/waiting.svg"),
         }
     }
 }

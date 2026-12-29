@@ -3,6 +3,7 @@
 #[path = "../../../lustrum-format/src/problems/healthy.rs"]
 mod healthy;
 mod overview;
+mod running;
 mod sessions;
 
 use std::{env, future, sync::Arc};
@@ -12,9 +13,8 @@ use healthy::{AT, healthy};
 use jiff::{Timestamp, tz::TimeZone};
 use lustrum_app::data::{Answering, Connector, Link, Surroundings, Told};
 use lustrum_model::{
-    ConfigurationProblem, ConfigurationProblemKind, FilterOptions, FoundSession, LiveSession, LiveSessionUpdate,
-    LiveUpdate, Place, Project, ProjectKey, Remaining, ServiceStatus, SessionDetail, SessionKey, SourceState,
-    WorktreeOption,
+    ConfigurationProblem, ConfigurationProblemKind, FilterOptions, FoundSession, LiveUpdate, Place, Project,
+    ProjectKey, Remaining, ServiceStatus, SessionDetail, SessionKey, SourceState, WorktreeOption,
 };
 use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, Hello, PROTOCOL_VERSION, Request, ServiceError};
 
@@ -48,11 +48,13 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
         let session_count = if is_given("many") { 20_000 } else { 15 };
         let is_wide_wanted = is_given("wide");
         let is_empty = is_given("empty");
+        let running = running::update(is_given, NOW);
         let session = session.map(Arc::new);
         Arc::new(move || {
             let service = Arc::new(MadeUp {
                 status: status.clone(),
                 is_empty,
+                running: running.clone(),
                 session_count,
                 is_wide: is_wide_wanted,
                 session: session.clone(),
@@ -75,6 +77,7 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
 struct MadeUp {
     status: ServiceStatus,
     is_empty: bool,
+    running: LiveUpdate,
     session_count: usize,
     is_wide: bool,
     /// What every session that is asked for holds.
@@ -113,33 +116,7 @@ impl Link for MadeUp {
     }
 
     fn live(&self) -> Told<LiveUpdate> {
-        Box::pin(stream::once(Ok(running())).chain(stream::pending()))
-    }
-}
-
-const RUNNING: &str = "Preview the tide chart";
-
-fn running() -> LiveUpdate {
-    let summary = LiveSession {
-        session: session(RUNNING),
-        sources: vec!["windows".to_owned()],
-        state: None,
-        title: Some(RUNNING.to_owned()),
-        project: Some(project("tidewater")),
-        started_at: None,
-        model: None,
-        cost: None,
-        context_tokens: None,
-        active_subagents: 0,
-        current_tool_call: None,
-    };
-    LiveUpdate {
-        sessions: vec![LiveSessionUpdate {
-            summary,
-            events: Vec::new(),
-            replaces_events: true,
-        }],
-        ended: Vec::new(),
+        Box::pin(stream::once(Ok(self.running.clone())).chain(stream::pending()))
     }
 }
 
@@ -196,7 +173,7 @@ fn options() -> FilterOptions {
 fn sessions(text: &str) -> Vec<FoundSession> {
     let day = 24 * 60 * 60 * 1000;
     let titles = [
-        RUNNING,
+        "Preview the tide chart",
         "Move the tide tables to the new importer",
         "Fix pairing on slow networks",
         "Translate the handbook",

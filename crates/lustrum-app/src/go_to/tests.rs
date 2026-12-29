@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui_kit::{
     InputEvent, Modifiers, MouseButton, MouseDownEvent, Role, TestAppContext, point, px, size,
-    test::{TestQueryExt, TestWindowExt},
+    test::{ElementSnapshot, TestQueryExt, TestWindowExt},
 };
 use lustrum_model::{FoundSession, LiveSession, LiveSessionUpdate, LiveUpdate, Project, SessionKey};
 use lustrum_protocol::{Answer, Request, RequestError};
@@ -316,11 +316,15 @@ async fn the_search_closes_the_pop_up_of_the_status(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     let status = app.status().expect("a status");
     app.click(&status);
-    assert!(!app.names_of(Role::Group, |_| true).is_empty());
+    let is_open = |app: &mut App| {
+        let in_pop_up = |group: &ElementSnapshot| group.path().contains(&"pop-up-content".into());
+        !app.names_of(Role::Group, in_pop_up).is_empty()
+    };
+    assert!(is_open(&mut app));
 
     app.open_go_to();
 
-    assert!(app.names_of(Role::Group, |_| true).is_empty());
+    assert!(!is_open(&mut app));
     app.press("escape");
     assert_eq!(app.focused().as_deref(), Some(status.as_str()));
 }
