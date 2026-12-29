@@ -29,15 +29,16 @@ pub fn describe(comparison: &Comparison, skipped: &Skipped) -> String {
 
 fn write_all(text: &mut String, comparison: &Comparison, skipped: &Skipped) -> fmt::Result {
     let compared: Vec<_> = comparison.models().collect();
-    let left_out = comparison.without_total + comparison.outdated;
+    let left_out = comparison.without_total + comparison.outdated + comparison.partial;
     writeln!(
         text,
         "Sessions: {}. Compared: {}. Left out because they have no recorded total: {}, or a message or client request \
-         that ended after it: {}.",
+         that ended after it: {}, or usage from before it starts to count: {}.",
         comparison.sessions,
         comparison.sessions - left_out,
         comparison.without_total,
-        comparison.outdated
+        comparison.outdated,
+        comparison.partial
     )?;
     writeln!(
         text,
@@ -202,9 +203,9 @@ fn write_limits(text: &mut String, comparison: &Comparison, skipped: &Skipped) -
         ),
         (
             None,
-            limits::are_enough_current(comparison),
+            limits::are_enough_covered(comparison),
             "At most one in ten of the sessions with a recorded total left out because a message or client request \
-             ended after it"
+             ended after it, or because it leaves out earlier usage"
                 .to_owned(),
         ),
         (

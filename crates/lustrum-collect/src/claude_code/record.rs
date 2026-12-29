@@ -68,6 +68,9 @@ pub struct Record<'a> {
     pub total_cost_usd: Option<&'a RawValue>,
     #[serde(borrow)]
     pub model_usage: Option<&'a RawValue>,
+    /// In milliseconds, unlike every other time.
+    #[serde(borrow)]
+    pub start_time: Option<&'a RawValue>,
     #[serde(borrow)]
     pub has_unknown_model_cost: Option<&'a RawValue>,
     #[serde(borrow, deserialize_with = "text")]

@@ -152,7 +152,7 @@ impl Writer<'_> {
         let mut rows: Vec<(i64, RecordedFacts)> = Vec::with_capacity(total.usage.len());
         for usage in &total.usage {
             let model_id = self.model(usage.model.as_deref().unwrap_or_default())?;
-            let facts = RecordedFacts::new(total.latest_message_at, usage)?;
+            let facts = RecordedFacts::new(total, usage)?;
             match rows.iter_mut().find(|(named, _)| *named == model_id) {
                 Some((_, sum)) => *sum = sum.plus(&facts)?,
                 None => rows.push((model_id, facts)),
@@ -161,7 +161,7 @@ impl Writer<'_> {
         // Rows are never deleted, so a model that the record no longer names is left with nothing to count.
         for (model_id, _) in &stored {
             if !rows.iter().any(|(named, _)| named == model_id) {
-                rows.push((*model_id, RecordedFacts::nothing(total.latest_message_at)));
+                rows.push((*model_id, RecordedFacts::nothing(total)));
             }
         }
         for (model_id, facts) in rows {
@@ -178,15 +178,16 @@ impl Writer<'_> {
             "INSERT INTO recorded_total (change_number, session_id, source_item_id, source_position, model_id,
                                          latest_message_at, web_searches, input_tokens, output_tokens, thinking_tokens,
                                          cache_read_tokens, cache_write_tokens, cache_write_5m_tokens,
-                                         cache_write_1h_tokens, cost_nanodollars)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                                         cache_write_1h_tokens, cost_nanodollars, starts_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT (session_id, source_item_id, source_position, model_id) DO UPDATE SET
                  change_number = excluded.change_number, latest_message_at = excluded.latest_message_at,
                  web_searches = excluded.web_searches, input_tokens = excluded.input_tokens,
                  output_tokens = excluded.output_tokens, thinking_tokens = excluded.thinking_tokens,
                  cache_read_tokens = excluded.cache_read_tokens, cache_write_tokens = excluded.cache_write_tokens,
                  cache_write_5m_tokens = excluded.cache_write_5m_tokens,
-                 cache_write_1h_tokens = excluded.cache_write_1h_tokens, cost_nanodollars = excluded.cost_nanodollars",
+                 cache_write_1h_tokens = excluded.cache_write_1h_tokens, cost_nanodollars = excluded.cost_nanodollars,
+                 starts_at = excluded.starts_at",
             params![
                 self.changes.next(),
                 session_id,
@@ -202,7 +203,8 @@ impl Writer<'_> {
                 facts.cache_write_tokens,
                 facts.cache_write_5m_tokens,
                 facts.cache_write_1h_tokens,
-                facts.cost_nanodollars
+                facts.cost_nanodollars,
+                facts.starts_at
             ],
         )
     }
@@ -211,6 +213,7 @@ impl Writer<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RecordedFacts {
     latest_message_at: Option<i64>,
+    starts_at: Option<i64>,
     web_searches: i64,
     input_tokens: i64,
     output_tokens: i64,
@@ -223,9 +226,10 @@ struct RecordedFacts {
 }
 
 impl RecordedFacts {
-    fn new(latest_message_at: Option<i64>, usage: &RecordedUsage) -> Result<Self, WriteError> {
+    fn new(total: &RecordedTotal, usage: &RecordedUsage) -> Result<Self, WriteError> {
         Ok(Self {
-            latest_message_at,
+            latest_message_at: total.latest_message_at,
+            starts_at: total.starts_at,
             web_searches: integer(usage.web_searches)?,
             input_tokens: integer(usage.input_tokens)?,
             output_tokens: integer(usage.output_tokens)?,
@@ -244,6 +248,7 @@ impl RecordedFacts {
         let known_sum = |one: Option<i64>, other| one.zip(other).map(|(one, other)| sum(one, other)).transpose();
         Ok(Self {
             latest_message_at: self.latest_message_at,
+            starts_at: self.starts_at,
             web_searches: sum(self.web_searches, other.web_searches)?,
             input_tokens: sum(self.input_tokens, other.input_tokens)?,
             output_tokens: sum(self.output_tokens, other.output_tokens)?,
@@ -256,9 +261,10 @@ impl RecordedFacts {
         })
     }
 
-    fn nothing(latest_message_at: Option<i64>) -> Self {
+    fn nothing(total: &RecordedTotal) -> Self {
         Self {
-            latest_message_at,
+            latest_message_at: total.latest_message_at,
+            starts_at: total.starts_at,
             web_searches: 0,
             input_tokens: 0,
             output_tokens: 0,
@@ -274,6 +280,7 @@ impl RecordedFacts {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             latest_message_at: row.get("latest_message_at")?,
+            starts_at: row.get("starts_at")?,
             web_searches: row.get("web_searches")?,
             input_tokens: row.get("input_tokens")?,
             output_tokens: row.get("output_tokens")?,

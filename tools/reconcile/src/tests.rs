@@ -139,6 +139,7 @@ fn total(session: &str, latest_message_at: Timestamp, usage: Vec<RecordedUsage>)
         session: session.to_owned(),
         position: 1_000,
         latest_message_at: Some(latest_message_at),
+        starts_at: None,
         usage,
     }
 }
@@ -225,6 +226,28 @@ fn only_a_total_that_nothing_ended_after_is_compared() {
         (4, 2, 1)
     );
     assert_eq!(only(&comparison).numbers(Measure::Input), Some((20, 20)));
+}
+
+#[test]
+fn a_total_that_leaves_out_the_start_of_a_session_is_not_compared() {
+    let reply = |session, at| message(session, ThreadId::Main, at, vec![call("claude-a", tokens(10, 1))]);
+    let recorded = |session| RecordedTotal {
+        starts_at: Some(150),
+        ..total(session, 200, vec![usage("claude-a", 10, 1)])
+    };
+    let messages = vec![reply("whole", 200), reply("continued", 100), reply("continued", 200)];
+
+    let comparison = comparison_of(
+        &[batch(messages, vec![recorded("whole"), recorded("continued")])],
+        &prices(),
+    );
+
+    assert_eq!((comparison.sessions, comparison.partial), (2, 1));
+    assert_eq!(only(&comparison).numbers(Measure::Input), Some((10, 10)));
+    assert!(!is_met(&comparison));
+    let text = describe(&comparison, &Skipped::default());
+    assert!(text.contains("Compared: 1."), "{text}");
+    assert!(text.contains("or usage from before it starts to count: 1."), "{text}");
 }
 
 #[test]
@@ -1061,7 +1084,7 @@ fn transcript(recorded_output: u64, recorded_dollars: &str) -> String {
         r#"{{"parentUuid":null,"isSidechain":false,"message":{{"model":"claude-opus-5-5","id":"msg_01","type":"message","role":"assistant","content":[{{"type":"text","text":"{MARKER}"}}],"container":null,"stop_reason":"end_turn","stop_sequence":null,"stop_details":null,"usage":{{"input_tokens":12,"cache_creation_input_tokens":978,"cache_read_input_tokens":5600,"output_tokens":340,"output_tokens_details":{{"thinking_tokens":150}},"server_tool_use":{{"web_search_requests":0,"web_fetch_requests":0}},"service_tier":"standard","cache_creation":{{"ephemeral_1h_input_tokens":900,"ephemeral_5m_input_tokens":78}},"inference_geo":"global","iterations":[{step}],"speed":"standard","fallback_credit":null}},"context_management":null}},"type":"assistant","uuid":"00000000-0000-4000-8000-000000000001","timestamp":"2026-11-02T10:00:01.250Z","userType":"external","entrypoint":"cli","cwd":"C:\\dev\\{MARKER}","sessionId":"{SESSION}","version":"9.1.4","gitBranch":"{MARKER}"}}"#
     );
     let total = format!(
-        r#"{{"type":"cost-state","sessionId":"{SESSION}","totalCostUSD":{recorded_dollars},"totalAPIDuration":90000,"totalAPIDurationWithoutRetries":89000,"totalToolDuration":0,"totalLinesAdded":0,"totalLinesRemoved":0,"totalDuration":400000,"startTime":1793613600000,"modelUsage":{{"claude-opus-5-5":{{"inputTokens":12,"outputTokens":{recorded_output},"thinkingTokens":150,"cacheReadInputTokens":5600,"cacheCreationInputTokens":978,"cacheCreationEphemeral5mInputTokens":78,"cacheCreationEphemeral1hInputTokens":900,"webSearchRequests":0,"costUSD":{recorded_dollars}}}}},"hasUnknownModelCost":false}}"#
+        r#"{{"type":"cost-state","sessionId":"{SESSION}","totalCostUSD":{recorded_dollars},"totalAPIDuration":90000,"totalAPIDurationWithoutRetries":89000,"totalToolDuration":0,"totalLinesAdded":0,"totalLinesRemoved":0,"totalDuration":400000,"startTime":1772445600000,"modelUsage":{{"claude-opus-5-5":{{"inputTokens":12,"outputTokens":{recorded_output},"thinkingTokens":150,"cacheReadInputTokens":5600,"cacheCreationInputTokens":978,"cacheCreationEphemeral5mInputTokens":78,"cacheCreationEphemeral1hInputTokens":900,"webSearchRequests":0,"costUSD":{recorded_dollars}}}}},"hasUnknownModelCost":false}}"#
     );
     format!("{title}\n{reply}\n{total}\n")
 }

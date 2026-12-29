@@ -184,9 +184,9 @@ fn faults_of_model(session: usize, is_sdk: bool, compared: &Compared) -> Vec<Fau
     faults
 }
 
-/// Whether at most one in ten of the sessions with a recorded total are left out because it isn't current.
-pub fn are_enough_current(comparison: &Comparison) -> bool {
-    comparison.outdated * 10 <= comparison.with_total()
+/// Whether at most one in ten of the sessions with a recorded total are left out because it doesn't cover all of them.
+pub fn are_enough_covered(comparison: &Comparison) -> bool {
+    (comparison.outdated + comparison.partial) * 10 <= comparison.with_total()
 }
 
 pub fn is_everything_read(skipped: &Skipped) -> bool {
@@ -195,7 +195,7 @@ pub fn is_everything_read(skipped: &Skipped) -> bool {
 
 /// Nothing to compare proves nothing, so it doesn't count as meeting them.
 pub fn are_met(comparison: &Comparison, skipped: &Skipped) -> bool {
-    are_enough_current(comparison)
+    are_enough_covered(comparison)
         && is_everything_read(skipped)
         && comparison.models().next().is_some()
         && faults(comparison).is_empty()

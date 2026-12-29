@@ -247,12 +247,14 @@ fn any_recorded_total() -> impl Strategy<Value = RecordedTotal> {
     (
         text("session"),
         option::of(time()),
+        option::of(time()),
         prop::collection::btree_map(known("model"), 0..3_u64, 1..3),
     )
-        .prop_map(|(session, latest_message_at, models)| RecordedTotal {
+        .prop_map(|(session, latest_message_at, starts_at, models)| RecordedTotal {
             session,
             position: 0,
             latest_message_at,
+            starts_at,
             usage: models
                 .into_iter()
                 .map(|(model, input_tokens)| RecordedUsage {

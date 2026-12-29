@@ -58,6 +58,7 @@ struct Runner {
     effort: &'static str,
     position: u64,
     context: u64,
+    started_at: Option<Timestamp>,
     latest_message_at: Timestamp,
     turn: Option<LiveTurn>,
     rest: Option<Rest>,
@@ -119,6 +120,7 @@ impl Runner {
             effort: "high",
             position: 0,
             context: 0,
+            started_at: None,
             latest_message_at: 0,
             turn: None,
             rest: None,
@@ -164,6 +166,7 @@ impl Live {
         runner.effort = tail.effort;
         runner.position = tail.position + 1;
         runner.context = tail.context;
+        runner.started_at = tail.started_at;
         runner.latest_message_at = tail.latest_message_at;
         self.runners.push(runner);
     }
@@ -188,6 +191,7 @@ impl Live {
             client_version: Some("2.1.360".to_owned()),
         };
         let mut runner = Runner::new(workspace, session, format!("projects/live/{id}.jsonl"), ThreadId::Main);
+        runner.started_at = Some(self.clock);
         runner.threads.push(bare_thread(runner.key.clone()));
         runner.model = rng.weighted(proportions::MAIN_MODELS).copied().unwrap_or(runner.model);
         runner.effort = rng.weighted(proportions::EFFORTS).copied().unwrap_or(runner.effort);
@@ -312,6 +316,7 @@ impl Live {
             session: session.clone(),
             position: runner.position,
             latest_message_at: Some(runner.latest_message_at),
+            starts_at: runner.started_at,
             usage,
         };
         batch.recorded_totals.push(total);

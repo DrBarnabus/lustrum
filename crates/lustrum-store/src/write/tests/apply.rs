@@ -23,6 +23,7 @@ fn recorded(position: u64, latest_message_at: i64, models: &[(&str, u64)]) -> Re
         session: "session-1".to_owned(),
         position,
         latest_message_at: Some(latest_message_at),
+        starts_at: None,
         usage: models
             .iter()
             .map(|(model, input_tokens)| RecordedUsage {
@@ -767,14 +768,17 @@ fn a_model_that_a_recorded_total_no_longer_names_stops_counting() {
 
     batch.parser_version = 2;
     batch.reading = 2;
-    batch.recorded_totals = vec![recorded(20, 110, &[("model-b", 1_000)])];
+    batch.recorded_totals = vec![RecordedTotal {
+        starts_at: Some(30),
+        ..recorded(20, 110, &[("model-b", 1_000)])
+    }];
     store.apply(&batch).unwrap();
 
     assert!(value::<bool>(
         &store,
         "SELECT (web_searches, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_write_tokens,
-                 cache_write_5m_tokens, cache_write_1h_tokens, cost_nanodollars, latest_message_at)
-                    = (0, 0, 0, 0, 0, 0, 0, 0, 0, 110)
+                 cache_write_5m_tokens, cache_write_1h_tokens, cost_nanodollars, latest_message_at,
+                 starts_at) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 110, 30)
          FROM recorded_total JOIN model ON model.id = model_id WHERE name = 'model-a' AND source_position = 20"
     ));
     assert_eq!(

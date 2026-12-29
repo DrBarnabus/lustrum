@@ -509,6 +509,7 @@ impl Parser {
             session: self.thread.session.clone(),
             position,
             latest_message_at: self.state.latest_message_at,
+            starts_at: self.possible(usage::parse(record.start_time)?),
             usage: usage::recorded(record)?,
         });
         Ok(())

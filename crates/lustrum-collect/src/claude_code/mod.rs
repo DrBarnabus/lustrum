@@ -25,7 +25,7 @@ pub(crate) use running::{SessionFiles, process_of};
 
 /// Must be raised whenever the same records would be described differently, so that they are read again. That includes
 /// a type that becomes known.
-pub const PARSER_VERSION: u32 = 2;
+pub const PARSER_VERSION: u32 = 3;
 
 /// Where in a repository Claude Code keeps the worktrees it makes.
 pub(crate) const WORKTREE_FOLDER: &[&str] = &[".claude", "worktrees"];

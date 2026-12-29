@@ -171,6 +171,7 @@ fn total(session: &str, latest_message_at: Timestamp, usage: Vec<Usage>) -> Reco
         session: session.to_owned(),
         position: 10,
         latest_message_at: Some(latest_message_at),
+        starts_at: None,
         usage,
     }
 }
@@ -242,6 +243,120 @@ fn only_a_total_that_is_current_can_show_a_defect() {
         (with_request(200, 210), false),
     ] {
         assert_eq!(Database::with(&batch).defect("pear").is_some(), is_defect, "{batch:?}");
+    }
+}
+
+#[test]
+fn a_total_that_leaves_out_the_start_of_the_session_shows_no_defect() {
+    // Messages take 10 ms.
+    let of = |thread, ended_at| Message {
+        id: format!("{thread:?} {ended_at}"),
+        thread: self::thread("pear", thread),
+        ..message("pear", ended_at, vec![call("model-a", 200, 0)])
+    };
+    let main = |ended_at| of(ThreadId::Main, ended_at);
+    let with = |starts_at, messages| {
+        let total = RecordedTotal {
+            starts_at,
+            ..total("pear", 100, vec![usage(Some("model-a"), 100, 0)])
+        };
+        batch(messages, vec![total])
+    };
+    let with_request = |started_at| Batch {
+        client_requests: vec![request("pear", started_at, 95, vec![call("model-a", 1, 0)])],
+        ..with(Some(80), vec![main(100)])
+    };
+    let of_another_session = message("plum", 30, vec![call("model-a", 1, 0)]);
+    let without_calls = message("pear", 50, vec![]);
+
+    for (batch, is_defect) in [
+        (with(None, vec![main(50), main(100)]), true),
+        (with(Some(40), vec![main(50), main(100)]), true),
+        // It began before the total starts, and ended after it.
+        (with(Some(41), vec![main(50), main(100)]), false),
+        (with(Some(60), vec![main(50), main(100)]), false),
+        (
+            with(
+                Some(60),
+                vec![of(ThreadId::Subagent("agent-1".to_owned()), 50), main(100)],
+            ),
+            false,
+        ),
+        (with(Some(60), vec![of_another_session, main(100)]), true),
+        (with(Some(60), vec![without_calls, main(100)]), true),
+        (with_request(80), true),
+        (with_request(79), false),
+    ] {
+        assert_eq!(Database::with(&batch).defect("pear").is_some(), is_defect, "{batch:?}");
+    }
+}
+
+#[test]
+fn a_withdrawn_call_from_before_a_total_starts_does_not_make_it_a_part() {
+    let total = RecordedTotal {
+        starts_at: Some(60),
+        ..total("pear", 100, vec![usage(Some("model-a"), 100, 0)])
+    };
+    let read_with = |early_calls, version| Batch {
+        parser_version: version,
+        reading: version,
+        ..batch(
+            vec![
+                message("pear", 50, early_calls),
+                message("pear", 100, vec![call("model-a", 200, 0)]),
+            ],
+            vec![total.clone()],
+        )
+    };
+    let mut database = Database::with(&read_with(vec![call("model-a", 1, 0)], 1));
+    assert_eq!(database.defect("pear"), None);
+
+    database.store.apply(&read_with(vec![], 2)).unwrap();
+
+    assert!(database.defect("pear").is_some());
+}
+
+#[test]
+fn a_total_that_leaves_out_the_start_of_the_session_is_told_from_an_outdated_one() {
+    let recorded = |position, latest_message_at, starts_at| RecordedTotal {
+        position,
+        starts_at,
+        ..total("pear", latest_message_at, vec![usage(Some("model-a"), 1, 0)])
+    };
+    let messages = || {
+        [50, 100]
+            .map(|at| message("pear", at, vec![call("model-a", 1, 0)]))
+            .to_vec()
+    };
+    for (totals, is_expected) in [
+        (
+            vec![recorded(10, 100, Some(60))],
+            (|found| matches!(found, SessionComparison::Partial)) as fn(&_) -> bool,
+        ),
+        (vec![recorded(10, 99, Some(60))], |found| {
+            matches!(found, SessionComparison::Outdated)
+        }),
+        // Only the start of the newest record counts.
+        (vec![recorded(10, 50, Some(0)), recorded(20, 100, Some(60))], |found| {
+            matches!(found, SessionComparison::Partial)
+        }),
+        (vec![recorded(20, 100, Some(0)), recorded(10, 100, Some(60))], |found| {
+            matches!(found, SessionComparison::Current { .. })
+        }),
+    ] {
+        let mut database = Database::with(&batch(messages(), totals.clone()));
+        let snapshot = database.reader.snapshot().unwrap();
+        let [session] = Vec::from_iter(snapshot.sessions_with_total(None).unwrap())[..] else {
+            panic!("{totals:?}");
+        };
+
+        let found = snapshot.compare_with_total(session).unwrap();
+
+        assert!(is_expected(&found), "{totals:?}: {found:?}");
+        assert_eq!(
+            found.recorded_cost().is_some(),
+            matches!(found, SessionComparison::Current { .. })
+        );
     }
 }
 
@@ -385,7 +500,14 @@ fn looking_at_one_session_reads_nothing_of_the_others() {
     let calls = of_session_query::<rows::ModelCall>();
     let totals = of_session_query::<rows::RecordedTotal>();
 
-    for query in [&calls, &totals, ENDED_AFTER, WITH_TOTAL, CHANGED_WITH_TOTAL] {
+    for query in [
+        &calls,
+        &totals,
+        ENDED_AFTER,
+        USED_BEFORE,
+        WITH_TOTAL,
+        CHANGED_WITH_TOTAL,
+    ] {
         let explained = format!("EXPLAIN QUERY PLAN {query}");
         let mut statement = snapshot.transaction.prepare(&explained).unwrap();
         let parameters = vec![1; statement.parameter_count()];

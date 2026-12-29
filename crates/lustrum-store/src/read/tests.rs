@@ -282,7 +282,7 @@ fn a_snapshot_does_not_see_later_commits() {
 
     assert_eq!(snapshot.position(), position);
     assert_eq!(snapshot.changed_at(), changed_at);
-    assert_eq!(snapshot.schema_version(), 1);
+    assert_eq!(snapshot.schema_version(), 2);
     let sessions: Vec<rows::Session> = all(&snapshot);
     assert_eq!(sessions[0].title.as_deref(), Some("Fix the till"));
     drop(snapshot);
@@ -295,16 +295,16 @@ fn a_snapshot_of_a_schema_that_changed_since_opening_is_refused() {
     let mut reader = database.reader();
     let writer = rusqlite::Connection::open(&database.path).unwrap();
 
-    writer.pragma_update(None, "user_version", 2).unwrap();
+    writer.pragma_update(None, "user_version", 3).unwrap();
     assert!(matches!(
         reader.snapshot(),
-        Err(ReadError::NewerSchema { found: 2, supported: 1 })
+        Err(ReadError::NewerSchema { found: 3, supported: 2 })
     ));
 
     writer.pragma_update(None, "user_version", 0).unwrap();
     assert!(matches!(
         reader.snapshot(),
-        Err(ReadError::OlderSchema { found: 0, supported: 1 })
+        Err(ReadError::OlderSchema { found: 0, supported: 2 })
     ));
 }
 
@@ -420,6 +420,7 @@ fn every_number_of_a_recorded_total_and_a_call_is_read_from_its_own_column() {
         session: "session-1".to_owned(),
         position: 7,
         latest_message_at: Some(100),
+        starts_at: Some(40),
         usage: vec![RecordedUsage {
             model: Some("model-a".to_owned()),
             web_searches: 1,
@@ -452,6 +453,7 @@ fn every_number_of_a_recorded_total_and_a_call_is_read_from_its_own_column() {
             source_position: 7,
             model_id: 1,
             latest_message_at: Some(100),
+            starts_at: Some(40),
             web_searches: 1,
             input_tokens: 2,
             output_tokens: 30,

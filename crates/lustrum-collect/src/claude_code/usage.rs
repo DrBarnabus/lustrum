@@ -165,7 +165,7 @@ fn usage_and_cost(record: &Record<'_>) -> Result<Vec<RecordedUsage>, RecordError
         .collect()
 }
 
-fn parse<'a, T: serde::Deserialize<'a>>(value: Option<&'a RawValue>) -> Result<Option<T>, RecordError> {
+pub fn parse<'a, T: serde::Deserialize<'a>>(value: Option<&'a RawValue>) -> Result<Option<T>, RecordError> {
     Ok(value.map(|value| serde_json::from_str(value.get())).transpose()?)
 }
 

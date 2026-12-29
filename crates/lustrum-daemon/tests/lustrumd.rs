@@ -12,6 +12,7 @@ mod support;
 mod unreadable;
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::{BufRead, BufReader, Write},
     iter,
@@ -28,6 +29,7 @@ use std::{
 
 use fixtures::*;
 use jiff::Timestamp;
+use lustrum_collect::claude_code::PARSER_VERSION;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
     ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Evidence, Filter, FirstOf,
@@ -43,7 +45,11 @@ use lustrum_protocol::{
     stop_service,
 };
 use lustrum_query::worker;
-use rusqlite::{Connection, OpenFlags, types::FromSql};
+use lustrum_store::ReadOnlyStore;
+use rusqlite::{
+    Connection, OpenFlags,
+    types::{FromSql, Value},
+};
 use support::{Claude, Home, WORKER_PROGRAM, claim, eventually, logged_by, logged_in, lustrumd};
 use unreadable::Unreadable;
 
@@ -1422,6 +1428,140 @@ fn a_session_that_exceeds_its_recorded_total_is_a_defect() {
             defect.recorded
         ),
         (Some("claude-alder-9"), Measure::CacheWrite, 2_934, 1_718)
+    );
+}
+
+const REQUESTS: &str =
+    "projects/C--dev-orchard/5e550000-0000-4000-8000-000000000001/subagents/model-calls/calls.jsonl.record";
+const OF_ONE_PROCESS: &str = "5e550000-0000-4000-8000-000000000002";
+const EXPIRED: &str = "5e550000-0000-4000-8000-000000000003";
+
+/// What the store's database of schema 1 was imported from. The transcript of the last session has expired since.
+fn write_transcripts_of_schema_1(claude: &Claude) {
+    let continued_in_another_process = text_of(&[
+        title("Pruning pears"),
+        Main.prompt(1, "p1"),
+        Main.reply(2, "msg_1", &tool_use("toolu_1", "Bash", &shell_input())),
+        Main.shell_result(3, "p1", "toolu_1"),
+        Main.reply(4, "msg_2", &text()),
+        turn_duration(5, 4_000),
+        Main.prompt(20, "p2"),
+        Main.reply(21, "msg_3", &text()),
+        cost_state().but("1772445600000", "1772445615000"),
+    ]);
+    let mut of_one_process = every_record(Main);
+    of_one_process.retain(|line| *line != cost_state());
+    of_one_process.push(
+        cost_state()
+            .but(":42,", ":4200,")
+            .but(":740,", ":74000,")
+            .but(":16300,", ":1630000,")
+            .but(":1718,", ":171800,"),
+    );
+    let write_as = |session: &str, content: &str| {
+        let content = content
+            .replace(SESSION, session)
+            .replace("msg_", &format!("msg_{session}_"))
+            .replace("toolu_", &format!("toolu_{session}_"));
+        claude.write(&MAIN.replace(SESSION, session), content);
+    };
+
+    claude.write(MAIN, &continued_in_another_process);
+    claude.write(SUBAGENT, text_of(&[Subagent.reply(3, "msg_4", &text())]));
+    claude.write(SUBAGENT_METADATA, agent_metadata());
+    claude.write(REQUESTS, text_of(&every_request_record()));
+    write_as(OF_ONE_PROCESS, &text_of(&of_one_process));
+    write_as(EXPIRED, &continued_in_another_process);
+}
+
+fn write_database_of_schema_1(home: &Home) {
+    let connection = Connection::open(home.data().database()).unwrap();
+    connection
+        .execute_batch(include_str!("../../lustrum-store/migrations/0001_initial.sql"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../../lustrum-store/migrations/fixtures/schema_1.sql"))
+        .unwrap();
+    let folder = home.claude().root().display().to_string();
+    connection
+        .execute("UPDATE source SET path = ?1 WHERE name = 'home'", [folder])
+        .unwrap();
+}
+
+/// Every row by table, without prices and the models that have one, and without what only says when or by which parser a
+/// row was stored.
+fn facts_in(home: &Home) -> BTreeMap<String, Vec<Vec<Value>>> {
+    let connection = Connection::open_with_flags(home.data().database(), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut tables = connection
+        .prepare(
+            "SELECT name FROM sqlite_schema WHERE type = 'table'
+                 AND name NOT IN ('meta', 'write_run', 'model', 'price', 'price_multiplier')",
+        )
+        .unwrap();
+    let tables = tables.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    let rows_of = |table: String| {
+        let mut rows = connection.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let is_fact = |(_, column): &(usize, &str)| {
+            !column.ends_with("parser_version")
+                && !["change_number", "reading", "checkpoint", "starts_at"].contains(column)
+        };
+        let facts: Vec<_> = rows
+            .column_names()
+            .enumerate()
+            .filter(is_fact)
+            .map(|(index, _)| index)
+            .collect();
+        let rows = rows.query_map([], |row| facts.iter().map(|&index| row.get(index)).collect());
+        let rows = rows.unwrap().map(Result::unwrap).collect();
+        (table, rows)
+    };
+    tables.map(Result::unwrap).map(rows_of).collect()
+}
+
+#[test]
+fn an_upgrade_of_a_database_of_schema_1_loses_nothing_and_ends_a_defect_that_is_none() {
+    let home = Home::new();
+    write_transcripts_of_schema_1(&home.claude());
+    home.claude().remove(&MAIN.replace(SESSION, EXPIRED));
+    write_database_of_schema_1(&home);
+    let before = facts_in(&home);
+    let is_filled = |table: &str| !before[table].is_empty();
+    assert!(
+        ["message", "model_call", "tool_call", "compaction", "recorded_total"]
+            .into_iter()
+            .all(is_filled)
+    );
+
+    drop(home.store());
+    let mut migrated = ReadOnlyStore::open(home.data().database()).unwrap();
+    let snapshot = migrated.snapshot().unwrap();
+    let sessions = snapshot.sessions_with_total(None).unwrap().into_iter();
+    let mut defects: Vec<_> = sessions
+        .filter_map(|session| snapshot.defect(session).unwrap())
+        .map(|defect| defect.session.id)
+        .collect();
+    defects.sort_unstable();
+    assert_eq!(defects, [SESSION, EXPIRED]);
+    drop(snapshot);
+    drop(migrated);
+    assert_eq!(facts_in(&home), before);
+
+    let _running = Running::start(&home.path());
+
+    let read_again =
+        format!("SELECT group_concat(parser_version = {PARSER_VERSION}) FROM source_item WHERE NOT expired");
+    wait_until(&home, &read_again, "1,1,1,1".to_owned());
+    eventually("only the session that can't be read again has a defect", || {
+        let defects = status_of(&home).defects.map(|defects| defects.first);
+        defects.is_some_and(|defects| defects.len() == 1 && defects[0].session.id == EXPIRED)
+    });
+    assert_eq!(facts_in(&home), before);
+    let starts = "SELECT group_concat(starts_at, ' ') FROM (
+                      SELECT DISTINCT external_id, coalesce(starts_at, 'unknown') AS starts_at
+                      FROM recorded_total JOIN session ON session.id = session_id ORDER BY external_id)";
+    assert_eq!(
+        find(&home, starts),
+        Some("1772445615000 1772445600000 unknown".to_owned())
     );
 }
 

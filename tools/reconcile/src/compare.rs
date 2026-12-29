@@ -37,6 +37,7 @@ pub struct Comparison {
     pub sessions: usize,
     pub without_total: usize,
     pub outdated: usize,
+    pub partial: usize,
     pub compared: Vec<ComparedSession>,
 }
 
@@ -82,6 +83,10 @@ pub fn compare(snapshot: &Snapshot<'_>, prices: &[Price]) -> Result<Comparison, 
             }
             SessionComparison::Outdated => {
                 result.outdated += 1;
+                continue;
+            }
+            SessionComparison::Partial => {
+                result.partial += 1;
                 continue;
             }
             SessionComparison::Current {

@@ -210,6 +210,7 @@ pub fn busy_batch() -> Batch {
             session: "session-1".to_owned(),
             position: 2,
             latest_message_at: Some(200),
+            starts_at: Some(100),
             usage: vec![RecordedUsage {
                 model: Some("model-a".to_owned()),
                 web_searches: 0,

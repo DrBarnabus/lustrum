@@ -62,6 +62,9 @@ pub enum SessionComparison {
     WithoutTotal,
     /// A message or client request ended after the latest message that the total covers.
     Outdated,
+    /// A message or client request with usage began before the period that the total covers, so the total is only a
+    /// part.
+    Partial,
     /// Calls whose model isn't known are left out, unless the total has usage without a model too.
     Current {
         latest_message_at: Option<Timestamp>,
@@ -70,11 +73,12 @@ pub enum SessionComparison {
 }
 
 impl SessionComparison {
-    /// In nano-dollars. `None` unless the total is current and has a cost to compare for every model.
+    /// In nano-dollars. `None` unless the total is current, covers the whole session and has a cost to compare for
+    /// every model.
     pub fn recorded_cost(&self) -> Option<i128> {
         match self {
             Self::Current { models, .. } => models.values().map(|(_, recorded)| recorded.cost).sum(),
-            Self::WithoutTotal | Self::Outdated => None,
+            Self::WithoutTotal | Self::Outdated | Self::Partial => None,
         }
     }
 }
@@ -165,6 +169,7 @@ type RecordKey = (Option<Timestamp>, i64, u32, Reverse<i64>);
 
 struct Total {
     key: RecordKey,
+    starts_at: Option<Timestamp>,
     by_model: BTreeMap<Subject, Recorded>,
 }
 
@@ -212,6 +217,11 @@ const ENDED_AFTER: &str = "
     SELECT EXISTS (SELECT 1 FROM thread JOIN message ON message.thread_id = thread.id
                    WHERE thread.session_id = ?1 AND message.ended_at > ?2)";
 
+const USED_BEFORE: &str = "
+    SELECT EXISTS (SELECT 1 FROM thread JOIN message ON message.thread_id = thread.id
+                                        JOIN model_call ON model_call.message_id = message.id
+                   WHERE thread.session_id = ?1 AND message.occurred_at < ?2 AND NOT model_call.withdrawn)";
+
 const WITH_TOTAL: &str = "SELECT session_id FROM recorded_total WHERE change_number > ?1";
 
 const CHANGED_WITH_TOTAL: &str = "
@@ -248,12 +258,13 @@ impl Snapshot<'_> {
             return Ok(SessionComparison::WithoutTotal);
         };
         let (latest_message_at, ..) = total.key;
-        let is_outdated: bool = self.transaction.prepare_cached(ENDED_AFTER)?.query_row(
-            params![session_id, latest_message_at.unwrap_or(Timestamp::MIN)],
-            |row| row.get(0),
-        )?;
-        if is_outdated {
+        if self.has_message(ENDED_AFTER, session_id, latest_message_at.unwrap_or(Timestamp::MIN))? {
             return Ok(SessionComparison::Outdated);
+        }
+        if let Some(starts_at) = total.starts_at
+            && self.has_message(USED_BEFORE, session_id, starts_at)?
+        {
+            return Ok(SessionComparison::Partial);
         }
 
         let names_no_model = total.by_model.contains_key(&Subject::UnnamedModel);
@@ -284,7 +295,7 @@ impl Snapshot<'_> {
         })
     }
 
-    /// `None` if nothing is wrong with the session, or if it has no total that is current.
+    /// `None` if nothing is wrong with the session, or if it has no total that is current and covers all of it.
     pub fn defect(&self, session_id: i64) -> Result<Option<Defect>, ReadError> {
         let SessionComparison::Current { models, .. } = self.compare_with_total(session_id)? else {
             return Ok(None);
@@ -322,6 +333,11 @@ impl Snapshot<'_> {
         }))
     }
 
+    fn has_message(&self, query: &str, session_id: i64, at: Timestamp) -> Result<bool, ReadError> {
+        let mut statement = self.transaction.prepare_cached(query)?;
+        Ok(statement.query_row(params![session_id, at], |row| row.get(0))?)
+    }
+
     fn subjects(&self) -> Result<BTreeMap<i64, Subject>, ReadError> {
         let mut subjects = BTreeMap::new();
         self.all(|model: rows::Model| {
@@ -347,10 +363,12 @@ impl Snapshot<'_> {
                 );
                 let total = current.get_or_insert_with(|| Total {
                     key,
+                    starts_at: row.starts_at,
                     by_model: BTreeMap::new(),
                 });
                 if key > total.key {
                     total.key = key;
+                    total.starts_at = row.starts_at;
                     total.by_model.clear();
                 }
                 if key == total.key {

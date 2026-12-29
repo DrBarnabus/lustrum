@@ -28,9 +28,9 @@ pub struct ServiceStatus {
     pub configuration: ConfigurationStatus,
     /// In the order of the configuration.
     pub sources: Vec<SourceStatus>,
-    /// Only sessions whose recorded total is current can have one. `None` until they have been looked for, which waits
-    /// until nothing is being imported from any source that answers. They are then looked for again shortly after every
-    /// change. The largest excess, compared with what was recorded, comes first.
+    /// Only sessions whose recorded total is current and covers the whole session can have one. `None` until they have
+    /// been looked for, which waits until nothing is being imported from any source that answers. They are then looked
+    /// for again shortly after every change. The largest excess, compared with what was recorded, comes first.
     pub defects: Option<FirstOf<Defect>>,
     pub prices: PricesStatus,
     /// `None` unless something could not be stored and still has to be. It is tried again.

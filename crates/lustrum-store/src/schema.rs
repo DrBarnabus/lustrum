@@ -6,7 +6,10 @@ use rusqlite_migration::{Error as MigrationError, M, Migrations};
 use crate::{OpenError, ReadError};
 
 const APPLICATION_ID: i32 = 0x4C73_7472;
-const SCRIPTS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
+const SCRIPTS: &[&str] = &[
+    include_str!("../migrations/0001_initial.sql"),
+    include_str!("../migrations/0002_start_of_recorded_totals.sql"),
+];
 const SUPPORTED_VERSION: u32 = SCRIPTS.len() as u32;
 
 fn migrations<'a>(scripts: &[&'a str]) -> Migrations<'a> {
@@ -87,7 +90,7 @@ pub fn refuse_unsupported(found: u32) -> Result<(), ReadError> {
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::{ErrorCode, Result};
+    use rusqlite::{ErrorCode, Result, types::Value};
     use sha2::{Digest, Sha256};
 
     use super::*;
@@ -116,7 +119,7 @@ mod tests {
             (1, 1, 'call-1', 1, 1, 1, 2000, 2000, 5000, 'derived', 'succeeded', 40, 900, 1, 512, 1, 1);
         INSERT INTO compaction VALUES (1, 'compaction-1', 1, 8000, 'auto', 150000, 20000, 3000, 1);
         INSERT INTO skipped VALUES (1, 'unknown_type', 'record', 'pear', 2, 4096);
-        INSERT INTO recorded_total VALUES (1, 1, 4096, 1, 1, 2000, 0, 200, 50, 10, 1000, 0, 0, 0, 1350000);
+        INSERT INTO recorded_total VALUES (1, 1, 4096, 1, 1, 2000, 0, 200, 50, 10, 1000, 0, 0, 0, 1350000, 1500);
     ";
 
     fn database_with_facts() -> Connection {
@@ -153,7 +156,10 @@ mod tests {
 
     #[test]
     fn migrations_that_databases_already_have_are_never_edited() {
-        const DIGESTS: &[&str] = &["c217c41209420d795a8b13905e3b027301ab1be18b9ecce835e4258033f364f3"];
+        const DIGESTS: &[&str] = &[
+            "c217c41209420d795a8b13905e3b027301ab1be18b9ecce835e4258033f364f3",
+            "f89aea92d0e4c4195e808ff036cf0c432c0eaab83da06c0cd134669aadd6085b",
+        ];
 
         let digest = |script: &&str| -> String {
             let bytes = Sha256::digest(script);
@@ -162,6 +168,47 @@ mod tests {
         let digests: Vec<_> = SCRIPTS.iter().map(digest).collect();
 
         assert_eq!(digests, DIGESTS, "change the schema with a new migration");
+    }
+
+    #[test]
+    fn a_database_of_schema_1_keeps_everything_when_it_is_migrated() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(SCRIPTS[0]).unwrap();
+        connection
+            .execute_batch(include_str!("../migrations/fixtures/schema_1.sql"))
+            .unwrap();
+        assert_eq!(version(&connection).unwrap(), 1);
+        let tables = names(&connection, "SELECT name FROM sqlite_schema WHERE type = 'table'");
+        let columns = |connection: &Connection, table: &String| -> String {
+            let columns = format!("SELECT name FROM pragma_table_info('{table}')");
+            names(connection, &columns).join(", ")
+        };
+        let columns: Vec<_> = tables.iter().map(|table| columns(&connection, table)).collect();
+        let rows = |connection: &Connection| -> Vec<Vec<Vec<Value>>> {
+            let tables = tables.iter().zip(&columns);
+            let queries = tables.map(|(table, columns)| format!("SELECT {columns} FROM {table}"));
+            let rows_of = |query: String| {
+                let mut statement = connection.prepare(&query).unwrap();
+                let width = statement.column_count();
+                let rows = statement.query_map([], |row| (0..width).map(|index| row.get(index)).collect());
+                rows.unwrap().map(std::result::Result::unwrap).collect()
+            };
+            queries.map(rows_of).collect()
+        };
+        let before = rows(&connection);
+        for (table, rows) in tables.iter().zip(&before) {
+            assert!(!rows.is_empty(), "{table}");
+        }
+
+        migrate(&mut connection).unwrap();
+
+        assert_eq!(version(&connection).unwrap(), SUPPORTED_VERSION);
+        assert_eq!(rows(&connection), before);
+        let unknown = names(
+            &connection,
+            "SELECT 'unknown' FROM recorded_total WHERE starts_at IS NULL",
+        );
+        assert_eq!(unknown.len(), 6);
     }
 
     #[test]
@@ -256,7 +303,7 @@ mod tests {
             "INSERT INTO compaction SELECT thread_id, external_id, 2, 5, NULL, NULL, NULL, NULL, 1 FROM compaction",
             "INSERT INTO skipped SELECT source_item_id, reason, detail, name, 1, 1 FROM skipped",
             "INSERT INTO recorded_total
-                 SELECT session_id, source_item_id, source_position, model_id, 2, NULL, 0, 0, 0, 0, 0, 0, 0, 0, NULL
+                 SELECT session_id, source_item_id, source_position, model_id, 2, NULL, 0, 0, 0, 0, 0, 0, 0, 0, NULL, NULL
                  FROM recorded_total",
         ] {
             assert_rejected(&connection, statement);
@@ -358,10 +405,10 @@ mod tests {
             .execute_batch(
                 "INSERT INTO model VALUES (2, 2, 'model-b');
                  INSERT INTO recorded_total VALUES
-                     (1, 1, 8192, 1, 2, 2000, 0, 250, 55, NULL, 1000, 0, NULL, NULL, 1400000),
-                     (1, 1, 8192, 2, 2, 2000, 0, 300, 60, NULL, 1000, 70, NULL, NULL, 1500000),
-                     (1, 1, 12288, 2, 2, 2500, 0, 400, 70, NULL, 1000, 70, NULL, NULL, 1600000),
-                     (1, 1, 16384, 1, 2, NULL, 0, 1, 1, NULL, 0, 0, NULL, NULL, 100);",
+                     (1, 1, 8192, 1, 2, 2000, 0, 250, 55, NULL, 1000, 0, NULL, NULL, 1400000, 1500),
+                     (1, 1, 8192, 2, 2, 2000, 0, 300, 60, NULL, 1000, 70, NULL, NULL, 1500000, 1500),
+                     (1, 1, 12288, 2, 2, 2500, 0, 400, 70, NULL, 1000, 70, NULL, NULL, 1600000, 1500),
+                     (1, 1, 16384, 1, 2, NULL, 0, 1, 1, NULL, 0, 0, NULL, NULL, 100, NULL);",
             )
             .unwrap();
 

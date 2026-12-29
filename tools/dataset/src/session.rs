@@ -35,6 +35,7 @@ pub struct Tail {
     pub effort: &'static str,
     pub position: u64,
     pub context: u64,
+    pub started_at: Option<Timestamp>,
     pub latest_message_at: Timestamp,
     pub usage: Vec<RecordedUsage>,
 }
@@ -234,7 +235,8 @@ pub fn build(spec: &Spec, index: u64, shape: &Shape, start: Timestamp) -> Built 
         .last()
         .and_then(|file| file.steps.iter().map(|step| step.message.ended_at).max())
         .unwrap_or_default();
-    let totals = recorded_totals(spec, rng, &session.id, &files, &calls);
+    let started_at = calls.iter().map(|priced| priced.started_at).min();
+    let totals = recorded_totals(spec, rng, &session.id, &files, &calls, started_at);
     let context = files
         .last()
         .and_then(|file| file.steps.last())
@@ -262,6 +264,7 @@ pub fn build(spec: &Spec, index: u64, shape: &Shape, start: Timestamp) -> Built 
             effort,
             position: main_position,
             context,
+            started_at,
             latest_message_at,
             usage,
         },
@@ -356,6 +359,7 @@ fn item_of_requests(rng: &mut Rng, source: &str, item: String, requests: Vec<Cli
 }
 
 struct PricedCall<'a> {
+    started_at: Timestamp,
     ended_at: Timestamp,
     call: &'a ModelCall,
     cost: Option<u64>,
@@ -370,6 +374,7 @@ fn priced_calls<'a>(prices: &[Price], files: &'a [ThreadFile], requests: &'a [Cl
         .chain(of_requests)
         .flat_map(|(started_at, ended_at, calls)| {
             calls.iter().map(move |call| PricedCall {
+                started_at,
                 ended_at,
                 call,
                 cost: prices::cost(prices, call, started_at),
@@ -392,6 +397,7 @@ fn recorded_totals(
     session: &str,
     files: &[ThreadFile],
     calls: &[PricedCall<'_>],
+    starts_at: Option<Timestamp>,
 ) -> Vec<RecordedTotal> {
     let Some(main) = files.last() else {
         return Vec::new();
@@ -435,6 +441,7 @@ fn recorded_totals(
                 session: session.to_owned(),
                 position,
                 latest_message_at: latest,
+                starts_at,
                 usage,
             }
         })

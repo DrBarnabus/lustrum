@@ -241,6 +241,8 @@ rows! {
         source_position: i64 = "source_position",
         model_id: i64 = "model_id",
         latest_message_at: Option<Timestamp> = "latest_message_at",
+        /// Only what happened from then on is part of the record. `None` if that isn't known.
+        starts_at: Option<Timestamp> = "starts_at",
         web_searches: i64 = "web_searches",
         input_tokens: i64 = "input_tokens",
         output_tokens: i64 = "output_tokens",

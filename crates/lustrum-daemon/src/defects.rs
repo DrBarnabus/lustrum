@@ -351,6 +351,7 @@ mod tests {
             session: session.to_owned(),
             position: 1,
             latest_message_at: Some(latest_message_at),
+            starts_at: None,
             usage: vec![usage],
         }
     }

@@ -178,6 +178,7 @@ fn recorded(position: u64, latest_message_at: Option<Timestamp>, costs: &[(&str,
         session: SESSION.to_owned(),
         position,
         latest_message_at,
+        starts_at: None,
         usage: usage.collect(),
     }
 }

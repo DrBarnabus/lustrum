@@ -99,7 +99,8 @@ const CONTENTS: &[(&str, &str)] = &[
         "recorded_total",
         "SELECT recorded_total.change_number, session.external_id, source.name, source_item.name, source_position,
                 model.name, latest_message_at, web_searches, input_tokens, output_tokens, thinking_tokens,
-                cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_nanodollars
+                cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_nanodollars,
+                starts_at
          FROM recorded_total JOIN session ON session.id = session_id JOIN model ON model.id = model_id
          JOIN source_item ON source_item.id = source_item_id JOIN source ON source.id = source_id",
     ),

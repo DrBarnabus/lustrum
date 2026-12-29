@@ -573,10 +573,10 @@ fn a_schema_change_under_an_open_copy_is_refused() {
     let mut reader = fixture.reader();
     rusqlite::Connection::open(fixture.database())
         .unwrap()
-        .pragma_update(None, "user_version", 2)
+        .pragma_update(None, "user_version", 99)
         .unwrap();
     let is_newer_schema =
-        |error: &ReplicaError| matches!(error, ReplicaError::Store(ReadError::NewerSchema { found: 2, .. }));
+        |error: &ReplicaError| matches!(error, ReplicaError::Store(ReadError::NewerSchema { found: 99, .. }));
 
     let error = replica.catch_up(&mut reader).unwrap_err();
     assert!(is_newer_schema(&error), "{error:?}");
@@ -587,7 +587,7 @@ fn a_schema_change_under_an_open_copy_is_refused() {
     let copy = Connection::open_with_flags(fixture.copy(), config().unwrap()).unwrap();
     assert_eq!(
         rows_in_copy(&copy, "SELECT schema_version::BIGINT FROM copy_state"),
-        [["1"]]
+        [["2"]]
     );
 }
 

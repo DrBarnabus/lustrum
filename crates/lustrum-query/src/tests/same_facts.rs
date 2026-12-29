@@ -215,6 +215,7 @@ fn any_recorded_total() -> impl Strategy<Value = RecordedTotal> {
                 session,
                 position,
                 latest_message_at,
+                starts_at: None,
                 usage: vec![RecordedUsage {
                     model,
                     web_searches: 0,

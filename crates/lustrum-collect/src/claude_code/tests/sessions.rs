@@ -114,6 +114,7 @@ fn recorded_totals_are_kept_for_each_model() {
         session: SESSION.to_owned(),
         position: position(&lines, index),
         latest_message_at,
+        starts_at: Some(1_772_445_600_000),
         usage: vec![alder.clone(), larch.clone()],
     };
     assert_eq!(totals, [total(0, None), total(3, Some(milliseconds(9)))]);
@@ -126,6 +127,26 @@ fn a_recorded_total_can_name_no_model() {
     assert_eq!(totals[0].usage.len(), 1);
     assert_eq!(totals[0].usage[0].model, None);
     assert_eq!(totals[0].usage[0].cost_nanodollars, Some(0));
+}
+
+#[test]
+fn a_recorded_total_starts_when_it_says_if_that_is_possible() {
+    let start = r#""startTime":1772445600000"#;
+    let starts_at = |line: String| parse(Main, &[line]).batch.recorded_totals.remove(0).starts_at;
+    let with = |value: &str| cost_state().but(start, &format!(r#""startTime":{value}"#));
+
+    assert_eq!(starts_at(with("1772445615250")), Some(milliseconds(15)));
+    assert_eq!(starts_at(cost_state().but(&format!("{start},"), "")), None);
+    for unknown in ["null", "0", "-1", "9000000000000000000"] {
+        assert_eq!(starts_at(with(unknown)), None, "{unknown}");
+    }
+    for unexpected in [r#""2026-03-02T10:00:00.250Z""#, "1772445600000.5", "[]"] {
+        assert_eq!(
+            only_error(Main, &with(unexpected)),
+            RecordError::UnexpectedValue,
+            "{unexpected}"
+        );
+    }
 }
 
 #[test]

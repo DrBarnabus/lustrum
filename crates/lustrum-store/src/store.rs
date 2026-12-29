@@ -149,7 +149,7 @@ mod tests {
 
         let store = Store::open(&path).unwrap();
 
-        assert_eq!(store.schema_version().unwrap(), 1);
+        assert_eq!(store.schema_version().unwrap(), 2);
         assert_eq!(pragma::<String>(&store.connection, "journal_mode"), "wal");
         assert_eq!(pragma::<i64>(&store.connection, "synchronous"), 2);
         assert_eq!(pragma::<i64>(&store.connection, "fullfsync"), 1);
@@ -204,7 +204,7 @@ mod tests {
                 result,
                 Err(OpenError::NewerSchema {
                     found: 99,
-                    supported: 1
+                    supported: 2
                 })
             ));
         }
@@ -302,7 +302,7 @@ mod tests {
 
         store.connection.execute(INSERT_MODEL, []).unwrap();
 
-        assert_eq!(reader.schema_version().unwrap(), 1);
+        assert_eq!(reader.schema_version().unwrap(), 2);
         assert_eq!(model_count(&reader.connection), 1);
     }
 
@@ -361,7 +361,7 @@ mod tests {
 
         let error = ReadOnlyStore::open(&path).unwrap_err();
 
-        assert!(matches!(error, OpenError::OlderSchema { found: 0, supported: 1 }));
+        assert!(matches!(error, OpenError::OlderSchema { found: 0, supported: 2 }));
         assert_eq!(files(&folder), before);
     }
 }

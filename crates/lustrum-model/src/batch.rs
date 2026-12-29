@@ -405,6 +405,9 @@ pub struct RecordedTotal {
     /// The highest `ended_at` of any message seen so far in the source item, or `None` if there is no earlier message.
     /// The newest record is the one with the highest value, then the highest position. `None` counts as the oldest.
     pub latest_message_at: Option<Timestamp>,
+    /// When the period that the record covers began, or `None` if it doesn't say. An agent that continues a session can
+    /// start counting afresh, and then the record leaves out everything before.
+    pub starts_at: Option<Timestamp>,
     /// One for each model the record names, or a single one without a model if it names none. Entries for the same
     /// model are added up.
     pub usage: Vec<RecordedUsage>,
