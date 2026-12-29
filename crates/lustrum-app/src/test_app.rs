@@ -49,6 +49,7 @@ impl App {
         let service = StandIn::default();
         let surroundings = Surroundings {
             clock: clock.clock(),
+            instant: clock.instant(),
             ..service.surroundings()
         };
         Self::open_in(service, surroundings, cx).await

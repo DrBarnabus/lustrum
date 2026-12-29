@@ -88,6 +88,7 @@ impl StandIn {
         Surroundings {
             connector: self.connector(),
             clock: Arc::new(|| NOON.parse().unwrap()),
+            instant: Arc::new(|| NOON.parse().unwrap()),
             state_folder: Arc::new(|| None),
         }
     }
@@ -337,6 +338,11 @@ impl SetClock {
     pub fn clock(&self) -> super::Clock {
         let time = self.0.clone();
         Arc::new(move || time.lock().unwrap().clone())
+    }
+
+    pub fn instant(&self) -> super::Instants {
+        let time = self.0.clone();
+        Arc::new(move || time.lock().unwrap().timestamp())
     }
 }
 

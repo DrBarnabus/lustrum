@@ -60,6 +60,7 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
                 .unwrap_or_default()
                 .to_zoned_datetime(TimeZone::UTC)
         }),
+        instant: Arc::new(|| Timestamp::from_millisecond(AT).unwrap_or_default()),
         state_folder: Arc::new(|| None),
     }
 }

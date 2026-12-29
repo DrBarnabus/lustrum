@@ -40,6 +40,8 @@ pub use trouble::Trouble;
 pub struct Surroundings {
     pub connector: Connector,
     pub clock: Clock,
+    /// Only the present moment, which unlike `clock` is for the UI thread too.
+    pub instant: Instants,
     pub state_folder: StateFolder,
 }
 
@@ -50,10 +52,13 @@ impl Surroundings {
         Self {
             connector: own_service(),
             clock: Arc::new(ZonedDateTime::now),
+            instant: Arc::new(jiff::Timestamp::now),
             state_folder: Arc::new(|| Home::read().and_then(|home| home.state_folder()).ok()),
         }
     }
 }
+
+pub type Instants = Arc<dyn Fn() -> jiff::Timestamp + Send + Sync>;
 
 /// What every page shares. A clone is the same data.
 #[derive(Clone)]
@@ -64,7 +69,7 @@ pub struct Data {
     pub filter: Entity<SharedFilter>,
     pub running: Entity<RunningSessions>,
     pub status: Entity<Panel<AskStatus>>,
-    clock: Clock,
+    instant: Instants,
     state_folder: StateFolder,
 }
 
@@ -76,7 +81,7 @@ impl Data {
         let shown = cx.new(|cx| Shown::new(navigation.clone(), cx));
         let connection = cx.new(|cx| Connection::new(surroundings.connector, shown.clone(), cx));
         let clock = surroundings.clock;
-        let filter = cx.new(|cx| SharedFilter::new(clock.clone(), state_folder.clone(), cx));
+        let filter = cx.new(|cx| SharedFilter::new(clock, state_folder.clone(), cx));
         let running = cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), cx));
         let status = cx.new(|cx| Panel::new(Place::Everywhere, &connection, &filter, &shown, |_| AskStatus, cx));
         cx.on_app_quit({
@@ -92,14 +97,14 @@ impl Data {
             filter,
             running,
             status,
-            clock,
+            instant: surroundings.instant,
             state_folder,
         }
     }
 
-    /// The present moment, by the clock that dates the filter.
+    /// The present moment.
     pub fn now(&self) -> Timestamp {
-        (self.clock)().timestamp().as_millisecond()
+        (self.instant)().as_millisecond()
     }
 
     pub fn open_log_folder(&self, cx: &mut App) {
