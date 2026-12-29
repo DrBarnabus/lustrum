@@ -680,4 +680,5 @@ fn the_status_follows_an_import_that_nobody_tells_of(cx: &mut TestAppContext) {
     shows.settle();
     assert_eq!(left(&shows), Some(0));
     assert_eq!(AskStatus::asks_again_after(&healthy()), None);
+    assert_eq!(AskStatus::asks_again_after(&importing(0)), None);
 }

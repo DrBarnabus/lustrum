@@ -144,6 +144,19 @@ fn the_filter_is_there_again_after_a_restart(cx: &mut TestAppContext) {
 
     assert_eq!(app.chosen(), chosen);
     assert_eq!(app.dates(), days("2026-12-30", "2027-01-05"));
+    let asked = app.filter();
+    let expected = Filter {
+        projects: chosen.projects,
+        models: chosen.models,
+        sources: chosen.sources,
+        branches: chosen.branches,
+        worktrees: chosen.worktrees,
+        weekdays: chosen.weekdays,
+        hours: chosen.hours,
+        threads: chosen.threads,
+        ..Filter::new("Europe/London", asked.dates)
+    };
+    assert_eq!(asked, expected);
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
 }
 
