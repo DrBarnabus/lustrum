@@ -5,12 +5,12 @@ mod tables;
 mod tests;
 mod words;
 
-use std::{collections::HashSet, path::Path, rc::Rc, sync::Arc};
+use std::{collections::HashSet, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window, actions, canvas, div, point, prelude::FluentBuilder, px,
+    Task, TestSupportExt, Window, actions, canvas, div, point, prelude::FluentBuilder, px,
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{Cost, Group, SessionDetail, SessionKey, SessionRequest, Timestamp};
@@ -29,6 +29,8 @@ use words::{Fact, Headline};
 const TIMELINE_PLACE: usize = 1;
 /// From this width of the page on, the headline numbers are in one row.
 const LEAST_WIDTH_FOR_ONE_ROW: f32 = 1040.;
+/// How often the present moves on for a session that runs.
+const TICK: Duration = Duration::from_secs(5);
 
 actions!(lustrum, [ScrollUp, ScrollDown]);
 
@@ -67,8 +69,10 @@ pub struct SessionPage {
     /// Wants its lane too if the keyboard chose it.
     is_selection_new: bool,
     is_out_of_reach: bool,
+    /// Only while the session runs and can be seen.
+    tick: Option<Task<()>>,
     reveal: Reveal,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 struct Shown {
@@ -100,6 +104,7 @@ impl SessionPage {
                 cx.notify();
             }),
             cx.observe(&data.running, |page, _, cx| page.follow_data(cx)),
+            cx.observe(&data.shown, |page, _, cx| page.keep_time(cx)),
             cx.subscribe(&data.filter, |page, _, _: &FilterChanged, cx| page.follow_data(cx)),
         ];
         Self {
@@ -114,6 +119,7 @@ impl SessionPage {
             is_lane_wanted: false,
             is_selection_new: false,
             is_out_of_reach: false,
+            tick: None,
             reveal: Rc::new(|path, cx| cx.reveal_path(path)),
             _subscriptions: subscriptions,
         }
@@ -147,6 +153,36 @@ impl SessionPage {
         }
         let now = is_running.then(|| self.data.now());
         self.show(detail, now, zone, cx);
+        self.keep_time(cx);
+    }
+
+    fn keep_time(&mut self, cx: &mut Context<Self>) {
+        let is_running = self.shown.as_ref().is_some_and(|shown| shown.now.is_some());
+        if !is_running || !self.data.shown.read(cx).shows(Place::Session, cx) {
+            self.tick = None;
+        } else if self.tick.is_none() {
+            // What was last seen can be long ago.
+            self.move_now(cx);
+            self.tick = Some(cx.spawn(async move |page, cx| {
+                loop {
+                    cx.background_executor().timer(TICK).await;
+                    if page.update(cx, Self::move_now).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn move_now(&mut self, cx: &mut Context<Self>) {
+        let now = self.data.now();
+        let Some(shown) = self.shown.as_mut().filter(|shown| shown.now.is_some()) else {
+            return;
+        };
+        if shown.timeline.update(cx, |timeline, cx| timeline.set_now(now, cx)) {
+            shown.now = Some(now);
+            cx.notify();
+        }
     }
 
     /// Shows the session, or a newer state of it. `now` is given while it runs, and times are written in `zone`.

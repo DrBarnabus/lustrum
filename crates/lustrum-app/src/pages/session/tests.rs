@@ -1139,3 +1139,82 @@ async fn tab_brings_the_lanes_into_view_from_the_buttons_above_them(cx: &mut Tes
     app.press("shift-tab");
     assert!(app.is_in_sight("Show the whole session"), "{}", app.focused());
 }
+
+/// The made-up afternoon, on the page and running, with a clock that the test sets.
+async fn running_at_three(cx: &mut TestAppContext) -> (App, SetClock) {
+    let clock = SetClock::at("2026-12-22T15:00:00+00:00[UTC]");
+    let mut app = App::of(TestApp::open_at(&clock, cx).await);
+    let session = afternoon_page().summary.session;
+    app.open_another(session.clone());
+    app.answer(afternoon_page());
+    app.run(&session);
+    (app, clock)
+}
+
+fn is_ticking(app: &App) -> bool {
+    app.page().read_with(&app.cx, |page, _| page.tick.is_some())
+}
+
+#[gpui_kit::test]
+async fn a_running_session_moves_on_without_news(cx: &mut TestAppContext) {
+    let (mut app, clock) = running_at_three(cx).await;
+    assert!(
+        app.zoom_label().starts_with("Timeline from 14:02 to 15:00"),
+        "{}",
+        app.zoom_label()
+    );
+
+    clock.set("2026-12-22T15:10:00+00:00[UTC]");
+    app.pass(super::TICK);
+
+    assert!(
+        app.zoom_label().starts_with("Timeline from 14:02 to 15:10"),
+        "{}",
+        app.zoom_label()
+    );
+}
+
+#[gpui_kit::test]
+async fn an_earlier_part_of_a_running_session_is_left_alone(cx: &mut TestAppContext) {
+    let (mut app, clock) = running_at_three(cx).await;
+    app.click("Zoom in");
+    app.click("Zoom in");
+    let shown = app.zoom_label();
+    let drawn = app
+        .page()
+        .read_with(&app.cx, |page, _| page.shown.as_ref().unwrap().now);
+
+    clock.set("2026-12-22T15:10:00+00:00[UTC]");
+    app.pass(super::TICK);
+
+    assert_eq!(app.zoom_label(), shown);
+    assert_eq!(
+        app.page()
+            .read_with(&app.cx, |page, _| page.shown.as_ref().unwrap().now),
+        drawn
+    );
+}
+
+#[gpui_kit::test]
+async fn nothing_ticks_for_a_session_that_has_ended_or_cannot_be_seen(cx: &mut TestAppContext) {
+    let (mut app, clock) = running_at_three(cx).await;
+    let shown = app.data.shown.clone();
+    assert!(is_ticking(&app));
+
+    shown.update(&mut app.cx, |shown, cx| shown.set_window_visible(false, cx));
+    app.draw();
+    assert!(!is_ticking(&app));
+
+    clock.set("2026-12-22T15:10:00+00:00[UTC]");
+    shown.update(&mut app.cx, |shown, cx| shown.set_window_visible(true, cx));
+    app.draw();
+    assert!(is_ticking(&app));
+    assert!(
+        app.zoom_label().starts_with("Timeline from 14:02 to 15:10"),
+        "{}",
+        app.zoom_label()
+    );
+
+    app.end(&afternoon_page().summary.session);
+    assert!(!is_ticking(&app));
+}

@@ -173,7 +173,7 @@ impl Layout {
         &self.packed_subagents
     }
 
-    pub fn session(&self) -> &SessionDetail {
+    pub fn session(&self) -> &Arc<SessionDetail> {
         &self.session
     }
 

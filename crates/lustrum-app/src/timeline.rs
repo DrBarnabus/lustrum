@@ -359,6 +359,15 @@ impl Timeline {
         cx.notify();
     }
 
+    /// Moves on to `now` what hasn't finished, unless only an earlier part is shown. Returns whether it did.
+    pub(crate) fn set_now(&mut self, now: Timestamp, cx: &mut Context<Self>) -> bool {
+        let reaches_the_end = self.shown_time().end >= self.layout.time().end;
+        if reaches_the_end {
+            self.set_session(Arc::clone(self.layout.session()), Some(now), cx);
+        }
+        reaches_the_end
+    }
+
     pub(crate) fn set_zone(&mut self, zone: TimeZone, cx: &mut Context<Self>) {
         self.zone = zone;
         cx.notify();
