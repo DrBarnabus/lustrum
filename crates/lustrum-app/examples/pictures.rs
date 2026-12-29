@@ -5,8 +5,10 @@
 //!
 //! Otherwise, a made-up service answers. `session`, `session-large`, `session-unpriced` and `session-unknown` begin on
 //! the page of a session, and `importing`, `unwell`, `away` and `updated` are states of the service. `many` gives it
-//! 20,000 sessions, and `wide` gives them long numbers. With `own`, it is the real one of the folder in `LUSTRUM_HOME`,
-//! which has to be set, and `lustrumd` has to be beside this program.
+//! 20,000 sessions, and `wide` gives them long numbers. `filtered` begins with three projects chosen. The menus of the
+//! filter bar and going to anything are opened by the driver, as in `click "label:Dates: Last 30 days"` or `key ctrl-k`
+//! and `type tide`. With `own`, it is the real one of the folder in `LUSTRUM_HOME`, which has to be set, and `lustrumd`
+//! has to be beside this program.
 //!
 //! ```sh
 //! printf 'resize 1360 960\nappearance dark\nkey tab\nscreenshot target/dark.png\n' \
@@ -77,6 +79,7 @@ fn open_app(options: WindowOptions, arguments: &[String], cx: &mut App) {
         "session-unknown" => Some(made_up::unknown_page()),
         _ => None,
     });
+    let is_filtered = arguments.iter().any(|argument| argument == "filtered");
     let session = begins_on.clone().unwrap_or_else(made_up::afternoon_page);
     let data = Data::new(made_up_service::surroundings(arguments, Some(session)), cx);
     let opening = window::open(options, data.clone(), || {}, cx);
@@ -86,6 +89,12 @@ fn open_app(options: WindowOptions, arguments: &[String], cx: &mut App) {
         }
         // Otherwise, nothing would be asked for a window that never shows.
         data.shown.update(cx, |shown, cx| shown.set_window_visible(true, cx));
+        if is_filtered {
+            // What was chosen before the filter has read what was kept counts more.
+            data.filter.update(cx, |filter, cx| {
+                filter.change(|chosen| chosen.projects = made_up_service::chosen_projects(), cx);
+            });
+        }
         if let Some(session) = begins_on {
             data.navigation.update(cx, |navigation, cx| {
                 navigation.open_page(NavigationPage::Sessions, cx);

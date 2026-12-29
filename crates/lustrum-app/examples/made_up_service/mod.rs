@@ -11,8 +11,8 @@ use healthy::{AT, healthy};
 use jiff::{Timestamp, tz::TimeZone};
 use lustrum_app::data::{Answering, Connector, Link, Surroundings, Told};
 use lustrum_model::{
-    ConfigurationProblem, ConfigurationProblemKind, LiveUpdate, Place, Remaining, ServiceStatus, SessionDetail,
-    SourceState,
+    ConfigurationProblem, ConfigurationProblemKind, FilterOptions, FoundSession, LiveUpdate, Place, Project,
+    ProjectKey, Remaining, ServiceStatus, SessionDetail, SessionKey, SourceState, WorktreeOption,
 };
 use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, Hello, PROTOCOL_VERSION, Request, ServiceError};
 
@@ -90,6 +90,9 @@ impl Link for MadeUp {
                 session.summary.session.id = request.id;
                 Answer::Session(Box::new(session))
             }
+            Request::Projects => Answer::Projects(PROJECTS.map(project).to_vec()),
+            Request::FilterOptions => Answer::FilterOptions(options()),
+            Request::FindSessions(request) => Answer::FoundSessions(sessions(&request.text)),
             _ => return Box::pin(future::pending()),
         };
         let freshness = FRESHNESS;
@@ -103,6 +106,81 @@ impl Link for MadeUp {
     fn live(&self) -> Told<LiveUpdate> {
         Box::pin(stream::once(Ok(LiveUpdate::default())).chain(stream::pending()))
     }
+}
+
+const PROJECTS: [&str; 6] = [
+    "tidewater",
+    "lantern-api",
+    "harbour-docs",
+    "copperline",
+    "fieldnotes",
+    "orrery",
+];
+
+pub fn chosen_projects() -> Vec<Option<ProjectKey>> {
+    let key = |name| {
+        let Project { root_path, host, .. } = project(name);
+        Some(ProjectKey { root_path, host })
+    };
+    ["tidewater", "lantern-api", "harbour-docs"].map(key).to_vec()
+}
+
+fn project(name: &str) -> Project {
+    Project {
+        root_path: format!(r"C:\work\{name}"),
+        host: None,
+        display_name: name.to_owned(),
+    }
+}
+
+fn options() -> FilterOptions {
+    let models = [
+        "claude-fable-5-2",
+        "claude-haiku-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+    ];
+    let branches = (1..=6000).map(|number| format!("feature/{number:04}"));
+    FilterOptions {
+        models: models.map(str::to_owned).to_vec(),
+        branches: std::iter::once("main".to_owned()).chain(branches).collect(),
+        worktrees: vec![WorktreeOption {
+            path: r"C:\work\tidewater\.worktrees\batch-import".to_owned(),
+            host: None,
+        }],
+    }
+}
+
+fn sessions(text: &str) -> Vec<FoundSession> {
+    let day = 24 * 60 * 60 * 1000;
+    let titles = [
+        "Preview the tide chart",
+        "Move the tide tables to the new importer",
+        "Fix pairing on slow networks",
+        "Translate the handbook",
+    ];
+    let found = titles
+        .into_iter()
+        .zip([0, 7, 8, 12])
+        .map(|(title, days_ago)| FoundSession {
+            session: SessionKey {
+                agent_type: "claude-code".to_owned(),
+                id: title.to_owned(),
+            },
+            title: Some(title.to_owned()),
+            project: Some(project("tidewater")),
+            started_at: None,
+            ended_at: Some(AT - days_ago * day),
+        });
+    let text = text.to_lowercase();
+    found
+        .filter(|found| {
+            found
+                .title
+                .as_ref()
+                .is_some_and(|title| title.to_lowercase().contains(&text))
+        })
+        .collect()
 }
 
 fn well() -> ServiceStatus {
