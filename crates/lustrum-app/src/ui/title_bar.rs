@@ -1,6 +1,6 @@
 use gpui_kit::{App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, component, div, px};
 
-use super::{ActiveColours, TextStyles};
+use super::{ActiveColours, TextStyles, logo::logo};
 
 /// The top of the window, by which it can be moved. macOS puts the system's buttons on it.
 #[derive(IntoElement)]
@@ -15,8 +15,13 @@ impl TitleBar {
 }
 
 impl RenderOnce for TitleBar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let title = div().flex().items_center().gap(px(8.)).child(self.title);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(logo(window))
+            .child(self.title);
         with_window_buttons(component::TitleBar::new().label().bg(cx.colours().frame).child(title))
     }
 }

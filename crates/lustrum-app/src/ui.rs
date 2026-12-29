@@ -6,6 +6,7 @@ mod colours;
 mod focus_ring;
 mod hover_text;
 mod icon;
+mod logo;
 mod navigation_list;
 pub mod size;
 mod text;
