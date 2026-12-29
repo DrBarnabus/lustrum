@@ -18,7 +18,7 @@ use super::{
 };
 use crate::Replica;
 
-/// Hours begin at every quarter of an hour in UTC. In all but Kolkata the clocks change, by half an hour on Lord Howe.
+/// In all but Kolkata the clocks change, by half an hour on Lord Howe.
 const ZONES: [&str; 5] = [
     LONDON,
     "Asia/Kolkata",

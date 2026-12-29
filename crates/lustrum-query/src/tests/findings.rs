@@ -590,6 +590,26 @@ fn a_finding_of_a_session_that_counts_needs_a_call_that_started_in_the_chosen_ho
 }
 
 #[test]
+fn a_call_in_a_chosen_hour_outside_the_dates_is_enough_for_a_finding() {
+    let row = ["2026-10-19T12:00Z", "2026-10-20T00:00Z", "2026-10-21T00:00Z"];
+    let (fixture, replica) = copy_of([
+        shell_calls("row", &row),
+        Batch {
+            messages: vec![said_at("at-noon", "2026-10-20T12:00Z", Vec::new())],
+            ..batch("at-noon")
+        },
+    ]);
+    let filter = Filter {
+        hours: vec![hour(12)],
+        ..Filter::new("UTC", dates("2026-10-20", "2026-10-20"))
+    };
+
+    let found = first_and_last(filter, &fixture, &replica);
+
+    assert_eq!(found, [(at(row[0]), at(row[2]))]);
+}
+
+#[test]
 fn a_call_in_a_chosen_hour_has_no_finding_if_no_message_of_its_session_started_then() {
     let (fixture, replica) = copy_of([Batch {
         messages: vec![Message {
