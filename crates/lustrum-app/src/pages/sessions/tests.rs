@@ -732,3 +732,22 @@ async fn the_tab_key_leads_from_the_filter_bar_to_the_heads_and_the_rows(cx: &mu
 
     assert_eq!(app.focused().as_deref(), Some("100 sessions"));
 }
+
+#[gpui_kit::test]
+async fn the_list_can_be_opened_in_an_order_and_keeps_it(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.navigation().update(&mut app.cx, |navigation, cx| {
+        navigation.open_sessions_by(SessionColumn::CacheHitRate, Direction::Ascending, cx);
+    });
+    app.draw();
+
+    assert_eq!(app.shown_page(), "Sessions");
+    let order = |request: &SessionsRequest| (request.sort_by, request.direction);
+    let lowest_first = (SessionColumn::CacheHitRate, Direction::Ascending);
+    assert_eq!(order(&serve(&mut app, 3)), lowest_first);
+    app.press_with_main_modifier("1");
+    app.press_with_main_modifier("3");
+    app.service.tell(as_of(2));
+    app.draw();
+    assert_eq!(order(&serve(&mut app, 3)), lowest_first);
+}

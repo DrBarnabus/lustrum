@@ -18,7 +18,7 @@ use lustrum_model::{Direction, Filter, SessionColumn, SessionKey, SessionPage, S
 use crate::{
     data::{Chosen, Content, Data, FilterChanged, Panel, Place, Trouble},
     filter_bar::nothing_passes,
-    navigation::Page,
+    navigation::{Page, SessionsOrdered},
     panel_view::{DIMMED, panel_view, trouble_line},
     ui::{ActiveColours, RowScroll, TextStyles, size, virtual_rows},
 };
@@ -73,7 +73,7 @@ pub struct SessionsPage {
     rows_focus: FocusHandle,
     heads_focus: FocusHandle,
     head: SessionColumn,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 fn question(order: Order, offset: usize, under: Option<Filter>) -> impl Fn(&Filter) -> SessionsRequest {
@@ -111,6 +111,10 @@ impl SessionsPage {
                 }
                 page.ask(cx);
             }),
+            cx.subscribe(&data.navigation, |page, _, ordered: &SessionsOrdered, cx| {
+                let SessionsOrdered { by, direction } = *ordered;
+                page.set_order(Order { by, direction }, cx);
+            }),
         ];
         Self {
             data,
@@ -146,8 +150,12 @@ impl SessionsPage {
         } else {
             columns::first_direction(column)
         };
-        self.order = Order { by: column, direction };
-        self.head = column;
+        self.set_order(Order { by: column, direction }, cx);
+    }
+
+    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        self.order = order;
+        self.head = order.by;
         self.offset = 0;
         self.ask(cx);
         cx.notify();

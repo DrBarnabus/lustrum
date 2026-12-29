@@ -1,5 +1,5 @@
-use gpui_kit::{Action, App, Context, KeyBinding, SharedString, actions};
-use lustrum_model::SessionKey;
+use gpui_kit::{Action, App, Context, EventEmitter, KeyBinding, SharedString, actions};
+use lustrum_model::{Direction, SessionColumn, SessionKey};
 
 use crate::ui::Icon;
 
@@ -72,6 +72,15 @@ pub struct Navigation {
     session: Option<SessionKey>,
 }
 
+/// The list of sessions was opened in this order, whichever it had before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionsOrdered {
+    pub by: SessionColumn,
+    pub direction: Direction,
+}
+
+impl EventEmitter<SessionsOrdered> for Navigation {}
+
 impl Navigation {
     pub fn new() -> Self {
         Self {
@@ -93,6 +102,11 @@ impl Navigation {
         self.page = page;
         self.session = None;
         cx.notify();
+    }
+
+    pub fn open_sessions_by(&mut self, by: SessionColumn, direction: Direction, cx: &mut Context<Self>) {
+        cx.emit(SessionsOrdered { by, direction });
+        self.open_page(Page::Sessions, cx);
     }
 
     pub fn open_session(&mut self, session: SessionKey, cx: &mut Context<Self>) {
