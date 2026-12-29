@@ -5,14 +5,14 @@ use gpui_kit::{
     test::{TestQueryExt, TestWindowExt},
 };
 use lustrum_model::{
-    Cost, DateRange, Direction, FilterOptions, Period, Project, SessionColumn, SessionKey, SessionPage, SessionRow,
-    SessionsRequest, ThreadId, Tokens, Usage, Weekday,
+    Cost, DateRange, Direction, FilterOptions, Hour, Period, Project, SessionColumn, SessionKey, SessionPage,
+    SessionRow, SessionsRequest, ThreadId, Tokens, Usage, Weekday,
 };
 use lustrum_protocol::{Answer, Request, RequestError};
 
 use crate::{
     data::{
-        Dates,
+        Chosen, Dates,
         stand_in::{NOON, SetClock, as_of},
     },
     test_app::App,
@@ -183,6 +183,30 @@ async fn a_filter_that_leaves_nothing_can_be_cleared(cx: &mut TestAppContext) {
 
     assert!(serve(&mut app, 3).filter.sources.is_empty());
     assert_eq!(count_line(&mut app), ["3 sessions"]);
+}
+
+#[gpui_kit::test]
+async fn an_hour_without_a_message_says_that_work_alone_is_not_listed(cx: &mut TestAppContext) {
+    let mut app = open(3, cx).await;
+    let mut said_with = |hours: Vec<Hour>| {
+        app.data.filter.clone().update(&mut app.cx, |filter, cx| {
+            let change = |chosen: &mut Chosen| {
+                chosen.weekdays = vec![Weekday::Tuesday];
+                chosen.hours = hours;
+            };
+            filter.change(change, cx)
+        });
+        app.draw();
+        serve(&mut app, 0);
+        app.names_of(Role::Status, |_| true).remove(0)
+    };
+    let unlisted = " A session that only went on working then, for example on a long command, isn't listed.";
+
+    let said = said_with(vec![15.try_into().unwrap()]);
+    assert!(said.starts_with("No session passes the filters."), "{said}");
+    assert!(said.ends_with(unlisted), "{said}");
+    let said = said_with(Vec::new());
+    assert!(!said.contains(unlisted), "{said}");
 }
 
 #[gpui_kit::test]

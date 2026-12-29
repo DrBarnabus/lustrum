@@ -814,6 +814,14 @@ async fn an_empty_day_leads_back_to_the_last_30_days(cx: &mut TestAppContext) {
     );
     assert_eq!(app.names_of(Role::Table, |_| true), Vec::<String>::new());
 
+    change(app, |chosen| chosen.hours = vec![15.try_into().unwrap()]);
+    serve_nothing(app);
+    let said = app.names_of(Role::Status, |_| true).remove(0);
+    assert!(said.starts_with("No session passes the filters."), "{said}");
+    assert!(!said.contains("working"), "without active time, nobody was: {said}");
+    change(app, |chosen| chosen.hours.clear());
+    serve_nothing(app);
+
     app.click("Show the last 30 days");
     assert_eq!(chosen(app), Chosen::default());
     serve(app, &Made::default());

@@ -901,7 +901,7 @@ struct WayOut(Data);
 impl Render for WayOut {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = self.0.filter.read(cx).filter().cloned();
-        let way_out = filter.map(|filter| nothing_passes(&self.0, &filter, true, cx));
+        let way_out = filter.map(|filter| nothing_passes(&self.0, &filter, Lacking::Sessions, true, cx));
         div().children(way_out)
     }
 }
@@ -983,6 +983,6 @@ struct NothingRecorded(Data);
 impl Render for NothingRecorded {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = self.0.filter.read(cx).filter().cloned();
-        div().children(filter.map(|filter| nothing_passes(&self.0, &filter, false, cx)))
+        div().children(filter.map(|filter| nothing_passes(&self.0, &filter, Lacking::Sessions, false, cx)))
     }
 }

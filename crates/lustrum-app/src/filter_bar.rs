@@ -23,7 +23,7 @@ use lustrum_model::{
 };
 
 pub use conditions::{Condition, Named, Names, Value, name_of};
-pub use way_out::nothing_passes;
+pub use way_out::{Lacking, nothing_passes};
 
 use crate::{
     data::{AskFilterOptions, AskProjects, Content, Data, Dates, KeptReport, Panel, Place, Question},

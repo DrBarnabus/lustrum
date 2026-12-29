@@ -17,7 +17,7 @@ use lustrum_model::{Direction, Filter, SessionColumn, SessionKey, SessionPage, S
 
 use crate::{
     data::{Chosen, Content, Data, FilterChanged, Panel, Place, Trouble},
-    filter_bar::nothing_passes,
+    filter_bar::{Lacking, nothing_passes},
     navigation::{Page, SessionsOrdered},
     panel_view::{DIMMED, panel_view, trouble_line},
     ui::{ActiveColours, RowScroll, TextStyles, size, virtual_rows},
@@ -349,7 +349,8 @@ impl SessionsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if value.total == 0 {
-            return nothing_passes(&self.data, &question.filter, value.period.is_some(), cx);
+            let has_history = value.period.is_some();
+            return nothing_passes(&self.data, &question.filter, Lacking::Sessions, has_history, cx);
         }
         let total = value.total as usize;
         self.follow_view(question, value, has_failed, cx);

@@ -20,7 +20,7 @@ use crate::{
     },
     data::{AskOverview, Chosen, Content, Data, Panel, Place, Trouble},
     data_colours::ColourPlaces,
-    filter_bar::nothing_passes,
+    filter_bar::{Lacking, nothing_passes},
     navigation::{Navigation, Page},
     panel_view::{DIMMED, panel_view, trouble_line},
     ui::{
@@ -480,8 +480,10 @@ impl Render for Numbers {
                 trouble,
                 ..
             } => {
-                let nothing =
-                    is_empty(value).then(|| nothing_passes(&self.data, &question.filter, value.period.is_some(), cx));
+                let nothing = is_empty(value).then(|| {
+                    let has_history = value.period.is_some();
+                    nothing_passes(&self.data, &question.filter, Lacking::SessionsAndWork, has_history, cx)
+                });
                 (is_dimmed, trouble.cloned(), nothing)
             }
             Content::Nothing { .. } | Content::Failed(_) => {

@@ -11,11 +11,19 @@ use crate::{
     ui::{Button, Icon, Message},
 };
 
+/// What an empty answer rules out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lacking {
+    /// One can still have gone on working without starting a message.
+    Sessions,
+    SessionsAndWork,
+}
+
 /// Takes the place of what a page shows if the filter lets nothing through. It says what holds, and offers to drop it.
 ///
 /// `asked` is the filter that the empty answer was given to, which the one that holds by now need not be.
 /// `has_history` is whether that answer had a period, without which nothing has been recorded at all.
-pub fn nothing_passes(data: &Data, asked: &Filter, has_history: bool, cx: &App) -> AnyElement {
+pub fn nothing_passes(data: &Data, asked: &Filter, lacking: Lacking, has_history: bool, cx: &App) -> AnyElement {
     let chosen = conditions_of(asked);
     let sources = source_names(data, cx);
     let names = Names {
@@ -52,9 +60,14 @@ pub fn nothing_passes(data: &Data, asked: &Filter, has_history: bool, cx: &App) 
             "The status at the foot of the navigation says what Lustrum reads.".to_owned(),
         )
     } else if is_narrowed {
+        let unlisted = if lacking == Lacking::Sessions && !asked.hours.is_empty() {
+            " A session that only went on working then, for example on a long command, isn't listed."
+        } else {
+            ""
+        };
         (
             "No session passes the filters",
-            format!("{range}. {}.", conditions.join(". ")),
+            format!("{range}. {}.{unlisted}", conditions.join(". ")),
         )
     } else if is_one_day {
         (
