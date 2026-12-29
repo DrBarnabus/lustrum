@@ -4,8 +4,8 @@
 //! `without-prices`, `single-day` or `nothing`, it draws only the charts of the Overview, with made-up numbers.
 //!
 //! Otherwise, a made-up service answers. `session` begins on the page of a session, and `importing`, `unwell`, `away` and
-//! `updated` are states of the service. With `own`, it is the real one of the folder in `LUSTRUM_HOME`, which has to be
-//! set, and `lustrumd` has to be beside this program.
+//! `updated` are states of the service. `many` gives it 20,000 sessions, and `wide` gives them long numbers. With `own`,
+//! it is the real one of the folder in `LUSTRUM_HOME`, which has to be set, and `lustrumd` has to be beside this program.
 //!
 //! ```sh
 //! printf 'resize 1360 960\nappearance dark\nkey tab\nscreenshot target/dark.png\n' \

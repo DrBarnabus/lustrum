@@ -2,6 +2,7 @@
 
 #[path = "../../../lustrum-format/src/problems/healthy.rs"]
 mod healthy;
+mod sessions;
 
 use std::{env, future, sync::Arc};
 
@@ -38,8 +39,14 @@ pub fn surroundings(arguments: &[String]) -> Surroundings {
         } else {
             well()
         };
+        let session_count = if is_given("many") { 20_000 } else { 15 };
+        let is_wide_wanted = is_given("wide");
         Arc::new(move || {
-            let service = Arc::new(MadeUp { status: status.clone() });
+            let service = Arc::new(MadeUp {
+                status: status.clone(),
+                session_count,
+                is_wide: is_wide_wanted,
+            });
             Box::pin(future::ready(Ok(service as Arc<dyn Link>)))
         })
     };
@@ -56,6 +63,8 @@ pub fn surroundings(arguments: &[String]) -> Surroundings {
 
 struct MadeUp {
     status: ServiceStatus,
+    session_count: usize,
+    is_wide: bool,
 }
 
 impl Link for MadeUp {
@@ -66,6 +75,7 @@ impl Link for MadeUp {
     fn ask(&self, request: Request, _: &str) -> Answering {
         let value = match request {
             Request::Status => Answer::Status(Box::new(self.status.clone())),
+            Request::Sessions(request) => Answer::Sessions(sessions::page(&request, self.session_count, self.is_wide)),
             _ => return Box::pin(future::pending()),
         };
         let freshness = FRESHNESS;
