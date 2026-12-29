@@ -145,15 +145,17 @@ impl App {
 #[gpui_kit::test]
 async fn every_condition_has_a_chip_that_the_keyboard_removes(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
-    app.with_names();
+    let mut projects = some_projects();
+    projects[0] = project("/work/checkouts/tw", "tidewater");
+    app.give_names(&projects, &options(branches(&["main", "tides"])));
     app.change(|chosen| {
-        chosen.projects = vec![key("/work/tidewater"), key("/work/lantern-api"), None];
+        chosen.projects = vec![key("/work/checkouts/tw"), key("/work/lantern-api"), None];
         chosen.models = vec![None];
         chosen.branches = vec![Some("main".to_owned())];
         chosen.worktrees = vec![Some("/work/tidewater/trees/import".to_owned())];
         chosen.sources = vec!["wsl".to_owned()];
         chosen.weekdays = vec![Weekday::Tuesday];
-        chosen.hours = vec![Hour::try_from(14).unwrap()];
+        chosen.hours = vec![Hour::try_from(14).unwrap(), Hour::try_from(9).unwrap()];
         chosen.threads = vec![ThreadKind::SubagentType(None), ThreadKind::MainThread];
     });
     let chips = [
@@ -163,7 +165,7 @@ async fn every_condition_has_a_chip_that_the_keyboard_removes(cx: &mut TestAppCo
         ("Worktree: import, 1 chosen", "Remove the worktree filter"),
         ("Source: wsl, 1 chosen", "Remove the source filter"),
         ("Weekday: Tuesday, 1 chosen", "Remove the weekday filter"),
-        ("Hour: 14:00 to 15:00, 1 chosen", "Remove the hour filter"),
+        ("Hour: 09:00 to 10:00 and 1 more, 2 chosen", "Remove the hour filter"),
         (
             "Subagent type: Type not known and 1 more, 2 chosen",
             "Remove the subagent type filter",
@@ -198,6 +200,7 @@ async fn a_condition_is_added_and_changed_by_keyboard_and_is_there_after_a_resta
     app.open_menu_of("Project");
     app.with_names();
     assert_eq!(app.menu_name().as_deref(), Some("Project, 0 chosen"));
+    assert_eq!(app.focused().as_deref(), Some("Find a project"));
     app.press("enter");
     app.press("down");
     app.press("down");
