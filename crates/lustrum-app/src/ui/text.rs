@@ -45,7 +45,6 @@ pub trait TextStyles: Styled {
     }
 
     /// The headline numbers of a session.
-    #[expect(dead_code)]
     fn session_headline(self) -> Self {
         self.text_size(px(20.)).line_height(px(28.)).strong()
     }

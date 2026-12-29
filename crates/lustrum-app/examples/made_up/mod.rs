@@ -9,9 +9,9 @@
 use std::ops::Range;
 
 use lustrum_model::{
-    CLAUDE_CODE, CompactionDetail, ContextSize, Cost, FirstOf, Outcome, SessionDetail, SessionKey, SessionRow,
-    StartedBy, ThreadDetail, ThreadId, TimeSpan, Timestamp, Tokens, Tool, ToolCallDetail, ToolKind, ToolRow,
-    ToolTotals, TurnDetail, Usage,
+    CLAUDE_CODE, CompactionDetail, ContextSize, Cost, Evidence, Finding, FirstOf, Involved, Outcome, Project,
+    ResultSizes, SessionDetail, SessionKey, SessionRow, StartedBy, ThreadDetail, ThreadId, TimeSpan, Timestamp, Tokens,
+    Tool, ToolCallDetail, ToolKind, ToolRow, ToolTime, ToolTotals, TranscriptLocation, TurnDetail, Usage,
 };
 use rand_xoshiro::{
     Xoshiro256PlusPlus,
@@ -582,4 +582,206 @@ pub fn largest() -> SessionDetail {
     main.tool_calls.sort_by_key(|call| call.started_at);
     assert_eq!(count(&threads), MOST_LISTED);
     session(threads)
+}
+
+fn tool_row(name: &str, kind: ToolKind, calls: u64, failed: u64, milliseconds: [u64; 3], bytes: u64) -> ToolRow {
+    let [p50_ms, p95_ms, total_ms] = milliseconds;
+    ToolRow {
+        tool: Tool {
+            name: name.to_owned(),
+            kind,
+            mcp_server: None,
+        },
+        totals: ToolTotals {
+            calls,
+            succeeded: calls - failed,
+            failed,
+            denied: 0,
+            time: Some(ToolTime {
+                total_ms,
+                p50_ms,
+                p95_ms,
+                exactly_timed_calls: calls,
+            }),
+            results: Some(ResultSizes {
+                total_bytes: bytes,
+                largest_bytes: bytes / 4,
+            }),
+        },
+    }
+}
+
+fn finding(session: &SessionDetail, evidence: Evidence, times: &[Timestamp], avoidable_cents: Option<u64>) -> Finding {
+    let involved = times.iter().map(|at| {
+        let calls = &session.threads[0].tool_calls;
+        let call = calls.iter().find(|call| call.started_at == *at);
+        let compaction = session.threads[0]
+            .compactions
+            .iter()
+            .find(|compaction| compaction.occurred_at == *at);
+        let id = call
+            .map(|call| &call.id)
+            .or(compaction.map(|compaction| &compaction.id));
+        Involved {
+            thread: ThreadId::Main,
+            id: id.map_or_else(|| "message".to_owned(), Clone::clone),
+            occurred_at: *at,
+        }
+    });
+    let whole_session = matches!(evidence, Evidence::ContextPressure { .. });
+    Finding {
+        session: session.summary.session.clone(),
+        thread: (!whole_session).then_some(ThreadId::Main),
+        evidence,
+        first_at: times[0],
+        last_at: times[times.len() - 1],
+        involved: involved.collect(),
+        avoidable_nanodollars: avoidable_cents.map(|cents| cents * CENT),
+    }
+}
+
+fn found(findings: Vec<Finding>) -> FirstOf<Finding> {
+    FirstOf {
+        total: findings.len() as u64,
+        first: findings,
+    }
+}
+
+fn project(name: &str) -> Project {
+    Project {
+        root_path: format!("/home/dev/{name}"),
+        host: None,
+        display_name: name.to_owned(),
+    }
+}
+
+fn tokens(total: u64, cache_hit_per_mille: u64) -> Tokens {
+    let output = total / 100;
+    let cache_read = (total - output) * cache_hit_per_mille / 1000;
+    Tokens {
+        input: total - output - cache_read,
+        output,
+        cache_read,
+        ..Tokens::default()
+    }
+}
+
+/// [`afternoon`] with the numbers that its page shows.
+pub fn afternoon_page() -> SessionDetail {
+    let mut session = afternoon();
+    session.summary.project = Some(project("tidewater"));
+    session.summary.started_at = Some(at((14, 2, 5)));
+    session.ended_at = Some(at((14, 57, 15)));
+    session.summary.active_ms = 3_085_000;
+    session.summary.usage.tokens = tokens(28_700_000, 964);
+    session.summary.tool_calls = 395;
+    session.summary.failed_tool_calls = 9;
+    session.combined_subagent_ms = 2_146_000;
+    session.unattributed_nanodollars = Some(29 * CENT as i64);
+    session.context_tokens = Some(59_000);
+    session.transcript = Some(TranscriptLocation {
+        source: "windows".to_owned(),
+        path: "made-up.jsonl".to_owned(),
+        expired: false,
+    });
+    for (thread, active_ms) in session.threads[1..]
+        .iter_mut()
+        .zip([270_000, 186_000, 490_000, 830_000, 370_000])
+    {
+        thread.active_ms = active_ms;
+    }
+    session.tools = vec![
+        tool_row("Read", ToolKind::FileRead, 136, 0, [130, 270, 19_500], 1_400_000),
+        tool_row("Grep", ToolKind::Search, 88, 0, [370, 820, 35_700], 333_000),
+        tool_row("Bash", ToolKind::Shell, 74, 5, [770, 47_200, 701_000], 343_000),
+        tool_row("Edit", ToolKind::FileEdit, 59, 4, [180, 370, 11_900], 42_000),
+        tool_row("Write", ToolKind::FileEdit, 16, 0, [160, 300, 2_340], 2_600),
+        tool_row("Glob", ToolKind::Search, 10, 0, [190, 440, 2_380], 19_000),
+        tool_row("TodoWrite", ToolKind::Other, 7, 0, [20, 20, 130], 900),
+        tool_row("Agent", ToolKind::Subagent, 5, 0, [100, 100, 500], 1_000),
+    ];
+    let low_cache = Evidence::LowCacheHit {
+        messages: 1,
+        cache_read_tokens: 10_000,
+        uncached_tokens: 150_000,
+    };
+    let failures = Evidence::RepeatedFailure {
+        tool: "Bash".to_owned(),
+        descriptor: Some("cargo test".to_owned()),
+        failures: 3,
+    };
+    let pressure = Evidence::ContextPressure {
+        compactions: 2,
+        in_subagents: 0,
+        largest_tokens_before: Some(168_000),
+    };
+    let slow = Evidence::SlowTool {
+        tool: "Bash".to_owned(),
+        descriptor: Some("cargo build".to_owned()),
+        calls: 1,
+        longest_ms: 168_000,
+        total_ms: 168_000,
+    };
+    session.findings = found(vec![
+        finding(&session, low_cache, &[at((14, 38, 0))], Some(68)),
+        finding(
+            &session,
+            failures,
+            &[at((14, 31, 2)), at((14, 33, 12)), at((14, 34, 50))],
+            None,
+        ),
+        finding(&session, pressure, &[at((14, 29, 37)), at((14, 48, 48))], None),
+        finding(&session, slow, &[at((14, 23, 9))], None),
+    ]);
+    session
+}
+
+/// [`many_subagents`] with the numbers that its page shows.
+pub fn many_subagents_page() -> SessionDetail {
+    let mut session = many_subagents();
+    session.summary.title = Some("Move the handbook to the new page format".to_owned());
+    session.summary.project = Some(project("harbour-docs"));
+    session.summary.branches = vec!["feat/page-format".to_owned()];
+    session.summary.started_at = Some(at((9, 12, 30)));
+    session.ended_at = Some(at((12, 39, 30)));
+    session.client_version = Some("2.1.355".to_owned());
+    session.summary.active_ms = 11_760_000;
+    session.summary.usage.tokens = tokens(121_000_000, 965);
+    session.combined_subagent_ms = session.threads[1..].iter().map(|thread| thread.active_ms).sum();
+    session.context_tokens = Some(132_000);
+    let spawns: Vec<_> = session.threads[1..]
+        .iter()
+        .filter_map(|agent| agent.started_at)
+        .enumerate()
+        .map(|(number, at)| call(format!("spawn-{number}"), "Agent", at..at + 100))
+        .collect();
+    let main = &mut session.threads[0].tool_calls;
+    main.extend(spawns);
+    main.sort_by_key(|call| call.started_at);
+    let calls: Vec<_> = session.threads.iter().flat_map(|thread| &thread.tool_calls).collect();
+    let all = ToolTotals::of(calls.iter().copied());
+    session.summary.tool_calls = all.calls;
+    session.summary.failed_tool_calls = all.failed;
+    for row in &mut session.tools {
+        row.totals = ToolTotals::of(calls.iter().copied().filter(|call| call.tool == row.tool.name));
+    }
+    session.tools.sort_by_key(|row| std::cmp::Reverse(row.totals.calls));
+    session
+}
+
+/// A session of which nothing is known but that it spent some tokens, and whose transcript has expired.
+pub fn unknown_page() -> SessionDetail {
+    let mut session = session(vec![thread(ThreadId::Main)]);
+    session.summary.title = None;
+    session.summary.branches.clear();
+    session.summary.usage = usage(None);
+    session.summary.usage.cost.unpriced_tokens = 12_300;
+    session.client_version = None;
+    session.tools.clear();
+    session.transcript = Some(TranscriptLocation {
+        source: "windows".to_owned(),
+        path: "made-up.jsonl".to_owned(),
+        expired: true,
+    });
+    session
 }

@@ -1,28 +1,174 @@
-use gpui_kit::{Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, px};
-use lustrum_model::SessionKey;
+#[cfg(test)]
+mod tests;
+mod words;
+
+use std::{path::Path, rc::Rc, sync::Arc};
+
+use gpui_kit::{
+    App, AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
+    ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window, actions, component::scroll::Scrollbar, div, point, prelude::FluentBuilder, px,
+};
+use jiff::tz::TimeZone;
+use lustrum_model::{SessionDetail, SessionKey, Timestamp};
 
 use crate::{
     navigation::{GoBack, Navigation},
-    ui::{Button, Icon, top_bar},
+    timeline::{ModelColours, Timeline, models_by_cost},
+    ui::{ActiveColours, Button, HoverText, Icon, TextStyles, scroll_on_focus, size, top_bar},
 };
+use words::{Fact, Headline};
+
+/// From this width of the page on, the headline numbers are in one row.
+const LEAST_WIDTH_FOR_ONE_ROW: f32 = 1040.;
+
+actions!(lustrum, [ScrollUp, ScrollDown]);
+
+/// What stays in view from before `Page Up` or `Page Down`.
+const KEPT_IN_VIEW: Pixels = px(40.);
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("pageup", ScrollUp, None),
+        KeyBinding::new("pagedown", ScrollDown, None),
+    ]);
+}
+
+/// Lets the keys that scroll the page reach it from everywhere in `element`, which has to contain whatever has the
+/// focus there.
+pub(crate) fn with_scroll_keys<E: InteractiveElement>(page: &Entity<SessionPage>, element: E) -> E {
+    let (up, down) = (page.clone(), page.clone());
+    element
+        .on_action(move |_: &ScrollUp, _, cx| up.update(cx, |page, cx| page.scroll_by_page(1., cx)))
+        .on_action(move |_: &ScrollDown, _, cx| down.update(cx, |page, cx| page.scroll_by_page(-1., cx)))
+}
+
+type Reveal = Rc<dyn Fn(&Path, &mut App)>;
 
 pub struct SessionPage {
     session: SessionKey,
     navigation: Entity<Navigation>,
+    shown: Option<Shown>,
+    scroll: ScrollHandle,
+    timeline_focus: FocusHandle,
+    bar_focus: FocusHandle,
+    had_bar_focus: bool,
+    is_out_of_reach: bool,
+    reveal: Reveal,
+}
+
+struct Shown {
+    detail: Arc<SessionDetail>,
+    now: Option<Timestamp>,
+    timeline: Entity<Timeline>,
+    /// The place of each is that of its colour, so it never changes while the page is open.
+    models: Vec<String>,
+    model_colours: ModelColours,
+    zone: TimeZone,
 }
 
 impl SessionPage {
-    pub fn new(session: SessionKey, navigation: Entity<Navigation>) -> Self {
-        Self { session, navigation }
+    pub fn new(session: SessionKey, navigation: Entity<Navigation>, cx: &mut Context<Self>) -> Self {
+        Self {
+            session,
+            navigation,
+            shown: None,
+            scroll: ScrollHandle::new(),
+            timeline_focus: cx.focus_handle(),
+            bar_focus: cx.focus_handle(),
+            had_bar_focus: false,
+            is_out_of_reach: false,
+            reveal: Rc::new(|path, cx| cx.reveal_path(path)),
+        }
     }
 
     pub fn session(&self) -> &SessionKey {
         &self.session
     }
-}
 
-impl Render for SessionPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn timeline(&self) -> Option<&Entity<Timeline>> {
+        self.shown.as_ref().map(|shown| &shown.timeline)
+    }
+
+    /// Shows the session, or a newer state of it. `now` is given while it runs, and times are written in `zone`.
+    pub fn show(&mut self, detail: Arc<SessionDetail>, now: Option<Timestamp>, zone: TimeZone, cx: &mut Context<Self>) {
+        match &mut self.shown {
+            Some(shown) => {
+                let path =
+                    |detail: &SessionDetail| detail.transcript.as_ref().map(|transcript| transcript.path.clone());
+                if path(&shown.detail) != path(&detail) {
+                    self.is_out_of_reach = false;
+                }
+                add_models(&mut shown.models, &detail);
+                let model_colours = colours_in_order(&shown.models);
+                shown.timeline.update(cx, |timeline, cx| {
+                    timeline.set_zone(zone.clone(), cx);
+                    timeline.set_session(detail.clone(), now, cx);
+                    timeline.set_model_colours(model_colours.clone(), cx);
+                });
+                shown.detail = detail;
+                shown.now = now;
+                shown.model_colours = model_colours;
+                shown.zone = zone;
+            }
+            None => {
+                let mut models = Vec::new();
+                add_models(&mut models, &detail);
+                let model_colours = colours_in_order(&models);
+                let timeline = cx.new(|cx| Timeline::new(detail.clone(), now, model_colours.clone(), zone.clone(), cx));
+                self.shown = Some(Shown {
+                    detail,
+                    now,
+                    timeline,
+                    models,
+                    model_colours,
+                    zone,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn scroll_by_page(&mut self, pages: f32, cx: &mut Context<Self>) {
+        let step = (self.scroll.bounds().size.height - KEPT_IN_VIEW).max(KEPT_IN_VIEW);
+        let lowest = -self.scroll.max_offset().y;
+        let offset = self.scroll.offset();
+        let y = (offset.y + step * pages).max(lowest).min(px(0.));
+        self.scroll.set_offset(point(offset.x, y));
+        cx.notify();
+    }
+
+    /// The top of the page comes into view with the bar above it.
+    fn follow_focus_to_bar(&mut self, window: &Window, cx: &App) {
+        let has_focus = self.bar_focus.contains_focused(window, cx);
+        if has_focus && !self.had_bar_focus && window.last_input_was_keyboard() {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        self.had_bar_focus = has_focus;
+    }
+
+    /// Looks for the file first, because showing one that isn't there fails with a log message that names it.
+    fn show_transcript(&mut self, path: String, cx: &mut Context<Self>) {
+        let found = cx.background_spawn(async move {
+            let exists = Path::new(&path).try_exists().unwrap_or(false);
+            (path, exists)
+        });
+        cx.spawn(async move |page, cx| {
+            let (path, exists) = found.await;
+            page.update(cx, |page, cx| {
+                page.is_out_of_reach = !exists;
+                if exists {
+                    (page.reveal)(Path::new(&path), cx);
+                } else {
+                    tracing::debug!(path, "the transcript file can't be reached");
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let page = self.navigation.read(cx).page().name();
         let navigation = self.navigation.clone();
         let back = Button::new("back", page.clone(), move |_, _, cx| {
@@ -32,10 +178,204 @@ impl Render for SessionPage {
         .name(format!("Back to {page}"))
         .shortcut_of(GoBack)
         .quiet();
+        let title = self.shown.as_ref().map(|shown| {
+            let title = words::title(&shown.detail);
+            div()
+                .id("title")
+                .test_support()
+                .role(Role::Heading)
+                .aria_label(title.clone())
+                .min_w_0()
+                .truncate()
+                .strong()
+                .hover_text(title.clone())
+                .child(title)
+        });
+        top_bar(cx)
+            .pl(px(16.))
+            .gap(px(6.))
+            .child(back)
+            .children(title)
+            .child(div().flex_1())
+            .children(self.transcript(cx))
+    }
+
+    fn transcript(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let shown = self.shown.as_ref()?;
+        let quiet = cx.colours().quiet_text;
+        let words = |id: &'static str, text: &'static str| {
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Status)
+                .aria_label(text)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .text_color(quiet)
+                .child(text)
+        };
+        Some(match &shown.detail.transcript {
+            None => words("no-transcript", "No transcript file is known").into_any_element(),
+            Some(transcript) if transcript.expired => words("expired", "Transcript has expired")
+                .child(Icon::Folder.with_size(px(14.)))
+                .flex_row_reverse()
+                .hover_text("It has gone from its folder. What was read from it is kept.")
+                .into_any_element(),
+            Some(transcript) => {
+                let path = transcript.path.clone();
+                let show = cx.listener(move |page, _, _, cx| page.show_transcript(path.clone(), cx));
+                let note = self
+                    .is_out_of_reach
+                    .then(|| words("out-of-reach", "The file can't be reached from here"));
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(note)
+                    .child(Button::new("transcript", "Show transcript file", show).icon(Icon::Folder))
+                    .into_any_element()
+            }
+        })
+    }
+
+    fn summary(shown: &Shown, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let quiet = cx.colours().quiet_text;
+        let facts = words::facts(&shown.detail, shown.now, &shown.zone);
+        let facts = facts.into_iter().enumerate().map(|(place, fact)| {
+            let (text, name, is_project, is_branch) = match fact {
+                Fact::Project(text) => (text.clone(), format!("Project: {text}"), true, false),
+                Fact::Branch(text) => (text.clone(), format!("Branch: {text}"), false, true),
+                Fact::Other(text) => (text.clone(), text, false, false),
+            };
+            let name = if text.ends_with("not known") {
+                text.clone()
+            } else {
+                name
+            };
+            let text = SharedString::from(text);
+            div()
+                .id(("fact", place))
+                .test_support()
+                .role(Role::Label)
+                .aria_label(name)
+                .max_w_full()
+                .truncate()
+                .when(!is_project, |fact| fact.text_color(quiet))
+                .when(is_branch, TextStyles::distinct_letters)
+                .hover_text(text.clone())
+                .child(text)
+        });
+        let columns = if window.viewport_size().width - size::NAVIGATION_WIDTH >= px(LEAST_WIDTH_FOR_ONE_ROW) {
+            7
+        } else {
+            4
+        };
+        let headlines = words::headlines(&shown.detail);
         div()
             .flex()
             .flex_col()
-            .size_full()
-            .child(top_bar(cx).pl(px(16.)).child(back))
+            .flex_none()
+            .gap(px(12.))
+            .child(div().flex().flex_wrap().gap_x(px(20.)).children(facts))
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(columns)
+                    .gap_x(px(16.))
+                    .gap_y(px(12.))
+                    .children(headlines.into_iter().map(|headline| number(headline, cx))),
+            )
+    }
+}
+
+/// Adds those that are new, the most costly first.
+fn add_models(models: &mut Vec<String>, session: &SessionDetail) {
+    for model in models_by_cost(&session.threads) {
+        if !models.iter().any(|known| known == model) {
+            models.push(model.to_owned());
+        }
+    }
+}
+
+fn colours_in_order(models: &[String]) -> ModelColours {
+    let models = models.to_vec();
+    Rc::new(move |model| models.iter().position(|known| known == model))
+}
+
+fn said<T: Into<SharedString>>(text: T) -> impl IntoElement + Styled + use<T> {
+    let text = text.into();
+    div()
+        .id(ElementId::Name(text.clone()))
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .child(text)
+        .test_support()
+}
+
+fn number(headline: Headline, cx: &App) -> impl IntoElement + use<> {
+    let quiet = cx.colours().quiet_text;
+    let mut name = format!("{}: {}", headline.label, headline.value);
+    if !headline.second.is_empty() {
+        name = format!("{name}. {}", headline.second);
+    }
+    if !headline.exact.is_empty() {
+        name = format!("{name}. Exactly {}", headline.exact);
+    }
+    div()
+        .id(headline.label)
+        .test_support()
+        .role(Role::Group)
+        .aria_label(name)
+        .min_w_0()
+        .when(!headline.exact.is_empty(), |number| number.hover_text(headline.exact))
+        .child(div().label().text_color(quiet).child(headline.label))
+        .child(div().session_headline().tabular_figures().child(headline.value))
+        .child(div().label().text_color(quiet).child(headline.second))
+}
+
+impl Render for SessionPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_focus_to_bar(window, cx);
+        let bar = div().flex_none().track_focus(&self.bar_focus).child(self.bar(cx));
+        let content = self.shown.as_ref().map(|shown| {
+            let summary = Self::summary(shown, window, cx);
+            // Without any time, the timeline would have to make some up.
+            let timeline = if shown.detail.summary.started_at.is_none() {
+                div()
+                    .flex_none()
+                    .child(said("No times are known").text_color(cx.colours().quiet_text))
+            } else {
+                div()
+                    .relative()
+                    .flex_none()
+                    .track_focus(&self.timeline_focus)
+                    .child(shown.timeline.clone())
+                    .child(scroll_on_focus(&self.timeline_focus, &self.scroll, window, cx))
+            };
+            let scrolled = div()
+                .id("session-scroll")
+                .test_support()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(20.))
+                .px(size::PAGE_PADDING)
+                .py(px(20.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(summary)
+                .child(timeline);
+            let scrollbar = Scrollbar::vertical(&self.scroll).id("session-scrollbar");
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(scrolled)
+                .child(div().absolute().inset_0().child(scrollbar))
+        });
+        div().flex().flex_col().size_full().child(bar).children(content)
     }
 }

@@ -10,4 +10,5 @@ mod sessions;
 
 pub use overview::OverviewPage;
 pub use session::SessionPage;
+pub(crate) use session::{bind_keys, with_scroll_keys};
 pub use sessions::SessionsPage;

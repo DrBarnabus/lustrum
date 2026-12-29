@@ -3,17 +3,21 @@
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
     Role, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle, Window, div, px,
 };
-use lustrum_model::SessionKey;
+use jiff::tz::TimeZone;
+use lustrum_model::{SessionDetail, SessionKey, Timestamp};
 
 use crate::{
     data::Data,
     navigation::{GoBack, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
-    pages::{OverviewPage, SessionPage, SessionsPage},
+    pages::{OverviewPage, SessionPage, SessionsPage, with_scroll_keys},
     status_item::StatusItem,
+    timeline::with_keys_of,
     ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, top_bar},
 };
 
@@ -21,7 +25,7 @@ pub struct Frame {
     data: Data,
     overview: AnyView,
     sessions: AnyView,
-    session: Option<Entity<SessionPage>>,
+    pub(crate) session: Option<Entity<SessionPage>>,
     status: Entity<StatusItem>,
     /// Has the focus while nothing in the page does, so that the keys keep working.
     page_focus: FocusHandle,
@@ -76,6 +80,21 @@ impl Frame {
         cx.notify();
     }
 
+    /// Gives the page of the session that is open what it shows. Does nothing if another session is open, or none.
+    pub fn show_session(
+        &mut self,
+        detail: Arc<SessionDetail>,
+        now: Option<Timestamp>,
+        zone: TimeZone,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = &self.session else { return };
+        if *page.read(cx).session() == detail.summary.session {
+            page.update(cx, |page, cx| page.show(detail, now, zone, cx));
+            cx.notify();
+        }
+    }
+
     fn follow_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.data.navigation.read(cx).session().cloned();
         match session {
@@ -85,7 +104,7 @@ impl Frame {
                     self.opened_from = window.focused(cx).map(|focus| focus.downgrade());
                 }
                 let navigation = self.data.navigation.clone();
-                self.session = Some(cx.new(|_| SessionPage::new(session, navigation)));
+                self.session = Some(cx.new(|cx| SessionPage::new(session, navigation, cx)));
                 self.page_focus.focus(window, cx);
             }
             None if self.session.take().is_some() => {
@@ -163,7 +182,11 @@ impl Frame {
                 Page::Sessions => content.child(self.sessions.clone()),
             });
         };
-        area.aria_label("Session").child(session.clone())
+        let area = with_scroll_keys(session, area.aria_label("Session").child(session.clone()));
+        match session.read(cx).timeline() {
+            Some(timeline) => with_keys_of(timeline, area),
+            None => area,
+        }
     }
 }
 

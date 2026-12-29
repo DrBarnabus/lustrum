@@ -14,6 +14,7 @@ mod navigation_list;
 mod pop_up;
 mod scroll_area;
 mod scroll_into_view;
+mod scroll_on_focus;
 pub mod size;
 mod switch;
 mod text;
@@ -37,6 +38,7 @@ pub use pop_up::PopUp;
 #[cfg_attr(not(test), expect(unused_imports))]
 pub use scroll_area::scroll_area;
 pub use scroll_into_view::ScrollIntoView;
+pub use scroll_on_focus::scroll_on_focus;
 pub use switch::Switch;
 pub use text::TextStyles;
 pub use theme::{follow_system, init};

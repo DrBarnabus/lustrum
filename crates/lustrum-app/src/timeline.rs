@@ -6,7 +6,7 @@ mod lanes;
 mod layout;
 #[cfg(test)]
 #[path = "../examples/made_up/mod.rs"]
-mod made_up;
+pub(crate) mod made_up;
 mod marks;
 mod neighbours;
 mod pointer;
@@ -32,8 +32,10 @@ use jiff::tz::TimeZone;
 use lustrum_model::{Involved, Rule, SessionDetail, ThreadId, Timestamp};
 
 use crate::{navigation::main_modifier, ui::hover::Hover};
+pub(crate) use details::clock;
 pub use drawing::ModelColours;
 use lanes::{Lanes, MOST_WITH_OWN_LANE};
+pub(crate) use layout::models_by_cost;
 use layout::{Item, Layout, Unlisted};
 use neighbours::{Across, InTime};
 use pointer::Hit;
@@ -352,6 +354,11 @@ impl Timeline {
         if self.selected.is_none() && self.selection.take().is_some() {
             cx.emit(SelectionChanged(None));
         }
+        cx.notify();
+    }
+
+    pub(crate) fn set_zone(&mut self, zone: TimeZone, cx: &mut Context<Self>) {
+        self.zone = zone;
         cx.notify();
     }
 
