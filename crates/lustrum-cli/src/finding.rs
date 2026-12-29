@@ -1,6 +1,7 @@
 //! How a finding is written, as text and as JSON.
 
 use jiff::tz::TimeZone;
+use lustrum_format::counted;
 use lustrum_model::{self as model, Evidence, Rule, ThreadId};
 use serde::Serialize;
 
@@ -235,7 +236,7 @@ impl Findings {
                 (false, false) => "; a shorter period or a filter shows others",
                 (false, true) => "",
             };
-            format!("({omitted} more {what}{place}{way})")
+            format!("({} more {what}{place}{way})", format::exact_count(omitted))
         });
         self.end_blocks(left_out, &mut blocks);
         blocks
@@ -414,6 +415,7 @@ fn in_words(evidence: &Evidence) -> String {
             failures,
         } => {
             let call_of = call(tool, descriptor);
+            let failures = format::exact_count(*failures);
             // Those that are only alike in that may have been unlike calls, with other successes of the tool between.
             if matches!(Descriptor::of(tool, descriptor.as_deref()), Descriptor::Telling(_)) {
                 format!("{call_of} failed {failures} times in a row")
@@ -433,7 +435,8 @@ fn in_words(evidence: &Evidence) -> String {
             largest_bytes,
             total_bytes,
         } => format!(
-            "{results} large results of {tool}, {} in all, the largest {}",
+            "{} large results of {tool}, {} in all, the largest {}",
+            format::exact_count(*results),
             format::size(*total_bytes),
             format::size(*largest_bytes)
         ),
@@ -441,31 +444,29 @@ fn in_words(evidence: &Evidence) -> String {
             path,
             reads,
             result_bytes,
-        } => format!("`{path}` was read {reads} times, {} each", format::size(*result_bytes)),
+        } => format!(
+            "`{path}` was read {} times, {} each",
+            format::exact_count(*reads),
+            format::size(*result_bytes)
+        ),
         Evidence::LowCacheHit {
             messages,
             cache_read_tokens,
             uncached_tokens,
-        } => {
-            let messages_read = if *messages == 1 {
-                "1 message".to_owned()
-            } else {
-                format!("{messages} messages")
-            };
-            format!(
-                "{messages_read} read {} of {} context tokens from the cache",
-                format::count(*cache_read_tokens),
-                format::count(cache_read_tokens.saturating_add(*uncached_tokens))
-            )
-        }
+        } => format!(
+            "{} read {} of {} context tokens from the cache",
+            counted(*messages, "message"),
+            format::count(*cache_read_tokens),
+            format::count(cache_read_tokens.saturating_add(*uncached_tokens))
+        ),
         Evidence::ContextPressure {
             compactions,
             in_subagents,
             largest_tokens_before,
         } => {
-            let mut words = format!("{compactions} compactions");
+            let mut words = format!("{} compactions", format::exact_count(*compactions));
             if *in_subagents > 0 {
-                words = format!("{words}, {in_subagents} of them in subagents");
+                words = format!("{words}, {} of them in subagents", format::exact_count(*in_subagents));
             }
             if let Some(tokens) = largest_tokens_before {
                 words = format!("{words}, at up to {} tokens", format::count(*tokens));
@@ -486,7 +487,8 @@ fn in_words(evidence: &Evidence) -> String {
             longest_ms,
             total_ms,
         } => format!(
-            "{calls} calls of {} took {} in all, the longest {}",
+            "{} calls of {} took {} in all, the longest {}",
+            format::exact_count(*calls),
             call(tool, descriptor),
             format::duration(*total_ms),
             format::duration(*longest_ms)
@@ -654,6 +656,67 @@ mod tests {
                 line(evidence, cost),
                 format!("- {rule}, main thread, 03-02 10:00 to 03-02 10:02: {words}")
             );
+        }
+    }
+
+    #[test]
+    fn large_numbers_of_things_are_written_in_full() {
+        let tool = "Bash".to_owned();
+        let descriptor = Some("cargo build".to_owned());
+        for (evidence, words) in [
+            (
+                Evidence::RepeatedFailure {
+                    tool: tool.clone(),
+                    descriptor: descriptor.clone(),
+                    failures: 1234,
+                },
+                "Bash `cargo build` failed 1,234 times in a row",
+            ),
+            (
+                Evidence::OversizedResult {
+                    tool: tool.clone(),
+                    results: 1234,
+                    largest_bytes: 340_000,
+                    total_bytes: 500_000_000,
+                },
+                "1,234 large results of Bash, 500 MB in all, the largest 340 KB",
+            ),
+            (
+                Evidence::RepeatedRead {
+                    path: "/srv/pears.rs".to_owned(),
+                    reads: 1234,
+                    result_bytes: 4_200,
+                },
+                "`/srv/pears.rs` was read 1,234 times, 4.2 KB each",
+            ),
+            (
+                Evidence::LowCacheHit {
+                    messages: 1234,
+                    cache_read_tokens: 10_000,
+                    uncached_tokens: 390_000,
+                },
+                "1,234 messages read 10K of 400K context tokens from the cache",
+            ),
+            (
+                Evidence::ContextPressure {
+                    compactions: 2345,
+                    in_subagents: 1234,
+                    largest_tokens_before: None,
+                },
+                "2,345 compactions, 1,234 of them in subagents",
+            ),
+            (
+                Evidence::SlowTool {
+                    tool,
+                    descriptor,
+                    calls: 1234,
+                    longest_ms: 182_000,
+                    total_ms: 310_000,
+                },
+                "1,234 calls of Bash `cargo build` took 5m 10s in all, the longest 3m 2s",
+            ),
+        ] {
+            assert_eq!(in_words(&evidence), words);
         }
     }
 
