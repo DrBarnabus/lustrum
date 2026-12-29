@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use lustrum_format::{branch_name, one_line};
 use lustrum_model::{Group, Project};
 
 pub fn names_of<'a>(groups: impl Iterator<Item = &'a Group> + Clone) -> Vec<String> {
@@ -28,9 +29,13 @@ pub fn names_of<'a>(groups: impl Iterator<Item = &'a Group> + Clone) -> Vec<Stri
         }
         Group::Project(Some(project)) => project.display_name.clone(),
         Group::Project(None) => "Project not known".to_owned(),
-        _ => "Not known".to_owned(),
+        Group::Branch { branch, .. } => branch.as_deref().map_or("Branch not known", branch_name).to_owned(),
+        Group::MainThread => "Main thread".to_owned(),
+        Group::SubagentType(kind) => kind.clone().unwrap_or_else(|| "Type not known".to_owned()),
+        Group::Day(_) | Group::Skill(_) => "Not known".to_owned(),
     };
-    groups.map(name).collect()
+    let names = groups.map(name);
+    names.map(|name| one_line(&name).into_owned()).collect()
 }
 
 #[cfg(test)]
@@ -61,6 +66,35 @@ mod tests {
                 "Project not known"
             ]
         );
-        assert_eq!(names_of([Group::Model(None)].iter()), ["Model not known"]);
+        let unknown = [
+            Group::Model(None),
+            Group::Branch {
+                project: None,
+                branch: None,
+            },
+            Group::SubagentType(None),
+        ];
+        assert_eq!(
+            names_of(unknown.iter()),
+            ["Model not known", "Branch not known", "Type not known"]
+        );
+    }
+
+    #[test]
+    fn a_name_is_on_one_line() {
+        let branch = Group::Branch {
+            project: None,
+            branch: Some("fix\nthe \u{202e}pairing".to_owned()),
+        };
+        assert_eq!(names_of([branch].iter()), ["fix the pairing"]);
+    }
+
+    #[test]
+    fn a_detached_checkout_is_not_called_by_the_name_of_a_branch() {
+        let detached = Group::Branch {
+            project: None,
+            branch: Some("HEAD".to_owned()),
+        };
+        assert_eq!(names_of([detached].iter()), ["detached"]);
     }
 }

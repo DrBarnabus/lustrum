@@ -821,7 +821,7 @@ fn day_words(date: Date) -> String {
     date.strftime("%-d %b %Y").to_string()
 }
 
-fn range_words(dates: DateRange) -> String {
+pub fn range_words(dates: DateRange) -> String {
     match (dates.first, dates.last) {
         (Some(first), Some(last)) if first == last => day_words(first),
         (Some(first), Some(last)) if first.year() == last.year() => {

@@ -1,4 +1,4 @@
-#![allow(dead_code, reason = "no example needs all of them")]
+#![allow(dead_code, unused_imports, reason = "no example needs all of them")]
 #![allow(clippy::expect_used, reason = "it only ever runs with the same made-up numbers")]
 
 mod page;
@@ -102,7 +102,7 @@ struct Choice {
 pub struct Answer {
     choice: Choice,
     request: OverviewRequest,
-    overview: Overview,
+    pub overview: Overview,
 }
 
 #[derive(Default)]
@@ -233,7 +233,7 @@ fn total<'a>(costs: impl IntoIterator<Item = &'a Cost>) -> Cost {
 }
 
 fn path(project: &str) -> String {
-    format!("/home/sam/{project}")
+    format!(r"C:\work\{project}")
 }
 
 fn model(name: &str) -> Group {

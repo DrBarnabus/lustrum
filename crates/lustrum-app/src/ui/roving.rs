@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use gpui_kit::{App, Context, ElementId, Entity, FocusHandle, KeyDownEvent, Window};
+use gpui_kit::{App, Axis, Context, ElementId, Entity, FocusHandle, KeyDownEvent, Window};
 
-/// Makes rows one stop of the Tab key, within which the arrow keys, `Home` and `End` move. The focus of each row
-/// outlasts new rows around it.
+/// Makes rows, or what stands in a row, one stop of the Tab key, within which the arrow keys, `Home` and `End` move. The
+/// focus of each outlasts new ones around it.
 #[derive(Default)]
 pub struct Roving {
     current: Option<ElementId>,
@@ -24,7 +24,8 @@ impl Roving {
         Some(handle.clone().tab_stop(self.current.as_ref() == Some(row)))
     }
 
-    fn arrange(&mut self, rows: &[ElementId], window: &mut Window, cx: &mut Context<Self>) {
+    /// Has to be called before each frame that shows them. If the one with the focus has gone, a neighbour gets it.
+    pub fn arrange(&mut self, rows: &[ElementId], window: &mut Window, cx: &mut Context<Self>) {
         let gone = self.order.iter().position(|row| {
             let is_focused = self.handles.get(row).is_some_and(|handle| handle.is_focused(window));
             is_focused && !rows.contains(row)
@@ -38,6 +39,7 @@ impl Roving {
         if let Some((row, handle)) = heir.and_then(|row| Some((row, self.handles.get(row)?))) {
             handle.focus(window, cx);
             self.current = Some(row.clone());
+            window.on_next_frame(|window, _| window.refresh());
         }
         let focused = self.handles.iter().find(|(_, handle)| handle.is_focused(window));
         if let Some((row, _)) = focused {
@@ -51,6 +53,7 @@ impl Roving {
     pub fn follow_key(
         roving: &Entity<Self>,
         rows: &[ElementId],
+        axis: Axis,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut App,
@@ -63,11 +66,11 @@ impl Roving {
             return;
         };
         let last = rows.len().saturating_sub(1);
-        let to = match event.keystroke.key.as_str() {
-            "up" => at.saturating_sub(1),
-            "down" => (at + 1).min(last),
-            "home" => 0,
-            "end" => last,
+        let to = match (event.keystroke.key.as_str(), axis) {
+            ("up", Axis::Vertical) | ("left", Axis::Horizontal) => at.saturating_sub(1),
+            ("down", Axis::Vertical) | ("right", Axis::Horizontal) => (at + 1).min(last),
+            ("home", _) => 0,
+            ("end", _) => last,
             _ => return,
         };
         cx.stop_propagation();

@@ -40,6 +40,8 @@ pub use colours::{ActiveColours, Colours};
 pub use colours::{DARK, LIGHT};
 pub use drop_down::{Dismissal, DropDown, floating};
 pub use focus_ring::{FocusRingInside, focus_ring_around};
+/// Embeds a view that is only drawn again when it has changed. A screen reader needs it drawn every time.
+pub use gpui_kit::base::cached_unless_a11y as cached;
 pub use hover_text::{HoverText, hover_details};
 pub use icon::Icon;
 pub use link_list::{Link, LinkList};
@@ -47,6 +49,7 @@ pub use message::Message;
 pub use navigation_list::{NavigationItem, NavigationList};
 pub use pick_list::{ListItem, ListKind, PickEvent, PickList};
 pub use pop_up::PopUp;
+pub use roving::Roving;
 pub use scroll_area::{bind_scroll_keys, scroll_area, with_scroll_keys};
 pub use scroll_into_view::ScrollIntoView;
 pub use scroll_on_focus::scroll_on_focus;

@@ -67,7 +67,7 @@ impl Chosen {
     }
 
     /// Whether both let the same through. The order of a list doesn't matter.
-    fn means_the_same_as(&self, other: &Self) -> bool {
+    pub fn means_the_same_as(&self, other: &Self) -> bool {
         self.dates == other.dates
             && has_the_same(&self.projects, &other.projects)
             && has_the_same(&self.models, &other.models)

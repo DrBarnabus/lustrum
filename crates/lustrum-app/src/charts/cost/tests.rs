@@ -507,7 +507,7 @@ proptest! {
             prop_assert!((x.end - x.start) * scale_factor > 0.9);
             prop_assert!(x.start >= 0.0 && x.end <= width + 1.0);
             let is_part = place.mark.kind.is_some();
-            let at = if is_part { f32::midpoint(y.start, y.end) } else { FOOT + 4.0 };
+            let at = if is_part { f32::midpoint(y.start, y.end) } else { HEIGHT - BELOW_FOOT + 4.0 };
             prop_assert!(!is_part || (y.end - y.start) * scale_factor > 0.9, "{:?}", place);
             prop_assert_eq!(picture.at(f32::midpoint(x.start, x.end), at), Some(place.mark));
             prop_assert!(picture.ring(place.mark).is_some());

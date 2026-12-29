@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui_kit::{Role, TestAppContext, test::TestQueryExt};
+use gpui_kit::{EmptyView, Role, TestAppContext, test::TestQueryExt};
 use lustrum_model::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationWarning, ConfigurationWarningKind, FirstOf, Place,
 };
@@ -121,6 +121,7 @@ async fn without_a_service_the_pop_up_helps(cx: &mut TestAppContext) {
     let service = StandIn::default();
     service.go_away();
     let mut app = App::open_with(service, cx).await;
+    app.show_as_overview(|_| EmptyView);
     app.click("Status: No service, Starting it again");
 
     let said = said(&mut app);
@@ -144,6 +145,7 @@ async fn the_pop_up_stays_open_until_the_first_status_comes(cx: &mut TestAppCont
     let service = StandIn::default();
     service.go_away();
     let mut app = App::open_with(service, cx).await;
+    app.show_as_overview(|_| EmptyView);
     app.click("Status: No service, Starting it again");
 
     app.service.come_back();
@@ -164,6 +166,7 @@ async fn the_pop_up_stays_open_until_the_first_status_comes(cx: &mut TestAppCont
 #[gpui_kit::test]
 async fn a_service_that_keeps_stopping_leads_to_its_log(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
+    app.show_as_overview(|_| EmptyView);
     for pause in [100, 200, 400] {
         app.service.restart();
         app.pass(Duration::from_millis(pause));

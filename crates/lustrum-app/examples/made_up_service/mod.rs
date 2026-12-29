@@ -2,6 +2,7 @@
 
 #[path = "../../../lustrum-format/src/problems/healthy.rs"]
 mod healthy;
+mod overview;
 mod sessions;
 
 use std::{env, future, sync::Arc};
@@ -21,6 +22,9 @@ const FRESHNESS: Freshness = Freshness {
     changed_at: Some(AT),
     is_importing: false,
 };
+
+/// 2026-12-29, 16:00 in London.
+const NOW: i64 = 1_798_560_000_000;
 
 /// What the arguments ask for.
 pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Surroundings {
@@ -43,10 +47,12 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
         };
         let session_count = if is_given("many") { 20_000 } else { 15 };
         let is_wide_wanted = is_given("wide");
+        let is_empty = is_given("empty");
         let session = session.map(Arc::new);
         Arc::new(move || {
             let service = Arc::new(MadeUp {
                 status: status.clone(),
+                is_empty,
                 session_count,
                 is_wide: is_wide_wanted,
                 session: session.clone(),
@@ -57,17 +63,18 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
     Surroundings {
         connector,
         clock: Arc::new(|| {
-            Timestamp::from_millisecond(AT)
+            Timestamp::from_millisecond(NOW)
                 .unwrap_or_default()
                 .to_zoned_datetime(TimeZone::UTC)
         }),
-        instant: Arc::new(|| Timestamp::from_millisecond(AT).unwrap_or_default()),
+        instant: Arc::new(|| Timestamp::from_millisecond(NOW).unwrap_or_default()),
         state_folder: Arc::new(|| None),
     }
 }
 
 struct MadeUp {
     status: ServiceStatus,
+    is_empty: bool,
     session_count: usize,
     is_wide: bool,
     /// What every session that is asked for holds.
@@ -82,6 +89,7 @@ impl Link for MadeUp {
     fn ask(&self, request: Request, _: &str) -> Answering {
         let value = match request {
             Request::Status => Answer::Status(Box::new(self.status.clone())),
+            Request::Overview(request) => Answer::Overview(Box::new(overview::overview(&request, self.is_empty))),
             Request::Sessions(request) => Answer::Sessions(sessions::page(&request, self.session_count, self.is_wide)),
             Request::Session(request) => {
                 let Some(session) = &self.session else {

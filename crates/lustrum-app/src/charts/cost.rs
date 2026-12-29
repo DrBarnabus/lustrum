@@ -4,7 +4,7 @@ mod tests;
 use std::{cmp::Reverse, ops::Range};
 
 use lustrum_format::{count, money, money_with_cents};
-use lustrum_model::{Cost, Filter, Group, Overview, OverviewRequest, ProjectKey, StackBy};
+use lustrum_model::{Cost, Filter, Group, Overview, OverviewRequest, StackBy};
 
 use super::{
     UnknownTimeZone,
@@ -25,9 +25,9 @@ use crate::{
 };
 
 const TOP: f32 = 12.0;
-const FOOT: f32 = 180.0;
 const HEIGHT: f32 = 204.0;
-const DATES_TOP: f32 = 187.0;
+const BELOW_FOOT: f32 = 24.0;
+const FOOT_TO_DATES: f32 = 7.0;
 const LEFT: f32 = 40.0;
 const SHARE_OF_BAR: f32 = 0.6;
 const WIDEST_BAR: f32 = 40.0;
@@ -161,18 +161,7 @@ impl CostOverTime {
 
     pub(super) fn slice_of_kind(&self, kind: usize) -> Slice {
         let rows = self.kinds.get(kind).and_then(|kind| self.rows.get(kind.rows.clone()));
-        let mut slice = Slice::default();
-        for row in rows.unwrap_or_default() {
-            match &row.group {
-                Group::Model(model) => slice.models.push(model.clone()),
-                Group::Project(project) => slice.projects.push(project.as_ref().map(|project| ProjectKey {
-                    root_path: project.root_path.clone(),
-                    host: project.host.clone(),
-                })),
-                _ => {}
-            }
-        }
-        slice
+        Slice::of(rows.unwrap_or_default().iter().map(|row| &row.group))
     }
 
     fn highest(&self) -> Option<usize> {
@@ -197,7 +186,7 @@ impl CostOverTime {
         picture: &mut Picture<CostMark>,
     ) -> Option<Range<i32>> {
         let bar = self.bars.get(place)?;
-        let foot = canvas.physical(FOOT);
+        let foot = canvas.physical(foot_of(canvas));
         let (x, slot) = (bands.bar(place), bands.slot(place));
         let whole = CostMark { bar: place, kind: None };
         let mut top = foot;
@@ -243,7 +232,7 @@ impl CostOverTime {
         }
         picture.places.push(Place {
             mark: whole,
-            reach: canvas.area(slot, 0..canvas.physical(HEIGHT)),
+            reach: canvas.area(slot, 0..canvas.physical(canvas.height)),
             area: canvas.area(x, top..foot),
         });
         Some(top..foot)
@@ -279,6 +268,10 @@ impl CostOverTime {
     }
 }
 
+fn foot_of(canvas: &Canvas) -> f32 {
+    canvas.height - BELOW_FOOT
+}
+
 struct Label {
     text: String,
     start: f32,
@@ -295,7 +288,7 @@ impl Label {
             x.start < start + width && start < x.end
         });
         // The ring around a bar without any height would strike through the text.
-        let lowest = FOOT - LEAST_HEIGHT_IN_RING;
+        let lowest = foot_of(canvas) - LEAST_HEIGHT_IN_RING;
         let highest = below.fold(lowest, |highest, (_, top)| highest.min(*top));
         Self {
             text,
@@ -358,7 +351,7 @@ impl Figure for CostOverTime {
             .amounts()
             .map(|amount| (self.scale.share(amount), round_money(amount)))
             .collect();
-        let grid = Grid::new(canvas, LEFT, TOP..FOOT, &amounts);
+        let grid = Grid::new(canvas, LEFT, TOP..foot_of(canvas), &amounts);
         let mut picture = Picture {
             shapes: grid.shapes,
             places: Vec::new(),
@@ -370,8 +363,9 @@ impl Figure for CostOverTime {
         picture.shapes.extend(self.labels(&bands, &tops, canvas));
         let distance = bands.distance() / canvas.scale_factor;
         let dates = ticks(&self.calendar, distance, DISTANCE_OF_DATES).into_iter();
+        let dates_top = foot_of(canvas) + FOOT_TO_DATES;
         picture.shapes.extend(
-            dates.map(|tick| canvas.text_below(tick.label, bands.middle(tick.bar) / canvas.scale_factor, DATES_TOP)),
+            dates.map(|tick| canvas.text_below(tick.label, bands.middle(tick.bar) / canvas.scale_factor, dates_top)),
         );
         picture
     }
@@ -577,7 +571,7 @@ fn known(cost: &Cost) -> u64 {
     cost.nanodollars.unwrap_or(0)
 }
 
-fn sum(costs: &[Cost]) -> Cost {
+pub fn sum(costs: &[Cost]) -> Cost {
     let nanodollars = costs.iter().map(known).fold(0, u64::saturating_add);
     let unpriced_tokens = costs
         .iter()

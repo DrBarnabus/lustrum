@@ -33,13 +33,11 @@ pub fn load_font(cx: &App) -> Option<SharedString> {
 /// The sizes of text by what they are for. Whatever sets none has [`TextStyles::body`].
 pub trait TextStyles: Styled {
     /// The cost on the Overview.
-    #[expect(dead_code)]
     fn main_headline(self) -> Self {
         self.text_size(px(36.)).line_height(px(42.)).strong()
     }
 
     /// The other headline numbers on the Overview.
-    #[expect(dead_code)]
     fn headline(self) -> Self {
         self.text_size(px(22.)).line_height(px(42.)).strong()
     }

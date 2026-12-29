@@ -5,7 +5,8 @@ mod tests;
 
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle, Window, div, px,
+    Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle,
+    Window, div, px,
 };
 use lustrum_model::SessionKey;
 
@@ -25,6 +26,7 @@ use crate::{
 pub struct Frame {
     data: Data,
     overview: AnyView,
+    overview_scroll: ScrollHandle,
     sessions: AnyView,
     pub(crate) session: Option<Entity<SessionPage>>,
     status: Entity<StatusItem>,
@@ -66,10 +68,15 @@ impl Frame {
             }),
             cx.on_focus_lost(window, |frame, window, cx| frame.page_focus.focus(window, cx)),
         ];
+        let overview_scroll = ScrollHandle::new();
+        let overview = cx
+            .new(|cx| OverviewPage::new(data.clone(), overview_scroll.clone(), cx))
+            .into();
         let sessions = cx.new(|cx| SessionsPage::new(data.clone(), cx)).into();
         Self {
             data,
-            overview: cx.new(|_| OverviewPage).into(),
+            overview,
+            overview_scroll,
             sessions,
             session: None,
             status,
@@ -317,9 +324,10 @@ impl Render for Frame {
                     .children(self.go_to.as_ref().map(|going_to| going_to.view.clone())),
             );
         // Out here, so that they also work from the navigation.
-        match &self.session {
-            Some(session) => with_scroll_keys(session.read(cx).scroll(), frame),
-            None => frame,
+        match (&self.session, self.data.navigation.read(cx).page()) {
+            (Some(session), _) => with_scroll_keys(session.read(cx).scroll(), frame),
+            (None, Page::Overview) => with_scroll_keys(&self.overview_scroll, frame),
+            (None, Page::Sessions) => frame,
         }
     }
 }

@@ -2,7 +2,7 @@ use jiff::{
     ToSpan,
     civil::{self, Date},
 };
-use lustrum_model::{DateRange, Filter, Hour, Period, ProjectKey, ThreadKind, Weekday};
+use lustrum_model::{DateRange, Filter, Group, Hour, Period, Project, ProjectKey, ThreadKind, Weekday};
 
 /// What a row or a part of a chart stands for. An empty list is no condition, as in a [`Filter`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,6 +19,28 @@ pub struct Slice {
 }
 
 impl Slice {
+    /// Everything that belongs to one of the groups, which are all of one kind.
+    pub fn of<'a>(groups: impl IntoIterator<Item = &'a Group>) -> Self {
+        let mut slice = Self::default();
+        for group in groups {
+            match group {
+                Group::Project(project) => slice.projects.push(project.as_ref().map(key_of)),
+                Group::Branch { project, branch } => {
+                    let project = project.as_ref().map(key_of);
+                    if !slice.projects.contains(&project) {
+                        slice.projects.push(project);
+                    }
+                    slice.branches.push(branch.clone());
+                }
+                Group::Model(model) => slice.models.push(model.clone()),
+                Group::MainThread => slice.threads.push(ThreadKind::MainThread),
+                Group::SubagentType(kind) => slice.threads.push(ThreadKind::SubagentType(kind.clone())),
+                Group::Day(_) | Group::Skill(_) => {}
+            }
+        }
+        slice
+    }
+
     /// The filter narrowed to the slice, or `None` if nothing in the slice can pass it.
     pub fn within(&self, filter: &Filter) -> Option<Filter> {
         let mut dates = filter.dates;
@@ -40,6 +62,13 @@ impl Slice {
             hours: common(&filter.hours, &self.hours)?,
             threads: common(&filter.threads, &self.threads)?,
         })
+    }
+}
+
+fn key_of(project: &Project) -> ProjectKey {
+    ProjectKey {
+        root_path: project.root_path.clone(),
+        host: project.host.clone(),
     }
 }
 

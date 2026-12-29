@@ -41,6 +41,7 @@ pub trait Figure: 'static {
     type Mark: Copy + PartialEq + Debug;
 
     const ID: &'static str;
+    /// Less if whatever contains the chart has less room for it.
     const HEIGHT: f32;
     const LEAST_WIDTH: f32;
 
@@ -157,6 +158,7 @@ impl<F: Figure> Chart<F> {
         let measure = |text: &str| width_of(text, window);
         self.picture = self.figure.picture(&Canvas {
             width: bounds.size.width.as_f32(),
+            height: bounds.size.height.as_f32(),
             scale_factor: window.scale_factor(),
             colours: cx.colours(),
             measure: &measure,
@@ -252,10 +254,10 @@ impl<F: Figure> Render for Chart<F> {
                 }
             }))
             .relative()
-            .flex_none()
             .w_full()
             .min_w(px(F::LEAST_WIDTH))
             .h(px(F::HEIGHT))
+            .min_h(px(F::HEIGHT / 2.0))
             .axis()
             .tabular_figures()
             .child(drawing(chart))

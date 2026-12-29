@@ -42,6 +42,8 @@ struct State {
     status: Option<ServiceStatus>,
     freshness: Option<Freshness>,
     asked: VecDeque<Asked>,
+    /// Apart from the others, because the app asks for one whenever it opens.
+    asked_for_overview: VecDeque<Asked>,
     slots: Vec<String>,
     changes: Vec<Sender<Result<Freshness, ClientError>>>,
     running: Vec<LiveSessionUpdate>,
@@ -156,6 +158,7 @@ impl StandIn {
         state.is_away = true;
         state.ended += 1;
         state.asked.clear();
+        state.asked_for_overview.clear();
         state.unanswered.clear();
         state.changes.clear();
         state.live.clear();
@@ -206,6 +209,18 @@ impl StandIn {
         Vec::from_iter::<VecDeque<Asked>>(wanted)
     }
 
+    /// The latest question for an overview, which takes the place of those before.
+    #[track_caller]
+    pub fn next_overview(&self) -> Asked {
+        let asked = self.lock().asked_for_overview.drain(..).next_back();
+        asked.expect("an overview was asked for")
+    }
+
+    pub fn is_asked_for_overview(&self) -> bool {
+        !self.lock().asked_for_overview.is_empty()
+    }
+
+    /// Whether every question but those for an overview has been taken.
     pub fn is_asked_nothing(&self) -> bool {
         self.lock().asked.is_empty()
     }
@@ -292,7 +307,12 @@ impl Link for Connected {
         // It only wakes the analytics.
         if slot != "analytics" {
             let slot = slot.to_owned();
-            state.asked.push_back(Asked { request, slot, answer });
+            let asked = if matches!(request, Request::Overview(_)) {
+                &mut state.asked_for_overview
+            } else {
+                &mut state.asked
+            };
+            asked.push_back(Asked { request, slot, answer });
         }
         Box::pin(answering)
     }

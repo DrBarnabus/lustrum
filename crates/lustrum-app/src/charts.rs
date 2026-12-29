@@ -12,7 +12,7 @@ mod scale;
 mod sessions;
 mod stack;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -22,9 +22,12 @@ use jiff::tz::TimeZone;
 use lustrum_model::Filter;
 
 pub use cost::CostOverTime;
+pub(crate) use cost::sum as sum_of;
+pub(crate) use groups::names_of;
 pub use heatmap::ActivityByHour;
 pub use legend::{cost_legend, heatmap_legend};
 pub use sessions::SessionsAtOnce;
+pub(crate) use view::Figure;
 pub use view::{Chart, Clicked};
 
 actions!(

@@ -73,6 +73,7 @@ impl<K: Copy + PartialEq> Picture<K> {
 
 pub struct Canvas<'a> {
     pub width: f32,
+    pub height: f32,
     pub scale_factor: f32,
     pub colours: &'static Colours,
     pub measure: &'a dyn Fn(&str) -> f32,
@@ -171,6 +172,7 @@ pub mod testing {
     pub fn canvas(width: f32, scale_factor: f32) -> Canvas<'static> {
         Canvas {
             width,
+            height: 204.0,
             scale_factor,
             colours: &LIGHT,
             measure: &|text| 6.0 * text.chars().count() as f32,

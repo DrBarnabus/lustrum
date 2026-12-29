@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, ScrollHandle,
+    App, Axis, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, ScrollHandle,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
 };
 
@@ -104,7 +104,7 @@ impl RenderOnce for LinkList {
             .flex_col()
             // The focus ring takes this much from every row, whose text lines up with what is above the list.
             .mx(-size::FOCUS_RING_WIDTH)
-            .on_key_down(move |event, window, cx| Roving::follow_key(&roving, &rows, event, window, cx))
+            .on_key_down(move |event, window, cx| Roving::follow_key(&roving, &rows, Axis::Vertical, event, window, cx))
             .children(links)
     }
 }

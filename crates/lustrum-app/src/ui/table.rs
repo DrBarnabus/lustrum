@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
+    App, Axis, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
     prelude::FluentBuilder, px, relative,
 };
 
@@ -65,7 +65,6 @@ impl Column {
     }
 
     /// Shows the [`Row::bar`] of each row, which has no cell for it and says nothing of it.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn bar() -> Self {
         Self {
             head: SharedString::default(),
@@ -117,7 +116,6 @@ impl Row {
     }
 
     /// `share` is that of the longest bar, from 0 to 1.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn bar(mut self, share: f32, colour: Hsla) -> Self {
         self.bar = Some((share, colour));
         self
@@ -176,14 +174,12 @@ impl Table {
     }
 
     /// How far a row reaches beyond its text on both sides, and out of the table. Never less than the focus ring needs.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn edge(mut self, edge: Pixels) -> Self {
         self.edge = edge.max(size::FOCUS_RING_WIDTH);
         self
     }
 
     /// For names of models or branches.
-    #[expect(dead_code)]
     pub fn code_names(mut self, has_code_names: bool) -> Self {
         self.has_code_names = has_code_names;
         self
@@ -261,7 +257,9 @@ impl RenderOnce for Table {
             .flex()
             .flex_col()
             .mx(-look.edge)
-            .on_key_down(move |event, window, cx| Roving::follow_key(&roving, &clickable, event, window, cx))
+            .on_key_down(move |event, window, cx| {
+                Roving::follow_key(&roving, &clickable, Axis::Vertical, event, window, cx)
+            })
             .child(head)
             .children(rows)
     }
