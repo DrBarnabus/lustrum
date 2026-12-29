@@ -176,10 +176,7 @@ impl Frame {
                 Page::Sessions => content.child(self.sessions.clone()),
             });
         };
-        let area = with_scroll_keys(
-            session.read(cx).scroll(),
-            area.aria_label("Session").child(session.clone()),
-        );
+        let area = area.aria_label("Session").child(session.clone());
         match session.read(cx).timeline() {
             Some(timeline) => with_keys_of(timeline, area),
             None => area,
@@ -189,7 +186,7 @@ impl Frame {
 
 impl Render for Frame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let frame = div()
             .flex()
             .flex_col()
             .size_full()
@@ -210,6 +207,11 @@ impl Render for Frame {
                     .min_h_0()
                     .child(self.navigation_column(cx))
                     .child(self.page(cx)),
-            )
+            );
+        // Out here, so that they also work from the navigation.
+        match &self.session {
+            Some(session) => with_scroll_keys(session.read(cx).scroll(), frame),
+            None => frame,
+        }
     }
 }

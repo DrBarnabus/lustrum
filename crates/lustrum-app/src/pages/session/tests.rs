@@ -1257,3 +1257,16 @@ async fn a_finding_is_followed_only_when_it_is_chosen(cx: &mut TestAppContext) {
     assert_eq!(searches(), 1);
     assert!(app.selection().is_some());
 }
+
+#[gpui_kit::test]
+async fn page_down_scrolls_the_page_from_the_navigation(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.resize(900., 520.);
+    app.tab_to("Overview");
+    let top = |app: &App| app.page().read_with(&app.cx, |page, _| page.scroll.offset().y);
+    let before = top(&app);
+
+    app.press("pagedown");
+
+    assert!(top(&app) < before);
+}
