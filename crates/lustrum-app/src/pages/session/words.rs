@@ -7,12 +7,17 @@ use lustrum_model::{CLAUDE_CODE, Cost, SessionDetail, ThreadDetail, ThreadId, Ti
 
 use crate::timeline::clock;
 
-const NOT_KNOWN: &str = "Not known";
+pub const NOT_KNOWN: &str = "Not known";
 const NO_PRICE: &str = "No price";
 
 pub fn title(session: &SessionDetail) -> SharedString {
     let title = session.summary.title.clone();
     title.map_or_else(|| "Session without a title".into(), SharedString::from)
+}
+
+/// Starts with "≥" if some of what was used has no price.
+pub fn cost(cost: Cost) -> String {
+    written_cost(cost, money)
 }
 
 fn written_cost(cost: Cost, written: fn(u64) -> String) -> String {
@@ -23,7 +28,7 @@ fn written_cost(cost: Cost, written: fn(u64) -> String) -> String {
     }
 }
 
-fn exact_cost(cost: Cost) -> String {
+pub fn exact_cost(cost: Cost) -> String {
     let written = written_cost(cost, exact_money);
     if cost.unpriced_tokens > 0 {
         format!(

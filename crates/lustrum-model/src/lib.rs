@@ -27,7 +27,7 @@ pub use choices::{FilterOptions, WorktreeOption};
 pub use defect::{Defect, Measure};
 pub use efficiency::{Efficiency, EfficiencyBucket, EfficiencyRequest, NamedSession, NamedSubagent};
 pub use filter::{DateRange, Filter, Hour, NotAnHour, Period, ProjectKey, ThreadKind, Weekday};
-pub use findings::{Evidence, Finding, Involved, Rule};
+pub use findings::{Evidence, Finding, Involved, LONGEST_CALL_MS, Rule};
 pub use live::{
     LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, PicturedSession,
 };

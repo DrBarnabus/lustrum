@@ -1,24 +1,29 @@
+mod findings;
+mod subagents;
+mod tables;
 #[cfg(test)]
 mod tests;
 mod words;
 
-use std::{path::Path, rc::Rc, sync::Arc};
+use std::{collections::HashSet, path::Path, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
-    ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    TestSupportExt, Window, actions, component::scroll::Scrollbar, div, point, prelude::FluentBuilder, px,
+    ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    TestSupportExt, Window, actions, canvas, component::scroll::Scrollbar, div, point, prelude::FluentBuilder, px,
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{SessionDetail, SessionKey, Timestamp};
 
 use crate::{
     navigation::{GoBack, Navigation},
-    timeline::{ModelColours, Timeline, models_by_cost},
+    timeline::{MOST_WITH_OWN_LANE, ModelColours, Selection, SelectionChanged, Timeline, models_by_cost},
     ui::{ActiveColours, Button, HoverText, Icon, TextStyles, scroll_on_focus, size, top_bar},
 };
 use words::{Fact, Headline};
 
+/// Has to match the order of the children in `render`.
+const TIMELINE_PLACE: usize = 1;
 /// From this width of the page on, the headline numbers are in one row.
 const LEAST_WIDTH_FOR_ONE_ROW: f32 = 1040.;
 
@@ -53,6 +58,11 @@ pub struct SessionPage {
     timeline_focus: FocusHandle,
     bar_focus: FocusHandle,
     had_bar_focus: bool,
+    open_types: HashSet<Option<String>>,
+    /// Whether the selected lane has yet to be scrolled into view, which needs it laid out.
+    is_lane_wanted: bool,
+    /// Wants its lane too if the keyboard chose it.
+    is_selection_new: bool,
     is_out_of_reach: bool,
     reveal: Reveal,
 }
@@ -65,6 +75,9 @@ struct Shown {
     models: Vec<String>,
     model_colours: ModelColours,
     zone: TimeZone,
+    /// Never changes by itself, so that new subagents don't rearrange what somebody is looking at.
+    is_grouped: bool,
+    _subscription: Subscription,
 }
 
 impl SessionPage {
@@ -77,6 +90,9 @@ impl SessionPage {
             timeline_focus: cx.focus_handle(),
             bar_focus: cx.focus_handle(),
             had_bar_focus: false,
+            open_types: HashSet::new(),
+            is_lane_wanted: false,
+            is_selection_new: false,
             is_out_of_reach: false,
             reveal: Rc::new(|path, cx| cx.reveal_path(path)),
         }
@@ -116,13 +132,19 @@ impl SessionPage {
                 add_models(&mut models, &detail);
                 let model_colours = colours_in_order(&models);
                 let timeline = cx.new(|cx| Timeline::new(detail.clone(), now, model_colours.clone(), zone.clone(), cx));
+                let subscription = cx.subscribe(&timeline, |page, _, _: &SelectionChanged, cx| {
+                    page.is_selection_new = true;
+                    cx.notify();
+                });
                 self.shown = Some(Shown {
+                    is_grouped: subagents::subagents(&detail).count() > MOST_WITH_OWN_LANE,
                     detail,
                     now,
                     timeline,
                     models,
                     model_colours,
                     zone,
+                    _subscription: subscription,
                 });
             }
         }
@@ -145,6 +167,31 @@ impl SessionPage {
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
         self.had_bar_focus = has_focus;
+    }
+
+    fn show_in_timeline(&mut self, selection: Selection, timeline: &Entity<Timeline>, cx: &mut Context<Self>) {
+        if timeline.update(cx, |timeline, cx| timeline.show(selection, cx)) {
+            self.scroll.scroll_to_item(TIMELINE_PLACE);
+            self.is_lane_wanted = true;
+            cx.notify();
+        }
+    }
+
+    fn scroll_to_lane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_chosen_by_key = std::mem::take(&mut self.is_selection_new) && window.last_input_was_keyboard();
+        if !(std::mem::take(&mut self.is_lane_wanted) || is_chosen_by_key) {
+            return;
+        }
+        let Some(lane) = self.timeline().and_then(|timeline| timeline.read(cx).selected_lane()) else {
+            return;
+        };
+        let seen = self.scroll.bounds();
+        // Its top wins if it is taller than what is seen.
+        let up = (lane.end - seen.bottom()).max(px(0.)).min(lane.start - seen.top());
+        if up != px(0.) {
+            self.scroll.set_offset(self.scroll.offset() - point(px(0.), up));
+            window.on_next_frame(|window, _| window.refresh());
+        }
     }
 
     /// Looks for the file first, because showing one that isn't there fails with a log message that names it.
@@ -315,6 +362,15 @@ fn said<T: Into<SharedString>>(text: T) -> impl IntoElement + Styled + use<T> {
         .test_support()
 }
 
+/// Calls `then` once what comes before it has been laid out.
+fn after_layout(
+    page: Entity<SessionPage>,
+    then: fn(&mut SessionPage, &mut Window, &mut Context<SessionPage>),
+) -> impl IntoElement {
+    let prepaint = move |_, window: &mut Window, cx: &mut App| page.update(cx, |page, cx| then(page, window, cx));
+    canvas(prepaint, |_, (), _, _| {}).absolute()
+}
+
 fn number(headline: Headline, cx: &App) -> impl IntoElement + use<> {
     let quiet = cx.colours().quiet_text;
     let mut name = format!("{}: {}", headline.label, headline.value);
@@ -353,8 +409,18 @@ impl Render for SessionPage {
                     .flex_none()
                     .track_focus(&self.timeline_focus)
                     .child(shown.timeline.clone())
+                    .child(after_layout(cx.entity(), Self::scroll_to_lane))
                     .child(scroll_on_focus(&self.timeline_focus, &self.scroll, window, cx))
             };
+            let below = div()
+                .flex()
+                .flex_none()
+                .flex_wrap()
+                .items_start()
+                .gap(size::COLUMN_GAP)
+                .child(tables::tools(shown, self, cx))
+                .child(tables::subagent_table(shown, self, cx))
+                .child(tables::finding_list(shown, self, cx));
             let scrolled = div()
                 .id("session-scroll")
                 .test_support()
@@ -367,7 +433,8 @@ impl Render for SessionPage {
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .child(summary)
-                .child(timeline);
+                .child(timeline)
+                .child(below);
             let scrollbar = Scrollbar::vertical(&self.scroll).id("session-scrollbar");
             div()
                 .relative()

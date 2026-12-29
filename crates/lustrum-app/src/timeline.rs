@@ -32,9 +32,11 @@ use jiff::tz::TimeZone;
 use lustrum_model::{Involved, Rule, SessionDetail, ThreadId, Timestamp};
 
 use crate::{navigation::main_modifier, ui::hover::Hover};
-pub(crate) use details::clock;
+pub(crate) use details::{clock, thread_name, type_name};
 pub use drawing::ModelColours;
-use lanes::{Lanes, MOST_WITH_OWN_LANE};
+pub(crate) use drawing::colour_of;
+use lanes::Lanes;
+pub(crate) use lanes::MOST_WITH_OWN_LANE;
 pub(crate) use layout::models_by_cost;
 use layout::{Item, Layout, Unlisted};
 use neighbours::{Across, InTime};
@@ -383,6 +385,13 @@ impl Timeline {
         }
         self.reveal_lane(item);
         true
+    }
+
+    /// Where the lane of what is selected was last laid out, in the window.
+    pub(crate) fn selected_lane(&self) -> Option<Range<Pixels>> {
+        let heights = self.lanes.heights_of(&self.layout, self.selected?.thread())?;
+        let top = self.lanes_bounds.top();
+        Some(top + px(heights.start)..top + px(heights.end))
     }
 
     pub fn let_go(&mut self, cx: &mut Context<Self>) {

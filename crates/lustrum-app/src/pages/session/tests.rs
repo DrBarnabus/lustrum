@@ -1,19 +1,31 @@
 use std::{cell::RefCell, fs, rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    Entity, Pixels, TestAppContext, VisualTestContext, size,
+    Entity, Pixels, Role, TestAppContext, VisualTestContext, size,
     test::{ElementSnapshot, TestQueryExt, TestWindowExt},
 };
 use jiff::tz::TimeZone;
-use lustrum_model::{Cost, SessionDetail, ThreadId, Timestamp, Tokens, TranscriptLocation, Usage};
+use lustrum_model::{
+    Cost, Evidence, Finding, FirstOf, Involved, SessionDetail, ThreadId, Timestamp, Tokens, Tool, ToolKind,
+    TranscriptLocation, Usage,
+};
 
-use super::{SessionPage, words};
+use super::{SessionPage, findings, subagents, words};
 use crate::{
     data::stand_in::StandIn,
     frame::Frame,
-    timeline::made_up::{AFTERNOON, MINUTE, SECOND, afternoon_page, call, main_thread, session, subagent, thread},
+    timeline::{
+        Selection,
+        made_up::{
+            AFTERNOON, MINUTE, SECOND, afternoon_page, call, main_thread, many_subagents_page, session, subagent,
+            thread,
+        },
+    },
+    ui::GAP_BEFORE_NUMBER,
     window::{open, options},
 };
+
+const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
 
 struct App {
     frame: Entity<Frame>,
@@ -59,6 +71,39 @@ impl App {
         self.draw();
     }
 
+    fn click(&mut self, name: &str) {
+        let centre = self.element(name).bounds().center();
+        self.cx.update(|window, cx| window.drag(centre, centre, cx));
+        self.draw();
+    }
+
+    fn find(&mut self, start: &str) -> Option<ElementSnapshot> {
+        self.cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| element.label().is_some_and(|label| label.starts_with(start)))
+        })
+    }
+
+    fn element(&mut self, start: &str) -> ElementSnapshot {
+        self.find(start).unwrap_or_else(|| panic!("nothing is called {start}"))
+    }
+
+    fn label(&mut self, start: &str) -> String {
+        self.element(start).label().unwrap_or_default().to_owned()
+    }
+
+    fn names_of(&mut self, role: Role) -> Vec<String> {
+        self.cx.update(|window, _| {
+            let found = window.find_all_by_role(role);
+            found
+                .iter()
+                .map(|element| element.label().unwrap_or_default().to_owned())
+                .collect()
+        })
+    }
+
     fn focused(&mut self) -> String {
         self.cx.update(|window, _| {
             window
@@ -89,27 +134,19 @@ impl App {
         panic!("Tab doesn't reach {start}, only {seen:#?}");
     }
 
+    fn selection(&self) -> Option<Selection> {
+        let timeline = self.page.read_with(&self.cx, |page, _| page.timeline().cloned());
+        timeline.and_then(|timeline| timeline.read_with(&self.cx, |timeline, _| timeline.selection().cloned()))
+    }
+
     fn scrolled(&self) -> Pixels {
         self.page.read_with(&self.cx, |page, _| page.scroll.offset().y)
     }
 
-    fn click(&mut self, name: &str) {
-        let centre = self.element(name).bounds().center();
-        self.cx.update(|window, cx| window.drag(centre, centre, cx));
-        self.draw();
-    }
-
-    fn find(&mut self, start: &str) -> Option<ElementSnapshot> {
-        self.cx.update(|window, _| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| element.label().is_some_and(|label| label.starts_with(start)))
-        })
-    }
-
-    fn element(&mut self, start: &str) -> ElementSnapshot {
-        self.find(start).unwrap_or_else(|| panic!("nothing is called {start}"))
+    fn is_in_sight(&mut self, start: &str) -> bool {
+        let element = self.element(start).bounds();
+        let seen = self.page.read_with(&self.cx, |page, _| page.scroll.bounds());
+        element.top() >= seen.top() && element.bottom() <= seen.bottom()
     }
 
     fn resize(&mut self, width: f32, height: f32) {
@@ -118,8 +155,11 @@ impl App {
     }
 }
 
+const LOW_CACHE: &str = "Low cache hit rate in 1 message";
+const FAILURES: &str = "cargo test failed 3 times in a row";
+
 #[gpui_kit::test]
-async fn the_page_has_the_numbers_of_the_session(cx: &mut TestAppContext) {
+async fn the_page_has_the_numbers_tables_and_findings_of_the_session(cx: &mut TestAppContext) {
     let mut app = App::open(afternoon_page(), cx).await;
     for name in [
         "Cost, API-equivalent: $10.72. 66.3% in the main thread",
@@ -129,12 +169,169 @@ async fn the_page_has_the_numbers_of_the_session(cx: &mut TestAppContext) {
         "Subagents: 5. 35m 46s combined",
         "Tool calls: 395. 9 failed",
         "Context size: 59K. 2 compactions",
+        "Bash. Calls: 74. Failed: 5. p50: 0.77s. p95: 47.2s. Total time: 11m 41s. Results: 343 KB",
+        "code-reviewer. Active: 6m 10s. Cost: $1.25. Share: 11.7%",
+        "Combined. Active: 35m 46s. Cost: $3.61. Share: 33.7%",
+        "Low cache hit rate in 1 message. Main thread, 14:38. At most $0.68 avoidable",
+        "cargo test failed 3 times in a row. Main thread, 14:31 to 14:34",
+        "2 compactions. The largest context before one was 168K",
+        "1 call of cargo build took over 2 minutes. Main thread, 14:23, 2m 48s",
         "Tue 22 Dec 2026, 14:02 to 14:57",
         "Claude Code 2.1.354",
         "Move the tide tables to the new importer",
     ] {
         app.element(name);
     }
+    assert_eq!(app.names_of(Role::Table), ["Tools", "Subagents"]);
+    let buttons = app.names_of(Role::Button);
+    assert!(buttons.iter().all(|name| !name.is_empty()), "{buttons:?}");
+}
+
+#[gpui_kit::test]
+async fn a_finding_leads_to_its_place_and_the_keys_of_the_timeline_work_from_there(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    let whole = app.label("Timeline from");
+
+    app.click(FAILURES);
+    assert!(matches!(app.selection(), Some(Selection::Call { .. })));
+    assert_ne!(app.label("Timeline from"), whole);
+    assert!(app.focused().starts_with(FAILURES));
+
+    app.press(&format!("{MAIN_MODIFIER}-0"));
+    assert!(app.label("Timeline from").starts_with("Timeline from 14:02 to 14:57"));
+    assert!(app.selection().is_some());
+
+    app.press("escape");
+    assert_eq!(app.selection(), None);
+    assert!(app.find(FAILURES).is_some());
+
+    app.press("escape");
+    assert!(app.find(FAILURES).is_none(), "the second Escape goes back");
+}
+
+#[gpui_kit::test]
+async fn a_finding_brings_the_timeline_into_view(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.resize(900., 520.);
+    app.tab_to(LOW_CACHE);
+    assert!(app.scrolled() < gpui_kit::px(0.), "the page follows the focus");
+    assert!(app.is_in_sight(LOW_CACHE));
+
+    app.press("enter");
+    assert!(matches!(app.selection(), Some(Selection::Message { .. })));
+    let timeline = app.element("Timeline").bounds();
+    let seen = app.page.read_with(&app.cx, |page, _| page.scroll.bounds());
+    assert_eq!(timeline.top(), seen.top());
+}
+
+#[gpui_kit::test]
+async fn what_is_shown_in_the_timeline_is_brought_into_view_with_its_lane(cx: &mut TestAppContext) {
+    let calls = |id: &str| vec![call(id, "Read", AFTERNOON..AFTERNOON + SECOND)];
+    let mut threads = vec![main_thread(calls("main"))];
+    threads.extend((10..22).map(|number| subagent(&number.to_string(), "Explore", calls("one"))));
+    let mut app = App::open(session(threads), cx).await;
+    app.resize(900., 520.);
+    app.tab_to("Explore. Active");
+    app.press("end");
+    app.press("enter");
+
+    let timeline = app.page.read_with(&app.cx, |page, _| page.timeline().cloned());
+    let lane = timeline.and_then(|timeline| timeline.read_with(&app.cx, |timeline, _| timeline.selected_lane()));
+    let lane = lane.expect("a thread is selected");
+    let seen = app.page.read_with(&app.cx, |page, _| page.scroll.bounds());
+    assert!(
+        lane.start >= seen.top() && lane.end <= seen.bottom(),
+        "{lane:?} {seen:?}"
+    );
+}
+
+#[gpui_kit::test]
+async fn the_arrows_move_between_findings_and_between_rows(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.tab_to(LOW_CACHE);
+    app.press("down");
+    assert!(app.focused().starts_with(FAILURES));
+    app.press("end");
+    assert!(app.focused().starts_with("1 call of cargo build"));
+    app.press("up");
+    app.press("home");
+    assert!(app.focused().starts_with(LOW_CACHE));
+
+    app.press("shift-tab");
+    assert!(
+        app.focused().starts_with("general-purpose. Active: 13m 50s"),
+        "{}",
+        app.focused()
+    );
+    app.press("down");
+    app.press("down");
+    assert!(app.focused().starts_with("general-purpose. Active: 8m 10s"));
+    app.press("enter");
+    assert_eq!(
+        app.selection(),
+        Some(Selection::Thread(ThreadId::Subagent("subagent-2".to_owned())))
+    );
+    assert_eq!(app.element("general-purpose. Active: 8m 10s").selected(), Some(true));
+    assert_eq!(app.element("general-purpose. Active: 13m 50s").selected(), None);
+}
+
+#[gpui_kit::test]
+async fn a_row_of_a_subagent_selects_its_thread(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.click("code-reviewer. Active");
+    assert_eq!(
+        app.selection(),
+        Some(Selection::Thread(ThreadId::Subagent("subagent-4".to_owned())))
+    );
+}
+
+#[gpui_kit::test]
+async fn many_subagents_are_listed_by_type_until_one_is_opened(cx: &mut TestAppContext) {
+    let mut app = App::open(many_subagents_page(), cx).await;
+    let table = app.element("Subagents").bounds();
+    assert!(table.size.height < gpui_kit::px(200.), "{table:?}");
+    let row = "code-reviewer, 6. Active";
+    assert_eq!(app.element(row).expanded(), Some(false));
+
+    app.tab_to("general-purpose, 18");
+    app.press("down");
+    app.press("enter");
+    assert_eq!(app.element(row).expanded(), Some(true));
+    assert!(app.focused().starts_with(row));
+    app.press("down");
+    app.press("enter");
+    assert!(matches!(
+        app.selection(),
+        Some(Selection::Thread(ThreadId::Subagent(_)))
+    ));
+
+    app.press("up");
+    app.press("enter");
+    assert_eq!(app.element(row).expanded(), Some(false));
+}
+
+#[gpui_kit::test]
+async fn a_session_that_grows_keeps_the_scroll_position_the_selection_and_the_focus(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.resize(900., 520.);
+    app.tab_to(LOW_CACHE);
+    app.press("down");
+    app.press("enter");
+    app.tab_to(FAILURES);
+    let (scrolled, selection) = (app.scrolled(), app.selection());
+
+    let mut grown = afternoon_page();
+    grown.summary.tool_calls = 396;
+    grown.findings.first.reverse();
+    grown.threads[0]
+        .tool_calls
+        .push(call("later", "Read", AFTERNOON + 58 * MINUTE..AFTERNOON + 59 * MINUTE));
+    app.show(grown);
+
+    assert!(app.find("Tool calls: 396").is_some());
+    assert_eq!(app.scrolled(), scrolled);
+    assert_eq!(app.selection(), selection);
+    assert!(app.focused().starts_with(FAILURES));
 }
 
 #[gpui_kit::test]
@@ -151,6 +348,7 @@ async fn a_session_of_which_nothing_is_known_says_so(cx: &mut TestAppContext) {
     detail.summary.branches.clear();
     detail.summary.usage = unknown;
     detail.client_version = None;
+    detail.tools.clear();
     let mut app = App::open(detail, cx).await;
     for name in [
         "Session without a title",
@@ -170,6 +368,8 @@ async fn a_session_of_which_nothing_is_known_says_so(cx: &mut TestAppContext) {
         app.element(name);
     }
     assert!(app.find("Timeline").is_none());
+    assert!(app.find("Combined").is_none());
+    assert_eq!(app.label("Subagents: 0"), "Subagents: 0");
 }
 
 #[gpui_kit::test]
@@ -195,6 +395,8 @@ async fn very_long_names_stay_within_a_narrow_window(cx: &mut TestAppContext) {
     ]);
     detail.summary.title = Some(long.clone());
     detail.summary.branches = vec![long.clone()];
+    detail.tools.truncate(1);
+    detail.tools[0].tool.name = long.clone();
     detail.transcript = Some(TranscriptLocation {
         source: "wsl".to_owned(),
         path: long.clone(),
@@ -202,7 +404,7 @@ async fn very_long_names_stay_within_a_narrow_window(cx: &mut TestAppContext) {
     });
     let mut app = App::open(detail, cx).await;
     app.resize(900., 520.);
-    for name in [long.as_str(), "Show transcript file"] {
+    for name in [long.as_str(), "Show transcript file", "Tools", "Subagents"] {
         let right = app.element(name).bounds().right();
         assert!(right <= gpui_kit::px(900.), "{name}: {right:?}");
     }
@@ -272,6 +474,113 @@ fn a_running_session_goes_on_until_now_and_a_long_one_names_both_days() {
     assert_eq!(period(&detail, None), "Began Tue 22 Dec 2026, 14:02, end not known");
 }
 
+#[test]
+fn every_rule_is_said_in_words() {
+    let detail = afternoon_page();
+    let said = |evidence, avoidable| {
+        let finding = Finding {
+            evidence,
+            avoidable_nanodollars: avoidable,
+            ..detail.findings.first[0].clone()
+        };
+        let words = findings::words(&finding, &detail, &TimeZone::UTC);
+        format!("{}. {}", words.title, words.detail)
+    };
+    let bash = || "Bash".to_owned();
+    for (evidence, words) in [
+        (
+            Evidence::RepeatedFailure {
+                tool: bash(),
+                descriptor: Some(bash()),
+                failures: 3,
+            },
+            "Bash (command not known) failed 3 times. Main thread, 14:38",
+        ),
+        (
+            Evidence::OversizedResult {
+                tool: bash(),
+                results: 1,
+                largest_bytes: 340_000,
+                total_bytes: 340_000,
+            },
+            "Bash returned a result of 340 KB. Main thread, 14:38",
+        ),
+        (
+            Evidence::OversizedResult {
+                tool: bash(),
+                results: 2,
+                largest_bytes: 340_000,
+                total_bytes: 500_000,
+            },
+            "2 large results of Bash, 500 KB in all. Main thread, 14:38, the largest 340 KB",
+        ),
+        (
+            Evidence::RepeatedRead {
+                path: "/srv/tides.rs".to_owned(),
+                reads: 5,
+                result_bytes: 4_200,
+            },
+            "tides.rs was read 5 times. Main thread, 14:38, 4.2 KB each",
+        ),
+        (
+            Evidence::LowCacheHit {
+                messages: 2,
+                cache_read_tokens: 0,
+                uncached_tokens: 1,
+            },
+            "Low cache hit rate in 2 messages. Main thread, 14:38. What could have been saved isn't known",
+        ),
+        (
+            Evidence::ContextPressure {
+                compactions: 3,
+                in_subagents: 1,
+                largest_tokens_before: None,
+            },
+            "3 compactions, 1 in subagents. No context size is known",
+        ),
+        (
+            Evidence::SlowTool {
+                tool: bash(),
+                descriptor: None,
+                calls: 2,
+                longest_ms: 182_000,
+                total_ms: 310_000,
+            },
+            "2 calls of Bash took over 2 minutes. Main thread, 14:38, the longest 3m 2s",
+        ),
+    ] {
+        assert_eq!(said(evidence, None), words);
+    }
+}
+
+#[test]
+fn types_of_subagents_come_by_cost() {
+    let detail = many_subagents_page();
+    let groups = subagents::groups(&detail);
+    let types: Vec<_> = groups.iter().map(|group| group.subagent_type).collect();
+    assert_eq!(
+        types,
+        ["general-purpose", "code-reviewer", "Explore", "test-runner"].map(Some)
+    );
+    assert_eq!(groups.iter().map(|group| group.agents.len()).sum::<usize>(), 60);
+}
+
+#[gpui_kit::test]
+async fn no_findings_or_more_than_are_listed_is_said(cx: &mut TestAppContext) {
+    let mut detail = afternoon_page();
+    detail.findings.total = 7;
+    let mut app = App::open(detail, cx).await;
+    app.element("3 more aren't listed");
+
+    let mut none = afternoon_page();
+    none.findings = FirstOf {
+        total: 0,
+        first: Vec::new(),
+    };
+    app.show(none);
+    app.element("Nothing inefficient was found");
+}
+
 #[gpui_kit::test]
 async fn models_are_coloured_by_cost_and_keep_their_colour_as_the_session_grows(cx: &mut TestAppContext) {
     let of = |id: &str, model: &str, nanodollars| {
@@ -336,4 +645,186 @@ async fn page_up_and_page_down_scroll_the_page_and_the_top_bar_brings_back_its_t
     app.press("pagedown");
     app.tab_to("Back to Overview");
     assert_eq!(app.scrolled(), gpui_kit::px(0.));
+}
+
+#[gpui_kit::test]
+async fn a_subagent_costs_what_it_spent_itself_and_hover_text_adds_its_subagents(cx: &mut TestAppContext) {
+    let of = |id: &str, subagent_type: &str, own: u64, all: u64| {
+        let mut agent = subagent(id, subagent_type, vec![call(id, "Read", AFTERNOON..AFTERNOON + SECOND)]);
+        agent.usage.cost.nanodollars = Some(own);
+        agent.usage_with_subagents.cost.nanodollars = Some(all);
+        agent
+    };
+    let mut detail = session(vec![
+        thread(ThreadId::Main),
+        of("parent", "general-purpose", 1_000_000_000, 4_000_000_000),
+        of("child", "Explore", 3_000_000_000, 3_000_000_000),
+    ]);
+    detail.summary.usage.cost = Cost {
+        nanodollars: Some(5_000_000_000),
+        unpriced_tokens: 7,
+    };
+    let mut app = App::open(detail, cx).await;
+    let rows = app.names_of(Role::Row);
+    let agents: Vec<_> = rows.iter().filter(|row| row.contains("Cost: $")).collect();
+    assert!(
+        agents[0].starts_with("Explore. Active: 1.00s. Cost: $3.00"),
+        "{agents:?}"
+    );
+    assert!(
+        agents[1].starts_with("general-purpose. Active: 1.00s. Cost: $1.00. Share: 80"),
+        "{agents:?}"
+    );
+}
+
+#[gpui_kit::test]
+async fn tool_rows_mark_times_that_may_include_waiting_and_say_how_many_calls_were_denied(cx: &mut TestAppContext) {
+    let mut detail = afternoon_page();
+    detail.tools[0].totals.denied = 2;
+    if let Some(time) = &mut detail.tools[0].totals.time {
+        time.exactly_timed_calls -= 1;
+    }
+    detail.tools[1].tool = Tool {
+        name: "mcp__fruit_bowl__pick".to_owned(),
+        kind: ToolKind::Mcp,
+        mcp_server: Some("fruit_bowl".to_owned()),
+    };
+    let mut app = App::open(detail, cx).await;
+    let read = app.label("Read. Calls");
+    assert!(read.contains("p50: 0.13s*. p95: 0.27s*. Total time: 19.5s*"), "{read}");
+    assert!(read.contains("Denied: 2"), "{read}");
+    assert!(
+        read.ends_with("* May include waiting for permission or for earlier calls"),
+        "{read}"
+    );
+    app.element("pick · fruit_bowl. Calls: 88");
+}
+
+#[gpui_kit::test]
+async fn a_cost_of_which_only_a_part_is_known_keeps_clear_of_the_column_before_it(cx: &mut TestAppContext) {
+    let mut agent = subagent(
+        "one",
+        "general-purpose",
+        vec![call("a", "Read", AFTERNOON..AFTERNOON + SECOND)],
+    );
+    agent.active_ms = 5_999_000;
+    agent.usage.cost = Cost {
+        nanodollars: Some(1_035_000_000_000),
+        unpriced_tokens: 1,
+    };
+    let mut app = App::open(session(vec![thread(ThreadId::Main), agent]), cx).await;
+    app.element("general-purpose. Active: 1h 39m. Cost: ≥ $1,035");
+    let (texts, cells) = app.cx.update(|window, _| {
+        let elements = window.elements();
+        let of_row = |last: &str| -> Vec<_> {
+            elements
+                .iter()
+                .filter(|element| {
+                    let path = format!("{:?}", element.path());
+                    path.contains("subagent Subagent") && format!("{:?}", element.path().last()).contains(last)
+                })
+                .map(ElementSnapshot::bounds)
+                .collect()
+        };
+        (of_row("\"text\""), of_row("\"cell\""))
+    });
+    assert_eq!((texts.len(), cells.len()), (3, 4));
+    for (text, cell) in texts.iter().zip(&cells[1..]) {
+        assert!(text.left() >= cell.left() + GAP_BEFORE_NUMBER, "{text:?} {cell:?}");
+    }
+}
+
+#[gpui_kit::test]
+async fn the_arrows_in_the_lanes_keep_the_selected_lane_in_view(cx: &mut TestAppContext) {
+    let calls = |id: &str| vec![call(id, "Read", AFTERNOON..AFTERNOON + SECOND)];
+    let mut threads = vec![main_thread(calls("main"))];
+    threads.extend((10..20).map(|number| subagent(&number.to_string(), "Explore", calls(&number.to_string()))));
+    let mut app = App::open(session(threads), cx).await;
+    app.resize(900., 520.);
+    app.tab_to("Timeline from");
+    for _ in 0..11 {
+        app.press("down");
+    }
+    let timeline = app.page.read_with(&app.cx, |page, _| page.timeline().cloned());
+    let lane = timeline.and_then(|timeline| timeline.read_with(&app.cx, |timeline, _| timeline.selected_lane()));
+    let lane = lane.expect("something is selected");
+    let seen = app.page.read_with(&app.cx, |page, _| page.scroll.bounds());
+    assert!(
+        lane.start >= seen.top() && lane.end <= seen.bottom(),
+        "{lane:?} {seen:?}"
+    );
+}
+
+#[gpui_kit::test]
+async fn the_focus_goes_to_the_row_that_takes_the_place_of_a_focused_one(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.tab_to(LOW_CACHE);
+    app.press("down");
+    let mut without = afternoon_page();
+    without.findings.first.remove(1);
+    without.findings.total -= 1;
+    app.show(without);
+    assert!(app.focused().starts_with("2 compactions"), "{}", app.focused());
+}
+
+#[gpui_kit::test]
+async fn a_finding_about_the_longest_call_leads_to_that_one(cx: &mut TestAppContext) {
+    let mut detail = session(vec![main_thread(vec![
+        call("short", "Bash", AFTERNOON..AFTERNOON + 3 * MINUTE),
+        call("long", "Bash", AFTERNOON + 4 * MINUTE..AFTERNOON + 14 * MINUTE),
+    ])]);
+    let involved = |id: &str, occurred_at| Involved {
+        thread: ThreadId::Main,
+        id: id.to_owned(),
+        occurred_at,
+    };
+    let slow = Finding {
+        evidence: Evidence::SlowTool {
+            tool: "Bash".to_owned(),
+            descriptor: None,
+            calls: 2,
+            longest_ms: 600_000,
+            total_ms: 780_000,
+        },
+        involved: vec![involved("short", AFTERNOON), involved("long", AFTERNOON + 4 * MINUTE)],
+        ..afternoon_page().findings.first[0].clone()
+    };
+    detail.findings = FirstOf {
+        total: 1,
+        first: vec![slow],
+    };
+    let mut app = App::open(detail, cx).await;
+    app.click("2 calls of");
+    assert!(matches!(app.selection(), Some(Selection::Call { id, .. }) if id == "long"));
+}
+
+#[test]
+fn findings_about_files_name_the_tool_and_the_file_and_keep_the_path_for_hover() {
+    let detail = afternoon_page();
+    for path in ["/srv/site/index.md", r"C:\site\index.md"] {
+        let finding = Finding {
+            evidence: Evidence::RepeatedFailure {
+                tool: "Edit".to_owned(),
+                descriptor: Some(path.to_owned()),
+                failures: 4,
+            },
+            ..detail.findings.first[0].clone()
+        };
+        let words = findings::words(&finding, &detail, &TimeZone::UTC);
+        assert_eq!(words.title, "Edit of index.md failed 4 times in a row");
+        assert_eq!(words.path.as_deref(), Some(path));
+    }
+}
+
+#[gpui_kit::test]
+async fn a_closed_type_is_marked_while_one_of_its_agents_is_selected(cx: &mut TestAppContext) {
+    let mut app = App::open(many_subagents_page(), cx).await;
+    let row = "code-reviewer, 6. Active";
+    app.click(row);
+    app.tab_to(row);
+    app.press("down");
+    app.press("enter");
+    assert_eq!(app.element(row).selected(), None);
+    app.click(row);
+    assert_eq!(app.element(row).selected(), Some(true));
 }
