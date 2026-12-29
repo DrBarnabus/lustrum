@@ -11,7 +11,8 @@ use healthy::{AT, healthy};
 use jiff::{Timestamp, tz::TimeZone};
 use lustrum_app::data::{Answering, Connector, Link, Surroundings, Told};
 use lustrum_model::{
-    ConfigurationProblem, ConfigurationProblemKind, LiveUpdate, Place, Remaining, ServiceStatus, SourceState,
+    ConfigurationProblem, ConfigurationProblemKind, LiveUpdate, Place, Remaining, ServiceStatus, SessionDetail,
+    SourceState,
 };
 use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, Hello, PROTOCOL_VERSION, Request, ServiceError};
 
@@ -21,7 +22,7 @@ const FRESHNESS: Freshness = Freshness {
 };
 
 /// What the arguments ask for.
-pub fn surroundings(arguments: &[String]) -> Surroundings {
+pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Surroundings {
     let is_given = |name: &str| arguments.iter().any(|argument| argument == name);
     // A release build would otherwise find an installed copy.
     if is_given("own") && env::var_os("LUSTRUM_HOME").is_some_and(|home| !home.is_empty()) {
@@ -41,11 +42,13 @@ pub fn surroundings(arguments: &[String]) -> Surroundings {
         };
         let session_count = if is_given("many") { 20_000 } else { 15 };
         let is_wide_wanted = is_given("wide");
+        let session = session.map(Arc::new);
         Arc::new(move || {
             let service = Arc::new(MadeUp {
                 status: status.clone(),
                 session_count,
                 is_wide: is_wide_wanted,
+                session: session.clone(),
             });
             Box::pin(future::ready(Ok(service as Arc<dyn Link>)))
         })
@@ -65,6 +68,8 @@ struct MadeUp {
     status: ServiceStatus,
     session_count: usize,
     is_wide: bool,
+    /// What every session that is asked for holds.
+    session: Option<Arc<SessionDetail>>,
 }
 
 impl Link for MadeUp {
@@ -76,6 +81,14 @@ impl Link for MadeUp {
         let value = match request {
             Request::Status => Answer::Status(Box::new(self.status.clone())),
             Request::Sessions(request) => Answer::Sessions(sessions::page(&request, self.session_count, self.is_wide)),
+            Request::Session(request) => {
+                let Some(session) = &self.session else {
+                    return Box::pin(future::pending());
+                };
+                let mut session = SessionDetail::clone(session);
+                session.summary.session.id = request.id;
+                Answer::Session(Box::new(session))
+            }
             _ => return Box::pin(future::pending()),
         };
         let freshness = FRESHNESS;

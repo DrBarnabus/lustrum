@@ -36,7 +36,7 @@ fn main() {
             focus: false,
             ..window::options(cx)
         };
-        let data = Data::new(made_up_service::surroundings(&["many".to_owned()]), cx);
+        let data = Data::new(made_up_service::surroundings(&["many".to_owned()], None), cx);
         let opening = window::open(options, data.clone(), || {}, cx);
         cx.spawn(async move |cx| {
             let (window, _) = match opening.await {

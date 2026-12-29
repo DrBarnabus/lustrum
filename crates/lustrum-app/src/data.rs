@@ -22,7 +22,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use gpui_kit::{App, AppContext, Entity};
 use jiff::ZonedDateTime;
-use lustrum_model::Filter;
+use lustrum_model::{Filter, Timestamp};
 use lustrum_protocol::Home;
 
 use crate::navigation::Navigation;
@@ -64,6 +64,7 @@ pub struct Data {
     pub filter: Entity<SharedFilter>,
     pub running: Entity<RunningSessions>,
     pub status: Entity<Panel<AskStatus>>,
+    clock: Clock,
     state_folder: StateFolder,
 }
 
@@ -74,7 +75,8 @@ impl Data {
         let navigation = cx.new(|_| Navigation::new());
         let shown = cx.new(|cx| Shown::new(navigation.clone(), cx));
         let connection = cx.new(|cx| Connection::new(surroundings.connector, shown.clone(), cx));
-        let filter = cx.new(|cx| SharedFilter::new(surroundings.clock, state_folder.clone(), cx));
+        let clock = surroundings.clock;
+        let filter = cx.new(|cx| SharedFilter::new(clock.clone(), state_folder.clone(), cx));
         let running = cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), cx));
         let status = cx.new(|cx| Panel::new(Place::Everywhere, &connection, &filter, &shown, |_| AskStatus, cx));
         cx.on_app_quit({
@@ -90,8 +92,14 @@ impl Data {
             filter,
             running,
             status,
+            clock,
             state_folder,
         }
+    }
+
+    /// The present moment, by the clock that dates the filter.
+    pub fn now(&self) -> Timestamp {
+        (self.clock)().timestamp().as_millisecond()
     }
 
     pub fn open_log_folder(&self, cx: &mut App) {

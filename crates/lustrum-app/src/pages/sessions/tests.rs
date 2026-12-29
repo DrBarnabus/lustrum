@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use lustrum_model::{
     Cost, DateRange, Direction, Period, Project, SessionColumn, SessionKey, SessionPage, SessionRow, SessionsRequest,
-    Tokens, Usage,
+    ThreadId, Tokens, Usage,
 };
 use lustrum_protocol::{Answer, Request, RequestError};
 
@@ -16,6 +16,7 @@ use crate::{
         stand_in::{NOON, SetClock, as_of},
     },
     test_app::App,
+    timeline::made_up::{session as session_detail, thread},
 };
 
 /// A session by its number, which says where it stands in the list at first.
@@ -345,6 +346,10 @@ async fn coming_back_finds_the_list_as_it_was_left(cx: &mut TestAppContext) {
         .navigation()
         .read_with(&app.cx, |navigation, _| navigation.session().cloned());
     assert_eq!(opened.unwrap().id, "42");
+    let detail = session_detail(vec![thread(ThreadId::Main)]);
+    let answer = Answer::Session(Box::new(detail));
+    app.service.next().answer(answer, as_of(1));
+    app.draw();
     app.press("escape");
 
     assert_eq!(top_of(&mut app, "Session 45"), top);

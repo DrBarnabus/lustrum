@@ -1,19 +1,25 @@
-use std::{cell::RefCell, fs, rc::Rc, sync::Arc};
+use std::{cell::RefCell, fs, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    Entity, Pixels, Role, TestAppContext, VisualTestContext, size,
-    test::{ElementSnapshot, TestQueryExt, TestWindowExt},
+    Entity, InputEvent, Modifiers, Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    point, px, size,
+    test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{
-    Cost, Evidence, Finding, FirstOf, Involved, SessionDetail, ThreadId, Timestamp, Tokens, Tool, ToolKind,
-    TranscriptLocation, Usage,
+    Cost, Evidence, Finding, FirstOf, Involved, LiveSession, LiveSessionUpdate, LiveUpdate, SessionDetail, SessionKey,
+    ThreadId, Timestamp, Tokens, Tool, ToolKind, TranscriptLocation, Usage,
 };
+use lustrum_protocol::{Answer, RequestError};
 
 use super::{SessionPage, findings, subagents, words};
 use crate::{
-    data::stand_in::StandIn,
+    data::{
+        Data,
+        stand_in::{NOON, SetClock, StandIn, as_of},
+    },
     frame::Frame,
+    test_app::App as TestApp,
     timeline::{
         Selection,
         made_up::{
@@ -22,39 +28,116 @@ use crate::{
         },
     },
     ui::GAP_BEFORE_NUMBER,
-    window::{open, options},
 };
 
 const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
 
 struct App {
     frame: Entity<Frame>,
-    page: Entity<SessionPage>,
+    data: Data,
+    service: StandIn,
+    page: Option<Entity<SessionPage>>,
     cx: VisualTestContext,
+    told: i64,
 }
 
 impl App {
     async fn open(detail: SessionDetail, cx: &mut TestAppContext) -> Self {
-        cx.update(crate::init);
-        let data = cx.update(|cx| StandIn::default().data(cx));
-        let (window, frame) = cx
-            .update(|cx| open(options(cx), data, || {}, cx))
-            .await
-            .expect("the window opens");
-        let mut cx = VisualTestContext::from_window(window, cx);
-        let navigation = frame.read_with(&cx, |frame, _| frame.navigation().clone());
-        let key = detail.summary.session.clone();
-        navigation.update(&mut cx, |navigation, cx| navigation.open_session(key, cx));
-        cx.run_until_parked();
-        let page = frame.read_with(&cx, |frame, _| frame.session.clone().expect("the session is open"));
-        let mut app = Self { frame, page, cx };
-        app.show(detail);
+        let mut app = Self::ask_for(detail.summary.session.clone(), cx).await;
+        app.answer(detail);
         app
     }
 
+    /// Opens the page of a session, which hasn't been answered yet.
+    async fn ask_for(session: SessionKey, cx: &mut TestAppContext) -> Self {
+        let mut app = Self::of(TestApp::open(cx).await);
+        app.open_another(session);
+        app
+    }
+
+    fn of(app: TestApp) -> Self {
+        let TestApp {
+            frame,
+            data,
+            service,
+            cx,
+        } = app;
+        Self {
+            frame,
+            data,
+            service,
+            page: None,
+            cx,
+            told: 0,
+        }
+    }
+
+    fn open_another(&mut self, session: SessionKey) {
+        self.data.navigation.update(&mut self.cx, |navigation, cx| {
+            navigation.open_session(session, cx);
+        });
+        self.cx.run_until_parked();
+        self.page = self.frame.read_with(&self.cx, |frame, _| frame.session.clone());
+        self.draw();
+    }
+
+    fn page(&self) -> Entity<SessionPage> {
+        self.page.clone().expect("a session is open")
+    }
+
+    fn pass(&mut self, time: Duration) {
+        self.cx.run_until_parked();
+        self.cx.executor().advance_clock(time);
+        self.draw();
+    }
+
+    fn zoom_label(&mut self) -> String {
+        self.label("Timeline from")
+    }
+
+    fn answer(&mut self, detail: SessionDetail) {
+        let answer = Answer::Session(Box::new(detail));
+        self.service.next().answer(answer, as_of(self.told));
+        self.draw();
+    }
+
+    /// The data changes, so the page asks again and gets this.
     fn show(&mut self, detail: SessionDetail) {
-        self.frame.update(&mut self.cx, |frame, cx| {
-            frame.show_session(Arc::new(detail), None, TimeZone::UTC, cx);
+        self.told += 1;
+        self.service.tell(as_of(self.told));
+        self.cx.run_until_parked();
+        self.answer(detail);
+    }
+
+    fn run(&mut self, session: &SessionKey) {
+        let summary = LiveSession {
+            session: session.clone(),
+            sources: Vec::new(),
+            state: None,
+            title: None,
+            project: None,
+            started_at: None,
+            model: None,
+            cost: None,
+            context_tokens: None,
+            active_subagents: 0,
+            current_tool_call: None,
+        };
+        self.service.tell_live(&LiveUpdate {
+            sessions: vec![LiveSessionUpdate {
+                summary,
+                events: Vec::new(),
+                replaces_events: false,
+            }],
+            ended: Vec::new(),
+        });
+        self.draw();
+    }
+
+    fn end(&mut self, session: &SessionKey) {
+        self.service.tell_live(&LiveUpdate {
+            sessions: Vec::new(),
+            ended: vec![session.clone()],
         });
         self.draw();
     }
@@ -135,18 +218,32 @@ impl App {
     }
 
     fn selection(&self) -> Option<Selection> {
-        let timeline = self.page.read_with(&self.cx, |page, _| page.timeline().cloned());
+        let timeline = self.page().read_with(&self.cx, |page, _| page.timeline().cloned());
         timeline.and_then(|timeline| timeline.read_with(&self.cx, |timeline, _| timeline.selection().cloned()))
     }
 
     fn scrolled(&self) -> Pixels {
-        self.page.read_with(&self.cx, |page, _| page.scroll.offset().y)
+        self.page().read_with(&self.cx, |page, _| page.scroll.offset().y)
     }
 
     fn is_in_sight(&mut self, start: &str) -> bool {
         let element = self.element(start).bounds();
-        let seen = self.page.read_with(&self.cx, |page, _| page.scroll.bounds());
+        let seen = self.page().read_with(&self.cx, |page, _| page.scroll.bounds());
         element.top() >= seen.top() && element.bottom() <= seen.bottom()
+    }
+
+    fn wheel(&mut self, modifiers: Modifiers, at: Point<Pixels>, down_or_up: f32) {
+        self.cx.update(|window, cx| {
+            window.pointer_move(at, None, cx);
+            let event = ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.), px(down_or_up))),
+                modifiers,
+                ..ScrollEvent::default()
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+        });
+        self.draw();
     }
 
     fn resize(&mut self, width: f32, height: f32) {
@@ -220,7 +317,7 @@ async fn a_finding_brings_the_timeline_into_view(cx: &mut TestAppContext) {
     app.press("enter");
     assert!(matches!(app.selection(), Some(Selection::Message { .. })));
     let timeline = app.element("Timeline").bounds();
-    let seen = app.page.read_with(&app.cx, |page, _| page.scroll.bounds());
+    let seen = app.page().read_with(&app.cx, |page, _| page.scroll.bounds());
     assert_eq!(timeline.top(), seen.top());
 }
 
@@ -235,10 +332,10 @@ async fn what_is_shown_in_the_timeline_is_brought_into_view_with_its_lane(cx: &m
     app.press("end");
     app.press("enter");
 
-    let timeline = app.page.read_with(&app.cx, |page, _| page.timeline().cloned());
+    let timeline = app.page().read_with(&app.cx, |page, _| page.timeline().cloned());
     let lane = timeline.and_then(|timeline| timeline.read_with(&app.cx, |timeline, _| timeline.selected_lane()));
     let lane = lane.expect("a thread is selected");
-    let seen = app.page.read_with(&app.cx, |page, _| page.scroll.bounds());
+    let seen = app.page().read_with(&app.cx, |page, _| page.scroll.bounds());
     assert!(
         lane.start >= seen.top() && lane.end <= seen.bottom(),
         "{lane:?} {seen:?}"
@@ -428,7 +525,7 @@ async fn the_transcript_file_is_shown_only_if_it_is_there(cx: &mut TestAppContex
     let mut app = App::open(at(&file), cx).await;
     let revealed = Rc::new(RefCell::new(Vec::new()));
     let telling = revealed.clone();
-    app.page.update(&mut app.cx, |page, _| {
+    app.page().update(&mut app.cx, |page, _| {
         page.reveal = Rc::new(move |path, _| telling.borrow_mut().push(path.to_owned()));
     });
 
@@ -591,7 +688,7 @@ async fn models_are_coloured_by_cost_and_keep_their_colour_as_the_session_grows(
     };
     let mut app = App::open(session(vec![of("a", "cheap", 1), of("b", "dear", 2)]), cx).await;
     let places = |app: &App, models: [&str; 3]| {
-        app.page.read_with(&app.cx, |page, _| {
+        app.page().read_with(&app.cx, |page, _| {
             let colours = page.shown.as_ref().map(|shown| shown.model_colours.clone());
             models.map(|model| colours.as_ref().and_then(|colour| colour(model)))
         })
@@ -613,13 +710,12 @@ async fn a_session_that_begins_to_have_times_and_then_ends_is_followed(cx: &mut 
 
     let mut running = afternoon_page();
     running.ended_at = None;
-    app.frame.update(&mut app.cx, |frame, cx| {
-        frame.show_session(Arc::new(running), Some(AFTERNOON + MINUTE), TimeZone::UTC, cx);
-    });
-    app.draw();
+    app.run(&running.summary.session);
+    app.show(running);
     app.element("Timeline");
     app.element("Tue 22 Dec 2026, 14:02 to now");
 
+    app.end(&afternoon_page().summary.session);
     app.show(afternoon_page());
     app.element("Tue 22 Dec 2026, 14:02 to 14:57");
 }
@@ -745,10 +841,10 @@ async fn the_arrows_in_the_lanes_keep_the_selected_lane_in_view(cx: &mut TestApp
     for _ in 0..11 {
         app.press("down");
     }
-    let timeline = app.page.read_with(&app.cx, |page, _| page.timeline().cloned());
+    let timeline = app.page().read_with(&app.cx, |page, _| page.timeline().cloned());
     let lane = timeline.and_then(|timeline| timeline.read_with(&app.cx, |timeline, _| timeline.selected_lane()));
     let lane = lane.expect("something is selected");
-    let seen = app.page.read_with(&app.cx, |page, _| page.scroll.bounds());
+    let seen = app.page().read_with(&app.cx, |page, _| page.scroll.bounds());
     assert!(
         lane.start >= seen.top() && lane.end <= seen.bottom(),
         "{lane:?} {seen:?}"
@@ -827,4 +923,200 @@ async fn a_closed_type_is_marked_while_one_of_its_agents_is_selected(cx: &mut Te
     assert_eq!(app.element(row).selected(), None);
     app.click(row);
     assert_eq!(app.element(row).selected(), Some(true));
+}
+
+const BACK: &str = "Back to Overview";
+const GONE: &str = "There is no such session. Lustrum doesn't have it, or not any more.";
+
+#[gpui_kit::test]
+async fn the_way_back_works_before_anything_has_loaded(cx: &mut TestAppContext) {
+    let mut app = App::ask_for(afternoon_page().summary.session, cx).await;
+    app.pass(Duration::from_secs(1));
+    assert!(app.find("Timeline").is_none());
+
+    app.click(BACK);
+    assert!(
+        app.page()
+            .read_with(&app.cx, |page, cx| page.data.navigation.read(cx).session().is_none())
+    );
+}
+
+#[gpui_kit::test]
+async fn a_session_that_isnt_there_is_said_with_the_way_back(cx: &mut TestAppContext) {
+    let mut app = App::ask_for(afternoon_page().summary.session, cx).await;
+    app.service.next().refuse(RequestError::UnknownSession);
+    app.draw();
+    app.element(GONE);
+    app.element(BACK);
+}
+
+#[gpui_kit::test]
+async fn an_older_value_stays_with_the_trouble_above_it(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.service.tell(as_of(1));
+    app.cx.run_until_parked();
+    app.service.next().refuse(RequestError::UnknownSession);
+    app.draw();
+    app.element("Try again");
+    app.element("Tool calls: 395");
+}
+
+#[gpui_kit::test]
+async fn a_lost_connection_keeps_what_is_shown_and_catches_up(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.service.go_away();
+    app.pass(Duration::from_secs(10));
+    app.element("Tool calls: 395");
+
+    app.service.tell(as_of(1));
+    app.told = 1;
+    app.service.come_back();
+    app.pass(Duration::from_mins(1));
+    let mut newer = afternoon_page();
+    newer.summary.tool_calls = 396;
+    app.answer(newer);
+    app.element("Tool calls: 396");
+}
+
+#[gpui_kit::test]
+async fn a_running_session_is_followed_only_while_it_can_be_seen(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    assert_eq!(app.service.followers_of_live(), 1);
+
+    let shown = app.data.shown.clone();
+    shown.update(&mut app.cx, |shown, cx| shown.set_window_visible(false, cx));
+    app.service.tell(as_of(5));
+    app.draw();
+    assert_eq!(app.service.followers_of_live(), 0);
+    assert!(app.service.is_asked_nothing());
+
+    shown.update(&mut app.cx, |shown, cx| shown.set_window_visible(true, cx));
+    app.draw();
+    assert_eq!(app.service.followers_of_live(), 1);
+    app.answer(afternoon_page());
+
+    app.click(BACK);
+    assert_eq!(app.service.followers_of_live(), 0);
+}
+
+#[gpui_kit::test]
+async fn a_late_answer_to_the_session_before_changes_nothing(cx: &mut TestAppContext) {
+    let first = afternoon_page();
+    let mut second = many_subagents_page();
+    second.summary.session.id = "another".to_owned();
+    let mut app = App::ask_for(first.summary.session.clone(), cx).await;
+    let late = app.service.next();
+
+    app.open_another(second.summary.session.clone());
+    app.answer(second);
+    assert!(!late.is_awaited());
+    late.answer(Answer::Session(Box::new(first)), as_of(9));
+    app.draw();
+    app.element("Move the handbook to the new page format");
+    assert!(app.find("Move the tide tables").is_none());
+}
+
+#[gpui_kit::test]
+async fn a_session_that_grows_keeps_the_zoom_and_the_open_groups(cx: &mut TestAppContext) {
+    let mut app = App::open(many_subagents_page(), cx).await;
+    let row = "general-purpose, 18. Active";
+    app.click(row);
+    app.tab_to("Timeline from");
+    app.press("=");
+    let zoomed = app.zoom_label();
+
+    let mut grown = many_subagents_page();
+    grown.summary.tool_calls += 1;
+    app.show(grown);
+
+    assert_eq!(app.zoom_label(), zoomed);
+    assert_eq!(app.element(row).expanded(), Some(true));
+}
+
+#[gpui_kit::test]
+async fn another_time_zone_reaches_the_page_and_its_timeline(cx: &mut TestAppContext) {
+    let clock = SetClock::at(NOON);
+    let mut app = App::of(TestApp::open_at(&clock, cx).await);
+    app.open_another(afternoon_page().summary.session);
+    app.answer(afternoon_page());
+    assert!(app.zoom_label().starts_with("Timeline from 14:02"));
+
+    clock.set("2026-12-29T13:00:00+01:00[Europe/Paris]");
+    app.pass(Duration::from_mins(2));
+
+    assert!(
+        app.zoom_label().starts_with("Timeline from 15:02"),
+        "{}",
+        app.zoom_label()
+    );
+    app.element("Tue 22 Dec 2026, 15:02 to 15:57");
+}
+
+#[gpui_kit::test]
+async fn escape_closes_a_pop_up_then_lets_go_and_then_goes_back(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.click(FAILURES);
+    app.click("Status: Up to date");
+    let is_open = |app: &mut App| {
+        app.names_of(Role::Group)
+            .iter()
+            .any(|name| name.starts_with("default: "))
+    };
+    assert!(is_open(&mut app));
+
+    app.press("escape");
+    assert!(!is_open(&mut app));
+    assert!(app.selection().is_some());
+
+    app.press("escape");
+    assert_eq!(app.selection(), None);
+    assert!(app.find(FAILURES).is_some());
+
+    app.press("escape");
+    assert!(app.find(FAILURES).is_none());
+}
+
+#[gpui_kit::test]
+async fn two_findings_about_the_same_first_call_are_both_listed(cx: &mut TestAppContext) {
+    let mut detail = afternoon_page();
+    let again = detail.findings.first[1].clone();
+    detail.findings.first.push(again);
+    detail.findings.total += 1;
+    let mut app = App::open(detail, cx).await;
+    let listed = app.names_of(Role::Button);
+    assert_eq!(listed.iter().filter(|name| name.starts_with(FAILURES)).count(), 2);
+}
+
+#[gpui_kit::test]
+async fn the_wheel_over_the_timeline_of_the_page_zooms_pans_and_scrolls(cx: &mut TestAppContext) {
+    let mut app = App::open(many_subagents_page(), cx).await;
+    app.resize(900., 800.);
+    app.click("One lane each");
+    let lanes = app.element("Timeline from").bounds();
+    let at = point(lanes.center().x, lanes.top() + px(100.));
+    let whole = app.zoom_label();
+    let first_lane = |app: &mut App| app.element("Explore. Started: 09:18:51.").bounds().top();
+
+    let secondary = app.cx.update(|_, cx| Modifiers::secondary_key(cx));
+    app.wheel(secondary, at, 300.);
+    let zoomed = app.zoom_label();
+    assert_ne!(zoomed, whole);
+    assert_eq!(app.scrolled(), px(0.));
+
+    app.wheel(Modifiers::shift(), at, -200.);
+    assert_ne!(app.zoom_label(), zoomed);
+    assert_eq!(app.scrolled(), px(0.));
+
+    let top = first_lane(&mut app);
+    app.wheel(Modifiers::default(), at, -100.);
+    assert_eq!((first_lane(&mut app), app.scrolled()), (top - px(100.), px(0.)));
+    app.wheel(Modifiers::default(), at, -9000.);
+    assert_eq!(app.scrolled(), px(0.));
+    app.wheel(Modifiers::default(), at, -30.);
+    assert_eq!(app.scrolled(), px(-30.));
+
+    app.wheel(Modifiers::default(), at, 9000.);
+    assert_eq!(app.scrolled(), px(-30.));
+    app.wheel(Modifiers::default(), at, 9000.);
+    assert_eq!(app.scrolled(), px(0.));
 }

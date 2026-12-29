@@ -77,19 +77,19 @@ fn open_app(options: WindowOptions, arguments: &[String], cx: &mut App) {
         "session-unknown" => Some(made_up::unknown_page()),
         _ => None,
     });
-    let data = Data::new(made_up_service::surroundings(arguments), cx);
+    let session = begins_on.clone().unwrap_or_else(made_up::afternoon_page);
+    let data = Data::new(made_up_service::surroundings(arguments, Some(session)), cx);
     let opening = window::open(options, data.clone(), || {}, cx);
     cx.spawn(async move |cx| {
-        let Ok((_, frame)) = opening.await else { return };
+        if opening.await.is_err() {
+            return;
+        }
         // Otherwise, nothing would be asked for a window that never shows.
         data.shown.update(cx, |shown, cx| shown.set_window_visible(true, cx));
         if let Some(session) = begins_on {
             data.navigation.update(cx, |navigation, cx| {
                 navigation.open_page(NavigationPage::Sessions, cx);
                 navigation.open_session(session.summary.session.clone(), cx);
-            });
-            frame.update(cx, |frame, cx| {
-                frame.show_session(Arc::new(session), None, TimeZone::UTC, cx);
             });
         }
     })

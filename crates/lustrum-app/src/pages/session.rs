@@ -13,10 +13,12 @@ use gpui_kit::{
     TestSupportExt, Window, actions, canvas, component::scroll::Scrollbar, div, point, prelude::FluentBuilder, px,
 };
 use jiff::tz::TimeZone;
-use lustrum_model::{SessionDetail, SessionKey, Timestamp};
+use lustrum_model::{SessionDetail, SessionKey, SessionRequest, Timestamp};
 
 use crate::{
+    data::{Content, Data, FilterChanged, Panel, Place},
     navigation::{GoBack, Navigation},
+    panel_view::{panel_view, trouble_line},
     timeline::{MOST_WITH_OWN_LANE, ModelColours, Selection, SelectionChanged, Timeline, models_by_cost},
     ui::{ActiveColours, Button, HoverText, Icon, TextStyles, scroll_on_focus, size, top_bar},
 };
@@ -52,7 +54,8 @@ type Reveal = Rc<dyn Fn(&Path, &mut App)>;
 
 pub struct SessionPage {
     session: SessionKey,
-    navigation: Entity<Navigation>,
+    data: Data,
+    panel: Entity<Panel<SessionRequest>>,
     shown: Option<Shown>,
     scroll: ScrollHandle,
     timeline_focus: FocusHandle,
@@ -65,6 +68,7 @@ pub struct SessionPage {
     is_selection_new: bool,
     is_out_of_reach: bool,
     reveal: Reveal,
+    _subscriptions: [Subscription; 3],
 }
 
 struct Shown {
@@ -81,10 +85,28 @@ struct Shown {
 }
 
 impl SessionPage {
-    pub fn new(session: SessionKey, navigation: Entity<Navigation>, cx: &mut Context<Self>) -> Self {
+    pub fn new(session: SessionKey, data: Data, cx: &mut Context<Self>) -> Self {
+        let request = SessionRequest {
+            id: session.id.clone(),
+            agent_type: Some(session.agent_type.clone()),
+            sync: false,
+        };
+        let panel = data.panel(Place::Session, move |_| request.clone(), cx);
+        let page = cx.entity();
+        data.running
+            .update(cx, |running, cx| running.follow_for(&page, Place::Session, cx));
+        let subscriptions = [
+            cx.observe(&panel, |page, _, cx| {
+                page.follow_data(cx);
+                cx.notify();
+            }),
+            cx.observe(&data.running, |page, _, cx| page.follow_data(cx)),
+            cx.subscribe(&data.filter, |page, _, _: &FilterChanged, cx| page.follow_data(cx)),
+        ];
         Self {
             session,
-            navigation,
+            data,
+            panel,
             shown: None,
             scroll: ScrollHandle::new(),
             timeline_focus: cx.focus_handle(),
@@ -95,6 +117,7 @@ impl SessionPage {
             is_selection_new: false,
             is_out_of_reach: false,
             reveal: Rc::new(|path, cx| cx.reveal_path(path)),
+            _subscriptions: subscriptions,
         }
     }
 
@@ -106,8 +129,30 @@ impl SessionPage {
         self.shown.as_ref().map(|shown| &shown.timeline)
     }
 
+    /// Hands on what is new: the session itself, whether it runs, or the time zone.
+    fn follow_data(&mut self, cx: &mut Context<Self>) {
+        let Content::Value { value, .. } = self.panel.read(cx).content(cx) else {
+            return;
+        };
+        let detail = Arc::clone(value);
+        let Some(zone) = self.data.filter.read(cx).time_zone().cloned() else {
+            return;
+        };
+        let picture = self.data.running.read(cx).picture();
+        let is_running = picture.is_some_and(|picture| picture.sessions.contains_key(&self.session));
+        if let Some(shown) = &self.shown
+            && Arc::ptr_eq(&shown.detail, &detail)
+            && shown.now.is_some() == is_running
+            && shown.zone == zone
+        {
+            return;
+        }
+        let now = is_running.then(|| self.data.now());
+        self.show(detail, now, zone, cx);
+    }
+
     /// Shows the session, or a newer state of it. `now` is given while it runs, and times are written in `zone`.
-    pub fn show(&mut self, detail: Arc<SessionDetail>, now: Option<Timestamp>, zone: TimeZone, cx: &mut Context<Self>) {
+    fn show(&mut self, detail: Arc<SessionDetail>, now: Option<Timestamp>, zone: TimeZone, cx: &mut Context<Self>) {
         match &mut self.shown {
             Some(shown) => {
                 let path =
@@ -216,8 +261,8 @@ impl SessionPage {
     }
 
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let page = self.navigation.read(cx).page().name();
-        let navigation = self.navigation.clone();
+        let page = self.data.navigation.read(cx).page().name();
+        let navigation = self.data.navigation.clone();
         let back = Button::new("back", page.clone(), move |_, _, cx| {
             navigation.update(cx, Navigation::go_back);
         })
@@ -396,6 +441,17 @@ impl Render for SessionPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_focus_to_bar(window, cx);
         let bar = div().flex_none().track_focus(&self.bar_focus).child(self.bar(cx));
+        let trouble = match self.panel.read(cx).content(cx) {
+            Content::Value { trouble, .. } => trouble.cloned(),
+            Content::Nothing { .. } | Content::Failed(_) => None,
+        };
+        let trouble = trouble.map(|trouble| {
+            div()
+                .id(("panel", self.panel.entity_id()))
+                .flex_none()
+                .px(size::PAGE_PADDING)
+                .child(trouble_line(&trouble, &self.panel, cx))
+        });
         let content = self.shown.as_ref().map(|shown| {
             let summary = Self::summary(shown, window, cx);
             // Without any time, the timeline would have to make some up.
@@ -443,6 +499,20 @@ impl Render for SessionPage {
                 .child(scrolled)
                 .child(div().absolute().inset_0().child(scrollbar))
         });
-        div().flex().flex_col().size_full().child(bar).children(content)
+        let content = match content {
+            Some(content) => content.into_any_element(),
+            None => {
+                let (panel, data) = (self.panel.clone(), self.data.clone());
+                let view = panel_view(&panel, &data, window, cx, |_, _, _, _| div());
+                div().flex_1().min_h_0().child(view).into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(bar)
+            .children(trouble)
+            .child(content)
     }
 }

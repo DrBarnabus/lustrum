@@ -3,21 +3,18 @@
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
-
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
     Role, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle, Window, div, px,
 };
-use jiff::tz::TimeZone;
-use lustrum_model::{SessionDetail, SessionKey, Timestamp};
+use lustrum_model::SessionKey;
 
 use crate::{
     data::Data,
     navigation::{GoBack, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
     pages::{OverviewPage, SessionPage, SessionsPage, with_scroll_keys},
     status_item::StatusItem,
-    timeline::with_keys_of,
+    timeline::{Timeline, with_keys_of},
     ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, top_bar},
 };
 
@@ -80,21 +77,6 @@ impl Frame {
         cx.notify();
     }
 
-    /// Gives the page of the session that is open what it shows. Does nothing if another session is open, or none.
-    pub fn show_session(
-        &mut self,
-        detail: Arc<SessionDetail>,
-        now: Option<Timestamp>,
-        zone: TimeZone,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(page) = &self.session else { return };
-        if *page.read(cx).session() == detail.summary.session {
-            page.update(cx, |page, cx| page.show(detail, now, zone, cx));
-            cx.notify();
-        }
-    }
-
     fn follow_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.data.navigation.read(cx).session().cloned();
         match session {
@@ -103,8 +85,8 @@ impl Frame {
                 if self.session.is_none() {
                     self.opened_from = window.focused(cx).map(|focus| focus.downgrade());
                 }
-                let navigation = self.data.navigation.clone();
-                self.session = Some(cx.new(|cx| SessionPage::new(session, navigation, cx)));
+                let data = self.data.clone();
+                self.session = Some(cx.new(|cx| SessionPage::new(session, data, cx)));
                 self.page_focus.focus(window, cx);
             }
             None if self.session.take().is_some() => {
@@ -133,6 +115,18 @@ impl Frame {
         self.data
             .navigation
             .update(cx, |navigation, cx| navigation.open_page(page, cx));
+    }
+
+    /// Also from beside the page, where the timeline's own key for letting go doesn't reach.
+    fn let_go_or_go_back(&mut self, cx: &mut Context<Self>) {
+        let timeline = self.session.as_ref().and_then(|session| session.read(cx).timeline());
+        match timeline
+            .filter(|timeline| timeline.read(cx).selection().is_some())
+            .cloned()
+        {
+            Some(timeline) => timeline.update(cx, Timeline::let_go),
+            None => self.data.navigation.update(cx, Navigation::go_back),
+        }
     }
 
     fn navigation_column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -204,7 +198,7 @@ impl Render for Frame {
             .on_action(
                 cx.listener(|frame, _: &GoToSessions, window, cx| frame.open_page_by_key(Page::Sessions, window, cx)),
             )
-            .on_action(cx.listener(|frame, _: &GoBack, _, cx| frame.data.navigation.update(cx, Navigation::go_back)))
+            .on_action(cx.listener(|frame, _: &GoBack, _, cx| frame.let_go_or_go_back(cx)))
             .child(TitleBar::new("Lustrum"))
             .child(
                 div()

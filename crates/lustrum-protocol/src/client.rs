@@ -538,6 +538,13 @@ impl FromAnswer for SessionDetail {
     }
 }
 
+/// Shared, so that a large one isn't copied to be kept.
+impl FromAnswer for Arc<SessionDetail> {
+    fn from_answer(answer: Answer) -> Option<Self> {
+        SessionDetail::from_answer(answer).map(Arc::new)
+    }
+}
+
 impl FromAnswer for Tools {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {

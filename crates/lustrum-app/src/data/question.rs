@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use jiff::Timestamp;
 use lustrum_model::{
@@ -69,7 +69,7 @@ impl Question for SessionsRequest {
 }
 
 impl Question for SessionRequest {
-    type Answer = SessionDetail;
+    type Answer = Arc<SessionDetail>;
 
     fn request(&self, _: Timestamp) -> Request {
         Request::Session(self.clone())

@@ -1,6 +1,6 @@
 use gpui_kit::SharedString;
 use lustrum_format::sentence;
-use lustrum_protocol::{ClientError, PROTOCOL_VERSION, ServiceError};
+use lustrum_protocol::{ClientError, PROTOCOL_VERSION, RequestError, ServiceError};
 
 /// Why something can't be shown, in words for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +47,13 @@ impl Trouble {
     }
 
     pub(super) fn with_answer(error: &ClientError) -> Self {
+        if matches!(error, ClientError::Refused(RequestError::UnknownSession)) {
+            return Self {
+                what: "There is no such session".into(),
+                next_step: "Lustrum doesn't have it, or not any more.".into(),
+                is_in_log: false,
+            };
+        }
         let why = sentence(&error.to_string());
         Self {
             what: "This can't be shown at the moment".into(),
