@@ -498,6 +498,8 @@ fn a_superseded_request_that_waits_never_reaches_the_worker() {
     let (_daemon, client) = listening_daemon(&home, LONG);
     let running = client.report(report_in("Europe/Paris"), None).unwrap();
     let waiting = client.report(report_in("Europe/Rome"), Some("page")).unwrap();
+    // Requests arrive in order, so that one has as well once this is answered.
+    client.status().unwrap().wait().unwrap();
 
     let last = client.report(report_in("Europe/Oslo"), Some("page")).unwrap();
 

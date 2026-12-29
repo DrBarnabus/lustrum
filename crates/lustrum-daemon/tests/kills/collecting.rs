@@ -513,6 +513,8 @@ impl<'a> Collection<'a> {
                 dates: DateRange::default(),
                 time_zone: "UTC".to_owned(),
             })
+            .unwrap()
+            .wait()
             .unwrap();
         let has_begun = loop {
             // It can take 2 seconds until it begins.

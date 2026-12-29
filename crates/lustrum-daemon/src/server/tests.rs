@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
     sync::mpsc::{self, Receiver},
     thread,
@@ -155,6 +155,26 @@ impl Service {
         let (asked, waiter) = self.inbox.next_sync_within(PATIENCE).unwrap();
         assert_eq!(asked, session);
         waiter
+    }
+
+    /// Whatever else reads the database waits until `test` drops what it is given.
+    fn while_the_database_is_in_use(&self, test: impl FnOnce(mpsc::Sender<()>)) {
+        let lookups = self.lookups.as_ref().unwrap();
+        let desk = lookups.desk(self.inbox.syncer(), Arc::clone(&self.changes));
+        let (reading, is_reading) = mpsc::channel();
+        let (in_use, is_free) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                let is_wanted = || {
+                    reading.send(()).unwrap();
+                    let _ = is_free.recv_timeout(PATIENCE);
+                    false
+                };
+                let _ = desk.session(&session_request("session-1", false), None, is_wanted);
+            });
+            is_reading.recv_timeout(PATIENCE).unwrap();
+            test(in_use);
+        });
     }
 
     fn change(&self, number: i64) {
@@ -775,7 +795,7 @@ fn the_client_hears_of_changes_beside_its_answers() {
     let service = Service::start();
     let client = service.client();
     let changes = client.subscribe_to_changes().unwrap();
-    assert_eq!(changes.freshness, fresh(None));
+    assert_eq!(changes.next().unwrap(), fresh(None));
 
     let pending = client.report(report_request("UTC"), None).unwrap();
     service.change(5);
@@ -784,6 +804,7 @@ fn the_client_hears_of_changes_beside_its_answers() {
     assert_eq!(pending.wait().unwrap().freshness.changed_at, Some(1_005));
 
     let newer = client.subscribe_to_changes().unwrap();
+    assert_eq!(newer.next().unwrap(), fresh(Some(1_005)));
     assert!(is_refused(changes.next(), RequestError::Superseded));
     drop(client);
     assert!(matches!(newer.next(), Err(ClientError::Disconnected)));
@@ -794,6 +815,7 @@ fn a_subscriber_hears_when_an_import_begins_and_ends() {
     let service = Service::start();
     let client = service.client();
     let changes = client.subscribe_to_changes().unwrap();
+    changes.next().unwrap();
 
     for is_importing in [true, false] {
         service.importing(is_importing);
@@ -813,6 +835,7 @@ fn a_subscriber_hears_of_news_in_the_status_at_most_twice_a_second() {
     let service = Service::start();
     let client = service.client();
     let changes = client.subscribe_to_changes().unwrap();
+    changes.next().unwrap();
     service.change(1);
     assert_eq!(changes.next().unwrap(), fresh(Some(1_001)));
 
@@ -868,6 +891,7 @@ fn a_subscriber_that_does_not_read_holds_up_nobody() {
     stuck.ask(1, None, Request::SubscribeToChanges);
     let client = service.client();
     let changes = client.subscribe_to_changes().unwrap();
+    changes.next().unwrap();
 
     for number in 1..100_000 {
         service.change(number);
@@ -1157,29 +1181,14 @@ fn a_withdrawn_price_is_not_listed() {
 fn a_newer_request_in_its_slot_supersedes_prices_that_are_still_to_be_read() {
     let service = Service::start();
     service.store_message("home", "session-1");
-    let desk = service
-        .lookups
-        .as_ref()
-        .unwrap()
-        .desk(service.inbox.syncer(), Arc::clone(&service.changes));
-    let (reading, is_reading) = mpsc::channel();
-    let (finish, may_finish) = mpsc::channel::<()>();
-    thread::scope(|scope| {
-        scope.spawn(move || {
-            let is_wanted = || {
-                reading.send(()).unwrap();
-                may_finish.recv_timeout(PATIENCE).is_ok()
-            };
-            let _ = desk.session(&session_request("session-1", false), None, is_wanted);
-        });
-        is_reading.recv_timeout(PATIENCE).unwrap();
+    service.while_the_database_is_in_use(|in_use| {
         let client = service.raw_client();
 
         client.ask(1, Some("page"), Request::Prices(PricesRequest { now: 0 }));
         client.ask(2, Some("page"), Request::Projects);
 
         assert_eq!(client.next(), error(1, RequestError::Superseded));
-        finish.send(()).unwrap();
+        drop(in_use);
         let answer = Answer::Projects(Vec::new());
         assert!(matches!(client.next(), Some(ServiceMessage::Answer { id: 2, answer: given, .. }) if given == answer));
     });
@@ -1428,39 +1437,43 @@ fn a_superseded_session_waits_for_its_sync_no_longer() {
 /// Each of them would otherwise keep a thread for as long as a sync may take.
 #[test]
 fn any_number_of_syncs_in_one_slot_keep_few_threads() {
-    const REQUESTS: usize = 2_000;
+    const MOST: u64 = MOST_UNFINISHED as u64;
     let service = Service::start();
     service.store_message("home", "session-1");
-    let client = service.client();
-
-    let mut pending = Vec::new();
-    let mut syncs = 0;
-    let mut waiters = VecDeque::new();
-    for _ in 0..REQUESTS {
-        pending.push(
-            client
-                .session(session_request("session-1", true), Some("page"))
-                .unwrap(),
-        );
-        while let Some((_, waiter)) = service.inbox.next_sync_within(Duration::ZERO) {
-            syncs += 1;
-            waiters.push_back(waiter);
-        }
-        waiters.retain(Waiter::is_waiting);
-        assert!(waiters.len() <= MOST_UNFINISHED + 1);
-    }
-    let last = pending.pop().unwrap();
-    for superseded in pending {
-        assert!(is_refused(superseded.wait(), RequestError::Superseded));
-    }
-    // The one before is refused first, so the last sync can still be on its way.
-    waiters.extend((syncs..REQUESTS).map(|_| service.next_sync("session-1")));
-    for waiter in waiters {
+    let client = service.raw_client();
+    let ask = |id| client.ask(id, Some("page"), Request::Session(session_request("session-1", true)));
+    let end_sync = || {
+        let waiter = service.next_sync("session-1");
         waiter.tell(begun(&["home"]));
         waiter.tell(done("home"));
-    }
+        waiter
+    };
 
-    assert_eq!(last.wait().unwrap().value.is_synced, Some(true));
+    let mut waiters = Vec::new();
+    service.while_the_database_is_in_use(|in_use| {
+        // Once its sync has ended, a lookup waits for the database, even if it is superseded.
+        for id in 1..MOST {
+            ask(id);
+            waiters.push(end_sync());
+            if id > 1 {
+                assert_eq!(client.next(), error(id - 1, RequestError::Superseded));
+            }
+        }
+        ask(MOST);
+        assert_eq!(client.next(), error(MOST - 1, RequestError::Superseded));
+        // This sync goes on, so only the end of a superseded lookup makes room.
+        waiters.push(service.next_sync("session-1"));
+        ask(MOST + 1);
+
+        assert!(service.inbox.next_sync_within(Duration::from_millis(200)).is_none());
+        assert!(waiters.iter().all(Waiter::is_waiting));
+        drop(in_use);
+    });
+
+    end_sync();
+    assert_eq!(client.next(), error(MOST, RequestError::Superseded));
+    let (id, session) = client.next_session();
+    assert_eq!((id, session.is_synced), (MOST + 1, Some(true)));
 }
 
 #[test]

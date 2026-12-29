@@ -20,9 +20,9 @@ struct Accepted {
 
 pub fn run(source: Option<String>, since: Option<DateArgument>, format: Format) -> Result<(), Failure> {
     let request = request(source.clone(), since, Timestamp::now(), || dates::local_zone().clone());
-    let is_unknown_source = connection::ask(|client| match client.reindex(request.clone()) {
+    let is_unknown_source = connection::ask(|client| match client.reindex(request.clone())?.wait() {
         Err(ClientError::Refused(RequestError::UnknownSource)) => Ok(true),
-        answer => answer.map(|()| false),
+        answer => answer.map(|_| false),
     })?;
     if is_unknown_source {
         return Err(unknown_source(source.as_deref().unwrap_or_default()));

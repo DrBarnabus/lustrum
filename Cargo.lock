@@ -4769,6 +4769,8 @@ dependencies = [
 name = "lustrum-protocol"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
+ "futures-lite",
  "getrandom 0.4.4",
  "interprocess",
  "lustrum-model",

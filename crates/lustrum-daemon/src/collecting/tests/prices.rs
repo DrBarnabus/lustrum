@@ -179,7 +179,7 @@ fn nothing_is_downloaded_until_a_client_asks_for_it() {
         (None, None, None)
     );
 
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[])));
     let prices = service.wait_until_checked();
     assert!(prices.checked_at.is_some());
@@ -195,8 +195,9 @@ fn a_newer_price_changes_stored_costs_and_the_defects_in_them() {
     assert_eq!(status.defects.unwrap().total, 0);
     let client = service.client();
     let changes = client.subscribe_to_changes().unwrap();
+    changes.next().unwrap();
 
-    client.update_prices().unwrap();
+    client.update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[entry(ALDER, &usual_rates(5))])));
 
     service.wait_for(COSTS, &"20847500".to_owned());
@@ -250,7 +251,7 @@ fn a_newer_price_changes_what_a_running_session_costs() {
     };
     wait_for_cost(None);
 
-    client.update_prices().unwrap();
+    client.update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[entry(ALDER, &usual_rates(5))])));
 
     wait_for_cost(Some(20_847_500));
@@ -265,7 +266,7 @@ fn a_model_that_was_skipped_is_named_until_the_next_download() {
     let model = "claude-3-haiku-20240307";
     let skipped = |models: &[&str]| FirstOf::new(models.iter().map(|&model| model.to_owned()));
 
-    client.update_prices().unwrap();
+    client.update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[
         entry(model, &usual_rates(1_000)),
         entry(ALDER, &usual_rates(5)),
@@ -284,7 +285,7 @@ fn a_model_that_was_skipped_is_named_until_the_next_download() {
 
     let service = Service::start_with(service.stop(), host.price_list());
     assert_eq!(service.status.describe().prices, prices);
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[])));
     assert_eq!(service.wait_until_checked().skipped_models, skipped(&[]));
     // LiteLLM doesn't list it any more.
@@ -298,7 +299,7 @@ fn a_download_that_fails_or_makes_no_sense_changes_nothing() {
 
     let host = Host::new();
     let mut service = unpriced(&host);
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[entry(ALDER, &usual_rates(5))])));
     let before = service.wait_until_checked();
     let last_change = "SELECT value FROM meta WHERE key = 'change_number'";
@@ -315,7 +316,7 @@ fn a_download_that_fails_or_makes_no_sense_changes_nothing() {
         (Ok(b"<html>secret</html>".to_vec()), NotAList),
         (Ok(too_few), TooFewModels),
     ] {
-        service.client().update_prices().unwrap();
+        service.client().update_prices().unwrap().wait().unwrap();
         host.answer(answer);
         let prices = service.wait_until_checked();
         let problem = prices.problem.clone().unwrap();
@@ -331,7 +332,7 @@ fn a_download_that_fails_or_makes_no_sense_changes_nothing() {
         assert_eq!(service.status.describe().prices, prices);
     }
 
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[])));
     assert_eq!(service.wait_until_checked().problem, None);
     service.stop();
@@ -341,7 +342,7 @@ fn a_download_that_fails_or_makes_no_sense_changes_nothing() {
 fn newer_prices_that_cannot_be_stored_are_a_problem_like_any_other() {
     let host = Host::new();
     let service = unpriced(&host);
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     service.wait_until("it is downloaded", |_| host.downloads() == 1);
     let other = service.database();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -353,7 +354,7 @@ fn newer_prices_that_cannot_be_stored_are_a_problem_like_any_other() {
     other.execute_batch("ROLLBACK").unwrap();
     drop(other);
     assert_eq!(service.find::<String>(COSTS), "none");
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[entry(ALDER, &usual_rates(5))])));
     service.wait_for(COSTS, &"20847500".to_owned());
     service.stop();
@@ -367,12 +368,12 @@ fn a_second_request_joins_the_download_that_has_begun() {
 
     thread::scope(|scope| {
         for client in &clients {
-            scope.spawn(|| client.update_prices().unwrap());
+            scope.spawn(|| client.update_prices().unwrap().wait().unwrap());
         }
     });
     let since = service.status.describe().prices.checking_since;
     assert!(since.is_some());
-    clients[0].update_prices().unwrap();
+    clients[0].update_prices().unwrap().wait().unwrap();
     assert_eq!(service.status.describe().prices.checking_since, since);
     // Everything else goes on meanwhile.
     service.append("home", MAIN, &reply(2, "msg_2"));
@@ -382,7 +383,7 @@ fn a_second_request_joins_the_download_that_has_begun() {
 
     service.wait_until_checked();
     assert_eq!(host.downloads(), 1);
-    clients[1].update_prices().unwrap();
+    clients[1].update_prices().unwrap().wait().unwrap();
     service.wait_until_checked();
     assert_eq!(host.downloads(), 2);
     service.stop();
@@ -392,7 +393,7 @@ fn a_second_request_joins_the_download_that_has_begun() {
 fn a_stop_does_not_wait_for_a_download() {
     let host = Host::new();
     let service = unpriced(&host);
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     service.wait_until("it has begun", |_| host.downloads() == 1);
 
     let folder = service.stop();
@@ -401,7 +402,7 @@ fn a_stop_does_not_wait_for_a_download() {
     let prices = service.wait_until_checked();
     assert_eq!(prices.checked_at, None);
     assert_eq!(prices.problem.unwrap().kind, PriceCheckProblem::Interrupted);
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[])));
     host.answer(Ok(list(&[])));
     assert_eq!(service.wait_until_checked().problem, None);
@@ -412,7 +413,7 @@ fn a_stop_does_not_wait_for_a_download() {
 fn an_override_that_changes_during_a_download_comes_first() {
     let host = Host::new();
     let service = unpriced(&host);
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     service.wait_until("it has begun", |_| host.downloads() == 1);
     let entry_of_home = service.entry("home", "home");
 
@@ -434,7 +435,7 @@ fn nothing_is_downloaded_if_that_cannot_be_noted_first() {
     let other = service.database();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
 
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
 
     let problem = service.wait_until_checked().problem.unwrap();
     assert_eq!(problem.kind, PriceCheckProblem::NotStored);
@@ -459,7 +460,7 @@ fn newer_prices_are_in_use_even_if_the_database_fails_right_afterwards() {
         )
         .unwrap();
 
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[entry(ALDER, &usual_rates(5))])));
 
     let prices = service.wait_until_checked();
@@ -485,7 +486,7 @@ fn newer_prices_are_in_use_even_if_the_database_fails_right_afterwards() {
 fn a_failure_that_cannot_be_noted_stops_nothing() {
     let host = Host::new();
     let service = unpriced(&host);
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     service.wait_until("it has begun", |_| host.downloads() == 1);
     let other = service.database();
     other
@@ -536,7 +537,7 @@ fn damage_that_only_shows_when_newer_prices_are_stored_stops_it() {
     for (table, answer) in [("price", newer), ("price_check", Err(DownloadError::TimedOut))] {
         let host = Host::new();
         let mut service = unpriced(&host);
-        service.client().update_prices().unwrap();
+        service.client().update_prices().unwrap().wait().unwrap();
         service.wait_until("it has begun", |_| host.downloads() == 1);
         damage(&service.database(), table);
         let tables = ["price", "price_check"];
@@ -759,7 +760,7 @@ fn nothing_is_downloaded_by_itself_while_the_file_cannot_be_understood() {
     service.make_check_due();
     thread::sleep(LONGEST_WAIT * 5);
     assert_eq!(host.downloads(), 1);
-    service.client().update_prices().unwrap();
+    service.client().update_prices().unwrap().wait().unwrap();
     host.answer(Ok(list(&[])));
     service.wait_until_checked();
     assert_eq!(host.downloads(), 2);
@@ -784,7 +785,7 @@ fn a_request_counts_like_a_check_that_was_due() {
             checked_at: Some(now() - DAY + HOUR / 2),
             ..PriceCheck::default()
         });
-        service.client().update_prices().unwrap();
+        service.client().update_prices().unwrap().wait().unwrap();
         host.answer(answer);
         service.wait_until_checked();
         let time = time_until_check();

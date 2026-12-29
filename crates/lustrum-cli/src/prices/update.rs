@@ -45,7 +45,7 @@ pub fn run(format: Format) -> Result<(), Failure> {
         ));
     } else {
         tell(&format!("Downloading {SOURCE}, which uses the network."));
-        connection::ask(|client| client.update_prices())?;
+        connection::ask(|client| client.update_prices()?.wait())?;
     }
     let ended = wait_for_end(&status, GIVE_UP_AFTER, || connection::ask(prices_status))?;
     if let Some(problem) = &ended.problem {

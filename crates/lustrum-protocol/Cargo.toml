@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 # Everything that opens a pipe or socket. Without it, there are only messages and their framing.
 connection = [
+    "dep:async-channel",
     "dep:getrandom",
     "dep:interprocess",
     "dep:rustix",
@@ -18,6 +19,7 @@ connection = [
 ]
 
 [dependencies]
+async-channel = { workspace = true, features = ["std"], optional = true }
 interprocess = { workspace = true, optional = true }
 lustrum-model.workspace = true
 semver = { workspace = true, features = ["std"], optional = true }
@@ -43,6 +45,7 @@ windows-sys = { workspace = true, features = [
 lustrum-version.workspace = true
 
 [dev-dependencies]
+futures-lite = { workspace = true, features = ["std"] }
 tempfile.workspace = true
 
 [lints]

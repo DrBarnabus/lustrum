@@ -39,7 +39,8 @@ use lustrum_model::{
     SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
-    ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Live, Request, RequestError,
+    ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Live, Pending, Request,
+    RequestError,
     connection::Stream,
     frame::{self, Frame},
     stop_service,
@@ -744,7 +745,7 @@ fn a_changed_override_changes_stored_costs_at_once_and_at_the_next_start() {
 
     let running = Running::start(&home.path());
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
     for (config, expected) in &steps[1..] {
         home.configure(config);
         // The worker's copy has to follow as well.
@@ -780,7 +781,7 @@ fn sources_can_be_added_moved_and_removed_while_it_runs() {
         let running = Running::spawn(lustrumd().env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
         let kept = imported(&home);
         let client = Client::connect(&state_of(&home)).unwrap();
-        let changes = client.subscribe_to_changes().unwrap();
+        let changes = subscribed_to_changes(&client);
         let next_sources = |names: &[&str]| {
             let status = next_status(&client, &changes, |status| {
                 let found = status.sources.iter().map(|source| source.name.as_str());
@@ -831,7 +832,7 @@ fn a_file_without_a_source_changes_nothing_at_first_and_the_status_says_when_it_
     let running = Running::start(&home.path());
     let before = imported(&home);
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
     let entry = home.claude().as_source("home");
 
     home.configure("");
@@ -860,7 +861,7 @@ fn a_path_that_was_typed_as_a_key_is_only_in_the_status() {
         home.configure(&(home.claude().as_source("home") + key));
         let running = Running::spawn(lustrumd().env("LUSTRUM_HOME", home.path()).env("LUSTRUM_LOG", level));
         let client = Client::connect(&state_of(&home)).unwrap();
-        let changes = client.subscribe_to_changes().unwrap();
+        let changes = subscribed_to_changes(&client);
 
         running.wait_for_log("a key that isn't known and has no effect at line 4, column 1");
         let warnings = status_of(&home).configuration.warnings.first;
@@ -888,7 +889,7 @@ fn a_configuration_that_cannot_be_understood_changes_nothing_while_it_runs() {
     let running = Running::start(&home.path());
     let before = imported(&home);
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
     let entry = home.claude().as_source("home");
 
     home.configure(&format!("{entry}mode = secret\n"));
@@ -1244,7 +1245,7 @@ fn what_is_stored_can_be_asked_for_before_anything_is_collected() {
     let changed_at = find(&home, "SELECT changed_at FROM write_run ORDER BY id DESC LIMIT 1");
     assert_eq!(answer.freshness.changed_at, changed_at);
     assert!(changed_at.is_some());
-    assert_eq!(client.subscribe_to_changes().unwrap().freshness, answer.freshness);
+    assert_eq!(client.subscribe_to_changes().unwrap().next().unwrap(), answer.freshness);
 }
 
 #[test]
@@ -1406,7 +1407,7 @@ fn a_session_that_exceeds_its_recorded_total_is_a_defect() {
     let defect = {
         let _running = Running::start(&home.path());
         let client = Client::connect(&state_of(&home)).unwrap();
-        let changes = client.subscribe_to_changes().unwrap();
+        let changes = subscribed_to_changes(&client);
         let defects_are_told = |total: u64| {
             let is_total = |defects: &FirstOf<Defect>| defects.total == total;
             let status = next_status(&client, &changes, |status| {
@@ -1565,6 +1566,13 @@ fn an_upgrade_of_a_database_of_schema_1_loses_nothing_and_ends_a_defect_that_is_
     );
 }
 
+/// Whatever is stored from now on is told of.
+fn subscribed_to_changes(client: &Client) -> Changes {
+    let changes = client.subscribe_to_changes().unwrap();
+    changes.next().unwrap();
+    changes
+}
+
 /// Asks only when told to, so it waits for ever if nobody says that something has changed.
 fn next_status(client: &Client, changes: &Changes, is_awaited: impl Fn(&ServiceStatus) -> bool) -> ServiceStatus {
     loop {
@@ -1583,7 +1591,7 @@ fn clients_hear_when_nothing_can_be_stored_and_when_it_works_again() {
     let _running = Running::start(&home.path());
     imported(&home);
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
     let next_status = |is_awaited: fn(&ServiceStatus) -> bool| next_status(&client, &changes, is_awaited);
     let other = Connection::open(home.data().database()).unwrap();
 
@@ -1613,7 +1621,7 @@ fn a_reindex_reads_everything_that_is_meant_again_and_changes_nothing_else() {
     imported(&home);
     let client = Client::connect(&state_of(&home)).unwrap();
     let reindex_and_wait = |request| {
-        client.reindex(request).unwrap();
+        client.reindex(request).unwrap().wait().unwrap();
         eventually("it has been read again", || imported(&home).reindexing_since.is_none());
         let messages: i64 = find(&home, "SELECT count(*) FROM message").unwrap();
         let last_change: i64 = find(&home, "SELECT value FROM meta WHERE key = 'change_number'").unwrap();
@@ -1633,7 +1641,11 @@ fn a_reindex_reads_everything_that_is_meant_again_and_changes_nothing_else() {
     );
     assert_eq!(reindex_and_wait(reindex(None, Some("2026-03-02"), "UTC")).0, 61);
 
-    let refused = client.reindex(reindex(Some("orchard"), None, "UTC")).unwrap_err();
+    let refused = client
+        .reindex(reindex(Some("orchard"), None, "UTC"))
+        .unwrap()
+        .wait()
+        .unwrap_err();
     assert!(
         matches!(refused, ClientError::Refused(RequestError::UnknownSource)),
         "{refused}"
@@ -1646,16 +1658,16 @@ fn clients_hear_of_a_reindex_and_of_what_cannot_be_read() {
     home.claude().write(MAIN, reply(1, "msg_1"));
     let _running = Running::start(&home.path());
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
     eventually("the first search has ended", || status_of(&home).defects.is_some());
     let last_change = || find::<i64>(&home, "SELECT value FROM meta WHERE key = 'change_number'");
     let before = last_change();
 
-    client.reindex(reindex(None, None, "UTC")).unwrap();
+    client.reindex(reindex(None, None, "UTC")).unwrap().wait().unwrap();
     next_status(&client, &changes, |status| status.sources[0].reindexing_since.is_none());
 
     let unreadable = Unreadable::make(&home.claude().path(MAIN));
-    client.reindex(reindex(None, None, "UTC")).unwrap();
+    client.reindex(reindex(None, None, "UTC")).unwrap().wait().unwrap();
     next_status(&client, &changes, |status| status.sources[0].unreadable.total == 1);
     drop(unreadable);
     next_status(&client, &changes, |status| status.sources[0].unreadable.total == 0);
@@ -1677,13 +1689,13 @@ fn a_reindex_that_is_asked_for_many_times_is_logged_once_while_one_waits() {
     home.claude().append(MAIN, reply(2, "msg_2"));
     eventually("storing has failed", || status_of(&home).storing_failure.is_some());
     for source in [None, Some("home"), None] {
-        client.reindex(reindex(source, None, "UTC")).unwrap();
+        client.reindex(reindex(source, None, "UTC")).unwrap().wait().unwrap();
     }
     other.execute_batch("ROLLBACK").unwrap();
     eventually("it has been read again", || imported(&home).reindexing_since.is_none());
     assert_eq!(running.log().matches(ASKED).count(), 1, "{}", running.log());
 
-    client.reindex(reindex(None, None, "UTC")).unwrap();
+    client.reindex(reindex(None, None, "UTC")).unwrap().wait().unwrap();
     eventually("it is logged again", || running.log().matches(ASKED).count() == 2);
 }
 
@@ -1714,9 +1726,9 @@ fn only_a_client_that_asks_for_newer_prices_makes_it_use_the_network() {
     eventually("the first search has ended", || status_of(&home).defects.is_some());
     assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
 
-    client.update_prices().unwrap();
+    client.update_prices().unwrap().wait().unwrap();
 
     let status = next_status(&client, &changes, |status| status.prices.problem.is_some());
     assert_eq!(status.prices.checking_since, None);
@@ -1776,7 +1788,7 @@ fn clients_hear_when_an_import_ends() {
     daemon.listen(&config, &inbox).unwrap();
     let client = Client::connect(&state_of(&home)).unwrap();
     let changes = client.subscribe_to_changes().unwrap();
-    assert!(changes.freshness.is_importing);
+    assert!(changes.next().unwrap().is_importing);
 
     thread::scope(|scope| {
         let collecting = scope.spawn(|| daemon.collect(&config, inbox));
@@ -1797,7 +1809,7 @@ fn clients_hear_of_what_is_collected_and_then_find_it_in_their_answers() {
     let home = Home::new();
     let _running = Running::start(&home.path());
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
 
     home.claude().write(MAIN, reply(1, "msg_1"));
 
@@ -1885,7 +1897,7 @@ fn the_worker_finds_what_a_new_message_makes_inefficient_and_what_it_could_have_
     let _running = Running::start(&home.path());
     wait_for_messages(&home, "msg_1");
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
     let findings = || {
         let request = EfficiencyRequest {
             filter: everything_in("Europe/London"),
@@ -2163,7 +2175,7 @@ fn a_source_that_is_changed_ends_with_the_right_picture() {
     home.claude().write(&file.path(), file.json());
     let _running = Running::start(&home.path());
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
     let live = client.subscribe_to_live().unwrap();
     let mut picture = LivePicture::default();
     follow(&live, &mut picture, |picture| has_messages(picture, SESSION, 1));
@@ -2331,7 +2343,7 @@ fn a_sync_that_finds_nothing_new_is_no_news_to_anyone() {
     imported(&home);
     eventually("the first search has ended", || status_of(&home).defects.is_some());
     let client = Client::connect(&state_of(&home)).unwrap();
-    let changes = client.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&client);
 
     for _ in 0..5 {
         assert_eq!(synced(&client, SESSION).unwrap().is_synced, Some(true));
@@ -2358,7 +2370,7 @@ fn a_sync_is_answered_in_time_although_a_reindex_cannot_go_on() {
     // Nothing can be stored until this ends.
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
     home.claude().append(MAIN, reply(2, "msg_2"));
-    client.reindex(reindex(None, None, "UTC")).unwrap();
+    client.reindex(reindex(None, None, "UTC")).unwrap().wait().unwrap();
     let start = Instant::now();
     let session = synced(&client, SESSION).unwrap();
     assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
@@ -2497,7 +2509,7 @@ fn a_client_can_stop_it_whatever_the_others_do() {
     let state = state_of(&home);
     let silent = Stream::connect(&state).unwrap();
     let [subscribed, idle] = [(); 2].map(|()| Client::connect(&state).unwrap());
-    let changes = subscribed.subscribe_to_changes().unwrap();
+    let changes = subscribed_to_changes(&subscribed);
     idle.report(report_by(Dimension::Day), None).unwrap().wait().unwrap();
 
     stop_service(&state).unwrap();
@@ -2509,7 +2521,8 @@ fn a_client_can_stop_it_whatever_the_others_do() {
     assert!(running.process.wait().unwrap().success());
     let end = iter::repeat_with(|| changes.next()).find_map(Result::err);
     assert!(matches!(end, Some(ClientError::Disconnected)));
-    assert!(idle.report(report_by(Dimension::Day), None).is_err());
+    let asked = idle.report(report_by(Dimension::Day), None);
+    assert!(asked.and_then(Pending::wait).is_err());
     let _again = Running::start(&home.path());
     drop(silent);
     assert!(Client::connect(&state).is_ok());
@@ -2545,8 +2558,9 @@ fn it_can_be_reached_again_after_it_was_killed() {
     drop(running);
     let _again = Running::start(&home.path());
 
-    assert!(client.subscribe_to_changes().is_err());
-    assert!(Client::connect(&state).unwrap().subscribe_to_changes().is_ok());
+    let is_subscribed = |client: Client| client.subscribe_to_changes().and_then(|changes| changes.next()).is_ok();
+    assert!(!is_subscribed(client));
+    assert!(is_subscribed(Client::connect(&state).unwrap()));
 }
 
 #[test]

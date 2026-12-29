@@ -226,6 +226,7 @@ fn listen_for_changes(service: &Service, voice: &Voice) {
         let error = loop {
             let ask = || {
                 let changes = client.subscribe_to_changes()?;
+                changes.next()?;
                 let told = changes.next()?;
                 Ok::<_, ClientError>(told)
             };
