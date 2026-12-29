@@ -148,8 +148,9 @@ fn install_upgrade_and_uninstall(shell: Shell) {
     run.assert_says("The app is still open, with the version from before.");
     app.assert_is_open();
     app.close();
-    #[cfg(windows)]
-    machine.delete_replaced_app();
+    if shell.leaves_open_app() {
+        machine.delete_app_that_was_open();
+    }
     path.assert_is_explained(&run);
     machine.assert_is_installed(NEWER);
     assert!(
@@ -200,13 +201,13 @@ fn install_upgrade_and_uninstall(shell: Shell) {
         drop(holder);
     }
 
-    step(shell, "uninstalling, which keeps the data");
+    step(shell, "uninstalling with the app open, which keeps the data");
     machine.enable_login_start();
+    let app = machine.open_app();
     let run = uninstall().run();
-    run.assert_succeeded();
     run.assert_says("The data was kept.");
     machine.assert_removal_names_folders(&run, shell);
-    machine.assert_is_uninstalled();
+    machine.assert_is_uninstalled_beside(app, &run, shell);
     path.assert_is_as_before();
     assert!(machine.database().exists());
 
@@ -264,6 +265,14 @@ fn install_upgrade_and_uninstall(shell: Shell) {
         assert!(file.exists(), "{} is gone", file.display());
         fs::remove_file(file).unwrap();
     }
+    machine.assert_has_no_file();
+
+    step(shell, "uninstalling with the data and with the app open");
+    install_version(NEWER).run().assert_succeeded();
+    let app = machine.open_app();
+    let run = uninstall().deleting_data().run();
+    run.assert_says("The data was deleted.");
+    machine.assert_is_uninstalled_beside(app, &run, shell);
     machine.assert_has_no_file();
 
     step(shell, "deleting the data beside an AGENTS.md of somebody else");

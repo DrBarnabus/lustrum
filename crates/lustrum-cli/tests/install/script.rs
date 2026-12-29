@@ -52,6 +52,11 @@ impl Shell {
         return &[Self::GitBash, Self::Msys2, Self::PowerShell5, Self::PowerShell7];
     }
 
+    /// A program that still runs. The other shells can delete it.
+    pub fn leaves_open_app(self) -> bool {
+        self.is_powershell()
+    }
+
     fn is_powershell(self) -> bool {
         #[cfg(windows)]
         return matches!(self, Self::PowerShell5 | Self::PowerShell7);

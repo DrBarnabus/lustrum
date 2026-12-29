@@ -276,6 +276,8 @@ replace_programs() {
     touch "$marker"
     "$staging/new/lustrum$exe" service stop || fail "the service that runs now can't be stopped."
     touch "$marker"
+    # On Linux, a client that runs already looks for the service where its own program has been moved to.
+    touch "$staging/old/lustrumd.upgrading"
     ! app_is_open || app_was_open=true
     for program in $names; do
         if [[ -e $programs/$program$exe ]]; then

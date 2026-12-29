@@ -32,6 +32,9 @@ const NOTICE_OF_APP: &str = "LICENSE-INTER";
 /// An app that can't show its window ends within this.
 const TIME_TO_FAIL: Duration = Duration::from_secs(5);
 
+/// Longer than the app ever waits before it tries again.
+const TIME_TO_CONNECT_AGAIN: Duration = Duration::from_secs(8);
+
 /// A home folder that the workflow has made for this, on a computer that is otherwise real.
 pub struct Machine {
     home: PathBuf,
@@ -351,9 +354,26 @@ impl Machine {
         app
     }
 
-    /// Windows doesn't delete a program that runs, so the script had to leave it there.
-    #[cfg(windows)]
-    pub fn delete_replaced_app(&self) {
+    /// Whatever the app does while it stays open, there must be nothing left to start a service.
+    #[track_caller]
+    pub fn assert_is_uninstalled_beside(&self, app: OpenApp, run: &Run, shell: Shell) {
+        thread::sleep(TIME_TO_CONNECT_AGAIN);
+        assert_eq!(services(), [], "the app has started a service");
+        app.assert_is_open();
+        app.close();
+        if shell.leaves_open_app() {
+            run.assert_failed();
+            run.assert_says("is still in use");
+            self.delete_app_that_was_open();
+        } else {
+            run.assert_succeeded();
+            run.assert_says("The app is still open.");
+        }
+        self.assert_is_uninstalled();
+    }
+
+    /// PowerShell can't delete a program that runs, so the script had to leave it there.
+    pub fn delete_app_that_was_open(&self) {
         let folders: Vec<_> = names_in(&self.programs())
             .into_iter()
             .filter(|name| name.starts_with(".lustrum-"))
@@ -362,10 +382,12 @@ impl Machine {
             panic!("there should be one folder: {folders:?}");
         };
         let folder = self.programs().join(folder);
-        assert_eq!(files_in(&folder), [folder.join("old").join("lustrum-app.exe")]);
-        eventually("the replaced app can be deleted", || {
-            fs::remove_dir_all(&folder).is_ok()
-        });
+        let files = files_in(&folder);
+        assert!(
+            matches!(files.as_slice(), [file] if file.ends_with("lustrum-app.exe")),
+            "{files:?}"
+        );
+        eventually("the app can be deleted", || fs::remove_dir_all(&folder).is_ok());
     }
 
     /// The app stays.

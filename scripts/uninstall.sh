@@ -16,7 +16,6 @@ END
 deletes_data=false
 on_windows=false
 exe=''
-was_installed=false
 has_tried_skill=false
 has_app=false
 app_was_open=false
@@ -262,7 +261,6 @@ remove_programs() {
         [[ -f $programs/$program$exe ]] ||
             fail "$programs/$program$exe is missing, and removing Lustrum needs it. Install Lustrum again first."
     done
-    was_installed=true
     # One that a run that was cut off has left would keep the service from starting.
     rm -f "$marker"
     remove_skill
@@ -271,6 +269,8 @@ remove_programs() {
     touch "$marker"
     "$programs/lustrum$exe" service stop || fail "the service can't be stopped."
     touch "$marker"
+    # On Linux, a client that runs already looks for the service where its own program has been moved to.
+    touch "$staging/lustrumd.upgrading"
     if $has_app; then
         removed='lustrum, lustrumd and lustrum-app'
     fi
@@ -282,7 +282,8 @@ remove_programs() {
     done
     # A client can have started another one just before the programs went away.
     "$staging/lustrum$exe" service stop >/dev/null || fail "the service can't be stopped."
-    "$staging/lustrum$exe" service disable || fail "Lustrum can't be kept from starting when you log in."
+    # `lustrum service disable` would wait for the marker to go.
+    "$staging/lustrumd$exe" login-start disable || fail "Lustrum can't be kept from starting when you log in."
     rm -f "$marker"
     is_changing=false
     say "Removed $removed from $programs."
@@ -421,7 +422,7 @@ offer_to_delete_data() {
             return
         fi
     fi
-    if ! $was_installed && [[ -S $state/lustrumd.sock ]] && a_service_runs; then
+    if [[ -S $state/lustrumd.sock ]] && a_service_runs; then
         fail "a lustrumd still runs and may use this data, so it was kept. Stop it, and run this again."
     fi
     delete_data
