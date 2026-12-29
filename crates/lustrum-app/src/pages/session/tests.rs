@@ -1229,3 +1229,18 @@ async fn the_headline_numbers_take_a_second_row_on_a_narrow_page(cx: &mut TestAp
     app.resize(1100., 960.);
     assert!(top(&mut app, "Context size: ") > top(&mut app, "Cost, API-equivalent: "));
 }
+
+#[gpui_kit::test]
+async fn titles_names_and_branches_are_on_one_line(cx: &mut TestAppContext) {
+    let mut session = afternoon_page();
+    session.summary.title = Some("Move the\ntide tables".to_owned());
+    session.summary.branches = vec!["feat/tide\nimporter".to_owned()];
+    session.summary.project.as_mut().unwrap().display_name = "tide\nwater".to_owned();
+    session.tools[0].tool.name = "Re\nad".to_owned();
+    let mut app = App::open(session, cx).await;
+
+    app.element("Move the tide tables");
+    app.element("Branch: feat/tide importer");
+    app.element("Project: tide water");
+    assert!(app.names_of(Role::Row).iter().any(|name| name.starts_with("Re ad")));
+}

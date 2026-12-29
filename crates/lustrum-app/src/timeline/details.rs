@@ -1,5 +1,7 @@
+use std::borrow::Cow;
+
 use jiff::{Timestamp as Moment, tz::TimeZone};
-use lustrum_format::{count, duration, exact_count, money, percentage, size};
+use lustrum_format::{count, duration, exact_count, money, one_line, percentage, size};
 use lustrum_model::{CompactionDetail, Outcome, ThreadDetail, ThreadId, Timestamp, ToolCallDetail};
 
 use super::layout::{Group, Item, Layout, Unlisted};
@@ -127,19 +129,19 @@ pub fn clock(at: Timestamp, zone: &TimeZone, pattern: &str) -> String {
     at.unwrap_or_else(|_| NOT_KNOWN.to_owned())
 }
 
-pub fn short_name(call: &ToolCallDetail) -> &str {
-    call.descriptor.as_deref().unwrap_or(&call.tool)
+pub fn short_name(call: &ToolCallDetail) -> Cow<'_, str> {
+    one_line(call.descriptor.as_deref().unwrap_or(&call.tool))
 }
 
-pub fn thread_name(thread: &ThreadDetail) -> &str {
+pub fn thread_name(thread: &ThreadDetail) -> Cow<'_, str> {
     match (&thread.thread, &thread.subagent_type) {
-        (ThreadId::Main, _) => "Main thread",
+        (ThreadId::Main, _) => "Main thread".into(),
         (ThreadId::Subagent(_), subagent_type) => type_name(subagent_type.as_deref()),
     }
 }
 
-pub fn type_name(subagent_type: Option<&str>) -> &str {
-    subagent_type.unwrap_or("Subagent")
+pub fn type_name(subagent_type: Option<&str>) -> Cow<'_, str> {
+    one_line(subagent_type.unwrap_or("Subagent"))
 }
 
 /// Of a lane's label. Starts with "≥" if some of what was used has no price.
@@ -158,8 +160,8 @@ fn unpriced(tokens: u64) -> Option<Field> {
 
 fn of_call(layout: &Layout, thread: &ThreadDetail, call: &ToolCallDetail, times: &Times<'_>) -> Details {
     let title = match &call.descriptor {
-        Some(descriptor) => format!("{}, {descriptor}", call.tool),
-        None => call.tool.clone(),
+        Some(descriptor) => format!("{}, {}", one_line(&call.tool), one_line(descriptor)),
+        None => one_line(&call.tool).into_owned(),
     };
     let outcome = match call.outcome {
         Some(Outcome::Succeeded) => None,

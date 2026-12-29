@@ -503,7 +503,7 @@ impl Artist<'_> {
             return None;
         }
         Some(Shape::Text {
-            text: details::short_name(self.layout.call(thread, call)?).to_owned().into(),
+            text: details::short_name(self.layout.call(thread, call)?).into_owned().into(),
             x: x.start + NAME_PADDING,
             top: middle - 7.0,
             align: Align::Left,

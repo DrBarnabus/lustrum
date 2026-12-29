@@ -395,7 +395,7 @@ impl Timeline {
 
     fn thread_label(&self, thread: usize, lane: &Lane, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let detail = self.layout.detail(thread)?;
-        let name = details::thread_name(detail).to_owned();
+        let name = details::thread_name(detail).into_owned();
         let cost = details::cost(detail.usage.cost.nanodollars, detail.usage.cost.unpriced_tokens);
         let unlisted = (detail.unlisted_tool_calls > 0).then(|| not_listed(detail.unlisted_tool_calls));
         let is_selected = self.selected.is_some_and(|item| item.thread() == thread);

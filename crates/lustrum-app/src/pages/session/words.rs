@@ -2,7 +2,9 @@
 
 use gpui_kit::SharedString;
 use jiff::tz::TimeZone;
-use lustrum_format::{count, duration, exact_count, exact_duration, exact_money, money, money_with_cents, percentage};
+use lustrum_format::{
+    count, duration, exact_count, exact_duration, exact_money, money, money_with_cents, one_line, percentage,
+};
 use lustrum_model::{CLAUDE_CODE, Cost, SessionDetail, ThreadDetail, ThreadId, Timestamp};
 
 use crate::{
@@ -12,7 +14,7 @@ use crate::{
 
 pub fn title(session: &SessionDetail) -> SharedString {
     let title = session.summary.title.clone();
-    title.map_or_else(|| UNTITLED.into(), SharedString::from)
+    title.map_or_else(|| UNTITLED.into(), |title| one_line(&title).into_owned().into())
 }
 
 pub fn cost(cost: Cost) -> String {
@@ -24,15 +26,20 @@ pub fn facts(session: &SessionDetail, now: Option<Timestamp>, zone: &TimeZone) -
     let project = summary.project.as_ref().map_or_else(
         || "Project not known".to_owned(),
         |project| match &project.host {
-            Some(host) => format!("{} on {host}", project.display_name),
-            None => project.display_name.clone(),
+            Some(host) => format!("{} on {}", one_line(&project.display_name), one_line(host)),
+            None => one_line(&project.display_name).into_owned(),
         },
     );
     let mut facts = vec![Fact::Project(project)];
     if summary.branches.is_empty() {
         facts.push(Fact::Other("Branch not known".to_owned()));
     }
-    facts.extend(summary.branches.iter().cloned().map(Fact::Branch));
+    facts.extend(
+        summary
+            .branches
+            .iter()
+            .map(|branch| Fact::Branch(one_line(branch).into_owned())),
+    );
     facts.push(Fact::Other(period(summary.started_at, session.ended_at, now, zone)));
     let agent = match summary.session.agent_type.as_str() {
         CLAUDE_CODE => "Claude Code",

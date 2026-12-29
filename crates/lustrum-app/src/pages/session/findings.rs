@@ -1,5 +1,5 @@
 use jiff::tz::TimeZone;
-use lustrum_format::{count, duration, exact_count, money, size};
+use lustrum_format::{count, duration, exact_count, money, one_line, size};
 use lustrum_model::{Evidence, Finding, LONGEST_CALL_MS, SessionDetail, ThreadId, ToolKind};
 
 use crate::timeline::{clock, thread_name};
@@ -121,7 +121,12 @@ pub fn words(finding: &Finding, session: &SessionDetail, zone: &TimeZone) -> Wor
     if let Evidence::RepeatedRead { path: read, .. } = &finding.evidence {
         path = Some(read.clone());
     }
-    Words { title, detail, path }
+    let line = |text: String| one_line(&text).into_owned();
+    Words {
+        title: line(title),
+        detail: line(detail),
+        path: path.map(line),
+    }
 }
 
 /// The descriptor, if it says more than the tool's name does.
@@ -169,7 +174,7 @@ fn number(count: u64, what: &str) -> String {
 
 fn name_of(thread: &ThreadId, session: &SessionDetail) -> String {
     let detail = session.threads.iter().find(|detail| detail.thread == *thread);
-    detail.map_or("Subagent", thread_name).to_owned()
+    detail.map_or_else(|| "Subagent".to_owned(), |detail| thread_name(detail).into_owned())
 }
 
 /// With the day, if the session has several.

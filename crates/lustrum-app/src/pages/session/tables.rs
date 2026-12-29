@@ -4,7 +4,7 @@ use gpui_kit::{
     App, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement,
     Styled, TestSupportExt, div, px,
 };
-use lustrum_format::{duration, exact_count, exact_duration, exact_size, percentage, size as short_size};
+use lustrum_format::{duration, exact_count, exact_duration, exact_size, one_line, percentage, size as short_size};
 use lustrum_model::{
     Cost, Evidence, Finding, Involved, SessionDetail, ThreadDetail, ThreadId, Tool, ToolCallDetail, ToolRow,
 };
@@ -93,7 +93,7 @@ fn tool_row(row: &ToolRow) -> Row {
         details.push(("Results", exact_size(bytes)));
     }
     if row.tool.mcp_server.is_some() {
-        details.push(("Full name", row.tool.name.clone()));
+        details.push(("Full name", one_line(&row.tool.name).into_owned()));
     }
     if is_waiting_counted {
         details.push(("*", MAY_INCLUDE_WAITING.to_owned()));
@@ -115,7 +115,7 @@ fn tool_name(tool: &Tool) -> String {
         let name = tool.name.strip_prefix("mcp__")?.strip_prefix(server)?;
         Some(format!("{} · {server}", name.strip_prefix("__")?))
     });
-    within.unwrap_or_else(|| tool.name.clone())
+    one_line(&within.unwrap_or_else(|| tool.name.clone())).into_owned()
 }
 
 fn shared(details: Vec<(&'static str, String)>) -> Vec<(SharedString, SharedString)> {
@@ -139,7 +139,7 @@ pub fn subagent_table(shown: &Shown, page: &SessionPage, cx: &mut Context<Sessio
         let thread = agent.thread.clone();
         let is_selected = selected.as_ref() == Some(&agent.thread);
         let cells = cells(
-            type_name(agent.subagent_type.as_deref()).to_owned(),
+            type_name(agent.subagent_type.as_deref()).into_owned(),
             agent.active_ms,
             agent.usage.cost,
             agent.share_of_cost(&session.summary.usage),
@@ -164,7 +164,12 @@ pub fn subagent_table(shown: &Shown, page: &SessionPage, cx: &mut Context<Sessio
             }
             details.push(("Share", share));
         }
-        details.extend(agent.model.clone().map(|model| ("Model", model)));
+        details.extend(
+            agent
+                .model
+                .as_deref()
+                .map(|model| ("Model", one_line(model).into_owned())),
+        );
         Row::new(id, cells)
             .square(colour(shown, agent.model.as_deref(), cx))
             .selected(is_selected)
