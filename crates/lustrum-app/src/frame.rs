@@ -1,0 +1,170 @@
+//! What surrounds every page: the title bar, the navigation, and the keys that work everywhere.
+
+#[cfg(test)]
+mod tests;
+
+use gpui_kit::{
+    AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
+    Role, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle, Window, div, px,
+};
+use lustrum_model::SessionKey;
+
+use crate::{
+    navigation::{GoBack, GoToOverview, GoToSessions, Navigation, Page},
+    pages::{OverviewPage, SessionPage, SessionsPage},
+    ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, top_bar},
+};
+
+pub struct Frame {
+    navigation: Entity<Navigation>,
+    overview: AnyView,
+    sessions: AnyView,
+    session: Option<Entity<SessionPage>>,
+    /// Has the focus while nothing in the page does, so that the keys keep working.
+    page_focus: FocusHandle,
+    navigation_focus: FocusHandle,
+    /// What had the focus when the session was opened.
+    opened_from: Option<WeakFocusHandle>,
+    _subscriptions: [Subscription; 3],
+}
+
+impl Frame {
+    pub(crate) fn new(navigation: Entity<Navigation>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let page_focus = cx.focus_handle();
+        page_focus.focus(window, cx);
+        let subscriptions = [
+            ui::follow_system(window, cx),
+            cx.observe_in(&navigation, window, |frame, _, window, cx| {
+                frame.follow_navigation(window, cx)
+            }),
+            cx.on_focus_lost(window, |frame, window, cx| frame.page_focus.focus(window, cx)),
+        ];
+        Self {
+            navigation,
+            overview: cx.new(|_| OverviewPage).into(),
+            sessions: cx.new(|_| SessionsPage).into(),
+            session: None,
+            page_focus,
+            navigation_focus: cx.focus_handle(),
+            opened_from: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn navigation(&self) -> &Entity<Navigation> {
+        &self.navigation
+    }
+
+    fn follow_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.navigation.read(cx).session().cloned();
+        match session {
+            Some(session) if self.shows(&session, cx) => {}
+            Some(session) => {
+                if self.session.is_none() {
+                    self.opened_from = window.focused(cx).map(|focus| focus.downgrade());
+                }
+                let navigation = self.navigation.clone();
+                self.session = Some(cx.new(|_| SessionPage::new(session, navigation)));
+                self.page_focus.focus(window, cx);
+            }
+            None if self.session.take().is_some() => {
+                let opened_from = self.opened_from.take().and_then(|focus| focus.upgrade());
+                if !self.navigation_focus.contains_focused(window, cx) {
+                    opened_from.as_ref().unwrap_or(&self.page_focus).focus(window, cx);
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn shows(&self, session: &SessionKey, cx: &App) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|page| page.read(cx).session() == session)
+    }
+
+    fn open_page_by_key(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page_focus.focus(window, cx);
+        self.open_page(page, cx);
+    }
+
+    fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.navigation
+            .update(cx, |navigation, cx| navigation.open_page(page, cx));
+    }
+
+    fn navigation_column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let colours = cx.colours();
+        let current = self.navigation.read(cx).page();
+        let items = Page::ALL.map(|page| NavigationItem {
+            id: page.name().into(),
+            label: page.name(),
+            icon: page.icon(page == current),
+            is_current: page == current,
+            hover_text: format!("Go to {}", page.name()).into(),
+            action: page.action(),
+            on_click: Box::new(cx.listener(move |frame, _, _, cx| frame.open_page(page, cx))),
+        });
+        div()
+            .id("navigation")
+            .role(Role::Navigation)
+            .track_focus(&self.navigation_focus)
+            .flex()
+            .flex_none()
+            .flex_col()
+            .w(size::NAVIGATION_WIDTH)
+            .p(px(8.))
+            .bg(colours.frame)
+            .border_r_1()
+            .border_color(colours.hairline)
+            .child(NavigationList::new("Pages", items))
+    }
+
+    fn page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let page = self.navigation.read(cx).page();
+        let area = div()
+            .id("page")
+            .test_support()
+            .track_focus(&self.page_focus)
+            .role(Role::Main)
+            .flex()
+            .flex_1()
+            .flex_col()
+            .min_w_0();
+        let Some(session) = &self.session else {
+            let content = div().flex_1().min_h_0();
+            return area.aria_label(page.name()).child(top_bar(cx)).child(match page {
+                Page::Overview => content.child(self.overview.clone()),
+                Page::Sessions => content.child(self.sessions.clone()),
+            });
+        };
+        area.aria_label("Session").child(session.clone())
+    }
+}
+
+impl Render for Frame {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .body()
+            .on_action(
+                cx.listener(|frame, _: &GoToOverview, window, cx| frame.open_page_by_key(Page::Overview, window, cx)),
+            )
+            .on_action(
+                cx.listener(|frame, _: &GoToSessions, window, cx| frame.open_page_by_key(Page::Sessions, window, cx)),
+            )
+            .on_action(cx.listener(|frame, _: &GoBack, _, cx| frame.navigation.update(cx, Navigation::go_back)))
+            .child(TitleBar::new("Lustrum"))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.navigation_column(cx))
+                    .child(self.page(cx)),
+            )
+    }
+}

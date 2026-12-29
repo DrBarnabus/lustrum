@@ -1,0 +1,109 @@
+use gpui_kit::{Action, App, Context, KeyBinding, SharedString, actions};
+use lustrum_model::SessionKey;
+
+use crate::ui::Icon;
+
+actions!(lustrum, [GoToOverview, GoToSessions, GoBack]);
+
+/// `Cmd` on macOS, `Ctrl` everywhere else.
+macro_rules! main_modifier {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new(main_modifier!("1"), GoToOverview, None),
+        KeyBinding::new(main_modifier!("3"), GoToSessions, None),
+        KeyBinding::new("escape", GoBack, None),
+    ]);
+}
+
+/// The pages that the navigation leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Sessions,
+}
+
+impl Page {
+    pub const ALL: [Self; 2] = [Self::Overview, Self::Sessions];
+
+    pub fn name(self) -> SharedString {
+        match self {
+            Self::Overview => "Overview".into(),
+            Self::Sessions => "Sessions".into(),
+        }
+    }
+
+    /// Its lines are thicker for the current page.
+    pub(crate) fn icon(self, is_current: bool) -> Icon {
+        match (self, is_current) {
+            (Self::Overview, false) => Icon::Overview,
+            (Self::Overview, true) => Icon::OverviewStrong,
+            (Self::Sessions, false) => Icon::Sessions,
+            (Self::Sessions, true) => Icon::SessionsStrong,
+        }
+    }
+
+    pub(crate) fn action(self) -> Box<dyn Action> {
+        match self {
+            Self::Overview => Box::new(GoToOverview),
+            Self::Sessions => Box::new(GoToSessions),
+        }
+    }
+}
+
+/// What the window shows: a page, or a session that was opened from it.
+#[derive(Debug)]
+pub struct Navigation {
+    page: Page,
+    session: Option<SessionKey>,
+}
+
+impl Navigation {
+    pub fn new() -> Self {
+        Self {
+            page: Page::Overview,
+            session: None,
+        }
+    }
+
+    /// The page shown, or the one that the way back from a session leads to.
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    pub fn session(&self) -> Option<&SessionKey> {
+        self.session.as_ref()
+    }
+
+    pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        self.session = None;
+        cx.notify();
+    }
+
+    pub fn open_session(&mut self, session: SessionKey, cx: &mut Context<Self>) {
+        self.session = Some(session);
+        cx.notify();
+    }
+
+    /// From a session to the page that it was opened from.
+    pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.session.take().is_some() {
+            cx.notify();
+        }
+    }
+}
+
+impl Default for Navigation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
