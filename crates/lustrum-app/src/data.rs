@@ -9,6 +9,7 @@ mod link;
 mod panel;
 mod pause;
 mod question;
+mod running;
 mod shown;
 #[cfg(test)]
 pub mod stand_in;
@@ -29,6 +30,7 @@ pub use filter::{Chosen, Clock, Dates, FilterChanged, SharedFilter, Slice, State
 pub use link::{Answering, Connector, Link, Told, own_service};
 pub use panel::{Content, Panel};
 pub use question::{AskOverview, AskProjects, AskStatus, Question, Renewal};
+pub use running::RunningSessions;
 pub use shown::{Place, Shown};
 pub use trouble::Trouble;
 
@@ -59,6 +61,7 @@ pub struct Data {
     pub shown: Entity<Shown>,
     pub connection: Entity<Connection>,
     pub filter: Entity<SharedFilter>,
+    pub running: Entity<RunningSessions>,
 }
 
 impl Data {
@@ -68,6 +71,7 @@ impl Data {
         let shown = cx.new(|cx| Shown::new(navigation.clone(), cx));
         let connection = cx.new(|cx| Connection::new(surroundings.connector, shown.clone(), cx));
         let filter = cx.new(|cx| SharedFilter::new(surroundings.clock, surroundings.state_folder, cx));
+        let running = cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), cx));
         cx.on_app_quit({
             // The window may have gone by then, and everything that belongs to it.
             let filter = filter.clone();
@@ -79,6 +83,7 @@ impl Data {
             shown,
             connection,
             filter,
+            running,
         }
     }
 
