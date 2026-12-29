@@ -1,8 +1,11 @@
-//! How Lustrum writes amounts. Large ones are shortened, and the functions called `exact_` leave nothing out.
+//! How Lustrum writes amounts and other text. Large amounts are shortened, and the functions called `exact_` leave
+//! nothing out.
 
 mod problems;
+mod text;
 
 pub use problems::{Problem, ProblemKind, problems, sentence};
+pub use text::{is_hidden, one_line};
 
 const NANODOLLARS_PER_DOLLAR: u64 = 1_000_000_000;
 const COUNT_UNITS: [Unit; 4] = [
