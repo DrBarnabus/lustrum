@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 gpui-kit = { workspace = true, features = ["assets", "component", "gpui-pre", "x11"] }
 lustrum-model.workspace = true
+lustrum-terminal.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing = { workspace = true, features = ["std"] }

@@ -8,6 +8,9 @@ use gpui_kit::{
 
 use crate::{frame::Frame, navigation::Navigation};
 
+/// Linux finds the launcher entry of the window by it: `io.github.drbarnabus.lustrum.desktop`.
+const APP_ID: &str = "io.github.drbarnabus.lustrum";
+
 #[derive(Debug, thiserror::Error)]
 #[error("could not open the window")]
 pub struct OpenError(#[source] Box<dyn std::error::Error + Send + Sync>);
@@ -21,6 +24,7 @@ pub fn options(cx: &App) -> WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(960.)), cx)),
         window_min_size: Some(size(px(900.), px(520.))),
         window_decorations: Some(WindowDecorations::Client),
+        app_id: Some(APP_ID.to_owned()),
         ..TitleBar::window_options()
     }
 }
