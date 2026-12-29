@@ -11,8 +11,9 @@ use healthy::{AT, healthy};
 use jiff::{Timestamp, tz::TimeZone};
 use lustrum_app::data::{Answering, Connector, Link, Surroundings, Told};
 use lustrum_model::{
-    ConfigurationProblem, ConfigurationProblemKind, FilterOptions, FoundSession, LiveUpdate, Place, Project,
-    ProjectKey, Remaining, ServiceStatus, SessionDetail, SessionKey, SourceState, WorktreeOption,
+    ConfigurationProblem, ConfigurationProblemKind, FilterOptions, FoundSession, LiveSession, LiveSessionUpdate,
+    LiveUpdate, Place, Project, ProjectKey, Remaining, ServiceStatus, SessionDetail, SessionKey, SourceState,
+    WorktreeOption,
 };
 use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, Hello, PROTOCOL_VERSION, Request, ServiceError};
 
@@ -104,7 +105,40 @@ impl Link for MadeUp {
     }
 
     fn live(&self) -> Told<LiveUpdate> {
-        Box::pin(stream::once(Ok(LiveUpdate::default())).chain(stream::pending()))
+        Box::pin(stream::once(Ok(running())).chain(stream::pending()))
+    }
+}
+
+const RUNNING: &str = "Preview the tide chart";
+
+fn running() -> LiveUpdate {
+    let summary = LiveSession {
+        session: session(RUNNING),
+        sources: vec!["windows".to_owned()],
+        state: None,
+        title: Some(RUNNING.to_owned()),
+        project: Some(project("tidewater")),
+        started_at: None,
+        model: None,
+        cost: None,
+        context_tokens: None,
+        active_subagents: 0,
+        current_tool_call: None,
+    };
+    LiveUpdate {
+        sessions: vec![LiveSessionUpdate {
+            summary,
+            events: Vec::new(),
+            replaces_events: true,
+        }],
+        ended: Vec::new(),
+    }
+}
+
+fn session(title: &str) -> SessionKey {
+    SessionKey {
+        agent_type: "claude-code".to_owned(),
+        id: title.to_owned(),
     }
 }
 
@@ -154,7 +188,7 @@ fn options() -> FilterOptions {
 fn sessions(text: &str) -> Vec<FoundSession> {
     let day = 24 * 60 * 60 * 1000;
     let titles = [
-        "Preview the tide chart",
+        RUNNING,
         "Move the tide tables to the new importer",
         "Fix pairing on slow networks",
         "Translate the handbook",
@@ -163,10 +197,7 @@ fn sessions(text: &str) -> Vec<FoundSession> {
         .into_iter()
         .zip([0, 7, 8, 12])
         .map(|(title, days_ago)| FoundSession {
-            session: SessionKey {
-                agent_type: "claude-code".to_owned(),
-                id: title.to_owned(),
-            },
+            session: session(title),
             title: Some(title.to_owned()),
             project: Some(project("tidewater")),
             started_at: None,
