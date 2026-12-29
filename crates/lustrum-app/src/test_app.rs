@@ -122,6 +122,13 @@ impl App {
         self.draw();
     }
 
+    /// The name of the control that says what the service does, or `None` while there is none.
+    pub fn status(&mut self) -> Option<String> {
+        self.draw();
+        let names = self.names_of(Role::Button, |_| true);
+        names.into_iter().find(|name| name.starts_with("Status: "))
+    }
+
     pub fn has_button(&mut self, name: &str) -> bool {
         self.names_of(Role::Button, |button| button.label() == Some(name)).len() == 1
     }

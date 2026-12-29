@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::{AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px};
 
 use crate::{
-    data::{Content, Panel, Question, Trouble},
+    data::{Content, Data, Panel, Question, Trouble},
     ui::{ActiveColours, Button, Icon, Message, TextStyles},
 };
 
@@ -17,7 +17,7 @@ const DIMMED: f32 = 0.45;
 #[cfg_attr(not(test), expect(dead_code))]
 pub fn panel_view<Q: Question, E: IntoElement>(
     panel: &Entity<Panel<Q>>,
-
+    data: &Data,
     window: &mut Window,
     cx: &mut App,
     draw: impl FnOnce(&Rc<Q>, &Rc<Q::Answer>, &mut Window, &mut App) -> E,
@@ -27,7 +27,7 @@ pub fn panel_view<Q: Question, E: IntoElement>(
         Content::Nothing { is_slow: true } => div().child(loading(cx)),
         Content::Failed(trouble) => {
             let trouble = trouble.clone();
-            div().child(message(&trouble, panel, cx))
+            div().child(message(&trouble, panel, data, cx))
         }
         Content::Value {
             question,
@@ -59,10 +59,12 @@ fn loading(cx: &App) -> impl IntoElement {
         .child("Loading")
 }
 
-fn message<Q: Question>(trouble: &Trouble, panel: &Entity<Panel<Q>>, cx: &App) -> impl IntoElement {
+fn message<Q: Question>(trouble: &Trouble, panel: &Entity<Panel<Q>>, data: &Data, cx: &App) -> impl IntoElement {
+    let log = trouble.is_in_log.then(|| open_log_folder(data));
     Message::new(Icon::Unreachable, trouble.what.clone(), trouble.next_step.clone())
         .icon_colour(cx.colours().failure_mark)
         .child(ask_again(panel))
+        .children(log)
 }
 
 fn line<Q: Question>(trouble: &Trouble, panel: &Entity<Panel<Q>>, cx: &App) -> impl IntoElement + use<Q> {
@@ -93,6 +95,13 @@ fn ask_again<Q: Question>(panel: &Entity<Panel<Q>>) -> Button {
     })
 }
 
+pub fn open_log_folder(data: &Data) -> Button {
+    let data = data.clone();
+    Button::new("open-log-folder", "Open the log folder", move |_, _, cx| {
+        data.open_log_folder(cx);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::{Context, Render, Role, TestAppContext};
@@ -110,6 +119,7 @@ mod tests {
 
     struct Projects {
         panels: Vec<Entity<Panel<AskProjects>>>,
+        data: Data,
     }
 
     impl Render for Projects {
@@ -118,7 +128,7 @@ mod tests {
                 Button::new("projects", format!("{} projects", projects.len()), |_, _, _| {})
             };
             let panels = self.panels.iter().map(|panel| {
-                let view = panel_view(panel, window, cx, draw);
+                let view = panel_view(panel, &self.data, window, cx, draw);
                 div().h(px(250.)).child(view)
             });
             div().size_full().children(panels.collect::<Vec<_>>())
@@ -142,7 +152,7 @@ mod tests {
                 for panel in &panels {
                     cx.observe(panel, |_, _, cx| cx.notify()).detach();
                 }
-                Projects { panels }
+                Projects { panels, data }
             }
         });
         (app, panels)
@@ -186,7 +196,7 @@ mod tests {
             messages[0].starts_with("Lustrum's service doesn't answer. "),
             "{messages:?}"
         );
-        assert!(app.has_button("Try again"));
+        assert!(app.has_button("Try again") && app.has_button("Open the log folder"));
     }
 
     #[gpui_kit::test]

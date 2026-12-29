@@ -30,7 +30,6 @@ pub struct Colours {
     pub failure_mark: Hsla,
     pub failure_text: Hsla,
     pub attention_icon: Hsla,
-    #[expect(dead_code)]
     pub attention_text: Hsla,
     /// The arrow of a change for the better. One for the worse has the colour of an attention icon.
     pub better: Hsla,

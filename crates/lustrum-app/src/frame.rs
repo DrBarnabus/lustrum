@@ -11,8 +11,9 @@ use lustrum_model::SessionKey;
 
 use crate::{
     data::Data,
-    navigation::{GoBack, GoToOverview, GoToSessions, Navigation, Page},
+    navigation::{GoBack, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
     pages::{OverviewPage, SessionPage, SessionsPage},
+    status_item::StatusItem,
     ui::{self, ActiveColours, NavigationItem, NavigationList, TextStyles, TitleBar, size, top_bar},
 };
 
@@ -21,6 +22,7 @@ pub struct Frame {
     overview: AnyView,
     sessions: AnyView,
     session: Option<Entity<SessionPage>>,
+    status: Entity<StatusItem>,
     /// Has the focus while nothing in the page does, so that the keys keep working.
     page_focus: FocusHandle,
     navigation_focus: FocusHandle,
@@ -36,6 +38,7 @@ impl Frame {
         let is_visible = window.is_visible();
         data.shown
             .update(cx, |shown, cx| shown.set_window_visible(is_visible, cx));
+        let status = cx.new(|cx| StatusItem::new(data.clone(), cx));
         let subscriptions = [
             ui::follow_system(window, cx),
             cx.observe_in(&data.navigation, window, |frame, _, window, cx| {
@@ -54,6 +57,7 @@ impl Frame {
             overview: cx.new(|_| OverviewPage).into(),
             sessions: cx.new(|_| SessionsPage).into(),
             session: None,
+            status,
             page_focus,
             navigation_focus: cx.focus_handle(),
             opened_from: None,
@@ -136,6 +140,8 @@ impl Frame {
             .border_r_1()
             .border_color(colours.hairline)
             .child(NavigationList::new("Pages", items))
+            .child(div().flex_1())
+            .child(self.status.clone())
     }
 
     fn page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -166,6 +172,7 @@ impl Render for Frame {
             .flex()
             .flex_col()
             .size_full()
+            .key_context(KEY_CONTEXT)
             .body()
             .on_action(
                 cx.listener(|frame, _: &GoToOverview, window, cx| frame.open_page_by_key(Page::Overview, window, cx)),

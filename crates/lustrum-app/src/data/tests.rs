@@ -140,6 +140,24 @@ fn a_service_that_accepts_connections_but_does_not_answer_is_missed(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn a_service_that_no_longer_gives_its_status_is_taken_for_lost(cx: &mut TestAppContext) {
+    let service = StandIn::default();
+    let data = connect(&service, cx);
+    pass(Duration::from_mins(10), cx);
+
+    service.fall_silent();
+    service.tell(as_of(1));
+    pass(Duration::from_millis(4999), cx);
+    assert_eq!(state(&data, cx), "connected");
+
+    pass(Duration::from_millis(1), cx);
+    assert_eq!(state(&data, cx), NO_ANSWER);
+    service.speak_again();
+    pass(Duration::from_secs(10), cx);
+    assert_eq!(state(&data, cx), "connected");
+}
+
+#[gpui_kit::test]
 fn a_service_that_keeps_stopping_is_said_to_until_it_works(cx: &mut TestAppContext) {
     let service = StandIn::default();
     let data = connect(&service, cx);

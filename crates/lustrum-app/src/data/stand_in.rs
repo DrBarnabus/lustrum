@@ -36,6 +36,7 @@ struct State {
     waits_to_connect: Vec<Sender<()>>,
     is_slow_to_connect: bool,
     is_silent: bool,
+    is_silent_once_connected: bool,
     unanswered: Vec<Sender<Result<Fresh<Answer>, ClientError>>>,
     is_other_program: bool,
     status: Option<ServiceStatus>,
@@ -177,6 +178,11 @@ impl StandIn {
         self.lock().is_silent = true;
     }
 
+    /// Gives its status to whoever connects, but not after that.
+    pub fn fall_silent_once_connected(&self) {
+        self.lock().is_silent_once_connected = true;
+    }
+
     pub fn speak_again(&self) {
         self.lock().is_silent = false;
     }
@@ -265,7 +271,7 @@ impl Link for Connected {
         let (answer, answers) = async_channel::bounded(1);
         let answering = async move { answers.recv().await.unwrap_or(Err(ClientError::Disconnected)) };
         if request == Request::Status {
-            if state.is_silent {
+            if state.is_silent || state.is_silent_once_connected && slot != "greeting" {
                 state.unanswered.push(answer);
                 return Box::pin(answering);
             }

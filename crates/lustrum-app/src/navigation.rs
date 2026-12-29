@@ -17,11 +17,14 @@ macro_rules! main_modifier {
 }
 pub(crate) use main_modifier;
 
+/// Of the whole frame, so that whatever is open inside it is closed by a key before that key does anything else.
+pub(crate) const KEY_CONTEXT: &str = "Frame";
+
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(main_modifier!("1"), GoToOverview, None),
         KeyBinding::new(main_modifier!("3"), GoToSessions, None),
-        KeyBinding::new("escape", GoBack, None),
+        KeyBinding::new("escape", GoBack, Some(KEY_CONTEXT)),
     ]);
 }
 

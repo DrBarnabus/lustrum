@@ -17,7 +17,10 @@ use super::{
     },
     *,
 };
-use crate::ui::{ActiveColours, DARK, LIGHT};
+use crate::{
+    navigation::KEY_CONTEXT,
+    ui::{ActiveColours, DARK, LIGHT},
+};
 
 const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
 
@@ -37,7 +40,8 @@ impl Render for Holder {
             .track_scroll(&self.scroll)
             .child(self.timeline.clone())
             .child(div().track_focus(&self.elsewhere).h(px(2000.)));
-        with_keys_of(&self.timeline, page)
+        // As the frame does around every page.
+        with_keys_of(&self.timeline, page.key_context(KEY_CONTEXT))
     }
 }
 

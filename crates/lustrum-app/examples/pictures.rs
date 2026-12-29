@@ -1,6 +1,10 @@
 //! Draws the app in a window that never shows, and takes pictures of it as GPUI Kit's driver is told to on standard
-//! input. With `session` as its argument, it begins on the page of a session. With `timeline`, `timeline-running`,
-//! `timeline-large` or `timeline-largest`, it draws only the timeline of a made-up session.
+//! input. With `timeline`, `timeline-running`, `timeline-large` or `timeline-largest` as its argument, it draws only the
+//! timeline of a made-up session.
+//!
+//! Otherwise, a made-up service answers. `session` begins on the page of a session, and `importing`, `unwell`, `away` and
+//! `updated` are states of the service. With `own`, it is the real one of the folder in `LUSTRUM_HOME`, which has to be
+//! set, and `lustrumd` has to be beside this program.
 //!
 //! ```sh
 //! printf 'resize 1360 960\nappearance dark\nkey tab\nscreenshot target/dark.png\n' \
@@ -8,6 +12,7 @@
 //! ```
 
 mod made_up;
+mod made_up_service;
 
 use std::{env, rc::Rc, sync::Arc};
 
@@ -20,18 +25,17 @@ use gpui_kit::{
 };
 use jiff::tz::TimeZone;
 use lustrum_app::{
-    data::{Data, Surroundings},
+    data::Data,
     init,
     timeline::{ModelColours, Timeline, with_keys_of},
     window,
 };
 use lustrum_model::{SessionDetail, SessionKey, Timestamp};
-use lustrum_protocol::ServiceError;
 
 const NAVIGATION_WIDTH: f32 = 168.;
 
 fn main() {
-    let subject = env::args().nth(1).unwrap_or_default();
+    let arguments: Vec<_> = env::args().skip(1).collect();
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         init(cx);
         let options = WindowOptions {
@@ -39,7 +43,7 @@ fn main() {
             focus: false,
             ..window::options(cx)
         };
-        match subject.as_str() {
+        match arguments.first().map_or("", String::as_str) {
             "timeline" => open_timeline(options, made_up::afternoon(), None, cx),
             "timeline-running" => {
                 let (session, now) = made_up::running();
@@ -47,29 +51,28 @@ fn main() {
             }
             "timeline-large" => open_timeline(options, made_up::many_subagents(), None, cx),
             "timeline-largest" => open_timeline(options, made_up::largest(), None, cx),
-            _ => open_app(options, subject == "session", cx),
+            _ => open_app(options, &arguments, cx),
         }
     });
 }
 
-fn open_app(options: WindowOptions, begins_on_session: bool, cx: &mut App) {
-    // It must not find the service of an installed copy.
-    let surroundings = Surroundings {
-        connector: Arc::new(|| Box::pin(async { Err(ServiceError::Unreachable) })),
-        clock: Arc::new(|| jiff::Timestamp::UNIX_EPOCH.to_zoned_datetime(TimeZone::UTC)),
-        state_folder: Arc::new(|| None),
-    };
-    let data = Data::new(surroundings, cx);
-    let opening = window::open(options, data, || {}, cx);
+fn open_app(options: WindowOptions, arguments: &[String], cx: &mut App) {
+    let begins_on_session = arguments.iter().any(|argument| argument == "session");
+    let data = Data::new(made_up_service::surroundings(arguments), cx);
+    let opening = window::open(options, data.clone(), || {}, cx);
     cx.spawn(async move |cx| {
-        let Ok((_, frame)) = opening.await else { return };
+        if opening.await.is_err() {
+            return;
+        }
+        // Otherwise, nothing would be asked for a window that never shows.
+        data.shown.update(cx, |shown, cx| shown.set_window_visible(true, cx));
         if begins_on_session {
             let session = SessionKey {
                 agent_type: "claude-code".to_owned(),
                 id: "made-up".to_owned(),
             };
-            let navigation = frame.read_with(cx, |frame, _| frame.navigation().clone());
-            navigation.update(cx, |navigation, cx| navigation.open_session(session, cx));
+            data.navigation
+                .update(cx, |navigation, cx| navigation.open_session(session, cx));
         }
     })
     .detach();

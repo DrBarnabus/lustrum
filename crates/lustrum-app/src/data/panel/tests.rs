@@ -1,14 +1,14 @@
 use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext};
-use lustrum_model::{Dimension, Report, ReportRequest, SessionKey, ToolReport, ToolTotals};
+use lustrum_model::{Dimension, Remaining, Report, ReportRequest, SessionKey, ToolReport, ToolTotals};
 use lustrum_protocol::{Request, RequestError};
 
 use super::*;
 use crate::{
     data::{
-        AskProjects, Data, Dates,
-        stand_in::{Asked, StandIn, as_of, pass},
+        AskProjects, AskStatus, Data, Dates,
+        stand_in::{Asked, StandIn, as_of, healthy, pass},
     },
     navigation::Page,
 };
@@ -591,4 +591,44 @@ fn names_are_only_asked_for_again_when_told(cx: &mut TestAppContext) {
     names.update(&mut cx.to_async(), Panel::ask_again);
     answer();
     assert!(shows.is_asked_nothing());
+}
+
+#[gpui_kit::test]
+fn the_status_follows_an_import_that_nobody_tells_of(cx: &mut TestAppContext) {
+    let service = StandIn::default();
+    let importing = |files| {
+        let mut status = healthy();
+        status.sources[0].up_to_date_since = None;
+        status.sources[0].remaining = Some(Remaining { files, bytes: 10 });
+        status
+    };
+    service.set_status_quietly(importing(3));
+    let shows = Shows::with(service.clone(), cx);
+    let left = |shows: &Shows| {
+        shows.data.status.read_with(cx, |status, cx| {
+            let Content::Value { value, .. } = status.content(cx) else {
+                return None;
+            };
+            value.sources[0].remaining.map(|remaining| remaining.files)
+        })
+    };
+    assert_eq!(left(&shows), Some(3));
+
+    service.set_status_quietly(importing(2));
+    shows.pass(999);
+    assert_eq!(left(&shows), Some(3));
+    shows.pass(1);
+    assert_eq!(left(&shows), Some(2));
+
+    shows.show_window(false);
+    service.set_status_quietly(importing(1));
+    shows.pass(5000);
+    assert_eq!(left(&shows), Some(2));
+    shows.show_window(true);
+    assert_eq!(left(&shows), Some(1));
+
+    service.set_status(healthy());
+    shows.settle();
+    assert_eq!(left(&shows), Some(0));
+    assert_eq!(AskStatus::asks_again_after(&healthy()), None);
 }

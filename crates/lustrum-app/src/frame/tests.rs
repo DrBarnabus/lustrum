@@ -158,12 +158,12 @@ async fn the_keys_work_after_the_focused_control_is_gone(cx: &mut TestAppContext
 async fn tab_goes_from_the_page_through_everything_and_round_again(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     app.open_session();
-    for name in ["Back to Overview", "Overview", "Back to Overview"] {
+    for name in ["Back to Overview", "Overview", "Status: Up to date", "Back to Overview"] {
         app.press("tab");
         assert_eq!(app.focused().as_deref(), Some(name));
     }
     app.press("shift-tab");
-    assert_eq!(app.focused().as_deref(), Some("Overview"));
+    assert_eq!(app.focused().as_deref(), Some("Status: Up to date"));
 }
 
 #[gpui_kit::test]

@@ -6,6 +6,7 @@
 mod connection;
 mod filter;
 mod link;
+mod logs;
 mod panel;
 mod pause;
 mod question;
@@ -17,7 +18,7 @@ pub mod stand_in;
 mod tests;
 mod trouble;
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use gpui_kit::{App, AppContext, Entity};
 use jiff::ZonedDateTime;
@@ -62,16 +63,20 @@ pub struct Data {
     pub connection: Entity<Connection>,
     pub filter: Entity<SharedFilter>,
     pub running: Entity<RunningSessions>,
+    pub status: Entity<Panel<AskStatus>>,
+    state_folder: StateFolder,
 }
 
 impl Data {
     /// Connects at once, so that the service gets ready while the window opens.
     pub fn new(surroundings: Surroundings, cx: &mut App) -> Self {
+        let state_folder = surroundings.state_folder;
         let navigation = cx.new(|_| Navigation::new());
         let shown = cx.new(|cx| Shown::new(navigation.clone(), cx));
         let connection = cx.new(|cx| Connection::new(surroundings.connector, shown.clone(), cx));
-        let filter = cx.new(|cx| SharedFilter::new(surroundings.clock, surroundings.state_folder, cx));
+        let filter = cx.new(|cx| SharedFilter::new(surroundings.clock, state_folder.clone(), cx));
         let running = cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), cx));
+        let status = cx.new(|cx| Panel::new(Place::Everywhere, &connection, &filter, &shown, |_| AskStatus, cx));
         cx.on_app_quit({
             // The window may have gone by then, and everything that belongs to it.
             let filter = filter.clone();
@@ -84,7 +89,26 @@ impl Data {
             connection,
             filter,
             running,
+            status,
+            state_folder,
         }
+    }
+
+    pub fn open_log_folder(&self, cx: &mut App) {
+        let data_folder = match self.status.read(cx).content(cx) {
+            Content::Value { value, .. } => Some(PathBuf::from(&value.folders.data)),
+            _ => None,
+        };
+        let state_folder = self.state_folder.clone();
+        let find = cx
+            .background_executor()
+            .spawn(async move { logs::latest(&state_folder()?, data_folder) });
+        cx.spawn(async move |cx| {
+            if let Some(folder) = find.await {
+                cx.update(|cx| cx.open_with_system(&folder));
+            }
+        })
+        .detach();
     }
 
     /// Something that is shown in one place, and isn't asked before that can be seen. `question` is called at every

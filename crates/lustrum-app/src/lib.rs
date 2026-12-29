@@ -9,6 +9,7 @@ mod menu;
 pub mod navigation;
 mod pages;
 mod panel_view;
+mod status_item;
 #[cfg(test)]
 mod test_app;
 pub mod timeline;

@@ -3,10 +3,13 @@ use gpui_kit::{IntoElement, Pixels, Styled, component, px};
 /// The app's own icons, in the colour of the text around them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
+    Attention,
     Back,
+    Check,
     Expanded,
     Failed,
     Forward,
+    Import,
     Minus,
     Overview,
     OverviewStrong,
@@ -23,10 +26,13 @@ impl Icon {
 
     fn drawing(self) -> &'static [u8] {
         match self {
+            Self::Attention => include_bytes!("../../icons/attention.svg"),
             Self::Back => include_bytes!("../../icons/back.svg"),
+            Self::Check => include_bytes!("../../icons/check.svg"),
             Self::Expanded => include_bytes!("../../icons/expanded.svg"),
             Self::Failed => include_bytes!("../../icons/failed.svg"),
             Self::Forward => include_bytes!("../../icons/forward.svg"),
+            Self::Import => include_bytes!("../../icons/import.svg"),
             Self::Minus => include_bytes!("../../icons/minus.svg"),
             Self::Overview => include_bytes!("../../icons/overview.svg"),
             Self::OverviewStrong => include_bytes!("../../icons/overview-strong.svg"),
