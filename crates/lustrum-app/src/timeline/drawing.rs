@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
-use gpui_kit::{Hsla, SharedString};
+use gpui_kit::{Corners, Hsla};
 use jiff::tz::TimeZone;
 use lustrum_model::{Outcome, Timestamp};
 
@@ -15,7 +15,10 @@ use super::{
     ticks::Tick,
     zoom::{Scale, Zoom},
 };
-use crate::ui::Colours;
+use crate::ui::{
+    Colours,
+    drawing::{ASCENT, Align, LINE_HEIGHT, Shape, data_colour},
+};
 
 /// Which of the colours of data a model has, or `None` for the one that all the others share.
 pub type ModelColours = Rc<dyn Fn(&str) -> Option<usize>>;
@@ -36,55 +39,9 @@ const NAME_PADDING: f32 = 6.0;
 const CROSS: f32 = 3.5;
 const WEAK: f32 = 0.5;
 const RING_DISTANCE: f32 = 3.0;
-const LINE_OF_TEXT: f32 = 14.0;
 const BASE_OF_GROUP: f32 = 49.0;
 const HEIGHT_PER_AGENT: f32 = 5.0;
 const MOST_HEIGHT_OF_GROUP: f32 = 45.0;
-const ASCENT: f32 = 11.0;
-
-/// In pixels from the left end of the time axis and the top of what is drawn.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Shape {
-    Box {
-        x: Range<f32>,
-        y: Range<f32>,
-        colour: Hsla,
-        radius: f32,
-    },
-    Ring {
-        x: Range<f32>,
-        y: Range<f32>,
-        colour: Hsla,
-        width: f32,
-        radius: f32,
-        inside: Option<Hsla>,
-    },
-    Polygon {
-        points: Vec<(f32, f32)>,
-        colour: Hsla,
-    },
-    Line {
-        points: Vec<(f32, f32)>,
-        width: f32,
-        colour: Hsla,
-    },
-    Text {
-        text: SharedString,
-        x: f32,
-        top: f32,
-        align: Align,
-        colour: Hsla,
-        drop_if_wider_than: f32,
-        background: Option<Hsla>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Align {
-    Left,
-    MiddleWithinAxis,
-    Right,
-}
 
 /// From back to front. Within a layer, text is always in front.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -134,7 +91,7 @@ impl Drawing {
             x: 6.0..8.0,
             y: 2.0..14.0,
             colour: colours.text,
-            radius: 0.0,
+            corners: Corners::default(),
         };
         let head = Shape::Polygon {
             points: vec![(3.0, 1.0), (11.0, 1.0), (7.0, 6.0)],
@@ -164,7 +121,7 @@ impl Drawing {
             x,
             y: 3.0..11.0,
             colour,
-            radius: 0.0,
+            corners: Corners::default(),
         };
         let weak = shade(colours.slate, WEAK, colours);
         Self {
@@ -200,9 +157,7 @@ pub fn width_of_compaction(scale_factor: f32) -> i32 {
 }
 
 pub fn colour_of(model: Option<&str>, model_colours: &ModelColours, colours: &Colours) -> Hsla {
-    let place = model.and_then(|model| model_colours(model));
-    let colour = place.and_then(|place| colours.data.get(place));
-    colour.copied().unwrap_or(colours.others)
+    data_colour(model.and_then(|model| model_colours(model)), colours)
 }
 
 pub fn faint(colour: Hsla, colours: &Colours) -> Hsla {
@@ -278,7 +233,7 @@ impl Artist<'_> {
                 x,
                 y: y.clone(),
                 colour,
-                radius: if is_narrow { 0.0 } else { radius },
+                corners: Corners::all(if is_narrow { 0.0 } else { radius }),
             })
         })
     }
@@ -291,7 +246,7 @@ impl Artist<'_> {
                 x: self.x_of(&(pixel..pixel + width))?,
                 y: y.clone(),
                 colour: self.colours.hairline,
-                radius: 0.0,
+                corners: Corners::default(),
             })
         });
         drawing.add(Layer::Back, lines);
@@ -304,7 +259,7 @@ impl Artist<'_> {
             text: tick.label.clone().into(),
             x: self.x_at(tick.at),
             top: 21.0 - ASCENT,
-            align: Align::MiddleWithinAxis,
+            align: Align::MiddleWithinWidth,
             colour: self.colours.quiet_text,
             drop_if_wider_than: f32::INFINITY,
             background: None,
@@ -330,7 +285,7 @@ impl Artist<'_> {
                 x: 0.0..width,
                 y: 0.0..STRIP_HEIGHT,
                 colour: colours.track,
-                radius: 4.0,
+                corners: Corners::all(4.0),
             }],
         );
         if let Some(main) = self.layout.main_thread() {
@@ -366,7 +321,7 @@ impl Artist<'_> {
                 x,
                 y: 0.0..STRIP_HEIGHT,
                 colour: colours.page.opacity(0.65),
-                radius: 0.0,
+                corners: Corners::default(),
             }),
         );
         let frame = |x: Range<f32>, y: Range<f32>, radius, inside| Shape::Ring {
@@ -404,7 +359,7 @@ impl Artist<'_> {
                         x: 0.0..self.width(),
                         y: lane.top..lane.top + self.line_width(1.0),
                         colour: self.colours.hairline,
-                        radius: 0.0,
+                        corners: Corners::default(),
                     }],
                 );
             }
@@ -604,7 +559,7 @@ impl Artist<'_> {
                         x,
                         y: heights.clone(),
                         colour: self.colours.text,
-                        radius: 0.0,
+                        corners: Corners::default(),
                     },
                     Shape::Polygon {
                         points: vec![(centre - half, top), (centre + half, top), (centre, top + height)],
@@ -645,7 +600,7 @@ impl Artist<'_> {
                         x,
                         y,
                         colour: self.colours.strong_line,
-                        radius: 0.0,
+                        corners: Corners::default(),
                     }],
                 );
             }
@@ -701,7 +656,7 @@ impl Artist<'_> {
             let end = at_work.next_change(at).unwrap_or(at).min(shown.end);
             (
                 f32::midpoint(self.x_at(at), self.x_at(end)),
-                Align::MiddleWithinAxis,
+                Align::MiddleWithinWidth,
                 above,
             )
         } else {
@@ -748,7 +703,7 @@ impl Artist<'_> {
                         x: below,
                         y: top..base,
                         colour: fill,
-                        radius: 0.0,
+                        corners: Corners::default(),
                     }],
                 );
             }
@@ -758,7 +713,7 @@ impl Artist<'_> {
                     x: along,
                     y: top - thickness / 2.0..bottom + thickness / 2.0,
                     colour: line,
-                    radius: 0.0,
+                    corners: Corners::default(),
                 }],
             );
         }
@@ -772,7 +727,7 @@ impl Artist<'_> {
             x: 0.0..self.width(),
             y: y..y + self.line_width(1.0),
             colour,
-            radius: 0.0,
+            corners: Corners::default(),
         };
         let middle = f32::midpoint(CONTEXT_TOP, CONTEXT_BASE);
         drawing.add(
@@ -814,7 +769,7 @@ impl Artist<'_> {
                     x,
                     y: 4.0..CONTEXT_BASE,
                     colour: colours.text,
-                    radius: 0.0,
+                    corners: Corners::default(),
                 }],
             );
             let Some(compaction) = mark.only.and_then(|place| detail.compactions.get(place)) else {
@@ -845,7 +800,7 @@ impl Artist<'_> {
             const DISTANCE: f32 = 14.0;
             let below = self.time_at(beside)..self.time_at(beside + ROOM);
             let highest = thread.context.peak(&below).map_or(0, |(_, most)| most);
-            if y_of(highest) > y_of(after) - DISTANCE - ASCENT + LINE_OF_TEXT {
+            if y_of(highest) > y_of(after) - DISTANCE - ASCENT + LINE_HEIGHT {
                 drawing.add(Layer::Front, [text(after, DISTANCE, beside, Align::Left)]);
                 taken = beside + ROOM;
             }

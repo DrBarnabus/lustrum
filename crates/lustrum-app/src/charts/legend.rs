@@ -5,9 +5,13 @@ use gpui_kit::{
 
 use super::{
     ActivityByHour, Chart, Clicked, CostOverTime, FirstMark, LEGEND_CONTEXT, LastMark, MarkAfter, MarkBefore,
-    cost::Entry, details::square, picture::data_colour,
+    cost::Entry,
 };
-use crate::ui::{ActiveColours, FocusRingInside, HoverText, TextStyles, size};
+use crate::ui::{
+    ActiveColours, FocusRingInside, HoverText, TextStyles,
+    drawing::{data_colour, square},
+    size,
+};
 
 const WIDEST_ENTRY: Pixels = px(200.);
 const ENTRY_PADDING: Pixels = px(5.);

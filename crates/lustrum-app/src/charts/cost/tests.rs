@@ -6,15 +6,12 @@ use proptest::prelude::*;
 
 use super::{
     super::{
-        picture::{
-            ASCENT,
-            testing::{canvas, texts},
-        },
+        picture::testing::{canvas, texts},
         testing::{overview, request},
     },
     *,
 };
-use crate::ui::LIGHT;
+use crate::ui::{LIGHT, drawing::ASCENT};
 
 const DOLLAR: u64 = 1_000_000_000;
 /// Tuesday 29 December 2026, 16:30.
@@ -206,7 +203,7 @@ fn usage_without_a_price_is_neither_nothing_nor_a_cost() {
     let outlines = picture
         .shapes
         .iter()
-        .filter(|shape| matches!(shape, Shape::Outline { .. }));
+        .filter(|shape| matches!(shape, Shape::Ring { .. }));
     assert_eq!(outlines.count(), 1);
     let area = |bar| {
         let place = picture.places.iter().find(|place| place.mark == mark(bar, None));

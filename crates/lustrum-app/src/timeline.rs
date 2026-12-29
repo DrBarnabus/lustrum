@@ -9,7 +9,6 @@ mod layout;
 mod made_up;
 mod marks;
 mod neighbours;
-mod paint;
 mod pointer;
 mod steps;
 #[cfg(test)]

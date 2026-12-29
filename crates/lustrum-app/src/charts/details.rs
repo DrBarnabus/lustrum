@@ -1,12 +1,14 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyView, App, Div, Hsla, IntoElement, ParentElement, Pixels, Styled, Window, component::tooltip::Tooltip, div,
+    AnyView, App, IntoElement, ParentElement, Pixels, Styled, Window, component::tooltip::Tooltip, div,
     prelude::FluentBuilder, px,
 };
 
-use super::picture::data_colour;
-use crate::ui::{ActiveColours, TextStyles};
+use crate::ui::{
+    ActiveColours, TextStyles,
+    drawing::{data_colour, square},
+};
 
 const LEAST_WIDTH: Pixels = px(184.);
 const MOST_WIDTH: Pixels = px(340.);
@@ -81,8 +83,4 @@ impl Details {
                     .map(|note| div().text_color(colours.quiet_text).child(note)),
             )
     }
-}
-
-pub fn square(colour: Hsla) -> Div {
-    div().flex_none().size(px(9.)).rounded(px(2.)).bg(colour)
 }

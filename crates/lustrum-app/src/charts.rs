@@ -7,7 +7,6 @@ mod details;
 mod groups;
 mod heatmap;
 mod legend;
-mod paint;
 mod picture;
 mod scale;
 mod sessions;

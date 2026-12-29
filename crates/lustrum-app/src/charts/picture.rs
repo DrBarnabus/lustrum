@@ -1,12 +1,12 @@
 use std::ops::Range;
 
-use gpui_kit::{Hsla, SharedString};
+use gpui_kit::{Bounds, Corners, Hsla, Pixels, Point, SharedString};
 
-use crate::ui::Colours;
+use crate::ui::{
+    Colours,
+    drawing::{ASCENT, Align, Shape, bounds_of},
+};
 
-pub const LINE_HEIGHT: f32 = 14.0;
-/// Between the top of a line of text and what the letters stand on.
-pub const ASCENT: f32 = 11.0;
 const RING_DISTANCE: f32 = 4.0;
 pub const LEAST_HEIGHT_IN_RING: f32 = 4.0;
 
@@ -20,28 +20,15 @@ impl Area {
     pub fn contains(&self, x: f32, y: f32) -> bool {
         self.x.contains(&x) && self.y.contains(&y)
     }
-}
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Shape {
-    Box {
-        area: Area,
-        colour: Hsla,
-        /// Of the corners at the top, and of those at the foot.
-        radii: (f32, f32),
-    },
-    Outline {
-        area: Area,
-        colour: Hsla,
-        width: f32,
-        radius: f32,
-    },
-    Text {
-        text: SharedString,
-        x: f32,
-        top: f32,
-        colour: Hsla,
-    },
+    pub fn bounds(&self, origin: Point<Pixels>) -> Bounds<Pixels> {
+        bounds_of(&self.x, &self.y, origin)
+    }
+
+    pub fn filled(&self, colour: Hsla, corners: Corners<f32>) -> Shape {
+        let Self { x, y } = self.clone();
+        Shape::Box { x, y, colour, corners }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,12 +71,6 @@ impl<K: Copy + PartialEq> Picture<K> {
     }
 }
 
-/// `None` is the one that all others share.
-pub fn data_colour(place: Option<usize>, colours: &Colours) -> Hsla {
-    let colour = place.and_then(|place| colours.data.get(place));
-    colour.copied().unwrap_or(colours.others)
-}
-
 pub struct Canvas<'a> {
     pub width: f32,
     pub scale_factor: f32,
@@ -118,11 +99,8 @@ impl Canvas<'_> {
     pub fn line(&self, x: Range<f32>, y: f32, colour: Hsla) -> Shape {
         let top = self.physical(y);
         let thickness = self.physical(1.0).max(1);
-        Shape::Box {
-            area: self.area(self.physical(x.start)..self.physical(x.end), top..top + thickness),
-            colour,
-            radii: (0.0, 0.0),
-        }
+        let area = self.area(self.physical(x.start)..self.physical(x.end), top..top + thickness);
+        area.filled(colour, Corners::default())
     }
 
     pub fn text(&self, text: impl Into<SharedString>, x: f32, top: f32, colour: Hsla) -> Shape {
@@ -130,7 +108,10 @@ impl Canvas<'_> {
             text: text.into(),
             x,
             top,
+            align: Align::Left,
             colour,
+            drop_if_wider_than: f32::INFINITY,
+            background: None,
         }
     }
 
@@ -171,6 +152,14 @@ impl Grid {
             shapes.push(canvas.text(text.clone(), x, y + 4.0 - ASCENT, canvas.colours.quiet_text));
         }
         Self { left, shapes }
+    }
+}
+
+pub fn round_at_top(radius: f32) -> Corners<f32> {
+    Corners {
+        top_left: radius,
+        top_right: radius,
+        ..Corners::default()
     }
 }
 
@@ -247,10 +236,10 @@ mod tests {
     fn a_line_is_on_whole_physical_pixels() {
         for scale_factor in [1.0, 1.25, 1.5, 1.75, 2.0] {
             let canvas = canvas(600.0, scale_factor);
-            let Shape::Box { area, .. } = canvas.line(40.0..600.0, 12.3, canvas.colours.hairline) else {
+            let Shape::Box { x, y, .. } = canvas.line(40.0..600.0, 12.3, canvas.colours.hairline) else {
                 panic!("a line is a box");
             };
-            for edge in [area.x.start, area.x.end, area.y.start, area.y.end] {
+            for edge in [x.start, x.end, y.start, y.end] {
                 let physical = edge * scale_factor;
                 assert!(
                     (physical - physical.round()).abs() < 1e-3,

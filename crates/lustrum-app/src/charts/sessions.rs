@@ -8,7 +8,7 @@ use super::{
     bands::Bands,
     calendar::{Calendar, Phase, ticks},
     details::Details,
-    picture::{Canvas, Grid, Picture, Place, Shape},
+    picture::{Canvas, Grid, Picture, Place, round_at_top},
     scale::Scale,
     view::{Direction, Figure},
     zone_of,
@@ -102,11 +102,8 @@ impl Figure for SessionsAtOnce {
             let area = canvas.area(bands.bar(bar), foot - height..foot);
             if *peak > 0 {
                 let radius = RADIUS.min((area.x.end - area.x.start) / 4.0);
-                picture.shapes.push(Shape::Box {
-                    area: area.clone(),
-                    colour: canvas.colours.slate,
-                    radii: (radius, 0.0),
-                });
+                let shape = area.filled(canvas.colours.slate, round_at_top(radius));
+                picture.shapes.push(shape);
             }
             picture.places.push(Place {
                 mark: bar,

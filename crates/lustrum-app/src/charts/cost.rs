@@ -12,13 +12,16 @@ use super::{
     calendar::{Calendar, Phase, Span, ticks},
     details::{Details, Part},
     groups::names_of,
-    picture::{Area, Canvas, Grid, LEAST_HEIGHT_IN_RING, LINE_HEIGHT, Picture, Place, Shape, data_colour},
+    picture::{Area, Canvas, Grid, LEAST_HEIGHT_IN_RING, Picture, Place, round_at_top},
     scale::{Scale, round_money},
     stack::stack,
     view::{Direction, Figure},
     zone_of,
 };
-use crate::data_colours::ColourPlaces;
+use crate::{
+    data_colours::ColourPlaces,
+    ui::drawing::{LINE_HEIGHT, Shape, data_colour},
+};
 
 const TOP: f32 = 12.0;
 const FOOT: f32 = 180.0;
@@ -213,11 +216,8 @@ impl CostOverTime {
                 let is_top = part + 1 == heights.len();
                 let radius = if is_top { round_corners(&area, RADIUS) } else { 0.0 };
                 let colour = self.kinds.get(*kind).and_then(|kind| kind.colour);
-                picture.shapes.push(Shape::Box {
-                    area: area.clone(),
-                    colour: data_colour(colour, canvas.colours),
-                    radii: (radius, 0.0),
-                });
+                let shape = area.filled(data_colour(colour, canvas.colours), round_at_top(radius));
+                picture.shapes.push(shape);
                 picture.places.push(Place {
                     mark: CostMark {
                         kind: Some(*kind),
@@ -230,11 +230,14 @@ impl CostOverTime {
             }
         } else if bar.cost.nanodollars.is_none() {
             top = foot - canvas.physical(UNKNOWN_HEIGHT);
-            picture.shapes.push(Shape::Outline {
-                area: canvas.area(x.clone(), top..foot),
+            let Area { x, y } = canvas.area(x.clone(), top..foot);
+            picture.shapes.push(Shape::Ring {
+                x,
+                y,
                 colour: canvas.colours.others,
                 width: canvas.physical(1.0) as f32 / canvas.scale_factor,
                 radius: 0.0,
+                inside: None,
             });
         }
         picture.places.push(Place {

@@ -11,10 +11,13 @@ use lustrum_model::Filter;
 use super::{
     CONTEXT, ClickMark, FirstMark, LastMark, MarkAbove, MarkAfter, MarkBefore, MarkBelow, Slice,
     details::Details,
-    paint::{bounds_of, paint, whole_pixels, width_of},
-    picture::{Area, Canvas, Picture, Shape},
+    picture::{Area, Canvas, Picture},
 };
-use crate::ui::{ActiveColours, ScrollIntoView, TextStyles, size};
+use crate::ui::{
+    ActiveColours, ScrollIntoView, TextStyles,
+    drawing::{Shape, paint, whole_pixels, width_of},
+    size,
+};
 
 const HOVER_DELAY: Duration = Duration::from_millis(300);
 const RING_RADIUS: f32 = 4.0;
@@ -233,11 +236,14 @@ impl<F: Figure> Chart<F> {
     fn ring(&self, window: &Window, cx: &App) -> Option<Shape> {
         let mark = self.stop(window).filter(|_| window.last_input_was_keyboard())?;
         let width = size::FOCUS_RING_WIDTH.as_f32();
-        Some(Shape::Outline {
-            area: self.picture.ring(mark)?,
+        let Area { x, y } = self.picture.ring(mark)?;
+        Some(Shape::Ring {
+            x,
+            y,
             colour: cx.colours().accent,
             width,
             radius: RING_RADIUS,
+            inside: None,
         })
     }
 }
@@ -250,7 +256,7 @@ impl<F: Figure> Chart<F> {
             .places
             .iter()
             .find(|place| self.figure.name(place.mark) == name)?;
-        Some(bounds_of(&place.area, self.bounds.origin).origin)
+        Some(place.area.bounds(self.bounds.origin).origin)
     }
 
     pub fn explained_name(&self) -> Option<String> {
@@ -267,7 +273,7 @@ impl<F: Figure> Render for Chart<F> {
                 x: 0.0..1.0,
                 y: 0.0..1.0,
             });
-            let bounds = bounds_of(&area, Point::default());
+            let bounds = area.bounds(Point::default());
             // A screen reader takes another ID for another mark.
             div()
                 .id(SharedString::from(self.figure.id(mark)))
@@ -343,10 +349,9 @@ fn drawing<F: Figure>(chart: Entity<Chart<F>>) -> impl IntoElement {
         move |_, hitbox, window, cx| {
             let shapes = for_painting.update(cx, |chart, _| std::mem::take(&mut chart.picture.shapes));
             let chart = for_painting.read(cx);
-            let origin = chart.bounds.origin;
-            let ring = chart.ring(window, cx);
-            paint(&shapes, origin, window, cx);
-            paint(ring.as_slice(), origin, window, cx);
+            let bounds = chart.bounds;
+            let shapes = shapes.into_iter().chain(chart.ring(window, cx));
+            paint(shapes, bounds, window, cx);
             handle_mouse(&for_painting, &hitbox, window, cx);
         },
     )
@@ -357,7 +362,7 @@ fn show_text<F: Figure>(chart: &Entity<Chart<F>>, seen: &Bounds<Pixels>, window:
     let is_by_keyboard = window.last_input_was_keyboard();
     let explained = chart.read(cx).explained(window).and_then(|mark| {
         let chart = chart.read(cx);
-        let ring = bounds_of(&chart.picture.ring(mark)?, chart.bounds.origin);
+        let ring = chart.picture.ring(mark)?.bounds(chart.bounds.origin);
         (!is_by_keyboard || ring.intersects(seen)).then_some((mark, ring))
     });
     let Some((mark, ring)) = explained else {

@@ -3,6 +3,7 @@
 
 mod button;
 mod colours;
+pub mod drawing;
 mod focus_ring;
 mod hover_text;
 mod icon;

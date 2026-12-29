@@ -1,3 +1,4 @@
+use gpui_kit::Corners;
 use lustrum_format::duration;
 use lustrum_model::{Filter, Hour, Overview, OverviewRequest, Weekday};
 
@@ -5,7 +6,7 @@ use super::{
     Slice,
     calendar::hours,
     details::Details,
-    picture::{Canvas, Picture, Place, Shape},
+    picture::{Canvas, Picture, Place},
     view::{Direction, Figure},
 };
 
@@ -135,16 +136,9 @@ impl Figure for ActivityByHour {
                 row(weekday)..row(weekday + 1) - gap,
             );
             let [none, ..] = canvas.colours.heatmap;
-            picture.shapes.push(Shape::Box {
-                area: area.clone(),
-                colour: canvas
-                    .colours
-                    .heatmap
-                    .get(self.shade(active_ms))
-                    .copied()
-                    .unwrap_or(none),
-                radii: (RADIUS, RADIUS),
-            });
+            let shade = canvas.colours.heatmap.get(self.shade(active_ms)).copied();
+            let shape = area.filled(shade.unwrap_or(none), Corners::all(RADIUS));
+            picture.shapes.push(shape);
             picture.places.push(Place {
                 mark: cell,
                 reach: canvas.area(column(hour)..column(hour + 1), row(weekday)..row(weekday + 1)),
@@ -252,7 +246,7 @@ mod tests {
         super::picture::testing::{canvas, texts},
         *,
     };
-    use crate::ui::LIGHT;
+    use crate::ui::{LIGHT, drawing::Shape};
 
     const MINUTE: u64 = 60_000;
 

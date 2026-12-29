@@ -21,14 +21,14 @@ use super::{
     lanes::{LEAST_GROUP_HEIGHT, Lane},
     layout::Item,
     neighbours::{Across, InTime, beside},
-    paint::{paint, whole_pixels},
     pointer::{Hit, hit},
     ticks::{Tick, ticks},
     zoom::Scale,
 };
 use crate::ui::{
-    ActiveColours, Button, Colours, FocusRingInside, HoverText, Icon, Switch, TextStyles, focus_ring_around,
-    hover_details, size,
+    ActiveColours, Button, Colours, FocusRingInside, HoverText, Icon, Switch, TextStyles,
+    drawing::{paint, square, whole_pixels},
+    focus_ring_around, hover_details, size,
 };
 
 const LABELS_WIDTH: Pixels = px(192.);
@@ -160,7 +160,7 @@ impl Timeline {
         let drawn = |drawing: Drawing| {
             let sign = canvas(
                 |_, _, _| {},
-                move |bounds, (), window, cx| paint(drawing, bounds, window, cx),
+                move |bounds, (), window, cx| paint_layers(drawing, bounds, window, cx),
             );
             sign.size(px(14.)).flex_none()
         };
@@ -600,7 +600,7 @@ impl Timeline {
                 let drawing = for_painting
                     .read(cx)
                     .draw(part, axis, &heights, window.scale_factor(), cx);
-                paint(drawing, axis, window, cx);
+                paint_layers(drawing, axis, window, cx);
                 handle_mouse(&for_painting, part, &hitbox, window, cx);
             },
         )
@@ -1020,8 +1020,10 @@ fn quiet(cx: &App) -> Div {
     div().text_color(cx.colours().quiet_text)
 }
 
-fn square(colour: Hsla) -> Div {
-    div().flex_none().size(px(9.)).rounded(px(2.)).bg(colour)
+fn paint_layers(drawing: Drawing, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    for layer in drawing.layers {
+        window.paint_layer(|window| paint(layer, bounds, window, cx));
+    }
 }
 
 fn lane_label(id: impl Into<ElementId>, is_selected: bool, cx: &App) -> Stateful<Div> {
