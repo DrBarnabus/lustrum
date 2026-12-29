@@ -1218,3 +1218,14 @@ async fn nothing_ticks_for_a_session_that_has_ended_or_cannot_be_seen(cx: &mut T
     app.end(&afternoon_page().summary.session);
     assert!(!is_ticking(&app));
 }
+
+#[gpui_kit::test]
+async fn the_headline_numbers_take_a_second_row_on_a_narrow_page(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    let top = |app: &mut App, name| app.element(name).bounds().top();
+    app.resize(1360., 960.);
+    assert_eq!(top(&mut app, "Cost, API-equivalent: "), top(&mut app, "Context size: "));
+
+    app.resize(1100., 960.);
+    assert!(top(&mut app, "Context size: ") > top(&mut app, "Cost, API-equivalent: "));
+}

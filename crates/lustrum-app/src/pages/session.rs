@@ -69,6 +69,8 @@ pub struct SessionPage {
     /// Wants its lane too if the keyboard chose it.
     is_selection_new: bool,
     is_out_of_reach: bool,
+    /// Whether the headline numbers fit in one row, as last laid out.
+    is_one_row: Option<bool>,
     /// Only while the session runs and can be seen.
     tick: Option<Task<()>>,
     reveal: Reveal,
@@ -119,6 +121,7 @@ impl SessionPage {
             is_lane_wanted: false,
             is_selection_new: false,
             is_out_of_reach: false,
+            is_one_row: None,
             tick: None,
             reveal: Rc::new(|path, cx| cx.reveal_path(path)),
             _subscriptions: subscriptions,
@@ -367,7 +370,7 @@ impl SessionPage {
         })
     }
 
-    fn summary(shown: &Shown, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    fn summary(&self, shown: &Shown, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let quiet = cx.colours().quiet_text;
         let facts = words::facts(&shown.detail, shown.now, &shown.zone);
         let facts = facts.into_iter().enumerate().map(|(place, fact)| {
@@ -394,17 +397,34 @@ impl SessionPage {
                 .hover_text(text.clone())
                 .child(text)
         });
-        let columns = if window.viewport_size().width - size::NAVIGATION_WIDTH >= px(LEAST_WIDTH_FOR_ONE_ROW) {
-            7
-        } else {
-            4
-        };
+        // Until the first layout, the window is the best guess.
+        let is_one_row = self
+            .is_one_row
+            .unwrap_or_else(|| is_wide_enough(window.viewport_size().width - size::NAVIGATION_WIDTH));
+        let columns = if is_one_row { 7 } else { 4 };
+        let page = cx.entity();
+        let measure = canvas(
+            move |bounds, window, cx| {
+                // The width that the page really gets, which on Linux isn't that of the window.
+                let is_one_row = is_wide_enough(bounds.size.width + size::PAGE_PADDING * 2.);
+                page.update(cx, |page, _| {
+                    if page.is_one_row.replace(is_one_row) != Some(is_one_row) {
+                        window.on_next_frame(|window, _| window.refresh());
+                    }
+                });
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
         let headlines = words::headlines(&shown.detail);
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_none()
             .gap(px(12.))
+            .child(measure)
             .child(div().flex().flex_wrap().gap_x(px(20.)).children(facts))
             .child(
                 div()
@@ -415,6 +435,10 @@ impl SessionPage {
                     .children(headlines.into_iter().map(|headline| number(headline, cx))),
             )
     }
+}
+
+fn is_wide_enough(page: Pixels) -> bool {
+    page >= px(LEAST_WIDTH_FOR_ONE_ROW)
 }
 
 fn model_costs(session: &SessionDetail) -> impl Iterator<Item = (Group, Cost)> {
@@ -485,7 +509,7 @@ impl Render for SessionPage {
                 .child(trouble_line(&trouble, &self.panel, cx))
         });
         let content = self.shown.as_ref().map(|shown| {
-            let summary = Self::summary(shown, window, cx);
+            let summary = self.summary(shown, window, cx);
             // Without any time, the timeline would have to make some up.
             let timeline = if shown.detail.summary.started_at.is_none() {
                 div()
