@@ -1244,3 +1244,16 @@ async fn titles_names_and_branches_are_on_one_line(cx: &mut TestAppContext) {
     app.element("Project: tide water");
     assert!(app.names_of(Role::Row).iter().any(|name| name.starts_with("Re ad")));
 }
+
+#[gpui_kit::test]
+async fn a_finding_is_followed_only_when_it_is_chosen(cx: &mut TestAppContext) {
+    let searches = || super::tables::SEARCHES.with(std::cell::Cell::get);
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.draw();
+    assert_eq!(searches(), 0);
+
+    app.click(FAILURES);
+
+    assert_eq!(searches(), 1);
+    assert!(app.selection().is_some());
+}

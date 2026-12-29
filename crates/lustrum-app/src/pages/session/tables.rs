@@ -1,4 +1,4 @@
-use std::cmp::Reverse;
+use std::{cmp::Reverse, sync::Arc};
 
 use gpui_kit::{
     App, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement,
@@ -19,6 +19,11 @@ use crate::{
     ui::{ActiveColours, Column, Link, LinkList, Row, Table, TextStyles, Tone},
     wording::exact_cost,
 };
+
+#[cfg(test)]
+thread_local! {
+    pub static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 const LEAST_WIDTH_OF_TOOLS: f32 = 474.;
 const MOST_WIDTH_OF_TOOLS: f32 = 640.;
@@ -288,15 +293,18 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
     let links: Vec<_> = found
         .first
         .iter()
-        .filter_map(|finding| {
+        .enumerate()
+        .filter_map(|(place, finding)| {
             let first = finding.involved.first()?;
             let rule = finding.evidence.rule();
             let id = format!("{} {:?} {}", rule.name(), first.thread, first.id);
-            let selection = Selection::involved(rule, led_to(finding, session).unwrap_or(first));
             let timeline = shown.timeline.clone();
             let words = findings::words(finding, session, &shown.zone);
+            let session_shown = Arc::clone(session);
             let show = cx.listener(move |page, _, _, cx| {
-                page.show_in_timeline(selection.clone(), &timeline, cx);
+                if let Some(selection) = leads_to(&session_shown, place) {
+                    page.show_in_timeline(selection, &timeline, cx);
+                }
             });
             Some(Link::new(
                 SharedString::from(id),
@@ -334,6 +342,15 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
         )
         .child(LinkList::new("findings", "Findings", links, &page.scroll))
         .children(note.map(|note| said(note).text_color(cx.colours().quiet_text)))
+}
+
+/// Where the finding at `place` leads. It searches the calls, so it is for when the finding is chosen.
+fn leads_to(session: &SessionDetail, place: usize) -> Option<Selection> {
+    #[cfg(test)]
+    SEARCHES.with(|searches| searches.set(searches.get() + 1));
+    let finding = session.findings.first.get(place)?;
+    let involved = led_to(finding, session).or_else(|| finding.involved.first())?;
+    Some(Selection::involved(finding.evidence.rule(), involved))
 }
 
 /// The call that the words are about, if the finding is about its longest or its largest.
