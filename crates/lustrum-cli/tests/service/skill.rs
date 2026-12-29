@@ -68,18 +68,6 @@ pub fn the_skill_is_printed_without_the_service() {
     assert_eq!(installation.starts(), 0);
 }
 
-pub fn the_skill_of_a_source_is_printed_as_it_is_installed() {
-    let installation = installation_with_sources();
-
-    let skill = success_of(&run(&installation, &["skill", "print", "--source", "home"]));
-    success_of(&run(&installation, &["skill", "install", "--source", "home"]));
-
-    assert_eq!(skill, printed(&installation));
-    let of_one_out_of_reach = run(&installation, &["skill", "print", "--source", "shed"]);
-    assert_eq!(success_of(&of_one_out_of_reach), skill);
-    assert_eq!(fs::read_to_string(skill_in(&installation, "claude")).unwrap(), skill);
-}
-
 pub fn the_skill_is_installed_updated_and_removed_in_compact_text() {
     let installation = Installation::collecting();
     let claude = installation.folder("claude");
@@ -225,7 +213,7 @@ pub fn the_skill_of_an_unknown_source_is_not_found() {
     let claude = installation.folder("claude");
     let before = everything_in(&claude);
 
-    for command in ["print", "install", "uninstall"] {
+    for command in ["install", "uninstall"] {
         let error = failure_of(&run(&installation, &["skill", command, "--source", "barn"]), 4);
 
         assert_eq!(

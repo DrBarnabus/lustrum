@@ -10,7 +10,6 @@ use proptest::{collection::vec, prelude::*};
 use tempfile::TempDir;
 
 use super::*;
-use crate::skill::text::Edition;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Entry {
@@ -115,7 +114,12 @@ fn uninstall(source: &Path) -> Result<Outcome, Problem> {
 }
 
 fn text() -> String {
-    Edition::Ordinary.text()
+    crate::skill::text::text()
+}
+
+/// As a version that had a text of its own for WSL wrote it.
+fn older_of_wsl() -> &'static str {
+    "---\nname: lustrum\n---\n\nRun `lustrum.exe guide`.\n<!-- Lustrum's, unless edited: a20e857d025ccbc7 -->\n"
 }
 
 /// The last line is that of the text before it.
@@ -204,7 +208,7 @@ fn an_unedited_copy_of_any_version_is_replaced_and_removed() {
         older().to_owned(),
         older().replace('\n', "\r\n"),
         format!("\u{feff}{}", older()),
-        Edition::InsideWsl.text(),
+        older_of_wsl().to_owned(),
     ] {
         let source = Source::holding(&own);
         let others = source.everything_else();
@@ -409,10 +413,7 @@ fn all_sources_are_looked_for_at_once_and_answer_in_their_order() {
 
     let reached = reach_within(Duration::from_secs(60), sources.clone(), move |path| {
         all_asked.wait();
-        Ok(SourceFolder {
-            real: path.clone(),
-            path,
-        })
+        Ok(SourceFolder { path })
     });
 
     let reached: Vec<_> = reached.into_iter().map(|folder| folder.unwrap().path).collect();
@@ -439,18 +440,6 @@ fn a_source_that_never_answers_is_given_up_on_and_the_others_are_reached() {
         ),
         "{reached:?}"
     );
-}
-
-#[test]
-fn a_source_that_is_a_link_says_where_it_leads() {
-    let (source, links) = (Source::new(), tempfile::tempdir().unwrap());
-    let link = links.path().join("claude");
-    link_to_folder(source.path(), &link);
-
-    let folder = found(&link).unwrap();
-
-    assert_eq!(folder.path, link);
-    assert_eq!(folder.real(), source.path().canonicalize().unwrap());
 }
 
 #[test]
@@ -514,10 +503,7 @@ fn what_somebody_does_while_the_skill_is_written_is_kept() {
 
 #[test]
 fn a_skill_that_another_install_wrote_meanwhile_counts() {
-    for (theirs, outcome) in [
-        (text(), Outcome::UpToDate),
-        (Edition::InsideWsl.text(), Outcome::Updated),
-    ] {
+    for (theirs, outcome) in [(text(), Outcome::UpToDate), (older().to_owned(), Outcome::Updated)] {
         let source = Source::new();
 
         let result = install_with(&found(source.path()).unwrap(), &text(), |folder, text| {

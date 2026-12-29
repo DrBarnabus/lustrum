@@ -14,16 +14,11 @@ use crate::{
     output::{self, Block, Format, Tone, say},
 };
 use file::{Outcome, Problem, SourceFolder};
-use text::Edition;
 
 #[derive(Subcommand)]
 pub enum SkillCommand {
     /// Print the skill.
-    Print {
-        /// The skill as it is for the source of this name. One inside WSL has its own.
-        #[arg(long, value_name = "NAME")]
-        source: Option<String>,
-    },
+    Print,
     /// Install the skill for the agents of every source, or update it. A file that you edited is left alone.
     Install {
         /// Only the source of this name.
@@ -70,11 +65,10 @@ struct Reason {
 
 pub fn run(command: SkillCommand) -> Result<(), Failure> {
     match command {
-        SkillCommand::Print { source } => print(source.as_deref()),
+        SkillCommand::Print => say(text::text().trim_end()),
         SkillCommand::Install { source, output } => {
-            let changes = changes(source.as_deref(), |folder| {
-                file::install(folder, &Edition::for_source(folder.real()).text())
-            })?;
+            let text = text::text();
+            let changes = changes(source.as_deref(), |folder| file::install(folder, &text))?;
             tell("skill_install", &changes, Format::choose(output.json))?;
             result_of(&changes, "installed")
         }
@@ -83,24 +77,6 @@ pub fn run(command: SkillCommand) -> Result<(), Failure> {
             tell("skill_uninstall", &changes, Format::choose(output.json))?;
             result_of(&changes, "removed")
         }
-    }
-}
-
-/// It needs no service unless a source is named, so it works where the service can't be reached.
-fn print(source: Option<&str>) -> Result<(), Failure> {
-    let edition = match source {
-        Some(_) => configured(source)?.first().map(edition_for),
-        None => None,
-    };
-    say(edition.unwrap_or(Edition::Ordinary).text().trim_end())
-}
-
-/// One that can't be reached is judged by its path alone.
-fn edition_for(source: &Source) -> Edition {
-    let path = PathBuf::from(&source.path);
-    match file::reach(vec![path.clone()]).first() {
-        Some(Ok(folder)) => Edition::for_source(folder.real()),
-        _ => Edition::for_source(&path),
     }
 }
 

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use clap::{Arg, ArgAction, Args, Command, CommandFactory};
 
 use super::GUIDE;
-use crate::{Arguments, filters::FilterArguments, skill::text::Edition};
+use crate::{Arguments, filters::FilterArguments, skill::text};
 
 /// What clap answers without being told to.
 const OF_CLAP: [&str; 2] = ["--help", "--version"];
@@ -244,23 +244,21 @@ fn the_guide_has_every_command_and_option_and_no_other() {
 }
 
 #[test]
-fn every_edition_of_the_skill_names_these_commands_and_nothing_that_does_not_exist() {
-    for edition in [Edition::Ordinary, Edition::InsideWsl] {
-        let skill = edition.text();
+fn the_skill_names_these_commands_and_nothing_that_does_not_exist() {
+    let skill = text::text();
 
-        let shown = Shown::in_guide(&Arguments::command(), &skill);
+    let shown = Shown::in_guide(&Arguments::command(), &skill);
 
-        assert!(
-            shown.unknown.is_empty(),
-            "the program doesn't take {:#?}",
-            shown.unknown
-        );
-        assert_eq!(
-            shown.commands,
-            ["guide", "report", "session"].map(str::to_owned).into(),
-            "{skill}"
-        );
-    }
+    assert!(
+        shown.unknown.is_empty(),
+        "the program doesn't take {:#?}",
+        shown.unknown
+    );
+    assert_eq!(
+        shown.commands,
+        ["guide", "report", "session"].map(str::to_owned).into(),
+        "{skill}"
+    );
 }
 
 fn flag(name: &'static str) -> Arg {

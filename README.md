@@ -220,7 +220,7 @@ A skill is a short file that an agent finds by itself. Lustrum's tells it to use
 | `lustrum skill install` | Installs it for every [source](#sources-and-prices), or updates it |
 | `lustrum skill uninstall` | Removes it from every source |
 
-`--source NAME` limits each of them to one source. Without it, `skill print` needs no service. The skill is the file `skills/lustrum/SKILL.md` in the source's folder, such as `~/.claude/skills/lustrum/SKILL.md`. Nothing else in that folder is touched, apart from creating `skills` if there is none. The [install and uninstall scripts](#installing) update it and remove it. If you replace the programs in another way, run `lustrum skill install` again to update it. Run `lustrum skill uninstall --source NAME` before you take a source out of `config.toml`, because Lustrum only knows the ones that are in it.
+`--source NAME` limits `install` and `uninstall` to one source, and `skill print` needs no service. The skill is the file `skills/lustrum/SKILL.md` in the source's folder, such as `~/.claude/skills/lustrum/SKILL.md`. Nothing else in that folder is touched, apart from creating `skills` if there is none. The [install and uninstall scripts](#installing) update it and remove it. If you replace the programs in another way, run `lustrum skill install` again to update it. Run `lustrum skill uninstall --source NAME` before you take a source out of `config.toml`, because Lustrum only knows the ones that are in it.
 
 ```console
 $ lustrum skill install
@@ -230,7 +230,7 @@ wsl: installed, \\wsl.localhost\Ubuntu\home\me\.claude\skills\lustrum\SKILL.md
 
 A `SKILL.md` there that Lustrum didn't write, or that you have edited since, is never replaced or removed, and neither is one that is read-only or a link. Lustrum knows its own file by a checksum in the last line. The command then says what is in the way, does the other sources, and ends with exit code 1. The same goes for a source that can't be reached.
 
-Agents inside WSL need a skill of their own, because they have to call `lustrum.exe`, the Windows program. Add the distribution's folder as a source to `config.toml`, and install the skill for it, on Windows:
+The skill is one file for every system, so you can share it between them, for example in a dotfiles repository. It tells an agent inside WSL to call `lustrum.exe`, the Windows program, unless Lustrum is installed inside WSL. To install it for agents there, add the distribution's folder as a source to `config.toml`, and install the skill for it, on Windows:
 
 ```toml
 [[source]]

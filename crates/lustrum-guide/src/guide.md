@@ -25,7 +25,7 @@ Exit codes: 0 success, even if nothing matched; 1 unexpected failure; 2 invalid 
 - `lustrum service start|stop|restart`: controls the service.
 - `lustrum service enable|disable`: whether it starts at login.
 - `lustrum guide`: prints this text.
-- `lustrum skill print|install|uninstall --source wsl`: the skill that tells agents when to use Lustrum. Without `--source`, `install` and `uninstall` mean every source. They write to the agent's own folder, so run them only if asked.
+- `lustrum skill print|install|uninstall`: the skill that tells agents when to use Lustrum, one file for every system. `install` and `uninstall` mean every source, or one, as in `lustrum skill install --source wsl` and `lustrum skill uninstall --source wsl`. They write to the agent's own folder, so run them only if asked.
 
 ## Reports
 
@@ -79,7 +79,7 @@ Without any `[[source]]`, the only source is `default`, which is `CLAUDE_CONFIG_
 
 ## WSL
 
-Lustrum runs on Windows, and a Linux program can't reach it. Inside WSL, run `lustrum.exe` in place of `lustrum`, for example `lustrum.exe guide`. That needs `~/.local/bin` of Windows on the Windows `PATH`. WSL doesn't hand variables to Windows programs, so give your session's ID: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
+A Linux program inside WSL can't reach a Lustrum that runs on Windows. Inside WSL, unless Lustrum is installed there, run `lustrum.exe` in place of `lustrum`, for example `lustrum.exe guide`. That needs `~/.local/bin` of Windows on the Windows `PATH`. WSL doesn't hand variables to Windows programs, so give your session's ID: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
 
 ## Sandbox
 

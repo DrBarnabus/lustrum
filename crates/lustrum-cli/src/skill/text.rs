@@ -1,10 +1,8 @@
 //! What the skill says, and how Lustrum knows a copy of it again.
 
-use std::path::Path;
-
 use sha2::{Digest, Sha256};
 
-use crate::{agents, paths};
+use crate::agents;
 
 const TEMPLATE: &str = include_str!("SKILL.md");
 
@@ -14,45 +12,11 @@ const CHECKSUM_LENGTH: usize = 8;
 /// Some editors add one.
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Edition {
-    Ordinary,
-    /// For agents inside WSL, while Lustrum runs on Windows.
-    InsideWsl,
-}
-
-impl Edition {
-    /// Only the path is looked at, so links and mapped drives have to be followed before.
-    pub fn for_source(path: &Path) -> Self {
-        if paths::is_in_wsl(&path.to_string_lossy()) {
-            Self::InsideWsl
-        } else {
-            Self::Ordinary
-        }
-    }
-
-    /// The whole file, which ends with a new line.
-    pub fn text(self) -> String {
-        let (program, session, if_it_fails) = match self {
-            Self::Ordinary => (
-                "lustrum",
-                "lustrum session".to_owned(),
-                "If `lustrum` isn't found, run it as `~/.local/bin/lustrum`.",
-            ),
-            Self::InsideWsl => (
-                "lustrum.exe",
-                format!(r#"lustrum.exe session "${}""#, agents::session_variable_of_sources()),
-                "If `lustrum.exe` isn't found, the user has to add `~/.local/bin` of Windows to the Windows `PATH`. If a \
-                 sandbox blocks it, the user has to exclude `lustrum.exe` from the sandbox.",
-            ),
-        };
-        let body = TEMPLATE
-            .replace("{lustrum}", program)
-            .replace("{session}", &session)
-            .replace("{if_it_fails}", if_it_fails);
-        let last_line = last_line_for(body.as_bytes());
-        body + &last_line
-    }
+/// The whole file, which ends with a new line. It is the same on every system, so that one copy can be shared.
+pub fn text() -> String {
+    let body = TEMPLATE.replace("{session_variable}", agents::session_variable_of_sources());
+    let last_line = last_line_for(body.as_bytes());
+    body + &last_line
 }
 
 /// Every version has to write and accept this same line, or it takes the skill of another one for somebody else's.
@@ -95,65 +59,44 @@ mod tests {
 
     use super::*;
 
-    const EDITIONS: [Edition; 2] = [Edition::Ordinary, Edition::InsideWsl];
-
     fn is_own_as_found(content: &[u8]) -> bool {
         is_own(&normalised(content))
     }
 
     #[test]
-    fn a_source_inside_wsl_has_an_edition_of_its_own() {
-        for (path, edition) in [
-            (r"\\wsl.localhost\Ubuntu\home\me\.claude", Edition::InsideWsl),
-            (r"\\WSL$\Debian-12\srv\.claude", Edition::InsideWsl),
-            (r"\\?\UNC\wsl.localhost\Ubuntu\home\me\.claude", Edition::InsideWsl),
-            (r"\\shed\home\me\.claude", Edition::Ordinary),
-            (r"C:\Users\me\.claude", Edition::Ordinary),
-            (r"C:\wsl.localhost\Ubuntu\.claude", Edition::Ordinary),
-            ("/home/me/.claude", Edition::Ordinary),
-            ("/mnt/c/Users/me/.claude", Edition::Ordinary),
-        ] {
-            assert_eq!(Edition::for_source(Path::new(path)), edition, "{path}");
-        }
+    fn the_skill_is_complete_and_grants_nothing() {
+        let text = text();
+
+        let mut parts = text.splitn(3, "---\n");
+        assert_eq!(parts.next(), Some(""));
+        let (keys, values): (Vec<_>, Vec<_>) = parts
+            .next()
+            .unwrap()
+            .lines()
+            .map(|line| line.split_once(": ").unwrap())
+            .unzip();
+        assert_eq!(keys, ["name", "description"], "{text}");
+        // YAML would take these for more than text.
+        assert!(
+            values
+                .iter()
+                .all(|value| !value.contains(": ") && !value.contains(" #")),
+            "{text}"
+        );
+        assert!(!text.contains(['{', '}']), "{text}");
+        assert!(text.contains("Never use it unprompted"), "{text}");
     }
 
     #[test]
-    fn every_edition_is_complete_and_grants_nothing() {
-        for edition in EDITIONS {
-            let text = edition.text();
+    fn an_agent_inside_wsl_is_told_of_the_windows_program_before_any_command() {
+        let text = text();
 
-            let mut parts = text.splitn(3, "---\n");
-            assert_eq!(parts.next(), Some(""));
-            let (keys, values): (Vec<_>, Vec<_>) = parts
-                .next()
-                .unwrap()
-                .lines()
-                .map(|line| line.split_once(": ").unwrap())
-                .unzip();
-            assert_eq!(keys, ["name", "description"], "{text}");
-            // YAML would take these for more than text.
-            assert!(
-                values
-                    .iter()
-                    .all(|value| !value.contains(": ") && !value.contains(" #")),
-                "{text}"
-            );
-            assert!(!text.contains(['{', '}']), "{text}");
-            assert!(text.contains("Never use it unprompted"), "{text}");
-        }
-    }
-
-    #[test]
-    fn inside_wsl_only_the_windows_program_is_named_and_is_given_the_session() {
-        let text = Edition::InsideWsl.text();
-
+        let inside_wsl = text.find("Inside WSL").unwrap();
+        assert!(inside_wsl < text.find("`lustrum session`").unwrap(), "{text}");
         assert!(
             text.contains(r#"`lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`"#),
             "{text}"
         );
-        assert!(text.contains("`lustrum.exe guide`"), "{text}");
-        assert!(!text.contains("`lustrum "), "{text}");
-        assert!(!Edition::Ordinary.text().contains(".exe"));
     }
 
     #[test]
@@ -162,30 +105,26 @@ mod tests {
             "---\nname: lustrum\n---\n\nMade up.\n<!-- Lustrum's, unless edited: 71fe4e0ec58b22db -->\n";
 
         assert!(is_own(of_another_version.as_bytes()));
-        for edition in EDITIONS {
-            assert!(is_own(edition.text().as_bytes()));
-        }
+        assert!(is_own(text().as_bytes()));
     }
 
     #[test]
     fn other_line_endings_and_a_byte_order_mark_are_no_edit() {
-        for edition in EDITIONS {
-            let text = edition.text();
-            for changed in [
-                text.replace('\n', "\r\n"),
-                format!("\u{feff}{text}"),
-                format!("\u{feff}{}", text.replace('\n', "\r\n")),
-                text.replacen('\n', "\r\n", 3),
-            ] {
-                assert!(is_own_as_found(changed.as_bytes()), "{changed:?}");
-                assert_eq!(normalised(changed.as_bytes()), text.as_bytes());
-            }
+        let text = text();
+        for changed in [
+            text.replace('\n', "\r\n"),
+            format!("\u{feff}{text}"),
+            format!("\u{feff}{}", text.replace('\n', "\r\n")),
+            text.replacen('\n', "\r\n", 3),
+        ] {
+            assert!(is_own_as_found(changed.as_bytes()), "{changed:?}");
+            assert_eq!(normalised(changed.as_bytes()), text.as_bytes());
         }
     }
 
     #[test]
     fn what_has_another_or_no_last_line_is_not_own() {
-        let text = Edition::Ordinary.text();
+        let text = text();
         let body = text.split_inclusive('\n').rev().skip(1).collect::<Vec<_>>();
         let body: String = body.into_iter().rev().collect();
         for theirs in [
@@ -220,9 +159,8 @@ mod tests {
             start in any::<Index>(),
             removed in 0_usize..4,
             added in vec(any::<u8>(), 0..4),
-            in_wsl in any::<bool>(),
         ) {
-            let text = if in_wsl { Edition::InsideWsl } else { Edition::Ordinary }.text().into_bytes();
+            let text = text().into_bytes();
             let start = start.index(text.len() + 1);
             let end = text.len().min(start + removed);
             let mut changed = text.clone();

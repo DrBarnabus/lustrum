@@ -66,7 +66,6 @@ tests![
     status_is_a_table_with_colour_in_a_terminal,
     the_guide_is_printed_without_the_service,
     the_skill_is_printed_without_the_service,
-    the_skill_of_a_source_is_printed_as_it_is_installed,
     the_skill_is_installed_updated_and_removed_in_compact_text,
     changes_to_the_skill_as_json_have_these_fields,
     a_source_that_fails_keeps_no_other_from_its_skill,

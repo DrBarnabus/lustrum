@@ -58,10 +58,6 @@ pub fn checkout_around(full: &str) -> Option<String> {
     Some(tidy(&checkout.to_string_lossy()))
 }
 
-pub fn is_in_wsl(path: &str) -> bool {
-    in_wsl(&tidy(path)).is_some()
-}
-
 /// The path and the host that a folder inside a WSL distribution has there, given how Windows writes it.
 fn in_wsl(full: &str) -> Option<(String, String)> {
     let mut parts = full.strip_prefix(r"\\")?.split('\\');

@@ -99,7 +99,6 @@ pub fn path_in(source: &Path) -> PathBuf {
 #[derive(Debug)]
 pub struct SourceFolder {
     path: PathBuf,
-    real: PathBuf,
 }
 
 impl SourceFolder {
@@ -107,14 +106,7 @@ impl SourceFolder {
         if !fs::metadata(&path)?.is_dir() {
             return Err(ErrorKind::NotADirectory.into());
         }
-        // Some drives can be used, but can't say where they lead.
-        let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        Ok(Self { path, real })
-    }
-
-    /// Where links and mapped drives lead.
-    pub fn real(&self) -> &Path {
-        &self.real
+        Ok(Self { path })
     }
 }
 
