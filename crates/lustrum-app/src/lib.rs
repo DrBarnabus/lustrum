@@ -1,6 +1,7 @@
 //! Lustrum's desktop app.
 
 pub mod data;
+pub mod data_colours;
 #[cfg(target_os = "linux")]
 mod display_server;
 pub mod frame;

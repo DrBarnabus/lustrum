@@ -33,10 +33,10 @@ pub struct Colours {
     pub attention_text: Hsla,
     /// The arrow of a change for the better. One for the worse has the colour of an attention icon.
     pub better: Hsla,
-    /// For models or projects, in the order in which they are first seen. Stacks keep this order, because neighbours in
-    /// it can be told apart by people who are colour blind.
+    /// For the models or projects that cost most. Stacks keep this order, because neighbours in it can be told apart by
+    /// people who are colour blind.
     pub data: [Hsla; 7],
-    /// Every model or project after the seventh.
+    /// Every other model or project.
     pub others: Hsla,
     /// Bars and lines of only one kind.
     pub slate: Hsla,
