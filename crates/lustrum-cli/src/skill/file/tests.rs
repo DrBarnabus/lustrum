@@ -273,6 +273,19 @@ fn a_file_by_somebody_else_or_with_an_edit_is_left_alone() {
 }
 
 #[test]
+fn what_follows_the_most_that_is_read_is_noticed() {
+    let last_line = "<!-- Lustrum's, unless edited: b6da7175941f359c -->\n";
+    let body = "-".repeat(MOST_BYTES as usize - last_line.len() - 1);
+    let longest = format!("{body}\n{last_line}");
+
+    let source = Source::holding(format!("{longest}My own notes.\n"));
+    assert_left_alone(&source, &source.file(), Obstacle::NotOwnOrEdited);
+
+    source.write("skills/lustrum/SKILL.md", longest);
+    assert_eq!(uninstall(source.path()).unwrap(), Outcome::Removed);
+}
+
+#[test]
 fn a_copy_that_somebody_made_read_only_is_left_alone() {
     let source = Source::holding(older());
     let mut permissions = source.file().metadata().unwrap().permissions();
