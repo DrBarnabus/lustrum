@@ -13,12 +13,13 @@ use lustrum_model::{
 };
 use lustrum_protocol::{Answer, Request, RequestError};
 
-use super::{SessionPage, findings, subagents, words};
+use super::{SessionPage, subagents, words};
 use crate::{
     data::{
         Data,
         stand_in::{NOON, SetClock, StandIn, as_of},
     },
+    findings,
     frame::Frame,
     test_app::App as TestApp,
     timeline::{

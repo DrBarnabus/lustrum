@@ -1,4 +1,3 @@
-mod findings;
 mod subagents;
 mod tables;
 #[cfg(test)]

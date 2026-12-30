@@ -8,11 +8,12 @@ use lustrum_format::{duration, exact_count, exact_duration, one_line, percentage
 use lustrum_model::{Cost, Evidence, Finding, Involved, SessionDetail, ThreadDetail, ThreadId, ToolCallDetail};
 
 use super::{
-    SessionPage, Shown, findings, said,
+    SessionPage, Shown, said,
     subagents::{Group, groups, own_cost, subagents},
     words::cost,
 };
 use crate::{
+    findings,
     timeline::{Selection, colour_of, type_name},
     tool_rows,
     ui::{ActiveColours, Column, Link, LinkList, Row, Table, TextStyles, Tone},

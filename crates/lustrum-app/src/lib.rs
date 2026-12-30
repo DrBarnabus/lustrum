@@ -6,6 +6,7 @@ pub mod data_colours;
 #[cfg(target_os = "linux")]
 mod display_server;
 mod filter_bar;
+mod findings;
 pub mod frame;
 mod go_to;
 #[cfg(target_os = "macos")]
