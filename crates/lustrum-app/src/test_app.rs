@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    AppContext, Context, Entity, Hsla, Render, Role, TestAppContext, VisualTestContext,
-    test::{ElementSnapshot, TestQueryExt, TestWindowExt},
+    AppContext, Context, Entity, Hsla, Pixels, Point, Render, Role, TestAppContext, VisualTestContext,
+    test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
 };
 use lustrum_model::SessionKey;
 use lustrum_protocol::Request;
@@ -196,6 +196,16 @@ impl App {
             frame.show_as_overview(view.into(), cx);
         });
         self.draw();
+    }
+
+    /// The texts that are drawn anew once the pointer has rested there, which are those of the hover text if it has one.
+    pub fn hover(&mut self, at: Point<Pixels>) -> Vec<String> {
+        for position in [Point::default(), at] {
+            self.cx.update(|window, cx| window.pointer_move(position, None, cx));
+            self.pass(Duration::from_secs(1));
+        }
+        let texts = self.cx.update(|window, _| gpui_kit::base::test_support::texts(window));
+        texts.iter().map(|text| text.text().to_owned()).collect()
     }
 
     pub fn names_of(&mut self, role: Role, is_wanted: impl Fn(&ElementSnapshot) -> bool) -> Vec<String> {

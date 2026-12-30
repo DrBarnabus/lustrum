@@ -799,6 +799,10 @@ async fn the_lists_add_up_to_the_totals_and_say_of_each_call_only_what_is_true(c
          * May include waiting for permission or for earlier calls"
     );
     assert!(slowest[4].contains("Outcome: Failed. Time: 4m 56s"), "{}", slowest[4]);
+    let first = find(&mut app, &slowest[0]).unwrap().bounds().center();
+    let details = app.hover(first);
+    let started = ["Started", "Tue 22 Dec 2026, 14:00:00"];
+    assert!(details.windows(2).any(|pair| pair == started), "{details:?}");
 
     for (list, asked_for, count) in [
         ("Failed", CallList::Failed, "40 calls"),

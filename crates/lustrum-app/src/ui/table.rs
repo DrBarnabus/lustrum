@@ -665,11 +665,9 @@ fn row_element(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use gpui_kit::{
-        AppContext, Bounds, Context, Point, Render, TestAppContext, VisualTestContext, WindowOptions,
-        test::{TestEventExt, TestQueryExt, TestWindowExt},
+        AppContext, Bounds, Context, Render, TestAppContext, VisualTestContext, WindowOptions,
+        test::{TestQueryExt, TestWindowExt},
     };
 
     use super::*;
@@ -812,10 +810,7 @@ mod tests {
         let trip = app
             .cx
             .update(|window, _| window.find_by_label("Longest trip").bounds().center());
-        for position in [Point::default(), trip] {
-            app.cx.update(|window, cx| window.pointer_move(position, None, cx));
-            app.pass(Duration::from_secs(1));
-        }
+        app.hover(trip);
         assert_eq!(app.names_of(Role::Tooltip, |_| true), ["With the way back"]);
     }
 
