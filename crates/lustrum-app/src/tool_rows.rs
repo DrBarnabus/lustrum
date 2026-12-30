@@ -107,3 +107,62 @@ pub fn name(tool: &Tool) -> (String, Option<String>) {
     });
     within.unwrap_or_else(|| (line(&tool.name), None))
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext, Window, div};
+    use lustrum_model::ToolKind;
+
+    use super::*;
+    use crate::{
+        test_app::App,
+        ui::{ActiveColours, Table},
+    };
+
+    const FAILED: [u64; 3] = [0, 1, 12];
+
+    /// Underlined, because a line has the colour of the text above it.
+    struct Tools {
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Tools {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rows = FAILED.map(|failed| {
+                row(&ToolRow {
+                    tool: Tool {
+                        name: format!("Tool{failed}"),
+                        kind: ToolKind::Other,
+                        mcp_server: None,
+                    },
+                    totals: ToolTotals {
+                        calls: 20,
+                        succeeded: 20 - failed,
+                        failed,
+                        ..ToolTotals::ZERO
+                    },
+                })
+            });
+            let table = Table::new("tools", "Tools", columns(), &self.scroll)
+                .without_heads()
+                .rows(rows);
+            div().size_full().underline().child(table)
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn the_number_of_failed_calls_is_red_unless_there_are_none(cx: &mut TestAppContext) {
+        let mut app = App::open(cx).await;
+        app.show_as_overview(|_| Tools {
+            scroll: ScrollHandle::new(),
+        });
+        let (lines, colours) = app.cx.update(|window, cx| (window.painted_underlines(), cx.colours()));
+        let rows: Vec<_> = lines.chunks(columns().len()).collect();
+        let of_failed: Vec<_> = rows.iter().map(|cells| cells[2].color).collect();
+        assert_eq!(
+            of_failed,
+            [colours.quiet_text, colours.failure_text, colours.failure_text]
+        );
+        assert!(rows.iter().all(|cells| cells[1].color == colours.text));
+    }
+}

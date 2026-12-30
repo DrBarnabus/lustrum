@@ -296,10 +296,19 @@ mod tests {
         let denied = tool("Denied", 0, 0, None);
         let cells = COLUMNS.map(|column| cell(column, &denied.totals).0);
         assert_eq!(cells[1..], ["1", "-", "-", "-", "-", "-"]);
+    }
+
+    #[test]
+    fn a_failure_rate_is_quiet_only_if_no_call_failed() {
         let failed = tool("Bash", 40, 2, Some(900));
         assert_eq!(
             cell(ToolColumn::FailureRate, &failed.totals),
             ("5.0%".to_owned(), Tone::Plain)
+        );
+        let never_failed = tool("Edit", 10, 0, Some(500));
+        assert_eq!(
+            cell(ToolColumn::FailureRate, &never_failed.totals),
+            ("0.0%".to_owned(), Tone::Quiet)
         );
     }
 }
