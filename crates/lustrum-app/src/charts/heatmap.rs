@@ -5,6 +5,7 @@ use lustrum_model::{Filter, Hour, Overview, OverviewRequest, Weekday};
 use super::{
     calendar::hours,
     details::Details,
+    if_within,
     picture::{Canvas, Picture, Place},
     view::{Direction, Figure},
 };
@@ -68,6 +69,14 @@ impl ActivityByHour {
         let row = self.active_ms.get(weekday);
         row.and_then(|row| row.get(hour)).copied().unwrap_or(0)
     }
+
+    fn slice(&self, cell: Cell) -> Slice {
+        Slice {
+            weekdays: cell.weekday().into_iter().collect(),
+            hours: cell.hour().into_iter().collect(),
+            ..Slice::default()
+        }
+    }
 }
 
 impl Cell {
@@ -100,10 +109,14 @@ fn weekday_name(weekday: Weekday) -> &'static str {
 
 impl Figure for ActivityByHour {
     type Mark = Cell;
+    type Click = Slice;
 
-    const ID: &'static str = "activity-by-hour";
     const HEIGHT: f32 = 151.0;
     const LEAST_WIDTH: f32 = LEFT + 24.0 * 5.0;
+
+    fn chart_id(&self) -> &'static str {
+        "activity-by-hour"
+    }
 
     fn summary(&self) -> String {
         let busiest = self.first_stop().filter(|_| self.most > 0);
@@ -220,20 +233,12 @@ impl Figure for ActivityByHour {
         }
     }
 
-    fn filter(&self) -> &Filter {
-        &self.filter
-    }
-
     fn id(&self, cell: Cell) -> String {
         cell.name()
     }
 
-    fn slice(&self, cell: Cell) -> Slice {
-        Slice {
-            weekdays: cell.weekday().into_iter().collect(),
-            hours: cell.hour().into_iter().collect(),
-            ..Slice::default()
-        }
+    fn click(&self, cell: Cell) -> Option<Slice> {
+        if_within(&self.filter, self.slice(cell))
     }
 }
 

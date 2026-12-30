@@ -6,7 +6,6 @@ use gpui_kit::{
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement,
     Styled, TestSupportExt, Window, canvas, div, point, px,
 };
-use lustrum_model::Filter;
 
 use super::{
     CONTEXT, ClickMark, FirstMark, LastMark, MarkAbove, MarkAfter, MarkBefore, MarkBelow,
@@ -39,12 +38,15 @@ pub enum Direction {
 pub trait Figure: 'static {
     /// One of the marks, which only means something to the figure that it came from.
     type Mark: Copy + PartialEq + Debug;
+    /// What a click tells whoever shows the chart.
+    type Click: 'static;
 
-    const ID: &'static str;
     /// Less if whatever contains the chart has less room for it.
     const HEIGHT: f32;
     const LEAST_WIDTH: f32;
 
+    /// Tells it from the other charts of its page.
+    fn chart_id(&self) -> &'static str;
     fn summary(&self) -> String;
     fn picture(&self, canvas: &Canvas) -> Picture<Self::Mark>;
     fn first_stop(&self) -> Option<Self::Mark>;
@@ -56,16 +58,16 @@ pub trait Figure: 'static {
     }
     fn name(&self, mark: Self::Mark) -> String;
     fn details(&self, mark: Self::Mark) -> Details;
-    fn filter(&self) -> &Filter;
     /// What a mark is, whatever its numbers are.
     fn id(&self, mark: Self::Mark) -> String;
-    fn slice(&self, mark: Self::Mark) -> Slice;
+    /// `None` if nothing can be behind the mark, such as one that the filter leaves out.
+    fn click(&self, mark: Self::Mark) -> Option<Self::Click>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Clicked(pub Slice);
+pub struct Clicked<C = Slice>(pub C);
 
-impl<F: Figure> EventEmitter<Clicked> for Chart<F> {}
+impl<F: Figure> EventEmitter<Clicked<F::Click>> for Chart<F> {}
 
 pub struct Chart<F: Figure> {
     figure: F,
@@ -143,15 +145,10 @@ impl<F: Figure> Chart<F> {
 
     fn click(&mut self, mark: F::Mark, cx: &mut Context<Self>) {
         self.current = Some(mark);
-        if self.is_clickable(mark) {
-            cx.emit(Clicked(self.figure.slice(mark)));
+        if let Some(click) = self.figure.click(mark) {
+            cx.emit(Clicked(click));
         }
         cx.notify();
-    }
-
-    /// Nothing can be behind a mark that the filter leaves out, such as another weekday.
-    fn is_clickable(&self, mark: F::Mark) -> bool {
-        self.figure.slice(mark).within(self.figure.filter()).is_some()
     }
 
     fn draw(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &App) {
@@ -221,7 +218,7 @@ impl<F: Figure> Render for Chart<F> {
             div()
                 .id(SharedString::from(self.figure.id(mark)))
                 .test_support()
-                .role(if self.is_clickable(mark) {
+                .role(if self.figure.click(mark).is_some() {
                     Role::Button
                 } else {
                     Role::Label
@@ -236,7 +233,7 @@ impl<F: Figure> Render for Chart<F> {
         });
         let chart = cx.entity();
         div()
-            .id(F::ID)
+            .id(self.figure.chart_id())
             .test_support()
             .role(Role::Group)
             .aria_label(self.figure.summary())
@@ -332,7 +329,7 @@ fn beside(mark: Bounds<Pixels>, text: &AnyView, window: &mut Window, cx: &mut Ap
 
 fn handle_mouse<F: Figure>(chart: &Entity<Chart<F>>, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
     let pointed_at = chart.read(cx).hover.target();
-    if pointed_at.is_some_and(|mark| chart.read(cx).is_clickable(mark)) {
+    if pointed_at.is_some_and(|mark| chart.read(cx).figure.click(mark).is_some()) {
         window.set_cursor_style(CursorStyle::PointingHand, hitbox);
     }
     let (of_move, area) = (chart.clone(), hitbox.clone());

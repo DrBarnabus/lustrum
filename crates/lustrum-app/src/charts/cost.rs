@@ -12,6 +12,7 @@ use super::{
     calendar::{Calendar, Phase, Span, ticks},
     details::{Details, Part},
     groups::names_of,
+    if_within,
     picture::{Area, Canvas, Grid, LEAST_HEIGHT_IN_RING, Picture, Place, round_at_top},
     scale::{Scale, round_money},
     stack::stack,
@@ -266,6 +267,16 @@ impl CostOverTime {
             .map(|label| canvas.text(label.text, label.start, label.top, canvas.colours.text))
             .collect()
     }
+
+    fn slice(&self, mark: CostMark) -> Slice {
+        let span = self.calendar.spans.get(mark.bar);
+        let hour = span.and_then(|span| span.hour.as_ref());
+        Slice {
+            dates: span.map(|span| span.dates),
+            hours: hour.map(|hour| hour.hour).into_iter().collect(),
+            ..mark.kind.map(|kind| self.slice_of_kind(kind)).unwrap_or_default()
+        }
+    }
 }
 
 fn foot_of(canvas: &Canvas) -> f32 {
@@ -314,10 +325,14 @@ impl Label {
 
 impl Figure for CostOverTime {
     type Mark = CostMark;
+    type Click = Slice;
 
-    const ID: &'static str = "cost-over-time";
     const HEIGHT: f32 = HEIGHT;
     const LEAST_WIDTH: f32 = 240.0;
+
+    fn chart_id(&self) -> &'static str {
+        "cost-over-time"
+    }
 
     fn summary(&self) -> String {
         let title = self.title();
@@ -467,10 +482,6 @@ impl Figure for CostOverTime {
         }
     }
 
-    fn filter(&self) -> &Filter {
-        &self.filter
-    }
-
     fn id(&self, mark: CostMark) -> String {
         let starts_at = self.calendar.spans.get(mark.bar).map_or(0, |span| span.starts_at);
         let kind = mark.kind.and_then(|kind| self.kinds.get(kind));
@@ -478,14 +489,8 @@ impl Figure for CostOverTime {
         format!("{starts_at} {}", part.unwrap_or_default())
     }
 
-    fn slice(&self, mark: CostMark) -> Slice {
-        let span = self.calendar.spans.get(mark.bar);
-        let hour = span.and_then(|span| span.hour.as_ref());
-        Slice {
-            dates: span.map(|span| span.dates),
-            hours: hour.map(|hour| hour.hour).into_iter().collect(),
-            ..mark.kind.map(|kind| self.slice_of_kind(kind)).unwrap_or_default()
-        }
+    fn click(&self, mark: CostMark) -> Option<Slice> {
+        if_within(&self.filter, self.slice(mark))
     }
 }
 

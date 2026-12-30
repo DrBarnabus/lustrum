@@ -8,6 +8,7 @@ use super::{
     bands::Bands,
     calendar::{Calendar, Phase, ticks},
     details::Details,
+    if_within,
     picture::{Canvas, Grid, Picture, Place, round_at_top},
     scale::Scale,
     view::{Direction, Figure},
@@ -60,14 +61,28 @@ impl SessionsAtOnce {
     pub fn title(&self) -> String {
         format!("Most sessions at once, per {}", self.calendar.step.unit())
     }
+
+    fn slice(&self, bar: usize) -> Slice {
+        let span = self.calendar.spans.get(bar);
+        let hour = span.and_then(|span| span.hour.as_ref());
+        Slice {
+            dates: span.map(|span| span.dates),
+            hours: hour.map(|hour| hour.hour).into_iter().collect(),
+            ..Slice::default()
+        }
+    }
 }
 
 impl Figure for SessionsAtOnce {
     type Mark = usize;
+    type Click = Slice;
 
-    const ID: &'static str = "sessions-at-once";
     const HEIGHT: f32 = HEIGHT;
     const LEAST_WIDTH: f32 = 180.0;
+
+    fn chart_id(&self) -> &'static str {
+        "sessions-at-once"
+    }
 
     fn summary(&self) -> String {
         let title = self.title();
@@ -170,10 +185,6 @@ impl Figure for SessionsAtOnce {
         }
     }
 
-    fn filter(&self) -> &Filter {
-        &self.filter
-    }
-
     fn id(&self, bar: usize) -> String {
         self.calendar
             .spans
@@ -182,14 +193,8 @@ impl Figure for SessionsAtOnce {
             .to_string()
     }
 
-    fn slice(&self, bar: usize) -> Slice {
-        let span = self.calendar.spans.get(bar);
-        let hour = span.and_then(|span| span.hour.as_ref());
-        Slice {
-            dates: span.map(|span| span.dates),
-            hours: hour.map(|hour| hour.hour).into_iter().collect(),
-            ..Slice::default()
-        }
+    fn click(&self, bar: usize) -> Option<Slice> {
+        if_within(&self.filter, self.slice(bar))
     }
 }
 

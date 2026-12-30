@@ -21,6 +21,8 @@ use gpui_kit::{App, KeyBinding, actions};
 use jiff::tz::TimeZone;
 use lustrum_model::Filter;
 
+use crate::data::Slice;
+
 pub use cost::CostOverTime;
 pub(crate) use cost::sum as sum_of;
 pub(crate) use groups::names_of;
@@ -46,6 +48,10 @@ pub struct UnknownTimeZone(#[source] jiff::Error);
 
 fn zone_of(filter: &Filter) -> Result<TimeZone, UnknownTimeZone> {
     TimeZone::get(&filter.time_zone).map_err(UnknownTimeZone)
+}
+
+fn if_within(filter: &Filter, slice: Slice) -> Option<Slice> {
+    slice.within(filter).is_some().then_some(slice)
 }
 
 pub(crate) fn bind_keys(cx: &mut App) {
