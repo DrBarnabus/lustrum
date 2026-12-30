@@ -408,6 +408,14 @@ fn scroll(app: &mut App, pane: &'static str, down: f32) {
     app.draw();
 }
 
+fn answer_session(app: &mut App) {
+    let is_session = |request: &Request| matches!(request, Request::Session(_));
+    let asked = app.service.take(is_session).remove(0);
+    asked.answer(Answer::Session(Box::new(made_up::afternoon_page())), as_of(0));
+    app.draw();
+    app.draw();
+}
+
 fn is_report(request: &Request) -> bool {
     matches!(request, Request::Report(_))
 }
@@ -1030,6 +1038,26 @@ async fn in_a_narrow_window_the_first_tools_and_the_chosen_one_are_above_it(cx: 
 }
 
 #[gpui_kit::test]
+async fn a_tool_in_the_table_of_a_session_opens_here(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.open_session();
+    answer_session(&mut app);
+    let read = find(&mut app, "Read. Calls").unwrap().label().unwrap().to_owned();
+    app.tab_to(&read);
+    app.press("enter");
+
+    assert_eq!(app.shown_page(), "Tools");
+    let asked = serve(&mut app, &Made::default());
+    assert_eq!((asked.len(), asked[0].name.as_str()), (1, "Read"));
+    assert_eq!(
+        asked[0].filter.dates.first,
+        Some(a_month().first),
+        "with the filter as it is"
+    );
+    assert_eq!(selected(&mut app), ["Read"]);
+}
+
+#[gpui_kit::test]
 async fn an_answer_that_fails_leaves_the_table_to_choose_from(cx: &mut TestAppContext) {
     let mut app = open(&Made::default(), cx).await;
     click(&mut app, "Read. ");
@@ -1137,6 +1165,39 @@ async fn numbers_never_touch_and_nothing_leaves_its_pane(cx: &mut TestAppContext
         }
         let head = find(&mut app, "123,456 calls").unwrap().bounds();
         assert!(head.right() <= px(width - 24.) + px(0.7), "{head:?}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_tool_that_a_session_leads_to_has_the_focus_instead_of_the_call_before(cx: &mut TestAppContext) {
+    let mut app = open(&Made::default(), cx).await;
+    for is_by_keyboard in [true, false] {
+        click(&mut app, "Bash. ");
+        serve(&mut app, &Made::default());
+        let first = find(&mut app, "22 Dec, 14:00. ").unwrap().label().unwrap().to_owned();
+        app.tab_to(&first);
+        app.press("end");
+        app.press("enter");
+        assert_eq!(app.shown_page(), "Session");
+        answer_session(&mut app);
+        let read = find(&mut app, "Read. Calls").unwrap().label().unwrap().to_owned();
+        if is_by_keyboard {
+            app.tab_to(&read);
+            app.press("enter");
+        } else {
+            click(&mut app, "Read. Calls");
+        }
+        for _ in 0..2 {
+            assert_eq!(app.shown_page(), "Tools");
+            assert_eq!(selected(&mut app), ["Read"]);
+            assert!(app.focused().unwrap().starts_with("Read. Calls"), "{:?}", app.focused());
+            serve(&mut app, &Made::default());
+        }
+        assert_eq!(headings(&mut app)[0], "Read");
+        assert!(is_in_view(&mut app, "Read. Calls"));
+
+        app.press("enter");
+        assert_eq!(app.shown_page(), "Tools", "no session is opened");
     }
 }
 

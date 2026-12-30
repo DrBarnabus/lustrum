@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     findings,
+    navigation::ToolsOpening,
     timeline::{Selection, colour_of, type_name},
     tool_rows,
     ui::{ActiveColours, Column, Link, LinkList, Row, Table, TextStyles, Tone},
@@ -32,8 +33,17 @@ const SUBAGENTS_WIDTH: f32 = 310.;
 const GROUPED_SUBAGENTS_WIDTH: f32 = 350.;
 const LEAST_WIDTH_OF_FINDINGS: f32 = 244.;
 
-pub fn tools(shown: &Shown, page: &SessionPage, cx: &App) -> impl IntoElement + use<> {
-    let rows = shown.detail.tools.iter().map(tool_rows::row);
+pub fn tools(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionPage>) -> impl IntoElement + use<> {
+    let rows = shown.detail.tools.iter().map(|row| {
+        let tool = row.tool.clone();
+        tool_rows::row(row).on_click(cx.listener(move |page, _, _, cx| {
+            let opening = ToolsOpening::Tool(tool.clone());
+            page.data
+                .navigation
+                .update(cx, |navigation, cx| navigation.open_tools(opening, cx));
+        }))
+    });
+    let rows: Vec<_> = rows.collect();
     let table = Table::new("tools", "Tools", tool_rows::columns(), &page.scroll).rows(rows);
     let none = shown.detail.tools.is_empty().then_some("No tool calls");
     section(px(LEAST_WIDTH_OF_TOOLS), table, none, cx)
