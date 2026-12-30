@@ -78,7 +78,7 @@ impl Line {
         let is_waiting = only.state == State::Waiting;
         Self::One {
             session: only.session.clone(),
-            title: title(only),
+            title: title(only.title.as_deref()),
             state: only.state,
             doing: if is_waiting {
                 String::new()
@@ -112,7 +112,7 @@ impl Many {
     fn new(sessions: &[Running]) -> Self {
         let waiting = sessions.iter().filter(|session| session.state == State::Waiting);
         let waiting: Vec<_> = waiting
-            .map(|session| (session.session.clone(), title(session)))
+            .map(|session| (session.session.clone(), title(session.title.as_deref())))
             .collect();
         let others = State::ALL.into_iter().filter(|state| *state != State::Waiting);
         let others = others.filter_map(|state| {

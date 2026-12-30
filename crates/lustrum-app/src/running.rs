@@ -2,10 +2,12 @@
 
 mod board;
 mod passing;
+mod sign;
 mod words;
 
 pub use board::{Board, Running, State};
 #[cfg(test)]
 pub use board::{Call, testing};
 pub use passing::count;
+pub use sign::{SIGN, id_of, sign};
 pub use words::{call, state, title};

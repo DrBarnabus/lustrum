@@ -2,14 +2,11 @@
 
 use lustrum_format::{duration, one_line};
 
-use super::board::{Call, Running, State};
+use super::board::{Call, State};
 use crate::wording::UNTITLED;
 
-pub fn title(session: &Running) -> String {
-    session
-        .title
-        .as_deref()
-        .map_or_else(|| UNTITLED.to_owned(), |title| one_line(title).into_owned())
+pub fn title(title: Option<&str>) -> String {
+    title.map_or_else(|| UNTITLED.to_owned(), |title| one_line(title).into_owned())
 }
 
 pub fn state(state: State) -> &'static str {
@@ -22,13 +19,19 @@ pub fn state(state: State) -> &'static str {
     }
 }
 
-/// In whole seconds, unlike other durations, because it is seen counting.
 pub fn call(call: &Call) -> String {
     let name = &call.name;
     match call.seconds {
         None => name.clone(),
-        Some(seconds @ ..60) => format!("{name}, {seconds}s"),
-        Some(seconds) => format!("{name}, {}", duration(seconds.saturating_mul(1000))),
+        Some(seconds) => format!("{name}, {}", counting(seconds)),
+    }
+}
+
+/// In whole seconds, unlike other durations, because it is seen counting.
+pub fn counting(seconds: u64) -> String {
+    match seconds {
+        ..60 => format!("{seconds}s"),
+        _ => duration(seconds.saturating_mul(1000)),
     }
 }
 

@@ -18,7 +18,7 @@ use crate::{
     data::{Data, Place},
     navigation::Page,
     panel_view::DIMMED,
-    running::{self, Board, Running, State},
+    running::{self, Board, Running, SIGN, State, id_of, sign},
     ui::{ActiveColours, Button, FocusRingInside, HoverText, Icon, Roving, TextStyles, size, width_of_body},
 };
 use words::{Line, MOST_NAMES, Many, Widths};
@@ -33,7 +33,6 @@ const RIGHT: Pixels = px(14.);
 const GAP: Pixels = px(8.);
 const GAP_AFTER_COUNT: Pixels = px(20.);
 const GAP_BEFORE_OTHERS: Pixels = px(32.);
-const ICON: Pixels = px(16.);
 const EDGE: Pixels = px(4.);
 /// What the measured text and the drawn one can differ by.
 const SLACK: f32 = 4.;
@@ -346,7 +345,7 @@ fn widths(many: &Many, named: &[(SessionKey, String)], window: &Window) -> Width
     };
     let fixed = [
         LEFT.as_f32() + strong(&many.count),
-        GAP_AFTER_COUNT.as_f32() + ICON.as_f32(),
+        GAP_AFTER_COUNT.as_f32() + SIGN.as_f32(),
         gap + strong(waiting),
         gap + plain(SHOW_ALL) + AROUND_BUTTON + RIGHT.as_f32(),
         SLACK,
@@ -360,28 +359,6 @@ fn widths(many: &Many, named: &[(SessionKey, String)], window: &Window) -> Width
         others: others(&many.others),
         others_in_short: others(&many.others_in_short),
     }
-}
-
-/// What a session is, whatever its state and its title are.
-fn id_of(session: &SessionKey) -> ElementId {
-    SharedString::from(format!("{} {}", session.agent_type, session.id)).into()
-}
-
-fn sign(state: State, cx: &App) -> impl IntoElement + use<> {
-    let colours = cx.colours();
-    let icon = match state {
-        State::Waiting => Icon::Waiting,
-        State::Busy => Icon::Busy,
-        State::Background => Icon::Background,
-        State::Idle => Icon::Idle,
-        State::NotKnown => Icon::NotKnown,
-    };
-    let colour = if state == State::Waiting {
-        colours.attention_icon
-    } else {
-        colours.quiet_text
-    };
-    icon.with_size(ICON).flex_none().text_color(colour)
 }
 
 fn link(
