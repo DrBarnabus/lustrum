@@ -121,6 +121,10 @@ pub enum Numbers {
         messages: u64,
         cache_read_tokens: u64,
         uncached_tokens: u64,
+        /// How many of the messages began longer after the one before them than the cache is kept, for 5 minutes and
+        /// for an hour.
+        after_5m_lifetime: u64,
+        after_1h_lifetime: u64,
     },
     ContextPressure {
         compactions: u64,
@@ -372,11 +376,14 @@ fn numbers_of(evidence: &Evidence) -> Numbers {
             messages,
             cache_read_tokens,
             uncached_tokens,
-            ..
+            after_5m_lifetime,
+            after_1h_lifetime,
         } => Numbers::LowCacheHit {
             messages,
             cache_read_tokens,
             uncached_tokens,
+            after_5m_lifetime,
+            after_1h_lifetime,
         },
         Evidence::ContextPressure {
             compactions,
@@ -454,12 +461,14 @@ fn in_words(evidence: &Evidence) -> String {
             messages,
             cache_read_tokens,
             uncached_tokens,
-            ..
+            after_5m_lifetime,
+            after_1h_lifetime,
         } => format!(
-            "{} read {} of {} context tokens from the cache",
+            "{} read {} of {} context tokens from the cache{}",
             counted(*messages, "message"),
             format::count(*cache_read_tokens),
-            format::count(cache_read_tokens.saturating_add(*uncached_tokens))
+            format::count(cache_read_tokens.saturating_add(*uncached_tokens)),
+            after_lifetime(*messages, *after_5m_lifetime, *after_1h_lifetime)
         ),
         Evidence::ContextPressure {
             compactions,
@@ -494,6 +503,29 @@ fn in_words(evidence: &Evidence) -> String {
             call(tool, descriptor),
             format::duration(*total_ms),
             format::duration(*longest_ms)
+        ),
+    }
+}
+
+/// How many of the messages began after the lifetime of the cache. Says nothing if none did, because it can also be that
+/// no write to the cache is known.
+fn after_lifetime(messages: u64, after_5m: u64, after_1h: u64) -> String {
+    let after = after_5m.saturating_add(after_1h);
+    let which = if messages == 1 {
+        "and".to_owned()
+    } else if after == messages {
+        "all of them".to_owned()
+    } else {
+        format!("{} of them", format::exact_count(after))
+    };
+    match (after_5m, after_1h) {
+        (0, 0) => String::new(),
+        (_, 0) => format!(", {which} began over 5 minutes (the cache's lifetime) after the one before"),
+        (0, _) => format!(", {which} began over 1 hour (the cache's lifetime) after the one before"),
+        (after_5m, after_1h) => format!(
+            ", {which} began after the cache's lifetime: {} over 5 minutes and {} over 1 hour after the one before",
+            format::exact_count(after_5m),
+            format::exact_count(after_1h)
         ),
     }
 }
@@ -723,6 +755,63 @@ mod tests {
             ),
         ] {
             assert_eq!(in_words(&evidence), words);
+        }
+    }
+
+    #[test]
+    fn a_low_cache_hit_says_how_many_messages_came_after_the_lifetime_of_the_cache() {
+        for (messages, after_5m_lifetime, after_1h_lifetime, words) in [
+            (12, 0, 0, ""),
+            (
+                12,
+                11,
+                0,
+                ", 11 of them began over 5 minutes (the cache's lifetime) after the one before",
+            ),
+            (
+                12,
+                12,
+                0,
+                ", all of them began over 5 minutes (the cache's lifetime) after the one before",
+            ),
+            (
+                1,
+                1,
+                0,
+                ", and began over 5 minutes (the cache's lifetime) after the one before",
+            ),
+            (
+                2_000,
+                0,
+                1_234,
+                ", 1,234 of them began over 1 hour (the cache's lifetime) after the one before",
+            ),
+            (
+                4,
+                1,
+                2,
+                ", 3 of them began after the cache's lifetime: 1 over 5 minutes and 2 over 1 hour after the one before",
+            ),
+        ] {
+            let evidence = Evidence::LowCacheHit {
+                messages,
+                cache_read_tokens: 0,
+                uncached_tokens: 5_400_000,
+                after_5m_lifetime,
+                after_1h_lifetime,
+            };
+            let read = format!(
+                "{} read 0 of 5.4M context tokens from the cache",
+                counted(messages, "message")
+            );
+            assert_eq!(in_words(&evidence), format!("{read}{words}"));
+            assert_eq!(
+                serde_json::to_value(numbers_of(&evidence)).unwrap(),
+                serde_json::json!({
+                    "messages": messages, "cache_read_tokens": 0, "uncached_tokens": 5_400_000,
+                    "after_5m_lifetime": after_5m_lifetime, "after_1h_lifetime": after_1h_lifetime,
+                })
+            );
         }
     }
 

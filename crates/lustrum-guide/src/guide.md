@@ -10,6 +10,8 @@ Use it when you are asked about usage, cost or efficiency. Don't check yourself 
 
 Findings come from fixed rules, which the output describes. A cost on one is the most that could have been saved, so say "at most".
 
+A cache is kept for 5 minutes or an hour after its last use, depending on how it was written. A low cache hit says how many of its messages began longer than that after the one before them began (`after_5m_lifetime` and `after_1h_lifetime` in JSON). That time includes long answers and tool calls, and needn't be the cause. Zeros in both fields can also mean that no earlier write to the cache is known.
+
 `lustrum findings --since 7d --project .` lists them for many sessions, under each session's ID, those with the most important finding first, with `report`'s options. Before them, `by rule` (`by_rule` in JSON) adds up all findings of each rule, listed or not: how many, in how many sessions, and at most how much was avoidable. A session can count for several rules. `without a price` is how many aren't in that cost. Each is shown and counted whole, so a cost can be more than was spent in that period or under that filter. At most 100 are listed, whatever `--limit` says. `lustrum findings --session ID` is one session's.
 
 ## Commands

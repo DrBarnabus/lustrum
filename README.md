@@ -165,16 +165,18 @@ by subagent
  main thread                                 claude-alder-9  $2.02    2.6M  21m 5s
  subagent general-purpose a0b1c2d3e4f5a6b7c  claude-larch-9  $0.29    470K  3m 30s
 findings:
+- low-cache-hit, main thread, 12-28 10:13: 1 message read 0 of 110K context tokens from the cache, and began over 5 minutes (the cache's lifetime) after the one before; at most $0.38 avoidable
 - oversized-result, main thread, 12-28 10:41: a result of Bash was 120 KB
 - slow-tool, main thread, 12-28 10:02: Bash `cargo build` took 3m 18s
 rules:
 oversized-result: A tool returned a very large result. Images that were read don't count.
+low-cache-hit: Messages with a large context read little of it from the cache.
 slow-tool: A tool call ran for a long time.
 ```
 
 - **The two lists of calls** have at most five each. Neither counts denied calls. The slowest ones leave out tools that wait for a person or a subagent, and a time is marked with `*` if it may include waiting for permission or for earlier calls.
 - **By subagent** has the main thread first and then the most costly. Its costs and tokens add up to the totals, but active time can be more than the total, because threads work at the same time. It is left out if there is no subagent.
-- **Findings** come from fixed rules: calls of one tool with the same descriptor failing several times, a very large result other than an image that was read, a file read several times with results of the same size, a low cache hit rate, repeated compaction and a slow tool call. Only a low cache hit rate has a cost, which is the most that could have been saved. The service gives at most 100 findings of a session.
+- **Findings** come from fixed rules: calls of one tool with the same descriptor failing several times, a very large result other than an image that was read, a file read several times with results of the same size, a low cache hit rate, repeated compaction and a slow tool call. Only a low cache hit rate has a cost, which is the most that could have been saved. It also says how many of the messages began after the lifetime of the cache, 5 minutes or an hour, counted from the beginning of the message before. The service gives at most 100 findings of a session.
 
 `--limit ROWS` changes how many subagents and findings are shown, and `--json` also lists the calls involved in each finding. Inside WSL the session's ID isn't handed to `lustrum.exe`, so give it: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
 
@@ -186,13 +188,16 @@ $ lustrum findings --since 7d --project orchard
 only: project orchard (/home/me/orchard)
 each finding is shown whole, with what is outside this period or filter
 by rule
- rule           findings  sessions  at most avoidable
- low-cache-hit         1         1              $0.54
- slow-tool             1         1                  -
+ rule              findings  sessions  at most avoidable
+ oversized-result         1         1                  -
+ low-cache-hit            1         1              $0.38
+ slow-tool                1         1                  -
 session 5e550000-0000-4000-8000-000000000001, orchard: Prune the orchard
-- low-cache-hit, main thread, 2026-12-28 10:13: 1 message read 0 of 200K context tokens from the cache; at most $0.54 avoidable
+- low-cache-hit, main thread, 2026-12-28 10:13: 1 message read 0 of 110K context tokens from the cache, and began over 5 minutes (the cache's lifetime) after the one before; at most $0.38 avoidable
+- oversized-result, main thread, 2026-12-28 10:41: a result of Bash was 120 KB
 - slow-tool, main thread, 2026-12-28 10:02: Bash `cargo build` took 3m 18s
 rules:
+oversized-result: A tool returned a very large result. Images that were read don't count.
 low-cache-hit: Messages with a large context read little of it from the cache.
 slow-tool: A tool call ran for a long time.
 ```
