@@ -338,6 +338,7 @@ impl<'a> Collection<'a> {
         self.log = Log::new(&self.home);
         self.answers.start_over();
         self.messages.clear();
+        self.left_behind.clear();
         self.is_copy_usable = false;
     }
 
