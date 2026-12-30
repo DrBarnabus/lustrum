@@ -56,7 +56,7 @@ pub use pop_up::PopUp;
 pub use roving::Roving;
 pub use scroll_area::{ScrollDown, ScrollUp, bind_scroll_keys, scroll_area, with_scroll_keys};
 pub use scroll_into_view::ScrollIntoView;
-pub use scroll_on_focus::scroll_on_focus;
+pub use scroll_on_focus::{scroll_on_focus, scroll_to};
 pub use switch::Switch;
 #[cfg(test)]
 pub use table::GAP_BEFORE_NUMBER;

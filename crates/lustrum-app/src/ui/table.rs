@@ -8,7 +8,8 @@ use gpui_kit::{
 use lustrum_model::Direction;
 
 use super::{
-    ActiveColours, FocusRingInside, HoverText, Icon, OrderWords, TextStyles, roving::Roving, scroll_on_focus, size,
+    ActiveColours, FocusRingInside, HoverText, Icon, OrderWords, TextStyles, roving::Roving, scroll_on_focus,
+    scroll_to, size,
 };
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -25,6 +26,8 @@ const PARTS_OF_BAR: f32 = 3.;
 const GAP_BEFORE_BAR: Pixels = px(8.);
 /// Bars get shorter before a name of a usual length is cut.
 const LEAST_NAME_BESIDE_BAR: Pixels = px(140.);
+/// Between a text and the one before it.
+const GAP_BEFORE_TEXT: Pixels = px(8.);
 
 /// Rows of numbers under named columns. Rows that do something are one stop of the Tab key together, and the arrow keys
 /// move between them. So are the heads that sort the rows.
@@ -39,6 +42,8 @@ pub struct Table {
     stops: Option<Entity<Roving>>,
     edge: Pixels,
     has_code_names: bool,
+    has_heads: bool,
+    reveals_selected: bool,
 }
 
 pub struct Column {
@@ -58,10 +63,11 @@ struct Sorting {
     on_click: OnClick,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
-    /// Takes the rest.
-    Text,
+    /// Shares the rest with the others of its kind and the bars, by its parts of it.
+    Text(f32),
+    Fixed(Pixels),
     Number(Pixels),
     Bar,
 }
@@ -70,11 +76,20 @@ impl Column {
     pub fn text(head: impl Into<SharedString>) -> Self {
         Self {
             head: head.into(),
-            kind: Kind::Text,
+            kind: Kind::Text(PARTS_OF_NAME),
             spoken: None,
             hover: None,
             order_words: OrderWords::Names,
             sorting: None,
+        }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
+    /// For texts that are all about as long, such as dates.
+    pub fn fixed(head: impl Into<SharedString>, width: Pixels) -> Self {
+        Self {
+            kind: Kind::Fixed(width),
+            ..Self::text(head)
         }
     }
 
@@ -137,6 +152,15 @@ impl Column {
 }
 
 impl Column {
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
+    /// How much a text takes of the room that is left, compared with the other texts.
+    pub fn parts(mut self, parts: f32) -> Self {
+        if let Kind::Text(own) = &mut self.kind {
+            *own = parts;
+        }
+        self
+    }
+
     fn head_id(&self) -> ElementId {
         SharedString::from(format!("head {}", self.head)).into()
     }
@@ -168,6 +192,7 @@ pub struct Row {
     is_open: Option<bool>,
     is_indented: bool,
     is_selected: bool,
+    beside_name: Option<SharedString>,
     details: Vec<(SharedString, SharedString)>,
     spoken: Vec<SharedString>,
     on_click: Option<OnClick>,
@@ -184,6 +209,7 @@ impl Row {
             is_open: None,
             is_indented: false,
             is_selected: false,
+            beside_name: None,
             details: Vec::new(),
             spoken: Vec::new(),
             on_click: None,
@@ -213,6 +239,13 @@ impl Row {
 
     pub fn selected(mut self, is_selected: bool) -> Self {
         self.is_selected = is_selected;
+        self
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
+    /// A quieter text that belongs to the name and gives way to it, from its start.
+    pub fn beside_name(mut self, text: Option<impl Into<SharedString>>) -> Self {
+        self.beside_name = text.map(Into::into);
         self
     }
 
@@ -255,7 +288,23 @@ impl Table {
             stops: None,
             edge: size::FOCUS_RING_WIDTH,
             has_code_names: false,
+            has_heads: true,
+            reveals_selected: false,
         }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
+    /// The heads are only read out then, with each cell.
+    pub fn without_heads(mut self) -> Self {
+        self.has_heads = false;
+        self
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
+    /// Scrolls the selected row into view. Only for the frame after something else has selected it.
+    pub fn reveal_selected(mut self, is_wanted: bool) -> Self {
+        self.reveals_selected = is_wanted;
+        self
     }
 
     /// For rows that open a session, so that the focus can come back to them.
@@ -301,6 +350,7 @@ impl RenderOnce for Table {
             columns: self.columns,
             edge: self.edge,
             has_code_names: self.has_code_names,
+            reveals_selected: self.reveals_selected,
         };
         let sortable = look.columns.iter().filter(|column| column.sorting.is_some());
         let sortable: Vec<_> = sortable.map(Column::head_id).collect();
@@ -308,22 +358,25 @@ impl RenderOnce for Table {
         let heads: Vec<_> = look
             .columns
             .iter()
-            .map(|column| {
+            .enumerate()
+            .map(|(place, column)| {
                 let stop = head_stops.read(cx).stop(&column.head_id());
-                head_cell(column, &look, stop, &self.scroll, window, cx)
+                head_cell((place, column), &look, stop, &self.scroll, window, cx)
             })
             .collect();
-        let head = div()
-            .id("head")
-            .role(Role::Row)
-            .flex()
-            .items_center()
-            .h(size::TABLE_HEAD_HEIGHT)
-            .px(look.edge)
-            .on_key_down(move |event, window, cx| {
-                Roving::follow_key(&head_stops, &sortable, Axis::Horizontal, event, window, cx)
-            })
-            .children(heads);
+        let head = self.has_heads.then(|| {
+            div()
+                .id("head")
+                .role(Role::Row)
+                .flex()
+                .items_center()
+                .h(size::TABLE_HEAD_HEIGHT)
+                .px(look.edge)
+                .on_key_down(move |event, window, cx| {
+                    Roving::follow_key(&head_stops, &sortable, Axis::Horizontal, event, window, cx)
+                })
+                .children(heads)
+        });
         let rows: Vec<_> = self
             .rows
             .into_iter()
@@ -341,7 +394,7 @@ impl RenderOnce for Table {
             .flex()
             .flex_col()
             .mx(-look.edge)
-            .child(head)
+            .children(head)
             .child(
                 div()
                     .flex()
@@ -358,14 +411,24 @@ struct Look {
     columns: Vec<Column>,
     edge: Pixels,
     has_code_names: bool,
+    reveals_selected: bool,
 }
 
-fn name_box<E: Styled>(cell: E, look: &Look) -> E {
+fn text_box<E: Styled>(cell: E, (place, parts): (usize, f32), look: &Look) -> E {
     let has_bar = look.columns.iter().any(|column| column.kind == Kind::Bar);
-    cell.flex_grow(PARTS_OF_NAME)
+    cell.flex_grow(parts)
         .flex_shrink(1.)
         .flex_basis(px(0.))
         .min_w(if has_bar { LEAST_NAME_BESIDE_BAR } else { px(0.) })
+        .pl(gap_before_text(place))
+}
+
+fn fixed_box<E: Styled>(cell: E, (place, width): (usize, Pixels)) -> E {
+    cell.flex_none().w(width).pl(gap_before_text(place))
+}
+
+fn gap_before_text(place: usize) -> Pixels {
+    if place == 0 { px(0.) } else { GAP_BEFORE_TEXT }
 }
 
 fn bar_box() -> gpui_kit::Div {
@@ -378,7 +441,7 @@ fn bar_box() -> gpui_kit::Div {
 }
 
 fn head_cell(
-    column: &Column,
+    (place, column): (usize, &Column),
     look: &Look,
     stop: Option<FocusHandle>,
     scroll: &ScrollHandle,
@@ -426,7 +489,9 @@ fn head_cell(
             .label()
             .when(direction.is_none(), |cell| cell.text_color(colours.quiet_text))
             .when(direction.is_some(), TextStyles::strong),
-        Kind::Text | Kind::Bar => name_box(cell, look).strong(),
+        Kind::Text(parts) => text_box(cell, (place, parts), look).strong(),
+        Kind::Fixed(width) => fixed_box(cell, (place, width)).strong(),
+        Kind::Bar => cell,
     };
     let (Some(Sorting { on_click, .. }), Some(stop)) = (column.sorting.clone(), stop) else {
         return cell.into_any_element();
@@ -435,7 +500,7 @@ fn head_cell(
     // Past the text only, on the side where the neighbour leaves room.
     let (past_left, past_right) = match column.kind {
         Kind::Number(_) => (px(2.), px(-4.)),
-        Kind::Text | Kind::Bar => (px(-4.), px(4.)),
+        Kind::Text(_) | Kind::Fixed(_) | Kind::Bar => (px(-4.), px(4.)),
     };
     let ring = has_ring.then(|| {
         div()
@@ -468,10 +533,15 @@ fn row_element(
 ) -> impl IntoElement + use<> {
     let colours = cx.colours();
     let title = row.cells.first().map(|(text, _)| text.clone()).unwrap_or_default();
+    let title = match &row.beside_name {
+        Some(beside) => SharedString::from(format!("{title}, {beside}")),
+        None => title,
+    };
     let said = || look.columns.iter().filter(|column| column.kind != Kind::Bar);
     let spoken = said()
         .zip(&row.cells)
         .skip(1)
+        .filter(|(_, (text, _))| !text.is_empty())
         .map(|(column, (text, _))| format!(". {}: {text}", column.name()));
     let notes = row.spoken.iter().map(|text| format!(". {text}"));
     let name = [title.to_string()].into_iter().chain(spoken).chain(notes);
@@ -490,6 +560,8 @@ fn row_element(
             return Some(bar_box().children(bar).into_any_element());
         }
         let (place, (text, tone)) = texts.next()?;
+        let is_first = place == 0;
+        let beside = row.beside_name.clone().filter(|_| is_first);
         let colour = match tone {
             Tone::Plain => colours.text,
             Tone::Quiet => colours.quiet_text,
@@ -499,11 +571,10 @@ fn row_element(
             .id(("cell", place))
             .test_support()
             .role(Role::Cell)
-            .aria_label(text.clone())
+            .aria_label(if is_first { title.clone() } else { text.clone() })
             .text_color(colour)
             .whitespace_nowrap()
             .flex();
-        let is_first = place == 0;
         let cell = match column.kind {
             Kind::Number(width) => cell
                 .flex_none()
@@ -512,8 +583,13 @@ fn row_element(
                 .pl(GAP_BEFORE_NUMBER)
                 .tabular_figures()
                 .child(div().id("text").test_support().flex_none().child(text)),
-            Kind::Text | Kind::Bar => name_box(cell, look)
+            Kind::Fixed(width) => {
+                fixed_box(cell, (place, width)).child(div().min_w_0().truncate().tabular_figures().child(text))
+            }
+            Kind::Bar => cell,
+            Kind::Text(parts) => text_box(cell, (place, parts), look)
                 .items_center()
+                .when(beside.is_some(), |cell| cell.overflow_hidden())
                 .gap(px(5.))
                 .when(is_first && row.is_indented, |cell| cell.pl(SQUARE + px(5.)))
                 .when_some(row.is_open.filter(|_| is_first), |cell, is_open| {
@@ -525,15 +601,29 @@ fn row_element(
                 })
                 .child(
                     div()
-                        .min_w_0()
+                        .map(|name| match beside {
+                            Some(_) => name.flex_none().max_w_full(),
+                            None => name.min_w_0(),
+                        })
                         .truncate()
                         .when(is_first && look.has_code_names, TextStyles::distinct_letters)
                         .child(text),
-                ),
+                )
+                .children(beside.map(|beside| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_ellipsis_start()
+                        .label()
+                        .text_color(colours.quiet_text)
+                        .child(beside)
+                })),
         };
         Some(cell.into_any_element())
     });
     let cells: Vec<_> = cells.collect();
+    let revealed = (row.is_selected && look.reveals_selected).then(|| scroll_to(scroll));
     let element = div()
         .id(row.id)
         .test_support()
@@ -547,6 +637,7 @@ fn row_element(
         .when(row.is_selected, |row| row.aria_selected(true).bg(colours.accent_tint))
         .when_some(row.is_open, |row, is_open| row.aria_expanded(is_open))
         .children(cells)
+        .children(revealed)
         .when(!row.details.is_empty(), |element| {
             element.hover_details(title, row.details)
         });
@@ -783,6 +874,114 @@ mod tests {
             });
             let (heads, numbers) = ends.split_at(1 + NUMBERS.len());
             assert_eq!(heads, numbers, "at a scale of {scale}");
+        }
+    }
+
+    /// Underlined, because a line is as long as the text above it.
+    struct Moorings {
+        scroll: ScrollHandle,
+        width: Pixels,
+    }
+
+    impl Render for Moorings {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let columns = [Column::text("Boat"), Column::number("Days", px(60.))];
+            let cells = [("Kittiwake", Tone::Plain), ("8", Tone::Plain)];
+            let row = Row::new("row", cells).beside_name(Some("at the far end of the northern pier"));
+            let table = Table::new("moorings", "Moorings", columns, &self.scroll)
+                .without_heads()
+                .rows([row]);
+            div().w(self.width).px(px(20.)).underline().child(table)
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn the_text_beside_a_name_gives_way_to_it(cx: &mut TestAppContext) {
+        let mut app = crate::test_app::App::open(cx).await;
+        let mut lengths = |width: f32| {
+            app.show_as_overview(|_| Moorings {
+                scroll: ScrollHandle::new(),
+                width: px(width),
+            });
+            assert_eq!(
+                app.names_of(Role::Row, |_| true),
+                ["Kittiwake, at the far end of the northern pier. Days: 8"]
+            );
+            app.cx.update(|window, _| {
+                let lines = window.painted_underlines();
+                lines.iter().map(|line| line.bounds.size.width.0).collect::<Vec<_>>()
+            })
+        };
+        let [name, beside, _] = lengths(600.)[..] else {
+            panic!("there are three texts")
+        };
+        let [name_with_less_room, beside_with_less_room, _] = lengths(260.)[..] else {
+            panic!("there are three texts")
+        };
+        assert_eq!(name, name_with_less_room);
+        assert!(beside_with_less_room < beside, "{beside_with_less_room} {beside}");
+    }
+
+    /// The last of many rows is selected.
+    struct Voyages {
+        scroll: ScrollHandle,
+        reveals: bool,
+    }
+
+    impl Render for Voyages {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let columns = [
+                Column::fixed("Left", px(90.)),
+                Column::text("Boat").parts(1.),
+                Column::text("Port").parts(2.),
+            ];
+            let rows = (0..80).map(|number| {
+                let port = if number == 0 { "" } else { "Whitby" };
+                let cells = [format!("Day {number}"), "Kittiwake".to_owned(), port.to_owned()];
+                Row::new(("row", number as usize), cells.map(|cell| (cell, Tone::Plain))).selected(number == 79)
+            });
+            let table = Table::new("voyages", "Voyages", columns, &self.scroll)
+                .without_heads()
+                .reveal_selected(self.reveals)
+                .rows(rows);
+            super::super::scroll_area(&self.scroll, div().id("scrolled").child(table))
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn texts_share_the_room_by_their_parts_and_heads_are_only_read_out(cx: &mut TestAppContext) {
+        let mut app = crate::test_app::App::open(cx).await;
+        app.show_as_overview(|_| Voyages {
+            scroll: ScrollHandle::new(),
+            reveals: false,
+        });
+        assert!(heads(&mut app).is_empty());
+        let rows = app.names_of(Role::Row, |_| true);
+        assert_eq!(
+            rows[..2],
+            ["Day 0. Boat: Kittiwake", "Day 1. Boat: Kittiwake. Port: Whitby"]
+        );
+        let widths = app.cx.update(|window, _| {
+            let cells = window.find_all_by_role(Role::Cell);
+            let widths = cells.iter().take(3).map(|cell| cell.bounds().size.width);
+            widths.collect::<Vec<_>>()
+        });
+        assert_eq!(widths[0], px(90.));
+        let [boat, port] = [widths[1], widths[2]].map(|width| width - GAP_BEFORE_TEXT);
+        assert!((boat * 2. - port).abs() <= px(1.), "{widths:?}");
+    }
+
+    #[gpui_kit::test]
+    async fn the_selected_row_comes_into_view_only_if_that_is_wanted(cx: &mut TestAppContext) {
+        let mut app = crate::test_app::App::open(cx).await;
+        for reveals in [false, true] {
+            let scroll = ScrollHandle::new();
+            app.show_as_overview(|_| Voyages {
+                scroll: scroll.clone(),
+                reveals,
+            });
+            app.draw();
+            assert_eq!(scroll.offset().y < px(0.), reveals);
         }
     }
 

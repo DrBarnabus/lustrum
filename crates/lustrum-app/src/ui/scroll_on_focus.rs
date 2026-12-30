@@ -13,10 +13,19 @@ pub fn scroll_on_focus(
     let is_focused = focus.contains_focused(window, cx);
     let is_new = is_focused && !*had_focus.read(cx) && window.last_input_was_keyboard();
     had_focus.update(cx, |had_focus, _| *had_focus = is_focused);
+    scrolls_into_view(scroll, is_new)
+}
+
+/// A child that scrolls its parent, which has to be `relative`, into view in every frame that it is part of.
+pub fn scroll_to(scroll: &ScrollHandle) -> impl IntoElement + use<> {
+    scrolls_into_view(scroll, true)
+}
+
+fn scrolls_into_view(scroll: &ScrollHandle, is_wanted: bool) -> impl IntoElement + use<> {
     let scroll = scroll.clone();
     canvas(
         move |bounds, window, _| {
-            if !is_new {
+            if !is_wanted {
                 return;
             }
             let seen = scroll.bounds();
