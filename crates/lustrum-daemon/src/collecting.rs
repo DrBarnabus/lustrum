@@ -454,7 +454,7 @@ struct Followed {
     is_stored: Sender<bool>,
     source: Source,
     follower: Follower,
-    _live: LiveSource,
+    live: LiveSource,
     /// Whether everything in it was read since it came back or got another folder, if it ever did.
     is_settled: bool,
     /// Every one that has been logged since they began to be stored.
@@ -514,7 +514,7 @@ impl Collecting<'_> {
         // Before anything is read from another source, which only completes what has expired. Nothing has changed yet if
         // this fails, so what is said about the sources always agrees with what is stored.
         self.store.expire_other_sources(&in_place)?;
-        self.sources.retain(|followed| {
+        let is_left = |followed: &mut Followed| {
             let name = &followed.source.name;
             let is_kept = config.sources.contains(&followed.source);
             if !config.sources.iter().any(|source| source.name == *name) {
@@ -528,12 +528,16 @@ impl Collecting<'_> {
                     "the source is configured differently, and is followed anew"
                 );
             }
-            is_kept
-        });
+            !is_kept
+        };
+        let left = self.sources.extract_if(.., is_left);
+        let left: Vec<_> = left.map(|followed| followed.live).collect();
         self.status.configure(config);
         for (source, known) in added {
             self.start_following(source, known)?;
         }
+        // Only now, so that sessions go on in a source that is followed anew.
+        drop(left);
         self.changes.tell(self.store.last_change()?, &self.status);
         Ok(())
     }
@@ -562,7 +566,7 @@ impl Collecting<'_> {
             is_stored,
             source: source.clone(),
             follower,
-            _live: self.live.follow(source).map_err(CollectError::Live)?,
+            live: self.live.follow(source).map_err(CollectError::Live)?,
             is_settled: known.is_settled,
             unknown_types,
         });

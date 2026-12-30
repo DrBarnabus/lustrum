@@ -881,6 +881,28 @@ fn the_first_picture_after_a_start_has_every_running_session() {
 }
 
 #[test]
+fn a_source_that_is_configured_differently_goes_on_with_its_running_sessions() {
+    let service = Service::with(&["home"]);
+    service.open_session("home", SESSION);
+    let service = Service::start(service.stop());
+    let client = service.client();
+    let running = client.subscribe_to_live().unwrap();
+    assert_eq!(running.next().unwrap().sessions.len(), 1);
+
+    service.configure(&(service.entry("home", "home") + "mode = 'poll'\n"));
+
+    let started = Instant::now();
+    let is_polled =
+        |status: ServiceStatus| status.sources[0].mode == SourceMode::Poll && is_complete(&status.sources[0]);
+    // Without a pause, because it could be back soon.
+    while !is_polled(service.status.describe()) {
+        assert_eq!(service.live.update(&mut Known::default()).sessions.len(), 1);
+        assert!(started.elapsed() < PATIENCE);
+    }
+    service.stop();
+}
+
+#[test]
 fn a_stop_ends_no_running_session() {
     let service = Service::with(&["home"]);
     service.open_session("home", SESSION);

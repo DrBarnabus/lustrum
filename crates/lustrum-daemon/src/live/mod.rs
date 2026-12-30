@@ -6,7 +6,7 @@ mod tests;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    io,
+    io, mem,
     path::PathBuf,
     sync::{
         Arc,
@@ -41,7 +41,8 @@ const TIME_TO_RETRY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3
 /// The longest wait for a time of day. A machine that was asleep would otherwise wait on when it wakes up.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
-/// How long new subscribers wait for a source to say which sessions are running.
+/// How long new subscribers, and the sessions of sources that are leaving, wait for a source to say which sessions are
+/// running.
 const LONGEST_WAIT_FOR_SOURCE: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 2 });
 
 type SourceId = u64;
@@ -81,7 +82,7 @@ pub struct LiveTracker {
     thread: Option<JoinHandle<()>>,
 }
 
-/// A source whose sessions are part of the picture until this is dropped.
+/// A source whose sessions are part of the picture. Once this is dropped, they leave it as soon as no source is awaited.
 #[derive(Debug)]
 pub struct LiveSource {
     id: SourceId,
@@ -306,8 +307,10 @@ struct Tracking {
     store: Option<ReadOnlyStore>,
     feed: Arc<LiveFeed>,
     sources: BTreeMap<SourceId, OpenSessions>,
-    /// Those that haven't said yet which sessions are running, and until when new subscribers wait for each.
+    /// Those that haven't said yet which sessions are running, and until when each is waited for.
     awaited: BTreeMap<SourceId, Instant>,
+    /// Those that are no longer followed. One can be followed anew, so their sessions stay until no source is awaited.
+    leaving: BTreeSet<SourceId>,
     has_newcomers: bool,
     sessions: BTreeMap<SessionKey, Tracked>,
     marks: HashMap<SessionKey, Marks>,
@@ -323,6 +326,7 @@ impl Tracking {
             feed,
             sources: BTreeMap::new(),
             awaited: BTreeMap::new(),
+            leaving: BTreeSet::new(),
             has_newcomers: false,
             sessions: BTreeMap::new(),
             marks: HashMap::new(),
@@ -345,21 +349,22 @@ impl Tracking {
                 match event {
                     Event::Followed(source) => self.wait_for(source, Now::read()),
                     Event::Open(source, open) => self.replace(source, Some(open), Now::read()),
-                    Event::Left(source) => self.replace(source, None, Now::read()),
+                    Event::Left(source) => self.let_go(source),
                     Event::Stored(news) => self.note_stored(news, Now::read()),
                     Event::Repriced => self.note_new_prices(Now::read()),
                     Event::Subscribed => self.has_newcomers = true,
                     Event::Stop => return,
                 }
             }
-            self.welcome(Now::read());
+            self.settle(Now::read());
             self.read_next(Now::read());
         }
     }
 
     /// `None` if only an event can change anything.
     fn wait(&self, now: Now) -> Option<Duration> {
-        let given_up_at = self.awaited.values().max().filter(|_| self.has_newcomers);
+        let is_held_up = self.has_newcomers || !self.leaving.is_empty();
+        let given_up_at = self.awaited.values().max().filter(|_| is_held_up);
         let until_given_up = given_up_at.map(|at| at.saturating_duration_since(now.at));
         until_given_up.into_iter().chain(self.time_until_reading(now)).min()
     }
@@ -386,11 +391,22 @@ impl Tracking {
         self.awaited.insert(source, now.at + LONGEST_WAIT_FOR_SOURCE);
     }
 
-    /// Lets new subscribers begin, unless a source still has to say which sessions are running.
-    fn welcome(&mut self, now: Now) {
+    fn let_go(&mut self, source: SourceId) {
+        self.awaited.remove(&source);
+        self.leaving.insert(source);
+    }
+
+    /// Ends what only ran in sources that have left and lets new subscribers begin, unless a source still has to say which
+    /// sessions are running.
+    fn settle(&mut self, now: Now) {
         self.awaited.retain(|_, until| *until > now.at);
-        if self.has_newcomers && self.awaited.is_empty() {
-            self.has_newcomers = false;
+        if !self.awaited.is_empty() {
+            return;
+        }
+        for source in mem::take(&mut self.leaving) {
+            self.replace(source, None, now);
+        }
+        if mem::take(&mut self.has_newcomers) {
             self.catch_up(now);
         }
     }

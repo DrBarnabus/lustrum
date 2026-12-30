@@ -857,14 +857,14 @@ fn a_first_picture_has_the_sessions_of_every_source() {
     let mut desk = Desk::new();
     desk.tracking.wait_for(1, desk.now);
     desk.tracking.wait_for(2, desk.now);
-    desk.tracking.welcome(desk.now);
+    desk.tracking.settle(desk.now);
     assert!(!desk.has_begun());
     desk.tell(1, &[open("session-1")]);
-    desk.tracking.welcome(desk.now);
+    desk.tracking.settle(desk.now);
     assert!(!desk.has_begun());
 
     desk.tell(2, &[open("session-2")]);
-    desk.tracking.welcome(desk.now);
+    desk.tracking.settle(desk.now);
 
     assert!(desk.has_begun());
     assert_eq!(ids(&shown_by(&desk.tracking.feed)), ["session-1", "session-2"]);
@@ -879,18 +879,18 @@ fn a_source_that_says_nothing_holds_up_nobody_for_long() {
     desk.tell(1, &[open("session-1")]);
     desk.tracking.read_next(desk.now);
     desk.pass(limit - 1);
-    desk.tracking.welcome(desk.now);
+    desk.tracking.settle(desk.now);
     assert!(!desk.has_begun());
     assert_eq!(desk.tracking.wait(desk.now), Some(Duration::from_millis(1)));
 
     desk.pass(1);
-    desk.tracking.welcome(desk.now);
+    desk.tracking.settle(desk.now);
 
     assert!(desk.has_begun());
     assert_eq!(ids(&shown_by(&desk.tracking.feed)), ["session-1"]);
     assert_eq!(desk.tracking.wait(desk.now), None);
     let next = desk.newcomer();
-    desk.tracking.welcome(desk.now);
+    desk.tracking.settle(desk.now);
     assert!(next.has_begun(), "it is given up only once");
     desk.tell(2, &[open("session-2")]);
     assert_eq!(ids(&desk.shown()), ["session-1", "session-2"]);
@@ -899,18 +899,58 @@ fn a_source_that_says_nothing_holds_up_nobody_for_long() {
 #[test]
 fn a_source_that_is_added_later_holds_up_only_new_subscribers() {
     let mut desk = Desk::new();
-    desk.tracking.welcome(desk.now);
+    desk.tracking.settle(desk.now);
     assert!(desk.has_begun());
 
     desk.tracking.wait_for(1, desk.now);
     assert_eq!(desk.tracking.wait(desk.now), None, "nobody waits");
     let newcomer = desk.newcomer();
-    desk.tracking.welcome(desk.now);
+    desk.tracking.settle(desk.now);
     assert!(desk.has_begun() && !newcomer.has_begun());
 
-    desk.tracking.replace(1, None, desk.now);
-    desk.tracking.welcome(desk.now);
+    desk.tracking.let_go(1);
+    desk.tracking.settle(desk.now);
     assert!(newcomer.has_begun(), "the source is gone");
+}
+
+#[test]
+fn a_source_that_is_followed_anew_ends_only_what_no_longer_runs() {
+    let mut desk = Desk::new();
+    desk.tell(1, &[open("session-1"), open("session-2")]);
+    assert_eq!(desk.shown().len(), 2);
+
+    desk.tracking.wait_for(2, desk.now);
+    desk.tracking.let_go(1);
+    let newcomer = desk.newcomer();
+    desk.tracking.settle(desk.now);
+    assert_eq!(ids(&shown_by(&desk.tracking.feed)), ["session-1", "session-2"]);
+
+    desk.tell(2, &[open("session-1")]);
+    desk.tracking.settle(desk.now);
+
+    assert!(newcomer.has_begun());
+    assert_eq!(ids(&shown_by(&desk.tracking.feed)), ["session-1"]);
+}
+
+#[test]
+fn a_source_that_is_removed_goes_at_once_or_when_no_other_is_awaited() {
+    let mut desk = Desk::new();
+    desk.tell(1, &[open("session-1")]);
+    desk.tell(2, &[open("session-2")]);
+    assert_eq!(desk.shown().len(), 2);
+    desk.tracking.let_go(1);
+    desk.tracking.settle(desk.now);
+    assert_eq!(ids(&shown_by(&desk.tracking.feed)), ["session-2"]);
+
+    desk.tracking.wait_for(3, desk.now);
+    desk.tracking.let_go(2);
+    desk.tracking.settle(desk.now);
+    assert_eq!(ids(&shown_by(&desk.tracking.feed)), ["session-2"]);
+    assert_eq!(desk.tracking.wait(desk.now), Some(LONGEST_WAIT_FOR_SOURCE));
+
+    desk.now.at += LONGEST_WAIT_FOR_SOURCE;
+    desk.tracking.settle(desk.now);
+    assert_eq!(shown_by(&desk.tracking.feed), []);
 }
 
 #[test]
