@@ -1,10 +1,12 @@
 //! A service that isn't there, and what it answers.
 
+mod efficiency;
 #[path = "../../../lustrum-format/src/problems/healthy.rs"]
 mod healthy;
 mod overview;
 mod running;
 mod sessions;
+mod tools;
 
 use std::{env, future, sync::Arc};
 
@@ -13,8 +15,9 @@ use healthy::{AT, healthy};
 use jiff::{Timestamp, tz::TimeZone};
 use lustrum_app::data::{Answering, Connector, Link, Surroundings, Told};
 use lustrum_model::{
-    ConfigurationProblem, ConfigurationProblemKind, FilterOptions, FoundSession, LiveUpdate, Place, Project,
-    ProjectKey, Remaining, ServiceStatus, SessionDetail, SessionKey, SourceState, WorktreeOption,
+    ConfigurationProblem, ConfigurationProblemKind, Dimension, FilterOptions, FoundSession, LiveUpdate, Place, Project,
+    ProjectKey, Remaining, Report, ReportRequest, ServiceStatus, SessionDetail, SessionKey, SourceState,
+    WorktreeOption,
 };
 use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, Hello, PROTOCOL_VERSION, Request, ServiceError};
 
@@ -80,7 +83,7 @@ struct MadeUp {
     running: LiveUpdate,
     session_count: usize,
     is_wide: bool,
-    /// What every session that is asked for holds.
+    /// What every session that is asked for holds, and what Tools and Efficiency are about.
     session: Option<Arc<SessionDetail>>,
 }
 
@@ -90,21 +93,27 @@ impl Link for MadeUp {
     }
 
     fn ask(&self, request: Request, _: &str) -> Answering {
-        let value = match request {
-            Request::Status => Answer::Status(Box::new(self.status.clone())),
-            Request::Overview(request) => Answer::Overview(Box::new(overview::overview(&request, self.is_empty))),
-            Request::Sessions(request) => Answer::Sessions(sessions::page(&request, self.session_count, self.is_wide)),
-            Request::Session(request) => {
-                let Some(session) = &self.session else {
-                    return Box::pin(future::pending());
-                };
+        let value = match (request, &self.session) {
+            (Request::Status, _) => Answer::Status(Box::new(self.status.clone())),
+            (Request::Overview(request), _) => Answer::Overview(Box::new(overview::overview(&request, self.is_empty))),
+            (Request::Sessions(request), _) => {
+                Answer::Sessions(sessions::page(&request, self.session_count, self.is_wide))
+            }
+            (Request::Session(request), Some(session)) => {
                 let mut session = SessionDetail::clone(session);
                 session.summary.session.id = request.id;
                 Answer::Session(Box::new(session))
             }
-            Request::Projects => Answer::Projects(PROJECTS.map(project).to_vec()),
-            Request::FilterOptions => Answer::FilterOptions(options()),
-            Request::FindSessions(request) => Answer::FoundSessions(sessions(&request.text)),
+            (
+                Request::Report(ReportRequest {
+                    by: Dimension::Tool, ..
+                }),
+                Some(session),
+            ) => Answer::Report(Report::Tools(tools::report(session))),
+            (Request::Efficiency(_), Some(session)) => Answer::Efficiency(efficiency::efficiency(session)),
+            (Request::Projects, _) => Answer::Projects(PROJECTS.map(project).to_vec()),
+            (Request::FilterOptions, _) => Answer::FilterOptions(options()),
+            (Request::FindSessions(request), _) => Answer::FoundSessions(sessions(&request.text)),
             _ => return Box::pin(future::pending()),
         };
         let freshness = FRESHNESS;
