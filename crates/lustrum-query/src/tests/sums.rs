@@ -8,8 +8,9 @@ use jiff::{
     tz::TimeZone,
 };
 use lustrum_model::{
-    Batch, Compaction, Cost, DateRange, Dimension, EfficiencyBucket, Filter, Hour, Message, Outcome, Overview,
-    ProjectKey, SessionPage, ThreadKey, ThreadKind, ToolKind, ToolResult, ToolStart, Totals, Turn, TurnSpan, Weekday,
+    Batch, Compaction, Cost, DateRange, Dimension, Efficiency, EfficiencyBucket, Filter, Hour, Message, Outcome,
+    Overview, ProjectKey, SessionPage, ThreadKey, ThreadKind, ToolKind, ToolResult, ToolStart, Totals, Turn, TurnSpan,
+    Weekday,
 };
 use proptest::{collection::vec, option, prelude::*, sample::select};
 
@@ -721,7 +722,8 @@ fn median(values: &[u64]) -> Option<u64> {
     values.iter().filter(is_enough).min().copied()
 }
 
-fn assert_efficiency_is_true(work: &Work, choice: &Choice, buckets: &[EfficiencyBucket]) -> Result<(), TestCaseError> {
+fn assert_efficiency_is_true(work: &Work, choice: &Choice, efficiency: &Efficiency) -> Result<(), TestCaseError> {
+    let buckets = &efficiency.buckets;
     let (first, last) = choice.dates(work);
     let bucket_of = |minute: i64| {
         let is_in = (first..=last).contains(&work.local(minute).date()) && choice.has_hour(work, minute);
@@ -742,7 +744,7 @@ fn assert_efficiency_is_true(work: &Work, choice: &Choice, buckets: &[Efficiency
             }
         }
     }
-    let mut compactions = vec![Vec::new(); buckets.len()];
+    let mut compactions = Vec::new();
     for scene in &work.scenes {
         let deeds = &threads[&(scene.session, scene.subagent())];
         for &(minute, size) in &scene.compactions {
@@ -750,15 +752,22 @@ fn assert_efficiency_is_true(work: &Work, choice: &Choice, buckets: &[Efficiency
                 Some(said) => choice.has_message(work, scene.session, &scene.strand.kind(), said),
                 None => choice.has_work_without_message(work, scene.session, &scene.strand.kind()),
             };
-            if let Some(bucket) = bucket_of(minute).filter(|_| is_chosen) {
-                compactions[bucket].push(size);
+            if is_chosen && bucket_of(minute).is_some() {
+                compactions.push((work.time(minute), size));
             }
         }
     }
-    for ((bucket, compactions), outcomes) in buckets.iter().zip(compactions).zip(outcomes) {
-        prop_assert_eq!(bucket.compactions, compactions.len() as u64);
-        let sizes: Vec<_> = compactions.into_iter().flatten().collect();
-        prop_assert_eq!(bucket.median_tokens_before_compaction, median(&sizes));
+    let sizes: Vec<_> = compactions.iter().filter_map(|(_, size)| *size).collect();
+    let found = &efficiency.compactions;
+    prop_assert_eq!(found.total, compactions.len() as u64);
+    prop_assert_eq!(found.median_tokens_before, median(&sizes));
+    let listed = found.latest.iter().map(|one| (one.occurred_at, one.tokens_before));
+    let mut listed: Vec<_> = listed.collect();
+    prop_assert!(listed.is_sorted_by_key(|(occurred_at, _)| *occurred_at));
+    listed.sort();
+    compactions.sort();
+    prop_assert_eq!(listed, compactions);
+    for (bucket, outcomes) in buckets.iter().zip(outcomes) {
         prop_assert_eq!((bucket.succeeded_tool_calls, bucket.failed_tool_calls), outcomes);
     }
     Ok(())
@@ -830,7 +839,7 @@ proptest! {
             assert_is_true(&work, choice, &overview)?;
             assert_parts_add_up(&replica, filter.clone(), &overview)?;
             assert_sessions_are_true(&work, choice, &sessions(&replica, filter.clone()), &overview.totals)?;
-            assert_efficiency_is_true(&work, choice, &efficiency(&fixture, &replica, filter.clone()).buckets)?;
+            assert_efficiency_is_true(&work, choice, &efficiency(&fixture, &replica, filter.clone()))?;
             assert_report_adds_up(&replica, filter, choice.by, &overview.totals)?;
         }
     }

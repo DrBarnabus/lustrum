@@ -19,7 +19,9 @@ pub struct Compaction {
     pub thread_id: i64,
     pub external_id: String,
     pub occurred_at: Timestamp,
+    pub triggered_by: Option<String>,
     pub tokens_before: Option<u64>,
+    pub tokens_after: Option<u64>,
     /// Whether its thread, its hour and the message that it belongs to do.
     pub passes_filter: bool,
 }
@@ -32,7 +34,9 @@ rows! {
         thread_id: i64,
         moment: i64,
         external_id: Option<String>,
+        triggered_by: Option<String>,
         tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
         message_id: Option<i64>,
         location_id: Option<i64>,
         skill_id: Option<i64>,
@@ -71,7 +75,9 @@ pub fn compactions(
                 thread_id: row.thread_id,
                 external_id,
                 occurred_at: row.moment,
+                triggered_by: row.triggered_by,
                 tokens_before: row.tokens_before,
+                tokens_after: row.tokens_after,
                 passes_filter: row.passes_filter
                     && selection.is_in_hours(row.moment)
                     && owner.map_or(has_work_without_message, |message| message.passes_filter),
@@ -117,7 +123,8 @@ fn query(selection: &Selection) -> String {
     // A compaction doesn't say which turn it was in, so each thread is one strand here.
     format!(
         "WITH compacted AS (
-             SELECT session_id, thread_id, external_id, occurred_at AS moment, tokens_before::UBIGINT AS tokens_before,
+             SELECT session_id, thread_id, external_id, occurred_at AS moment, triggered_by,
+                    tokens_before::UBIGINT AS tokens_before, tokens_after::UBIGINT AS tokens_after,
                     (true {}) AS passes_filter
              FROM compaction
              WHERE (occurred_at >= $1 AND occurred_at < $2 {}) OR session_id IN (SELECT unnest($3::BIGINT[]))
@@ -130,8 +137,8 @@ fn query(selection: &Selection) -> String {
              FROM compacted
              {records}
          )
-         SELECT session_id, thread_id, moment, external_id, tokens_before, message_id, location_id, skill_id,
-                passes_filter
+         SELECT session_id, thread_id, moment, external_id, triggered_by, tokens_before, tokens_after, message_id,
+                location_id, skill_id, passes_filter
          FROM record
          ORDER BY thread_id, moment, external_id IS NOT NULL, is_first_record, message_id",
         selection.of_threads(),

@@ -381,10 +381,29 @@ pub struct LowCacheHits<M> {
 struct CacheUse<M> {
     /// Those after the last message that was judged.
     compactions: VecDeque<Timestamp>,
-    has_filled_cache: bool,
+    /// When the last message that was judged began.
+    used_at: Option<Timestamp>,
+    /// That of the latest write.
+    lifetime: Option<Lifetime>,
     /// Its later steps may still be missing.
     latest: Option<MessageUse<M>>,
     low: Vec<MessageUse<M>>,
+}
+
+/// How long a cache is kept after it was last used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lifetime {
+    FiveMinutes,
+    OneHour,
+}
+
+impl Lifetime {
+    fn ms(self) -> u64 {
+        match self {
+            Self::FiveMinutes => 5 * 60_000,
+            Self::OneHour => 60 * 60_000,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -395,6 +414,10 @@ struct MessageUse<M> {
     context_tokens: u64,
     cache_read_tokens: u64,
     uncached_tokens: u64,
+    written_5m_tokens: u64,
+    written_1h_tokens: u64,
+    /// That of the cache, if the message began longer than that after the one before it.
+    outlived: Option<Lifetime>,
     passes_filter: bool,
 }
 
@@ -410,7 +433,8 @@ impl<M> Default for CacheUse<M> {
     fn default() -> Self {
         Self {
             compactions: VecDeque::new(),
-            has_filled_cache: false,
+            used_at: None,
+            lifetime: None,
             latest: None,
             low: Vec::new(),
         }
@@ -427,6 +451,8 @@ impl<M: Copy + PartialEq> LowCacheHits<M> {
         let StepFacts {
             context_tokens,
             cache_read_tokens,
+            cache_write_5m_tokens,
+            cache_write_1h_tokens,
             ..
         } = *step;
         let uncached_tokens = context_tokens.saturating_sub(cache_read_tokens);
@@ -436,6 +462,8 @@ impl<M: Copy + PartialEq> LowCacheHits<M> {
                 latest.context_tokens = context_tokens;
                 latest.cache_read_tokens = latest.cache_read_tokens.saturating_add(cache_read_tokens);
                 latest.uncached_tokens = latest.uncached_tokens.saturating_add(uncached_tokens);
+                latest.written_5m_tokens = latest.written_5m_tokens.saturating_add(cache_write_5m_tokens);
+                latest.written_1h_tokens = latest.written_1h_tokens.saturating_add(cache_write_1h_tokens);
             }
             _ => {
                 thread.judge_latest();
@@ -445,6 +473,9 @@ impl<M: Copy + PartialEq> LowCacheHits<M> {
                     context_tokens,
                     cache_read_tokens,
                     uncached_tokens,
+                    written_5m_tokens: cache_write_5m_tokens,
+                    written_1h_tokens: cache_write_1h_tokens,
+                    outlived: None,
                     passes_filter: step.passes_filter,
                 });
             }
@@ -464,10 +495,18 @@ impl<M: Copy + PartialEq> LowCacheHits<M> {
 impl<M> CacheUse<M> {
     fn judge_latest(&mut self) {
         // Without a context it never reached the model, and so left nothing in the cache.
-        let Some(message) = self.latest.take().filter(|message| message.context_tokens > 0) else {
+        let Some(mut message) = self.latest.take().filter(|message| message.context_tokens > 0) else {
             return;
         };
-        let mut can_hit = std::mem::replace(&mut self.has_filled_cache, true);
+        let used_at = self.used_at.replace(message.occurred_at);
+        // A message can't outlive what it writes itself.
+        let lifetime = self.lifetime;
+        self.lifetime = message.lifetime_of_writes().or(lifetime);
+        message.outlived = used_at.zip(lifetime).and_then(|(used_at, lifetime)| {
+            let elapsed_ms = length(&(used_at..message.occurred_at));
+            (elapsed_ms > lifetime.ms()).then_some(lifetime)
+        });
+        let mut can_hit = used_at.is_some();
         while self.compactions.front().is_some_and(|at| *at <= message.occurred_at) {
             self.compactions.pop_front();
             can_hit = false;
@@ -484,6 +523,15 @@ impl<M> MessageUse<M> {
         let all = read + u128::from(self.uncached_tokens);
         read * 100 < all * u128::from(LOWEST_CACHE_HIT_PERCENT)
     }
+
+    /// That of the larger part, if it wrote for both. `None` if it wrote nothing.
+    fn lifetime_of_writes(&self) -> Option<Lifetime> {
+        match (self.written_5m_tokens, self.written_1h_tokens) {
+            (0, 0) => None,
+            (short, long) if short > long => Some(Lifetime::FiveMinutes),
+            _ => Some(Lifetime::OneHour),
+        }
+    }
 }
 
 fn found_misses<M, E>(
@@ -496,10 +544,16 @@ fn found_misses<M, E>(
     }
     let mut group: Option<Group> = None;
     let (mut cache_read_tokens, mut uncached_tokens) = (0_u64, 0_u64);
+    let (mut after_5m_lifetime, mut after_1h_lifetime) = (0, 0);
     let mut avoidable_nanodollars = Some(0_u64);
     for message in messages {
         cache_read_tokens = cache_read_tokens.saturating_add(message.cache_read_tokens);
         uncached_tokens = uncached_tokens.saturating_add(message.uncached_tokens);
+        match message.outlived {
+            Some(Lifetime::FiveMinutes) => after_5m_lifetime += 1,
+            Some(Lifetime::OneHour) => after_1h_lifetime += 1,
+            None => {}
+        }
         let missed = look_up(message.message)?;
         avoidable_nanodollars = avoidable_nanodollars
             .zip(missed.avoidable_nanodollars)
@@ -523,6 +577,8 @@ fn found_misses<M, E>(
             messages: group.count,
             cache_read_tokens,
             uncached_tokens,
+            after_5m_lifetime,
+            after_1h_lifetime,
         };
         Found {
             avoidable_nanodollars,

@@ -305,6 +305,8 @@ impl Threads {
                     occurred_at: row.occurred_at,
                     context_tokens: row.tokens.context(),
                     cache_read_tokens: row.tokens.cache_read,
+                    cache_write_5m_tokens: row.tokens.cache_write_5m,
+                    cache_write_1h_tokens: row.tokens.cache_write_1h,
                     passes_filter: true,
                 });
                 if row.model.is_some() {

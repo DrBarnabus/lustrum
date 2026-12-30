@@ -1128,6 +1128,8 @@ fn a_session_has_what_every_rule_finds_in_it() {
             messages: 1,
             cache_read_tokens: 40_000,
             uncached_tokens: 120_000,
+            after_5m_lifetime: 0,
+            after_1h_lifetime: 0,
         },
         Evidence::RepeatedRead {
             path: "Read pears".to_owned(),

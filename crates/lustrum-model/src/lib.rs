@@ -25,7 +25,10 @@ pub use batch::{
 };
 pub use choices::{FilterOptions, WorktreeOption};
 pub use defect::{Defect, Measure};
-pub use efficiency::{Efficiency, EfficiencyBucket, EfficiencyRequest, NamedSession, NamedSubagent};
+pub use efficiency::{
+    Avoidable, Compactions, Efficiency, EfficiencyBucket, EfficiencyRequest, NamedSession, NamedSubagent, RuleFindings,
+    SessionCompaction,
+};
 pub use filter::{DateRange, Filter, Hour, NotAnHour, Period, ProjectKey, ThreadKind, Weekday};
 pub use findings::{Evidence, Finding, Involved, LONGEST_CALL_MS, Rule};
 pub use live::{

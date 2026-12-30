@@ -673,6 +673,8 @@ fn every_rule_is_said_in_words() {
                 messages: 2,
                 cache_read_tokens: 0,
                 uncached_tokens: 1,
+                after_5m_lifetime: 0,
+                after_1h_lifetime: 0,
             },
             "Low cache hit rate in 2 messages. Main thread, 14:38. What could have been saved isn't known",
         ),

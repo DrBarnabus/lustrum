@@ -144,9 +144,9 @@ pub fn findings_have_the_numbers_of_the_service() {
         filter: Filter::new("UTC", DateRange::default()),
     };
     let answer = client.efficiency(request, None).unwrap().wait().unwrap().value;
-    assert_eq!(*at(&json, "/total"), answer.findings.total);
-    let expected: Vec<_> = answer
-        .findings
+    let findings = answer.findings();
+    assert_eq!(*at(&json, "/total"), findings.total);
+    let expected: Vec<_> = findings
         .first
         .iter()
         .map(|finding| {

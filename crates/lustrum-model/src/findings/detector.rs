@@ -33,6 +33,8 @@ pub struct StepFacts<'a, M> {
     /// New input, cache reads and cache writes.
     pub context_tokens: u64,
     pub cache_read_tokens: u64,
+    pub cache_write_5m_tokens: u64,
+    pub cache_write_1h_tokens: u64,
     pub passes_filter: bool,
 }
 

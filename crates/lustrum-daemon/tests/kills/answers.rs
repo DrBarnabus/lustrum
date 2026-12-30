@@ -483,16 +483,15 @@ fn amounts_in(request: &Request, answer: &Answer) -> Vec<Amount> {
             )]
         }
         (Request::Efficiency(request), Answer::Efficiency(efficiency)) if has_everything(&request.filter) => {
-            let buckets = || efficiency.buckets.iter();
             vec![
                 (
                     "calls",
-                    buckets().map(|bucket| calls(&bucket.tokens)).sum(),
+                    efficiency.buckets.iter().map(|bucket| calls(&bucket.tokens)).sum(),
                     Box::new(|stored| stored.calls),
                 ),
                 (
                     "compactions",
-                    buckets().map(|bucket| bucket.compactions).sum(),
+                    efficiency.compactions.total,
                     Box::new(|stored| stored.compactions),
                 ),
             ]

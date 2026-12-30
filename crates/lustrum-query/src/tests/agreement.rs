@@ -6,14 +6,14 @@ use jiff::civil::Date;
 use lustrum_dataset::Spec;
 use lustrum_model::{
     BreakdownRow, CallList, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyBucket, Filter, Finding,
-    FirstOf, Group, Overview, ProjectKey, SessionColumn, SessionDetail, SessionKey, SessionPage, ThreadKind, Tokens,
-    ToolReport, ToolRequest, ToolTotals, Weekday,
+    FirstOf, Group, Overview, ProjectKey, SessionColumn, SessionPage, ThreadKind, Tokens, ToolReport, ToolRequest,
+    ToolTotals, Weekday,
 };
 
 use super::{
     Fixture,
     filtered::Work,
-    findings::assert_filtered,
+    findings::{Details, assert_filtered},
     one_session::detail,
     sessions::{every_order, pages},
     tools::detail_of_descriptor,
@@ -248,18 +248,11 @@ fn assert_tools_agree(replica: &Replica, filter: &Filter, report: &ToolReport, s
     }
 }
 
-fn assert_findings_agree(
-    efficiency: &Efficiency,
-    page: &SessionPage,
-    details: &HashMap<SessionKey, SessionDetail>,
-    work: &Work,
-    filter: &Filter,
-) {
+fn assert_findings_agree(efficiency: &Efficiency, page: &SessionPage, details: &Details, work: &Work, filter: &Filter) {
     let period = efficiency.period.unwrap();
     let start = |date: Date| date.in_tz(LONDON).unwrap().timestamp().as_millisecond();
     let range = start(period.first)..start(period.last.tomorrow().unwrap());
-    let sessions = page.rows.iter().map(|row| &details[&row.session]);
-    assert_filtered(efficiency, sessions, &range, work, filter);
+    assert_filtered(efficiency, details, page, &range, work, filter);
 }
 
 fn assert_efficiency_agrees(buckets: &[EfficiencyBucket], overview: &Overview, tools: &ToolReport) {
@@ -282,7 +275,7 @@ fn every_request_gives_the_same_numbers_for_the_same_filter() {
     let details = sessions.map(|row| (row.session.clone(), detail(&fixture, &row.session.id)));
     let details = details.collect();
     let of_all_time = efficiency(&fixture, &replica, all_time);
-    assert!(of_all_time.findings.total > FirstOf::<Finding>::MOST as u64);
+    assert!(of_all_time.findings().total > FirstOf::<Finding>::MOST as u64);
     let mut subagents = of_all_time.sessions.iter().flat_map(|session| &session.subagents);
     assert!(subagents.any(|subagent| subagent.subagent_type.is_some()));
     let work = Work::read(&fixture);
@@ -313,7 +306,7 @@ fn every_request_gives_the_same_numbers_for_the_same_filter() {
 }
 
 #[test]
-fn every_compaction_is_in_one_bucket() {
+fn every_compaction_counts_once() {
     let (fixture, replica) = dataset();
     let recorded: u64 = replica
         .connection
@@ -326,8 +319,7 @@ fn every_compaction_is_in_one_bucket() {
     };
     assert!(recorded > 0);
     for filter in [all_time, of_sources] {
-        let buckets = efficiency(&fixture, &replica, filter).buckets;
-        assert_eq!(buckets.iter().map(|bucket| bucket.compactions).sum::<u64>(), recorded);
+        assert_eq!(efficiency(&fixture, &replica, filter).compactions.total, recorded);
     }
 }
 

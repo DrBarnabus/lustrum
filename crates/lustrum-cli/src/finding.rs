@@ -372,6 +372,7 @@ fn numbers_of(evidence: &Evidence) -> Numbers {
             messages,
             cache_read_tokens,
             uncached_tokens,
+            ..
         } => Numbers::LowCacheHit {
             messages,
             cache_read_tokens,
@@ -453,6 +454,7 @@ fn in_words(evidence: &Evidence) -> String {
             messages,
             cache_read_tokens,
             uncached_tokens,
+            ..
         } => format!(
             "{} read {} of {} context tokens from the cache",
             counted(*messages, "message"),
@@ -541,6 +543,8 @@ mod tests {
             messages: 3,
             cache_read_tokens: 10_000,
             uncached_tokens: 390_000,
+            after_5m_lifetime: 0,
+            after_1h_lifetime: 0,
         };
         for (evidence, cost, rule, words) in [
             (
@@ -694,6 +698,8 @@ mod tests {
                     messages: 1234,
                     cache_read_tokens: 10_000,
                     uncached_tokens: 390_000,
+                    after_5m_lifetime: 0,
+                    after_1h_lifetime: 0,
                 },
                 "1,234 messages read 10K of 400K context tokens from the cache",
             ),

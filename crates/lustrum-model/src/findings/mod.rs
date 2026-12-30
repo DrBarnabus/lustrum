@@ -63,6 +63,11 @@ impl Rule {
             Self::SlowTool => "A tool call ran for a long time.",
         }
     }
+
+    /// Whether it can tell what could have been saved.
+    pub fn has_cost(self) -> bool {
+        self == Self::LowCacheHit
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +132,11 @@ pub enum Evidence {
         cache_read_tokens: u64,
         /// The rest of the context: new input and cache writes.
         uncached_tokens: u64,
+        /// How many of the messages began over 5 minutes after the one before them, when the thread's latest write to the
+        /// cache was for 5 minutes. A long answer or tool call is part of that time.
+        after_5m_lifetime: u64,
+        /// The same for an hour.
+        after_1h_lifetime: u64,
     },
     /// Every compaction of the session.
     ContextPressure {
@@ -168,6 +178,16 @@ impl Evidence {
             | Self::LowCacheHit { messages: count, .. }
             | Self::ContextPressure { compactions: count, .. }
             | Self::SlowTool { calls: count, .. } => *count,
+        }
+    }
+
+    /// The name of the tool whose calls are involved. `None` if the rule looks at more than one, or at none.
+    pub fn tool(&self) -> Option<&str> {
+        match self {
+            Self::RepeatedFailure { tool, .. } | Self::OversizedResult { tool, .. } | Self::SlowTool { tool, .. } => {
+                Some(tool)
+            }
+            Self::RepeatedRead { .. } | Self::LowCacheHit { .. } | Self::ContextPressure { .. } => None,
         }
     }
 }

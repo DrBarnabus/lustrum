@@ -57,20 +57,22 @@ pub enum Selected {
 
 impl Report {
     pub fn of_filter(efficiency: model::Efficiency, chosen: Chosen, is_importing: bool, limit: usize) -> Self {
+        let model::FirstOf { total, first } = efficiency.findings();
+        let findings = model::FirstOf {
+            total,
+            first: first.into_iter().cloned().collect(),
+        };
         let model::Efficiency {
             period,
-            bucket_size: _,
             buckets,
-            findings,
+            compactions,
             sessions,
+            ..
         } = efficiency;
-        let has_usage = buckets.iter().any(|bucket| {
-            bucket.tokens.total() > 0
-                || bucket.compactions > 0
-                || bucket.succeeded_tool_calls > 0
-                || bucket.failed_tool_calls > 0
-        });
-        let has_nothing_recorded = !has_usage && findings.total == 0;
+        let has_usage = buckets
+            .iter()
+            .any(|bucket| bucket.tokens.total() > 0 || bucket.succeeded_tool_calls > 0 || bucket.failed_tool_calls > 0);
+        let has_nothing_recorded = !has_usage && compactions.total == 0 && findings.total == 0;
         let named = |key: &SessionKey| sessions.iter().find(|named| named.session == *key);
         let mut findings = Findings::new(findings, limit, |session, thread| {
             let ThreadId::Subagent(id) = thread else {
@@ -154,20 +156,27 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use lustrum_model::{
-        BucketSize, DateRange, Efficiency, EfficiencyBucket, Evidence, Filter, Finding, FirstOf, Tokens,
+        BucketSize, Compactions, DateRange, Efficiency, EfficiencyBucket, Evidence, Filter, Finding, FirstOf, Rule,
+        RuleFindings, Tokens,
     };
 
     use super::*;
 
-    fn is_empty(buckets: Vec<EfficiencyBucket>, findings: Vec<Finding>) -> bool {
+    fn is_empty(buckets: Vec<EfficiencyBucket>, compactions: u64, findings: Vec<Finding>) -> bool {
         let efficiency = Efficiency {
             period: None,
             bucket_size: BucketSize::Day,
             buckets,
-            findings: FirstOf {
-                total: findings.len() as u64,
-                first: findings,
+            compactions: Compactions {
+                total: compactions,
+                ..Compactions::default()
             },
+            by_rule: vec![RuleFindings {
+                findings: FirstOf::new(findings.into_iter()),
+                ..RuleFindings::none(Rule::ContextPressure)
+            }],
+            sessions_with_findings: 0,
+            tools: Vec::new(),
             sessions: Vec::new(),
         };
         let chosen = Chosen {
@@ -184,13 +193,12 @@ mod tests {
         let nothing = EfficiencyBucket {
             starts_at: 0,
             tokens: Tokens::default(),
-            compactions: 0,
-            median_tokens_before_compaction: None,
             succeeded_tool_calls: 0,
             failed_tool_calls: 0,
         };
-        assert!(is_empty(Vec::new(), Vec::new()));
-        assert!(is_empty(vec![nothing; 2], Vec::new()));
+        assert!(is_empty(Vec::new(), 0, Vec::new()));
+        assert!(is_empty(vec![nothing; 2], 0, Vec::new()));
+        assert!(!is_empty(vec![nothing; 2], 1, Vec::new()));
 
         let tokens = Tokens {
             output: 1,
@@ -198,10 +206,6 @@ mod tests {
         };
         for something in [
             EfficiencyBucket { tokens, ..nothing },
-            EfficiencyBucket {
-                compactions: 1,
-                ..nothing
-            },
             EfficiencyBucket {
                 succeeded_tool_calls: 1,
                 ..nothing
@@ -211,7 +215,7 @@ mod tests {
                 ..nothing
             },
         ] {
-            assert!(!is_empty(vec![nothing, something], Vec::new()), "{something:?}");
+            assert!(!is_empty(vec![nothing, something], 0, Vec::new()), "{something:?}");
         }
         let finding = Finding {
             session: SessionKey {
@@ -229,6 +233,6 @@ mod tests {
             involved: Vec::new(),
             avoidable_nanodollars: None,
         };
-        assert!(!is_empty(vec![nothing], vec![finding]));
+        assert!(!is_empty(vec![nothing], 0, vec![finding]));
     }
 }

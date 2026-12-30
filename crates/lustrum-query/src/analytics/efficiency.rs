@@ -1,12 +1,16 @@
+use std::collections::{HashMap, hash_map::Entry};
+
 use duckdb::Connection;
-use lustrum_model::{BucketSize, Efficiency, EfficiencyBucket, EfficiencyRequest, FirstOf, Timestamp};
+use lustrum_model::{
+    BucketSize, Compactions, Efficiency, EfficiencyBucket, EfficiencyRequest, Rule, RuleFindings, SessionCompaction,
+};
 use lustrum_store::Snapshot;
 
 use super::{
     activity::{self, Compaction},
     bucket_size,
     calendar::Calendar,
-    findings::{findings, named_sessions},
+    findings::{findings, in_time, named_sessions, thread},
     grouping::id_list,
     recorded, resolve,
     selection::Selection,
@@ -28,7 +32,10 @@ pub fn efficiency(
             period: None,
             bucket_size: BucketSize::Day,
             buckets: Vec::new(),
-            findings: FirstOf::new([].into_iter()),
+            compactions: Compactions::default(),
+            by_rule: Rule::ALL.iter().copied().map(RuleFindings::none).collect(),
+            sessions_with_findings: 0,
+            tools: Vec::new(),
             sessions: Vec::new(),
         });
     };
@@ -45,18 +52,20 @@ pub fn efficiency(
     let mut compactions = activity::compactions(connection, &selection, &range, ids.clone())?;
     let of_sessions = compactions.iter().filter(|one| counted.contains(&one.session_id));
     let findings = findings(connection, &main_database, &selection, ids, of_sessions, &range)?;
-    let sessions = named_sessions(&main_database, &findings.first)?;
-    drop(main_database);
     compactions.retain(|one| one.passes_filter && range.contains(&one.occurred_at));
+    let compactions = listed(&main_database, compactions)?;
+    let of_rules = findings.by_rule.iter().flat_map(|of_rule| &of_rule.findings.first);
+    let sessions = named_sessions(&main_database, of_rules, &compactions.latest)?;
+    drop(main_database);
     let used = usage.by_bucket()?;
     let outcomes = tools::outcomes(connection, &selection, &range, &starts)?;
 
-    let buckets = starts.iter().zip(by_bucket(&compactions, &starts));
     Ok(Efficiency {
         period: Some(period),
         bucket_size,
-        buckets: buckets
-            .map(|(starts_at, compactions)| {
+        buckets: starts
+            .iter()
+            .map(|starts_at| {
                 let outcomes = outcomes.get(starts_at).copied().unwrap_or_default();
                 EfficiencyBucket {
                     starts_at: *starts_at,
@@ -64,31 +73,50 @@ pub fn efficiency(
                         .get(starts_at)
                         .map(|totals| totals.usage.tokens)
                         .unwrap_or_default(),
-                    compactions: compactions.len() as u64,
-                    median_tokens_before_compaction: median_size(&compactions),
                     succeeded_tool_calls: outcomes.succeeded,
                     failed_tool_calls: outcomes.failed,
                 }
             })
             .collect(),
-        findings,
+        compactions,
+        by_rule: findings.by_rule,
+        sessions_with_findings: findings.sessions_with_findings,
+        tools: findings.tools,
         sessions,
     })
 }
 
-fn by_bucket<'a>(compactions: &'a [Compaction], starts: &[Timestamp]) -> Vec<Vec<&'a Compaction>> {
-    let mut buckets = vec![Vec::new(); starts.len()];
-    for compaction in compactions {
-        let bucket = starts.partition_point(|&start| start <= compaction.occurred_at);
-        if let Some(bucket) = bucket.checked_sub(1).and_then(|bucket| buckets.get_mut(bucket)) {
-            bucket.push(compaction);
-        }
-    }
-    buckets
+fn listed(main_database: &Snapshot<'_>, mut compactions: Vec<Compaction>) -> Result<Compactions, QueryError> {
+    let total = compactions.len() as u64;
+    let median_tokens_before = median_size(&compactions);
+    compactions.sort_by(|one, other| in_time(one).cmp(&in_time(other)));
+    compactions.drain(..compactions.len().saturating_sub(Compactions::MOST));
+
+    let mut names = HashMap::new();
+    let latest = compactions.into_iter().map(|compaction| {
+        let names = match names.entry(compaction.session_id) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(unknown) => unknown.insert(main_database.names_of_session(compaction.session_id)?),
+        };
+        Ok(SessionCompaction {
+            session: names.session.clone(),
+            thread: thread(names, compaction.thread_id)?.clone(),
+            id: compaction.external_id,
+            occurred_at: compaction.occurred_at,
+            triggered_by: compaction.triggered_by,
+            tokens_before: compaction.tokens_before,
+            tokens_after: compaction.tokens_after,
+        })
+    });
+    Ok(Compactions {
+        total,
+        median_tokens_before,
+        latest: latest.collect::<Result<_, QueryError>>()?,
+    })
 }
 
 /// The smallest size that at least half of them don't exceed, as for the times of tool calls.
-fn median_size(compactions: &[&Compaction]) -> Option<u64> {
+fn median_size(compactions: &[Compaction]) -> Option<u64> {
     let mut sizes: Vec<_> = compactions
         .iter()
         .filter_map(|compaction| compaction.tokens_before)

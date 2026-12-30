@@ -620,6 +620,8 @@ mod low_cache_hit {
             occurred_at: message as Timestamp * 60_000,
             context_tokens: cache_read + uncached,
             cache_read_tokens: cache_read,
+            cache_write_5m_tokens: 0,
+            cache_write_1h_tokens: 0,
             passes_filter: true,
         }
     }
@@ -650,6 +652,8 @@ mod low_cache_hit {
             messages,
             cache_read_tokens,
             uncached_tokens,
+            after_5m_lifetime: 0,
+            after_1h_lifetime: 0,
         }
     }
 
@@ -789,6 +793,216 @@ mod low_cache_hit {
     }
 }
 
+mod cache_lifetime {
+    use super::*;
+
+    const MINUTE: Timestamp = 60_000;
+    const HOUR: Timestamp = 60 * MINUTE;
+
+    /// Tokens written for 5 minutes and for an hour, by each step.
+    type Writes<'a> = &'a [(u64, u64)];
+
+    const NOTHING: Writes<'_> = &[(0, 0)];
+    const SHORT: Writes<'_> = &[(30_000, 0)];
+    const LONG: Writes<'_> = &[(0, 30_000)];
+
+    /// Of messages that read nothing from the cache: how many of them count, and how many of these began after the
+    /// lifetime of 5 minutes and of an hour.
+    fn counted(mut detector: Detector<usize>, messages: &[(&ThreadId, Timestamp, Writes<'_>)]) -> Vec<(u64, u64, u64)> {
+        for (message, (thread, occurred_at, writes)) in messages.iter().enumerate() {
+            for (cache_write_5m_tokens, cache_write_1h_tokens) in writes.iter().copied() {
+                detector.add_step(&StepFacts {
+                    thread,
+                    message,
+                    occurred_at: *occurred_at,
+                    context_tokens: 150_000,
+                    cache_read_tokens: 0,
+                    cache_write_5m_tokens,
+                    cache_write_1h_tokens,
+                    passes_filter: true,
+                });
+            }
+        }
+        let look_up = |message: usize| {
+            Ok::<_, Infallible>(MissedCache {
+                message_id: message.to_string(),
+                avoidable_nanodollars: None,
+            })
+        };
+        let found = detector.finish(&session("session-1"), look_up).unwrap();
+        let counted = found.into_iter().map(|finding| match finding.evidence {
+            Evidence::LowCacheHit {
+                messages,
+                after_5m_lifetime,
+                after_1h_lifetime,
+                ..
+            } => (messages, after_5m_lifetime, after_1h_lifetime),
+            other => panic!("{other:?}"),
+        });
+        counted.collect()
+    }
+
+    /// Those of the main thread.
+    fn after(messages: &[(Timestamp, Writes<'_>)]) -> (u64, u64, u64) {
+        let messages: Vec<_> = messages.iter().map(|(at, writes)| (&MAIN, *at, *writes)).collect();
+        let [counted] = counted(Detector::default(), &messages).try_into().unwrap();
+        counted
+    }
+
+    #[test]
+    fn it_takes_longer_than_the_lifetime_since_the_message_before() {
+        for (written, elapsed_ms, expected) in [
+            (SHORT, 5 * MINUTE - 1, (1, 0, 0)),
+            (SHORT, 5 * MINUTE, (1, 0, 0)),
+            (SHORT, 5 * MINUTE + 1, (1, 1, 0)),
+            (SHORT, HOUR + 1, (1, 1, 0)),
+            (LONG, 5 * MINUTE + 1, (1, 0, 0)),
+            (LONG, HOUR - 1, (1, 0, 0)),
+            (LONG, HOUR, (1, 0, 0)),
+            (LONG, HOUR + 1, (1, 0, 1)),
+        ] {
+            let started_at = 7;
+            for own in [NOTHING, SHORT, LONG] {
+                let messages = [(started_at, written), (started_at + elapsed_ms, own)];
+                assert_eq!(after(&messages), expected, "{written:?} {elapsed_ms} {own:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_lifetime_is_that_of_the_latest_write_and_the_time_since_the_message_before() {
+        // The third is 8 minutes after the write, but only 4 after the message before it.
+        let kept_in_use = [(0, SHORT), (4 * MINUTE, NOTHING), (8 * MINUTE, NOTHING)];
+        assert_eq!(after(&kept_in_use), (2, 0, 0));
+        let then_left = [&kept_in_use[..], &[(13 * MINUTE + 1, NOTHING)]].concat();
+        assert_eq!(after(&then_left), (3, 1, 0));
+    }
+
+    #[test]
+    fn each_message_goes_by_the_kind_of_cache_that_was_written_before_it() {
+        let messages = [
+            (0, LONG),
+            // After 10 minutes, with the cache of an hour.
+            (10 * MINUTE, SHORT),
+            // After 10 minutes, with the cache of 5 minutes.
+            (20 * MINUTE, LONG),
+            (30 * MINUTE, NOTHING),
+            // Over an hour after the one before, with the cache of an hour still.
+            (90 * MINUTE + 1, SHORT),
+            (95 * MINUTE + 1, NOTHING),
+            (100 * MINUTE + 2, NOTHING),
+        ];
+        assert_eq!(after(&messages), (6, 2, 1));
+    }
+
+    #[test]
+    fn a_message_that_wrote_both_kinds_goes_by_the_larger_part_of_all_its_steps() {
+        for (writes, is_short) in [
+            (&[(30, 20)][..], true),
+            (&[(20, 30)], false),
+            (&[(30, 0), (0, 20), (0, 20)], false),
+            (&[(0, 30), (20, 0), (20, 0)], true),
+            // The longer one still holds half of it.
+            (&[(25, 25)], false),
+        ] {
+            let expected = (1, u64::from(is_short), 0);
+            assert_eq!(after(&[(0, writes), (6 * MINUTE, NOTHING)]), expected, "{writes:?}");
+        }
+    }
+
+    #[test]
+    fn without_an_earlier_write_a_message_is_after_neither() {
+        assert_eq!(after(&[(0, NOTHING), (24 * HOUR, SHORT)]), (1, 0, 0));
+        assert_eq!(
+            after(&[(0, NOTHING), (24 * HOUR, LONG), (48 * HOUR, NOTHING)]),
+            (2, 0, 1)
+        );
+    }
+
+    #[test]
+    fn a_message_without_a_context_did_not_use_the_cache() {
+        let mut detector = Detector::default();
+        // The second one is in the way of the third, which began 6 minutes after the first.
+        for (message, occurred_at, context_tokens) in [(10, 0, 150_000), (11, 4 * MINUTE, 0), (12, 6 * MINUTE, 150_000)]
+        {
+            detector.add_step(&StepFacts {
+                thread: &MAIN,
+                message,
+                occurred_at,
+                context_tokens,
+                cache_read_tokens: 0,
+                cache_write_5m_tokens: context_tokens,
+                cache_write_1h_tokens: 0,
+                passes_filter: true,
+            });
+        }
+        assert_eq!(counted(detector, &[]), [(1, 1, 0)]);
+    }
+
+    #[test]
+    fn a_thread_only_knows_its_own_messages() {
+        let other = agent(1);
+        let messages = [
+            (&MAIN, 0, SHORT),
+            // The first of a thread is never low.
+            (&other, 2 * MINUTE, LONG),
+            (&MAIN, 6 * MINUTE, NOTHING),
+            (&other, 10 * MINUTE, NOTHING),
+            (&other, 11 * MINUTE, NOTHING),
+        ];
+        assert_eq!(counted(Detector::default(), &messages), [(2, 0, 0), (1, 1, 0)]);
+    }
+
+    #[test]
+    fn the_first_message_after_a_compaction_is_not_counted_but_uses_the_cache() {
+        let mut detector = Detector::default();
+        detector.add_compaction(&CompactionFacts {
+            thread: &MAIN,
+            id: "compaction",
+            occurred_at: 8 * MINUTE,
+            tokens_before: None,
+            passes_filter: true,
+        });
+        let messages = [
+            (0, SHORT),
+            (10 * MINUTE, NOTHING),
+            (14 * MINUTE, NOTHING),
+            (20 * MINUTE, NOTHING),
+        ];
+        let messages = messages.map(|(at, writes)| (&MAIN, at, writes));
+        assert_eq!(counted(detector, &messages), [(2, 1, 0)]);
+    }
+
+    #[test]
+    fn a_message_that_hit_the_cache_is_not_counted_but_uses_it() {
+        let mut detector = Detector::default();
+        for (message, occurred_at, cache_read_tokens) in [
+            (0, 0, 0),
+            (1, 10 * MINUTE, 149_000),
+            (2, 14 * MINUTE, 0),
+            (3, 20 * MINUTE, 0),
+        ] {
+            detector.add_step(&StepFacts {
+                thread: &MAIN,
+                message,
+                occurred_at,
+                context_tokens: 150_000,
+                cache_read_tokens,
+                cache_write_5m_tokens: 1_000,
+                cache_write_1h_tokens: 0,
+                passes_filter: true,
+            });
+        }
+        assert_eq!(counted(detector, &[]), [(2, 1, 0)]);
+    }
+
+    #[test]
+    fn those_that_are_not_listed_are_counted_too() {
+        let messages: Vec<_> = (0..31).map(|number| (number * 6 * MINUTE, SHORT)).collect();
+        assert_eq!(after(&messages), (30, 30, 0));
+    }
+}
+
 mod filter {
     use super::*;
 
@@ -813,6 +1027,8 @@ mod filter {
                 occurred_at: started_at,
                 context_tokens: 200_000,
                 cache_read_tokens: 0,
+                cache_write_5m_tokens: 0,
+                cache_write_1h_tokens: 0,
                 passes_filter: Some(number) == passing,
             });
             let call = CallFacts {
@@ -896,6 +1112,8 @@ mod order {
                 messages: 4,
                 cache_read_tokens: 0,
                 uncached_tokens: 0,
+                after_5m_lifetime: 0,
+                after_1h_lifetime: 0,
             },
             ..finding(id, None, 0)
         };
@@ -934,6 +1152,8 @@ mod order {
                 occurred_at: 9,
                 context_tokens: 120_000,
                 cache_read_tokens: 0,
+                cache_write_5m_tokens: 0,
+                cache_write_1h_tokens: 0,
                 passes_filter: true,
             });
         }

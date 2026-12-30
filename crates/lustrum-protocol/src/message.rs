@@ -228,7 +228,7 @@ mod tests {
     /// example, because an older program would misunderstand it.
     #[test]
     fn messages_are_as_in_the_examples_of_this_version() {
-        assert_eq!(PROTOCOL_VERSION, 4);
+        assert_eq!(PROTOCOL_VERSION, 5);
         for example in EXAMPLES.lines() {
             let again = match serde_json::from_str::<ClientMessage>(example) {
                 Ok(message) => serde_json::to_string(&message),

@@ -706,6 +706,8 @@ pub fn afternoon_page() -> SessionDetail {
         messages: 1,
         cache_read_tokens: 10_000,
         uncached_tokens: 150_000,
+        after_5m_lifetime: 0,
+        after_1h_lifetime: 0,
     };
     let failures = Evidence::RepeatedFailure {
         tool: "Bash".to_owned(),

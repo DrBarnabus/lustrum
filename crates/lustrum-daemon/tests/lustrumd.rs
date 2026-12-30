@@ -1907,32 +1907,34 @@ fn the_worker_finds_what_a_new_message_makes_inefficient_and_what_it_could_have_
     wait_for_messages(&home, "msg_1");
     let client = Client::connect(&state_of(&home)).unwrap();
     let changes = subscribed_to_changes(&client);
-    let findings = || {
+    let efficiency = || {
         let request = EfficiencyRequest {
             filter: everything_in("Europe/London"),
         };
-        client.efficiency(request, None).unwrap().wait().unwrap().value.findings
+        client.efficiency(request, None).unwrap().wait().unwrap().value
     };
-    assert_eq!(findings().total, 0);
+    assert_eq!(efficiency().findings().total, 0);
 
     let usage = usage(20_000, 340, 1_000, 0, 100_000, 150);
     home.claude()
         .append(MAIN, text_of(&[Main.reply_with(2, "msg_2", &text(), &usage)]));
     let found = loop {
         changes.next().unwrap();
-        let found = findings();
-        if found.total > 0 {
+        let found = efficiency();
+        if found.findings().total > 0 {
             break found;
         }
     };
 
-    let [finding] = found.first.try_into().unwrap();
+    let [finding] = found.findings().first.try_into().unwrap();
     let expected = Evidence::LowCacheHit {
         messages: 1,
         cache_read_tokens: 1_000,
         uncached_tokens: 120_000,
+        after_5m_lifetime: 0,
+        after_1h_lifetime: 0,
     };
-    assert_eq!((finding.evidence, finding.session.id.as_str()), (expected, SESSION));
+    assert_eq!((&finding.evidence, finding.session.id.as_str()), (&expected, SESSION));
     assert_eq!(finding.involved[0].id, "msg_2");
     let above_reading = 20_000 * (5_000 - 500) + 100_000 * (10_000 - 500);
     assert_eq!(finding.avoidable_nanodollars, Some(above_reading));
@@ -2634,7 +2636,7 @@ fn no_content_reaches_a_file_or_the_log() {
             r#""descriptor":"git commit""#,
             r#""id":"toolu_1""#,
             r#""efficiency":{"#,
-            r#"}]},"sessions":[{"session":{"agent_type":"claude-code","id":"5e550000-0000-4000-8000-000000000001"},"title":"Pears""#,
+            r#"}],"sessions":[{"session":{"agent_type":"claude-code","id":"5e550000-0000-4000-8000-000000000001"},"title":"Pears""#,
             r#""answer":{"prices":[{"origin":"bundled""#,
             r#""answer":{"projects":[{"root_path":"#,
             r#""answer":{"filter_options":{"models":["#,

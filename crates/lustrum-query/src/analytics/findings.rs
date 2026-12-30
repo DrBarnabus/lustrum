@@ -11,7 +11,8 @@ use duckdb::{
     types::{FromSqlError, Value},
 };
 use lustrum_model::{
-    Finding, FirstOf, NamedSession, Outcome, SessionKey, ThreadId, Timestamp, ToolKind,
+    Finding, FirstOf, NamedSession, Outcome, Rule, RuleFindings, SessionCompaction, SessionKey, ThreadId, Timestamp,
+    Tool, ToolKind,
     findings::{CallFacts, CompactionFacts, Detector, StepFacts},
 };
 use lustrum_store::{MissedCaches, SessionNames, Snapshot};
@@ -22,7 +23,7 @@ use crate::{
     rows::{self, rows},
 };
 
-const TOOLS: &str = "SELECT id, name, kind FROM tool";
+const TOOLS: &str = "SELECT id, name, kind, mcp_server FROM tool";
 
 rows! {
     /// A tool call if it has a tool, and otherwise a step of a message.
@@ -33,6 +34,8 @@ rows! {
         id: i64,
         context_tokens: Option<u64>,
         cache_read_tokens: Option<u64>,
+        cache_write_5m_tokens: Option<u64>,
+        cache_write_1h_tokens: Option<u64>,
         tool_id: Option<i64>,
         external_id: Option<String>,
         descriptor: Option<String>,
@@ -47,7 +50,15 @@ rows! {
         id: i64,
         name: String,
         kind: String,
+        mcp_server: Option<String>,
     }
+}
+
+pub struct Findings {
+    pub by_rule: Vec<RuleFindings>,
+    pub sessions_with_findings: u64,
+    /// Those that a listed finding names.
+    pub tools: Vec<Tool>,
 }
 
 /// What is inefficient in these sessions, which must be ones that pass the filter, as far as something involved passes it
@@ -60,14 +71,15 @@ pub fn findings<'a>(
     sessions: Value,
     compactions: impl Iterator<Item = &'a Compaction>,
     range: &'a Range<Timestamp>,
-) -> Result<FirstOf<Finding>, QueryError> {
+) -> Result<Findings, QueryError> {
     let tools = tools(connection)?;
     let mut search = Search {
         main_database,
         compactions: HashMap::new(),
         missed_caches: MissedCaches::new(main_database),
         range,
-        found: FirstOf::new([].into_iter()),
+        by_rule: Rule::ALL.iter().copied().map(RuleFindings::none).collect(),
+        sessions_with_findings: 0,
     };
     let mut compactions: Vec<_> = compactions.collect();
     compactions.sort_by(|one, other| in_time(one).cmp(&in_time(other)));
@@ -95,19 +107,46 @@ pub fn findings<'a>(
         search.finish(last)?;
     }
     search.finish_those_that_only_compacted()?;
-    Ok(search.found)
+    let Search {
+        by_rule,
+        sessions_with_findings,
+        ..
+    } = search;
+    let listed = by_rule.iter().flat_map(|of_rule| &of_rule.findings.first);
+    let named: BTreeSet<_> = listed.filter_map(|finding| finding.evidence.tool()).collect();
+    let mut tools: Vec<_> = tools
+        .into_values()
+        .filter(|tool| named.contains(tool.name.as_str()))
+        .collect();
+    tools.sort_by(|one, other| one.name.cmp(&other.name));
+    Ok(Findings {
+        by_rule,
+        sessions_with_findings,
+        tools,
+    })
 }
 
-/// The sessions of these findings, with the subagents that they are about or involve.
-pub fn named_sessions(main_database: &Snapshot<'_>, findings: &[Finding]) -> Result<Vec<NamedSession>, QueryError> {
+/// The sessions of these findings and compactions, with the subagents that they are about or involve.
+pub fn named_sessions<'a>(
+    main_database: &Snapshot<'_>,
+    findings: impl Iterator<Item = &'a Finding>,
+    compactions: &'a [SessionCompaction],
+) -> Result<Vec<NamedSession>, QueryError> {
     let mut sessions: BTreeMap<&SessionKey, BTreeSet<&str>> = BTreeMap::new();
+    let mut add = |session, thread: Option<&'a ThreadId>| {
+        let subagents = sessions.entry(session).or_default();
+        if let Some(ThreadId::Subagent(id)) = thread {
+            subagents.insert(id);
+        }
+    };
     for finding in findings {
-        let involved = finding.involved.iter().map(|involved| &involved.thread);
-        let subagents = sessions.entry(&finding.session).or_default();
-        subagents.extend(involved.chain(&finding.thread).filter_map(|thread| match thread {
-            ThreadId::Main => None,
-            ThreadId::Subagent(id) => Some(id.as_str()),
-        }));
+        add(&finding.session, finding.thread.as_ref());
+        for involved in &finding.involved {
+            add(&finding.session, Some(&involved.thread));
+        }
+    }
+    for compaction in compactions {
+        add(&compaction.session, Some(&compaction.thread));
     }
     let named = sessions
         .into_iter()
@@ -116,7 +155,7 @@ pub fn named_sessions(main_database: &Snapshot<'_>, findings: &[Finding]) -> Res
 }
 
 /// Orders the compactions of a session as [`Snapshot::session`] reads them.
-fn in_time(compaction: &Compaction) -> (Timestamp, &str, i64) {
+pub fn in_time(compaction: &Compaction) -> (Timestamp, &str, i64) {
     (compaction.occurred_at, &compaction.external_id, compaction.thread_id)
 }
 
@@ -128,7 +167,9 @@ fn facts(selection: &Selection) -> String {
          SELECT session_id, thread_id, occurred_at AS moment, message_id AS id, position,
                 (input_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens)::UBIGINT
                     AS context_tokens,
-                cache_read_tokens::UBIGINT AS cache_read_tokens, {passes} AS passes_filter
+                cache_read_tokens::UBIGINT AS cache_read_tokens,
+                cache_write_5m_tokens::UBIGINT AS cache_write_5m_tokens,
+                cache_write_1h_tokens::UBIGINT AS cache_write_1h_tokens, {passes} AS passes_filter
          FROM own_call WHERE is_step_of_message
          UNION ALL BY NAME
          SELECT session_id, thread_id, started_at AS moment, tool_call.id, external_id, tool_id, value AS descriptor,
@@ -139,14 +180,17 @@ fn facts(selection: &Selection) -> String {
     )
 }
 
-/// What each tool is called, and its kind.
-type Tools = HashMap<i64, (String, ToolKind)>;
+type Tools = HashMap<i64, Tool>;
 
 fn tools(connection: &Connection) -> Result<Tools, QueryError> {
     let mut tools = Tools::new();
-    rows::try_read(&mut connection.prepare(TOOLS)?, [], |tool: NamedTool| {
-        let kind = known(ToolKind::from_name(&tool.kind))?;
-        tools.insert(tool.id, (tool.name, kind));
+    rows::try_read(&mut connection.prepare(TOOLS)?, [], |row: NamedTool| {
+        let tool = Tool {
+            name: row.name,
+            kind: known(ToolKind::from_name(&row.kind))?,
+            mcp_server: row.mcp_server,
+        };
+        tools.insert(row.id, tool);
         Ok(())
     })?;
     Ok(tools)
@@ -163,7 +207,7 @@ struct Session {
     detector: Detector<i64>,
 }
 
-fn thread(names: &SessionNames, id: i64) -> Result<&ThreadId, QueryError> {
+pub fn thread(names: &SessionNames, id: i64) -> Result<&ThreadId, QueryError> {
     names.threads.get(&id).ok_or(QueryError::GroupNotFound)
 }
 
@@ -188,17 +232,19 @@ impl Session {
                 occurred_at: fact.moment,
                 context_tokens: known(fact.context_tokens)?,
                 cache_read_tokens: known(fact.cache_read_tokens)?,
+                cache_write_5m_tokens: known(fact.cache_write_5m_tokens)?,
+                cache_write_1h_tokens: known(fact.cache_write_1h_tokens)?,
                 passes_filter: fact.passes_filter,
             });
             return Ok(());
         };
-        let (tool, kind) = tools.get(&tool_id).ok_or(QueryError::GroupNotFound)?;
+        let tool = tools.get(&tool_id).ok_or(QueryError::GroupNotFound)?;
         let outcome = fact.outcome.as_deref().map(|name| known(Outcome::from_name(name)));
         self.detector.add_tool_call(&CallFacts {
             thread,
             id: known(fact.external_id.as_deref())?,
-            tool,
-            kind: *kind,
+            tool: &tool.name,
+            kind: tool.kind,
             descriptor: fact.descriptor.as_deref(),
             started_at: fact.moment,
             has_exact_start: known(fact.has_exact_start)?,
@@ -211,13 +257,39 @@ impl Session {
     }
 }
 
+/// `more` are all those of one session.
+fn add(of_rule: &mut RuleFindings, more: Vec<Finding>) -> Result<(), QueryError> {
+    if more.is_empty() {
+        return Ok(());
+    }
+    of_rule.sessions += 1;
+    if let Some(avoidable) = &mut of_rule.avoidable {
+        for finding in &more {
+            match finding.avoidable_nanodollars {
+                Some(cost) => {
+                    let sum = avoidable.nanodollars.checked_add(cost);
+                    avoidable.nanodollars = sum.ok_or(QueryError::TotalTooLarge)?;
+                }
+                None => avoidable.unpriced_findings += 1,
+            }
+        }
+    }
+    let FirstOf { total, first } = &mut of_rule.findings;
+    *total += more.len() as u64;
+    first.extend(more);
+    first.sort_by(Finding::compare);
+    first.truncate(FirstOf::<Finding>::MOST);
+    Ok(())
+}
+
 struct Search<'a> {
     main_database: &'a Snapshot<'a>,
     /// Those of the sessions that weren't started yet, in the order of time.
     compactions: HashMap<i64, Vec<&'a Compaction>>,
     missed_caches: MissedCaches<'a>,
     range: &'a Range<Timestamp>,
-    found: FirstOf<Finding>,
+    by_rule: Vec<RuleFindings>,
+    sessions_with_findings: u64,
 }
 
 impl Search<'_> {
@@ -238,11 +310,12 @@ impl Search<'_> {
         let look_up = |message_id| self.missed_caches.look_up(message_id);
         let mut found = session.detector.finish(&session.names.session, look_up)?;
         found.retain(|finding| finding.first_at < self.range.end && finding.last_at >= self.range.start);
-        if !found.is_empty() {
-            self.found.total += found.len() as u64;
-            self.found.first.extend(found);
-            self.found.first.sort_by(Finding::compare);
-            self.found.first.truncate(FirstOf::<Finding>::MOST);
+        self.sessions_with_findings += u64::from(!found.is_empty());
+        for of_rule in &mut self.by_rule {
+            let more: Vec<_> = found
+                .extract_if(.., |finding| finding.evidence.rule() == of_rule.rule)
+                .collect();
+            add(of_rule, more)?;
         }
         Ok(())
     }

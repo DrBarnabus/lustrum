@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use lustrum_model::{Filter, Finding, Hour, Involved, Rule, SessionKey, ThreadId, ThreadKind, Timestamp, Weekday};
+use lustrum_model::{
+    Filter, Finding, Hour, Involved, Rule, SessionCompaction, SessionKey, ThreadId, ThreadKind, Timestamp, Weekday,
+};
 
 use super::Fixture;
 
@@ -130,12 +132,12 @@ impl Work {
         }
     }
 
-    /// The last message of its thread that has a record at or before it, or else the first one after it.
-    fn message_of_compaction(&self, session: &SessionKey, compaction: &Involved) -> Option<&Said> {
+    /// The last message of the thread that has a record at or before that moment, or else the first one after it.
+    fn message_of_compaction(&self, session: &SessionKey, thread: &ThreadId, occurred_at: Timestamp) -> Option<&Said> {
         let of_thread = self
             .messages
             .values()
-            .filter(|said| said.session == *session && said.thread == compaction.thread);
+            .filter(|said| said.session == *session && said.thread == *thread);
         // Records of the same moment are in this order: those that end a message, then those that begin one.
         let records = of_thread.flat_map(|said| {
             let is_only_record = said.first_at == said.last_at;
@@ -144,8 +146,7 @@ impl Work {
                 ((said.last_at, is_only_record, said.row_id), said),
             ]
         });
-        let (before, after): (Vec<_>, Vec<_>) =
-            records.partition(|((recorded_at, ..), _)| *recorded_at <= compaction.occurred_at);
+        let (before, after): (Vec<_>, Vec<_>) = records.partition(|((recorded_at, ..), _)| *recorded_at <= occurred_at);
         let last = before.into_iter().max_by_key(|(order, _)| *order);
         let owner = last.or_else(|| after.into_iter().min_by_key(|(order, _)| *order));
         owner.map(|(_, said)| said)
@@ -161,20 +162,37 @@ impl Work {
         }
     }
 
+    /// Whether the message that a compaction belongs to passes. Without one, nothing is known of where it was.
+    fn owner_passes(&self, session: &SessionKey, thread: &ThreadId, occurred_at: Timestamp, filter: &Filter) -> bool {
+        match self.message_of_compaction(session, thread, occurred_at) {
+            Some(said) => said.passes(filter),
+            None => {
+                filter.sources.is_empty()
+                    && filter.models.is_empty()
+                    && is_chosen(&filter.branches, &None)
+                    && is_chosen(&filter.worktrees, &None)
+            }
+        }
+    }
+
+    /// Whether a compaction passes a filter, apart from its dates and projects.
+    pub fn compaction_passes(&self, session: &SessionKey, compaction: &SessionCompaction, filter: &Filter) -> bool {
+        let SessionCompaction {
+            thread, occurred_at, ..
+        } = compaction;
+        is_in_hours(*occurred_at, filter)
+            && is_chosen(&filter.threads, &self.kind(session, thread))
+            && self.owner_passes(session, thread, *occurred_at, filter)
+    }
+
     /// Whether anything involved in a finding passes a filter, apart from its dates and projects. `None` if nothing that
     /// is listed does, but not all is listed.
     pub fn passes(&self, finding: &Finding, filter: &Filter) -> Option<bool> {
         let message_passes = |involved: &Involved| match finding.evidence.rule() {
             Rule::LowCacheHit => self.messages[&involved.id].passes(filter),
-            Rule::ContextPressure => match self.message_of_compaction(&finding.session, involved) {
-                Some(said) => said.passes(filter),
-                None => {
-                    filter.sources.is_empty()
-                        && filter.models.is_empty()
-                        && is_chosen(&filter.branches, &None)
-                        && is_chosen(&filter.worktrees, &None)
-                }
-            },
+            Rule::ContextPressure => {
+                self.owner_passes(&finding.session, &involved.thread, involved.occurred_at, filter)
+            }
             _ => self.messages[&self.message_of_call[&involved.id]].passes(filter),
         };
         let passes = |involved: &Involved| {
