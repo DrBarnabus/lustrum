@@ -3,7 +3,7 @@ use std::{error::Error, time::Instant};
 use lustrum_app::navigation::Page;
 
 use crate::{
-    app::App,
+    app::{App, not_measured},
     measured::{Change, Kind},
     watched::What,
 };
@@ -58,6 +58,7 @@ async fn rotate(app: &mut App<'_>, dates: [&str; 3], samples: usize) -> Result<V
         let (other, choosing, opening) = match page {
             Page::Overview => (Page::Sessions, Kind::DatesOnOverview, Kind::OpeningSessions),
             Page::Sessions => (Page::Overview, Kind::DatesOnSessions, Kind::OpeningOverview),
+            Page::Live | Page::Tools | Page::Efficiency => return Err(not_measured(page)),
         };
         let clicked_at = app.choose_dates(dates).await?;
         changes.push(follow(app, clicked_at, page, choosing, dates).await?);

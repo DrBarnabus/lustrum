@@ -14,8 +14,8 @@ use crate::{
     data::{Chosen as Filtered, Data},
     filter_bar::{Condition, FilterBar},
     go_to::{Chosen, GoTo, Target},
-    navigation::{FocusFilter, GoBack, GoToAnything, GoToOverview, GoToSessions, KEY_CONTEXT, Navigation, Page},
-    pages::{OverviewPage, SessionPage, SessionsPage},
+    navigation::{FocusFilter, GoBack, GoToAnything, GoToPage, KEY_CONTEXT, Navigation, Page},
+    pages::{EfficiencyPage, LivePage, OverviewPage, SessionPage, SessionsPage, ToolsPage},
     status_item::StatusItem,
     timeline::{Timeline, with_keys_of},
     ui::{
@@ -25,9 +25,11 @@ use crate::{
 
 pub struct Frame {
     data: Data,
-    overview: AnyView,
-    overview_scroll: ScrollHandle,
+    overview: Scrolled,
+    live: Scrolled,
     sessions: AnyView,
+    tools: Scrolled,
+    efficiency: Scrolled,
     pub(crate) session: Option<Entity<SessionPage>>,
     status: Entity<StatusItem>,
     filter_bar: Entity<FilterBar>,
@@ -38,6 +40,20 @@ pub struct Frame {
     /// What had the focus when the session was opened.
     opened_from: Option<WeakFocusHandle>,
     _subscriptions: [Subscription; 4],
+}
+
+/// A page that `Page Up` and `Page Down` scroll from everywhere in the window.
+struct Scrolled {
+    view: AnyView,
+    scroll: ScrollHandle,
+}
+
+impl Scrolled {
+    fn new<V: Render>(data: &Data, cx: &mut App, page: impl FnOnce(Data, ScrollHandle, &mut Context<V>) -> V) -> Self {
+        let scroll = ScrollHandle::new();
+        let view = cx.new(|cx| page(data.clone(), scroll.clone(), cx)).into();
+        Self { view, scroll }
+    }
 }
 
 struct GoingTo {
@@ -68,16 +84,13 @@ impl Frame {
             }),
             cx.on_focus_lost(window, |frame, window, cx| frame.page_focus.focus(window, cx)),
         ];
-        let overview_scroll = ScrollHandle::new();
-        let overview = cx
-            .new(|cx| OverviewPage::new(data.clone(), overview_scroll.clone(), cx))
-            .into();
-        let sessions = cx.new(|cx| SessionsPage::new(data.clone(), cx)).into();
         Self {
+            overview: Scrolled::new(&data, cx, OverviewPage::new),
+            live: Scrolled::new(&data, cx, LivePage::new),
+            sessions: cx.new(|cx| SessionsPage::new(data.clone(), cx)).into(),
+            tools: Scrolled::new(&data, cx, ToolsPage::new),
+            efficiency: Scrolled::new(&data, cx, EfficiencyPage::new),
             data,
-            overview,
-            overview_scroll,
-            sessions,
             session: None,
             status,
             filter_bar,
@@ -95,7 +108,7 @@ impl Frame {
 
     #[cfg(test)]
     pub(crate) fn show_as_overview(&mut self, view: AnyView, cx: &mut Context<Self>) {
-        self.overview = view;
+        self.overview.view = view;
         cx.notify();
     }
 
@@ -247,7 +260,7 @@ impl Frame {
             icon: page.icon(page == current),
             is_current: page == current,
             hover_text: format!("Go to {}", page.name()).into(),
-            action: page.action(),
+            action: Box::new(GoToPage(page)),
             on_click: Box::new(cx.listener(move |frame, _, _, cx| frame.open_page(page, cx))),
         });
         div()
@@ -282,8 +295,11 @@ impl Frame {
             let content = div().flex_1().min_h_0();
             let area = area.aria_label(page.name()).child(self.filter_bar.clone());
             return area.child(match page {
-                Page::Overview => content.child(self.overview.clone()),
+                Page::Overview => content.child(self.overview.view.clone()),
+                Page::Live => content.child(self.live.view.clone()),
                 Page::Sessions => content.child(self.sessions.clone()),
+                Page::Tools => content.child(self.tools.view.clone()),
+                Page::Efficiency => content.child(self.efficiency.view.clone()),
             });
         };
         let area = area.aria_label("Session").child(session.clone());
@@ -302,12 +318,7 @@ impl Render for Frame {
             .size_full()
             .key_context(KEY_CONTEXT)
             .body()
-            .on_action(
-                cx.listener(|frame, _: &GoToOverview, window, cx| frame.open_page_by_key(Page::Overview, window, cx)),
-            )
-            .on_action(
-                cx.listener(|frame, _: &GoToSessions, window, cx| frame.open_page_by_key(Page::Sessions, window, cx)),
-            )
+            .on_action(cx.listener(|frame, GoToPage(page), window, cx| frame.open_page_by_key(*page, window, cx)))
             .on_action(cx.listener(|frame, _: &GoToAnything, window, cx| frame.toggle_go_to(window, cx)))
             .on_action(cx.listener(|frame, _: &FocusFilter, window, cx| frame.focus_filter(window, cx)))
             .on_action(cx.listener(|frame, _: &GoBack, window, cx| frame.go_back(window, cx)))
@@ -326,8 +337,11 @@ impl Render for Frame {
         // Out here, so that they also work from the navigation.
         match (&self.session, self.data.navigation.read(cx).page()) {
             (Some(session), _) => with_scroll_keys(session.read(cx).scroll(), frame),
-            (None, Page::Overview) => with_scroll_keys(&self.overview_scroll, frame),
+            (None, Page::Overview) => with_scroll_keys(&self.overview.scroll, frame),
+            (None, Page::Live) => with_scroll_keys(&self.live.scroll, frame),
             (None, Page::Sessions) => frame,
+            (None, Page::Tools) => with_scroll_keys(&self.tools.scroll, frame),
+            (None, Page::Efficiency) => with_scroll_keys(&self.efficiency.scroll, frame),
         }
     }
 }

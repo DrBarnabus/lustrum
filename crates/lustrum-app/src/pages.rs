@@ -4,11 +4,17 @@
 //! [`Button::track_focus`](crate::ui::Button::track_focus). The focus can't return from the session to any other,
 //! because the page isn't drawn in the meantime.
 
+mod efficiency;
+mod live;
 mod overview;
 mod session;
 mod sessions;
+mod tools;
 
+pub use efficiency::EfficiencyPage;
+pub use live::LivePage;
 pub use overview::OverviewPage;
 pub(crate) use overview::bind_keys;
 pub use session::SessionPage;
 pub use sessions::SessionsPage;
+pub use tools::ToolsPage;

@@ -62,6 +62,23 @@ async fn each_page_has_a_shortcut_that_works_from_anywhere(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+async fn a_page_that_is_still_empty_is_led_to_by_nothing(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    for key in ["2", "4", "5"] {
+        app.press_with_main_modifier(key);
+        assert_eq!(app.shown_page(), "Overview");
+    }
+
+    for page in [Page::Live, Page::Tools, Page::Efficiency] {
+        let navigation = app.navigation();
+        navigation.update(&mut app.cx, |navigation, cx| navigation.open_page(page, cx));
+        app.draw();
+        assert_eq!(app.shown_page(), page.name());
+        assert_eq!(app.names_of(Role::Tab, |_| true), ["Overview", "Sessions"]);
+    }
+}
+
+#[gpui_kit::test]
 async fn a_session_leads_back_to_the_page_that_it_was_opened_from(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     for (key, page) in [("1", "Overview"), ("3", "Sessions")] {

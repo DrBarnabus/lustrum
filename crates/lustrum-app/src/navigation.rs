@@ -3,7 +3,11 @@ use lustrum_model::{Direction, SessionColumn, SessionKey};
 
 use crate::ui::Icon;
 
-actions!(lustrum, [GoToOverview, GoToSessions, GoBack, GoToAnything, FocusFilter]);
+actions!(lustrum, [GoBack, GoToAnything, FocusFilter]);
+
+#[derive(Debug, Clone, PartialEq, Eq, Action)]
+#[action(namespace = lustrum, no_json)]
+pub struct GoToPage(pub Page);
 
 /// `Cmd` on macOS, `Ctrl` everywhere else.
 macro_rules! main_modifier {
@@ -22,19 +26,21 @@ pub(crate) const KEY_CONTEXT: &str = "Frame";
 
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new(main_modifier!("1"), GoToOverview, None),
-        KeyBinding::new(main_modifier!("3"), GoToSessions, None),
+        KeyBinding::new(main_modifier!("1"), GoToPage(Page::Overview), None),
+        KeyBinding::new(main_modifier!("3"), GoToPage(Page::Sessions), None),
         KeyBinding::new(main_modifier!("k"), GoToAnything, None),
         KeyBinding::new(main_modifier!("f"), FocusFilter, None),
         KeyBinding::new("escape", GoBack, Some(KEY_CONTEXT)),
     ]);
 }
 
-/// The pages that the navigation leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Overview,
+    Live,
     Sessions,
+    Tools,
+    Efficiency,
 }
 
 impl Page {
@@ -43,7 +49,10 @@ impl Page {
     pub fn name(self) -> SharedString {
         match self {
             Self::Overview => "Overview".into(),
+            Self::Live => "Live".into(),
             Self::Sessions => "Sessions".into(),
+            Self::Tools => "Tools".into(),
+            Self::Efficiency => "Efficiency".into(),
         }
     }
 
@@ -52,15 +61,14 @@ impl Page {
         match (self, is_current) {
             (Self::Overview, false) => Icon::Overview,
             (Self::Overview, true) => Icon::OverviewStrong,
+            (Self::Live, false) => Icon::Live,
+            (Self::Live, true) => Icon::LiveStrong,
             (Self::Sessions, false) => Icon::Sessions,
             (Self::Sessions, true) => Icon::SessionsStrong,
-        }
-    }
-
-    pub(crate) fn action(self) -> Box<dyn Action> {
-        match self {
-            Self::Overview => Box::new(GoToOverview),
-            Self::Sessions => Box::new(GoToSessions),
+            (Self::Tools, false) => Icon::Tools,
+            (Self::Tools, true) => Icon::ToolsStrong,
+            (Self::Efficiency, false) => Icon::Efficiency,
+            (Self::Efficiency, true) => Icon::EfficiencyStrong,
         }
     }
 }

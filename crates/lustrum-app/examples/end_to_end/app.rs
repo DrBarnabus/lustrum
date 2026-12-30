@@ -88,6 +88,7 @@ impl App<'_> {
         let sessions = match answered.page {
             Page::Overview => format!("Sessions: {}", exact_count(answered.sessions)),
             Page::Sessions => counted(answered.sessions, "session"),
+            page @ (Page::Live | Page::Tools | Page::Efficiency) => return Err(not_measured(page)),
         };
         // What it is compared with can follow.
         if self.find(|name| name.split(". ").next() == Some(&sessions))?.is_none() {
@@ -158,4 +159,8 @@ impl App<'_> {
 fn has_size(window: &Window, size: Size<Pixels>) -> bool {
     let shown = window.viewport_size();
     (shown.width - size.width).abs() < px(1.) && (shown.height - size.height).abs() < px(1.)
+}
+
+pub fn not_measured(page: Page) -> Box<dyn Error> {
+    format!("{} isn't measured", page.name()).into()
 }
