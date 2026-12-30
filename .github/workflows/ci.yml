@@ -19,8 +19,40 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  passed:
+    name: Look for an earlier pass
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.look.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Only `main` saves the caches, so a commit that has passed still runs if one is missing or a dependency has changed.
+      - id: look
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          passes=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq length) || passes=0
+          cached=$(gh cache list --ref refs/heads/main --key v0-rust- --limit 100 --json key --jq '[.[].key | split("-")[2]] | unique | length') || cached=0
+          changes=$(git diff "$BEFORE" "$GITHUB_SHA" -- Cargo.lock rust-toolchain.toml) || changes="+version unknown"
+          if [[ $passes == 1 && $cached == 3 ]] && ! grep -qE '^[+-](name|version|channel) ' <<<"$changes"; then
+            echo "skip=true" | tee -a "$GITHUB_OUTPUT"
+          fi
+
   check:
     name: ${{ matrix.name }}
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.skip != 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
