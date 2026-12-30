@@ -46,15 +46,19 @@ impl Roving {
             let is_focused = self.handles.get(row).is_some_and(|handle| handle.is_focused(window));
             is_focused && !rows.contains(row)
         });
+        let heir = gone.and_then(|at| {
+            let neighbour = neighbour_left(&self.order, at, |row| rows.contains(row));
+            let neighbour = neighbour.and_then(|at| self.order.get(at)).cloned();
+            neighbour.or_else(|| rows.get(at).or_else(|| rows.last()).cloned())
+        });
         self.order = rows.to_vec();
         self.handles.retain(|row, _| rows.contains(row));
         for row in rows {
             self.handles.entry(row.clone()).or_insert_with(|| cx.focus_handle());
         }
-        let heir = gone.and_then(|at| rows.get(at).or_else(|| rows.last()));
-        if let Some((row, handle)) = heir.and_then(|row| Some((row, self.handles.get(row)?))) {
+        if let Some((row, handle)) = heir.and_then(|row| Some((row.clone(), self.handles.get(&row)?))) {
             handle.focus(window, cx);
-            self.current = Some(row.clone());
+            self.current = Some(row);
             window.on_next_frame(|window, _| window.refresh());
         }
         let focused = self.handles.iter().find(|(_, handle)| handle.is_focused(window));
@@ -112,5 +116,26 @@ impl Roving {
             cx.notify();
         });
         handle.focus(window, cx);
+    }
+}
+
+/// Where the nearest row is that is still there once the one at `at` has gone, first below it and then above.
+fn neighbour_left<T>(rows: &[T], at: usize, is_left: impl Fn(&T) -> bool) -> Option<usize> {
+    let (above, below) = rows.split_at_checked(at)?;
+    let below = below.iter().position(&is_left).map(|down| at + down);
+    below.or_else(|| above.iter().rposition(is_left))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_neighbour_is_the_next_one_that_is_left_or_else_the_one_before() {
+        let left = |rows: &str, at| neighbour_left(&['a', 'b', 'c', 'd'], at, |row| rows.contains(*row));
+        assert_eq!(left("abd", 2), Some(3));
+        assert_eq!(left("ab", 2), Some(1));
+        assert_eq!(left("abcd", 2), Some(2));
+        assert_eq!(left("", 2), None);
     }
 }
