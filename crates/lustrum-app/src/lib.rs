@@ -20,6 +20,7 @@ mod status_item;
 #[cfg(test)]
 mod test_app;
 pub mod timeline;
+mod tool_rows;
 mod ui;
 pub mod window;
 mod wording;

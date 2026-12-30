@@ -4,10 +4,8 @@ use gpui_kit::{
     App, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString, StatefulInteractiveElement,
     Styled, TestSupportExt, div, px,
 };
-use lustrum_format::{duration, exact_count, exact_duration, exact_size, one_line, percentage, size as short_size};
-use lustrum_model::{
-    Cost, Evidence, Finding, Involved, SessionDetail, ThreadDetail, ThreadId, Tool, ToolCallDetail, ToolRow,
-};
+use lustrum_format::{duration, exact_count, exact_duration, one_line, percentage};
+use lustrum_model::{Cost, Evidence, Finding, Involved, SessionDetail, ThreadDetail, ThreadId, ToolCallDetail};
 
 use super::{
     SessionPage, Shown, findings, said,
@@ -16,6 +14,7 @@ use super::{
 };
 use crate::{
     timeline::{Selection, colour_of, type_name},
+    tool_rows,
     ui::{ActiveColours, Column, Link, LinkList, Row, Table, TextStyles, Tone},
     wording::exact_cost,
 };
@@ -28,23 +27,13 @@ thread_local! {
 const LEAST_WIDTH_OF_TOOLS: f32 = 474.;
 const MOST_WIDTH_OF_TOOLS: f32 = 640.;
 const OF_PRICED_PART: &str = "of the priced part only";
-const MAY_INCLUDE_WAITING: &str = "May include waiting for permission or for earlier calls";
 const SUBAGENTS_WIDTH: f32 = 310.;
 const GROUPED_SUBAGENTS_WIDTH: f32 = 350.;
 const LEAST_WIDTH_OF_FINDINGS: f32 = 244.;
 
 pub fn tools(shown: &Shown, page: &SessionPage, cx: &App) -> impl IntoElement + use<> {
-    let columns = [
-        Column::text("Tool"),
-        Column::number("Calls", px(53.)),
-        Column::number("Failed", px(54.)),
-        Column::number("p50", px(58.)),
-        Column::number("p95", px(58.)),
-        Column::number("Total time", px(77.)),
-        Column::number("Results", px(62.)),
-    ];
-    let rows = shown.detail.tools.iter().map(tool_row);
-    let table = Table::new("tools", "Tools", columns, &page.scroll).rows(rows);
+    let rows = shown.detail.tools.iter().map(tool_rows::row);
+    let table = Table::new("tools", "Tools", tool_rows::columns(), &page.scroll).rows(rows);
     let none = shown.detail.tools.is_empty().then_some("No tool calls");
     section(px(LEAST_WIDTH_OF_TOOLS), table, none, cx)
         .flex_grow(1.)
@@ -58,69 +47,6 @@ fn section(width: gpui_kit::Pixels, table: Table, none: Option<&'static str>, cx
         .w(width)
         .child(table)
         .children(none.map(|none| said(none).text_color(cx.colours().quiet_text)))
-}
-
-fn tool_row(row: &ToolRow) -> Row {
-    let totals = row.totals;
-    let failed = if totals.failed > 0 { Tone::Failed } else { Tone::Quiet };
-    let time =
-        |of: fn(lustrum_model::ToolTime) -> u64| totals.time.map_or_else(|| "-".to_owned(), |time| duration(of(time)));
-    let is_waiting_counted = totals
-        .time
-        .is_some_and(|time| time.exactly_timed_calls < totals.succeeded + totals.failed);
-    let mark = if is_waiting_counted { "*" } else { "" };
-    let results = totals.results.map(|results| results.total_bytes);
-    let cells = [
-        (tool_name(&row.tool), Tone::Plain),
-        (exact_count(totals.calls), Tone::Plain),
-        (exact_count(totals.failed), failed),
-        (format!("{}{mark}", time(|time| time.p50_ms)), Tone::Plain),
-        (format!("{}{mark}", time(|time| time.p95_ms)), Tone::Plain),
-        (format!("{}{mark}", time(|time| time.total_ms)), Tone::Plain),
-        (results.map_or_else(|| "-".to_owned(), short_size), Tone::Plain),
-    ];
-    let mut details = vec![
-        ("Calls", exact_count(totals.calls)),
-        ("Failed", exact_count(totals.failed)),
-    ];
-    if totals.denied > 0 {
-        details.push(("Denied", exact_count(totals.denied)));
-    }
-    match totals.time {
-        Some(time) => details.extend([
-            ("p50", exact_duration(time.p50_ms)),
-            ("p95", exact_duration(time.p95_ms)),
-            ("Total time", exact_duration(time.total_ms)),
-        ]),
-        None => details.push(("Time", "No call ran and finished".to_owned())),
-    }
-    if let Some(bytes) = results {
-        details.push(("Results", exact_size(bytes)));
-    }
-    if row.tool.mcp_server.is_some() {
-        details.push(("Full name", one_line(&row.tool.name).into_owned()));
-    }
-    if is_waiting_counted {
-        details.push(("*", MAY_INCLUDE_WAITING.to_owned()));
-    }
-    let mut element = Row::new(SharedString::from(format!("tool {}", row.tool.name)), cells).details(details);
-    if totals.denied > 0 {
-        element = element.spoken(format!("Denied: {}", exact_count(totals.denied)));
-    }
-    if is_waiting_counted {
-        element = element.spoken(format!("* {MAY_INCLUDE_WAITING}"));
-    }
-    element
-}
-
-/// The tool before its server, because names are cut at their end.
-fn tool_name(tool: &Tool) -> String {
-    let server = tool.mcp_server.as_deref();
-    let within = server.and_then(|server| {
-        let name = tool.name.strip_prefix("mcp__")?.strip_prefix(server)?;
-        Some(format!("{} · {server}", name.strip_prefix("__")?))
-    });
-    one_line(&within.unwrap_or_else(|| tool.name.clone())).into_owned()
 }
 
 pub fn subagent_table(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionPage>) -> impl IntoElement + use<> {
