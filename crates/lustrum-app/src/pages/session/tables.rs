@@ -224,10 +224,8 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
         .first
         .iter()
         .enumerate()
-        .filter_map(|(place, finding)| {
-            let first = finding.involved.first()?;
+        .map(|(place, finding)| {
             let rule = finding.evidence.rule();
-            let id = format!("{} {:?} {}", rule.name(), first.thread, first.id);
             let timeline = shown.timeline.clone();
             let words = findings::words(finding, &**session, &shown.zone);
             let session_shown = Arc::clone(session);
@@ -237,8 +235,8 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
                     page.show_in_timeline(selection, &timeline, cx);
                 }
             });
-            Some(Link::new(
-                SharedString::from(id),
+            Link::new(
+                SharedString::from(findings::identity(finding)),
                 words.title,
                 words.detail,
                 match words.path {
@@ -246,7 +244,7 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
                     None => rule.description().to_owned(),
                 },
                 show,
-            ))
+            )
         })
         .collect();
     let omitted = found.total.saturating_sub(found.first.len() as u64);

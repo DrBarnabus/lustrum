@@ -34,6 +34,25 @@ impl AboutSession for SessionDetail {
     }
 }
 
+/// The same for as long as it is the same finding, however many calls or messages it has by now. Which ones it lists can
+/// change with their number.
+pub fn identity(finding: &Finding) -> String {
+    let first = || finding.involved.first().map(|first| first.id.as_str());
+    let tells_apart = match &finding.evidence {
+        Evidence::LowCacheHit { .. } | Evidence::ContextPressure { .. } => [None, None],
+        Evidence::OversizedResult { tool, .. } => [Some(tool.as_str()), None],
+        Evidence::SlowTool { tool, descriptor, .. } => [Some(tool.as_str()), descriptor.as_deref()],
+        // These list the first ones, and a thread can have several with the same tool or file.
+        Evidence::RepeatedFailure { .. } | Evidence::RepeatedRead { .. } => [first(), None],
+    };
+    let Finding { session, thread, .. } = finding;
+    let rule = finding.evidence.rule().name();
+    format!(
+        "{rule} {} {} {thread:?} {tells_apart:?}",
+        session.agent_type, session.id
+    )
+}
+
 pub struct Words {
     pub title: String,
     pub detail: String,
@@ -213,7 +232,7 @@ fn when(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> Strin
 
 #[cfg(test)]
 mod tests {
-    use lustrum_model::SessionKey;
+    use lustrum_model::{Involved, SessionKey};
 
     use super::*;
 
@@ -234,24 +253,33 @@ mod tests {
         }
     }
 
+    fn finding(evidence: Evidence) -> Finding {
+        let is_of_whole_session = matches!(evidence, Evidence::ContextPressure { .. });
+        Finding {
+            session: SessionKey {
+                agent_type: "claude-code".to_owned(),
+                id: "a-session".to_owned(),
+            },
+            thread: (!is_of_whole_session).then_some(ThreadId::Main),
+            evidence,
+            first_at: 1_797_948_000_000,
+            last_at: 1_797_948_060_000,
+            involved: Vec::new(),
+            avoidable_nanodollars: None,
+        }
+    }
+
     #[test]
     fn a_finding_is_said_with_what_is_known_of_its_session() {
         let said = |tool: &str, thread: ThreadId| {
+            let evidence = Evidence::RepeatedFailure {
+                tool: tool.to_owned(),
+                descriptor: Some("cargo test".to_owned()),
+                failures: 3,
+            };
             let finding = Finding {
-                session: SessionKey {
-                    agent_type: "claude-code".to_owned(),
-                    id: "a-session".to_owned(),
-                },
                 thread: Some(thread),
-                evidence: Evidence::RepeatedFailure {
-                    tool: tool.to_owned(),
-                    descriptor: Some("cargo test".to_owned()),
-                    failures: 3,
-                },
-                first_at: 1_797_948_000_000,
-                last_at: 1_797_948_060_000,
-                involved: Vec::new(),
-                avoidable_nanodollars: None,
+                ..finding(evidence)
             };
             let words = words(&finding, &OfMany, &TimeZone::UTC);
             [words.title, words.detail]
@@ -270,5 +298,42 @@ mod tests {
                 "Subagent, 22 Dec 14:00 to 22 Dec 14:01"
             ]
         );
+    }
+
+    #[test]
+    fn a_finding_is_the_same_one_whatever_its_numbers_are() {
+        let involving = |ids: &[&str], evidence| Finding {
+            involved: ids
+                .iter()
+                .map(|id| Involved {
+                    thread: ThreadId::Main,
+                    id: (*id).to_owned(),
+                    occurred_at: 1_797_948_000_000,
+                })
+                .collect(),
+            ..finding(evidence)
+        };
+        let slow = |calls, descriptor: &str| Evidence::SlowTool {
+            tool: "Bash".to_owned(),
+            descriptor: Some(descriptor.to_owned()),
+            calls,
+            longest_ms: calls * 130_000,
+            total_ms: calls * 130_000,
+        };
+        let failed = |failures| Evidence::RepeatedFailure {
+            tool: "Bash".to_owned(),
+            descriptor: Some("cargo test".to_owned()),
+            failures,
+        };
+
+        // A finding of many calls only lists those that weigh most.
+        let few = identity(&involving(&["a", "b"], slow(2, "cargo build")));
+        assert_eq!(few, identity(&involving(&["b", "c"], slow(3, "cargo build"))));
+        assert_ne!(few, identity(&involving(&["a", "b"], slow(2, "cargo test"))));
+
+        let row = identity(&involving(&["a", "b", "c"], failed(3)));
+        assert_eq!(row, identity(&involving(&["a", "b", "c", "d"], failed(4))));
+        assert_ne!(row, identity(&involving(&["e", "f", "g"], failed(3))));
+        assert_ne!(few, row);
     }
 }
