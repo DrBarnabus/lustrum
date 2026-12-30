@@ -97,7 +97,7 @@ impl Figure for SessionsAtOnce {
         let grid = Grid::new(canvas, LEFT, TOP..FOOT, &numbers);
         let mut picture = Picture {
             shapes: grid.shapes,
-            places: Vec::new(),
+            ..Picture::default()
         };
         let room = canvas.physical(grid.left)..canvas.physical_width();
         let bands = Bands::new(room, self.peaks.len(), SHARE_OF_BAR, canvas.physical(WIDEST_BAR));

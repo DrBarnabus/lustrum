@@ -2,6 +2,7 @@
 
 mod bands;
 mod calendar;
+mod calls;
 mod cost;
 mod details;
 mod groups;
@@ -25,6 +26,7 @@ use lustrum_model::Filter;
 
 use crate::data::Slice;
 
+pub use calls::{Calls, CallsOverTime};
 pub use cost::CostOverTime;
 pub(crate) use cost::sum as sum_of;
 pub(crate) use groups::names_of;

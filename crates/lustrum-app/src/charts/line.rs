@@ -411,7 +411,7 @@ impl Figure for LineOverTime {
 
         let mut picture = Picture {
             shapes: grid.shapes,
-            places: Vec::new(),
+            ..Picture::default()
         };
         let placed: Vec<_> = (0..self.points.len()).map(place).collect();
         let colour = canvas.colours.slate;
