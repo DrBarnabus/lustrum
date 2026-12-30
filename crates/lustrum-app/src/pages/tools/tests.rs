@@ -78,6 +78,7 @@ struct Made {
     commands_in_all: Option<u64>,
     /// How many there are of each list before those that it always has.
     new_calls: u64,
+    results_without_size: u64,
 }
 
 impl Default for Made {
@@ -98,6 +99,7 @@ impl Default for Made {
             ],
             commands_in_all: None,
             new_calls: 0,
+            results_without_size: 2,
         }
     }
 }
@@ -163,7 +165,7 @@ impl Made {
             starts_at: zone.to_timestamp(day.at(0, 0, 0, 0)).unwrap().as_millisecond(),
             totals: on_the_last_day(place),
         });
-        let mut calls = calls(request, &totals);
+        let mut calls = calls(request, &totals, self.results_without_size);
         if let Some(first) = calls.first.first().cloned() {
             let new = (1..=self.new_calls).rev().map(|number| ListedCall {
                 id: format!("new-{number}"),
@@ -207,13 +209,13 @@ fn a_month() -> Period {
 const START: Timestamp = made_up::AFTERNOON;
 
 /// Every third is of a subagent, every fourth had no exact start, and every fifth that needn't have failed did.
-fn calls(request: &ToolRequest, totals: &ToolTotals) -> FirstOf<ListedCall> {
+fn calls(request: &ToolRequest, totals: &ToolTotals, results_without_size: u64) -> FirstOf<ListedCall> {
     let finished = totals.succeeded + totals.failed;
     let total = match request.calls {
         CallList::Slowest => finished,
         CallList::Failed => totals.failed,
         CallList::Denied => totals.denied,
-        CallList::LargestResults => finished.saturating_sub(2),
+        CallList::LargestResults => finished.saturating_sub(results_without_size),
     };
     let call = |place: u64| {
         let outcome = match request.calls {
@@ -589,6 +591,33 @@ async fn a_tool_that_no_report_had_is_named_as_its_opening_says(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+async fn the_table_says_what_a_tool_is_even_if_its_numbers_came_first(cx: &mut TestAppContext) {
+    let made = Made::default();
+    let mut app = App::open(cx).await;
+    resize(&mut app, 1360.);
+    let shell = tool_called("Bash");
+    open_with(
+        &mut app,
+        ToolsOpening::Tool(Tool {
+            kind: ToolKind::Other,
+            ..shell
+        }),
+    );
+    let asked = app
+        .service
+        .take(|request| matches!(request, Request::Tool(_)))
+        .remove(0);
+    let Request::Tool(request) = &asked.request else {
+        unreachable!()
+    };
+    let detail = made.detail(request);
+    asked.answer(Answer::Tool(Box::new(detail)), as_of(0));
+    app.draw();
+    serve(&mut app, &made);
+    assert_eq!(rows_of(&mut app, "descriptors")[3], "No command recorded");
+}
+
+#[gpui_kit::test]
 async fn without_any_tool_the_page_offers_other_dates(cx: &mut TestAppContext) {
     let nothing = Made {
         tools: Vec::new(),
@@ -618,8 +647,15 @@ async fn a_descriptor_narrows_the_trend_and_the_calls_and_the_name_leads_back(cx
         rows_of(&mut app, "descriptors"),
         ["cargo test", "Command not known", "git push", "No command recorded"]
     );
+    assert!(
+        find(&mut app, "The first 4 of 4").is_none(),
+        "none is missing from the list"
+    );
+    let name = |app: &mut App| app.cx.update(|window, _| window.find("tool-name").bounds().center());
+    let name_of_whole = name(&mut app);
     click(&mut app, "cargo test. Calls");
     let asked = serve(&mut app, &Made::default());
+    assert_eq!(name(&mut app), name_of_whole);
     assert_eq!(asked[0].descriptor, DescriptorChoice::Only("cargo test".to_owned()));
     assert_eq!(selected(&mut app), ["Bash", "cargo test"]);
     assert_eq!(headings(&mut app), ["cargo test", "Per day", "Calls"]);
@@ -632,6 +668,46 @@ async fn a_descriptor_narrows_the_trend_and_the_calls_and_the_name_leads_back(cx
     assert_eq!(asked[0].descriptor, DescriptorChoice::Any);
     assert_eq!(app.focused().as_deref(), Some("Bash"), "the focus stays on the name");
     assert_eq!(selected(&mut app), ["Bash"]);
+}
+
+#[gpui_kit::test]
+async fn a_descriptor_stays_chosen_in_its_list_until_the_next_tool_has_an_answer(cx: &mut TestAppContext) {
+    let made = Made::default();
+    let mut app = open(&made, cx).await;
+    click(&mut app, "cargo test. Calls");
+    serve(&mut app, &made);
+    let of_another_shell = ToolsOpening::Descriptor {
+        tool: row("PowerShell", ToolKind::Shell, ToolTotals::ZERO).tool,
+        descriptor: Some("git push".to_owned()),
+    };
+    open_with(&mut app, of_another_shell);
+    assert_eq!(headings(&mut app)[0], "cargo test");
+    assert_eq!(selected(&mut app), ["cargo test"]);
+}
+
+#[gpui_kit::test]
+async fn the_colour_of_failures_is_explained_above_the_bars_that_have_any(cx: &mut TestAppContext) {
+    let mut app = open(&Made::default(), cx).await;
+    let is_explained = |app: &mut App| {
+        app.cx.update(|window, cx| {
+            let headings = window.find_all_by_role(Role::Heading);
+            let line = headings.iter().find(|heading| heading.label() == Some("Per day"));
+            let line = line.unwrap().bounds();
+            let (scale, colour) = (window.scale_factor(), cx.colours().failure_mark);
+            window.painted_quads().iter().any(|quad| {
+                let middle = px((quad.bounds.origin.y.0 + quad.bounds.size.height.0 / 2.) / scale);
+                quad.background == colour.into() && middle > line.top() && middle < line.bottom()
+            })
+        })
+    };
+    assert!(is_explained(&mut app));
+    click(&mut app, "Read. ");
+    serve(&mut app, &Made::default());
+    assert!(!is_explained(&mut app));
+    click(&mut app, "Bash. ");
+    serve(&mut app, &Made::default());
+    click(&mut app, "p95 time");
+    assert!(!is_explained(&mut app));
 }
 
 #[gpui_kit::test]
@@ -740,6 +816,10 @@ async fn all_descriptors_open_in_place_and_stay_open(cx: &mut TestAppContext) {
     app.draw();
     assert!(is_in_view(&mut app, "Show all 44"));
 
+    app.press("enter");
+    renew(&mut app, &Made::with_commands(5), 2);
+    assert_eq!(rows_of(&mut app, "descriptors").len(), 5, "there is nothing to fold");
+
     click(&mut app, "Read. ");
     serve(&mut app, &Made::with_commands(44));
     assert!(
@@ -766,6 +846,7 @@ async fn a_chosen_descriptor_is_listed_wherever_it_is(cx: &mut TestAppContext) {
 async fn of_more_than_a_hundred_descriptors_and_calls_the_page_says_how_many_there_are(cx: &mut TestAppContext) {
     let made = Made::with_commands(1729);
     let mut app = open(&made, cx).await;
+    assert!(find(&mut app, "The first 100 of 1,729").is_none(), "only 8 are listed");
     click(&mut app, "Show the first 100 of 1,729");
     let rows = rows_of(&mut app, "descriptors");
     assert_eq!((rows.len(), rows[100].as_str()), (101, "Show fewer"));
@@ -823,6 +904,8 @@ async fn the_lists_add_up_to_the_totals_and_say_of_each_call_only_what_is_true(c
         app.draw();
         assert_eq!(serve(&mut app, &Made::default())[0].calls, asked_for);
         assert!(find(&mut app, count).is_some(), "{list}");
+        let is_result = asked_for == CallList::LargestResults;
+        assert_eq!(find(&mut app, "The sizes of ").is_some(), is_result, "{list}");
         let first = names(&mut app).remove(0);
         match asked_for {
             CallList::Failed => assert!(first.ends_with("trees. Time: 5m 0s. Main thread"), "{first}"),
@@ -836,6 +919,52 @@ async fn the_lists_add_up_to_the_totals_and_say_of_each_call_only_what_is_true(c
     serve(&mut app, &Made::default());
     assert!(find(&mut app, "No size of a result is known").is_some());
     assert!(find(&mut app, "No call ran and finished, so there are no times").is_some());
+    assert!(find(&mut app, "0 calls").is_none());
+}
+
+#[gpui_kit::test]
+async fn only_sizes_that_arent_known_are_said_to_be_missing(cx: &mut TestAppContext) {
+    let all_known = Made {
+        results_without_size: 0,
+        ..Made::default()
+    };
+    let mut app = open(&all_known, cx).await;
+    app.click("Largest results");
+    let none_known = Made {
+        results_without_size: 190,
+        ..Made::default()
+    };
+    for (changed_at, made, are_all_missing) in [(1, all_known, false), (2, none_known, true)] {
+        serve(&mut app, &made);
+        renew(&mut app, &made, changed_at);
+        assert_eq!(
+            find(&mut app, "No size of a result is known").is_some(),
+            are_all_missing
+        );
+        assert!(find(&mut app, "The size").is_none());
+    }
+}
+
+#[gpui_kit::test]
+async fn a_tool_without_failures_says_nothing_of_them(cx: &mut TestAppContext) {
+    let mut app = open(&Made::default(), cx).await;
+    let totals = |app: &mut App| {
+        app.names_of(Role::Label, |label| {
+            format!("{:?}", label.path()).contains("\"totals\"")
+        })
+    };
+    assert_eq!(totals(&mut app), ["200 calls, 40 failed, 10 denied"]);
+    click(&mut app, "Read. ");
+    serve(&mut app, &Made::default());
+    assert_eq!(totals(&mut app), ["50 calls"]);
+    let cells_of_each = |app: &mut App| {
+        let cells = app.names_of(Role::Cell, |cell| format!("{:?}", cell.path()).contains("\"calls\""));
+        cells.len() / rows_of(app, "calls").len()
+    };
+    let without_failures = cells_of_each(&mut app);
+    click(&mut app, "browser_network_requests");
+    serve(&mut app, &Made::default());
+    assert_eq!(cells_of_each(&mut app), without_failures + 1);
 }
 
 #[gpui_kit::test]
@@ -1439,6 +1568,16 @@ async fn new_tools_move_nothing_that_is_read_below_them(cx: &mut TestAppContext)
     scroll(&mut app, "calls", 700.);
     let before = top_and_bottom(&mut app, "22 Dec, 14:20. ");
     renew(&mut app, &more, 3);
+    assert_eq!(top_and_bottom(&mut app, "22 Dec, 14:20. "), before);
+}
+
+#[gpui_kit::test]
+async fn calls_stay_where_they_are_when_the_list_above_them_has_to_fold(cx: &mut TestAppContext) {
+    let mut app = open(&Made::with_commands(9), cx).await;
+    scroll(&mut app, "calls", 700.);
+    let before = top_and_bottom(&mut app, "22 Dec, 14:20. ");
+    renew(&mut app, &Made::with_commands(11), 1);
+    assert_eq!(rows_of(&mut app, "descriptors")[7..], ["command 7", "Show all 11"]);
     assert_eq!(top_and_bottom(&mut app, "22 Dec, 14:20. "), before);
 }
 
