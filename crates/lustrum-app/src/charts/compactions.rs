@@ -24,9 +24,9 @@ use crate::{
     wording::UNTITLED,
 };
 
-const FILLED: f32 = 8.0;
-const HOLLOW: f32 = 9.0;
-const WIDTH_OF_HOLLOW: f32 = 1.6;
+pub(super) const FILLED: f32 = 8.0;
+pub(super) const HOLLOW: f32 = 9.0;
+pub(super) const WIDTH_OF_HOLLOW: f32 = 1.6;
 const REACH: f32 = 12.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

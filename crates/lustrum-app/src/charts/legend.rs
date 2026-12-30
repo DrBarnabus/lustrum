@@ -6,6 +6,7 @@ use gpui_kit::{
 
 use super::{
     ActivityByHour, Chart, Clicked, CostOverTime, FirstMark, LEGEND_CONTEXT, LastMark, MarkAfter, MarkBefore,
+    compactions::{FILLED, HOLLOW, WIDTH_OF_HOLLOW},
     cost::Entry,
 };
 use crate::ui::{
@@ -132,4 +133,38 @@ pub fn heatmap_legend(chart: &Entity<Chart<ActivityByHour>>, cx: &App) -> impl I
         .when_some(most, |legend, most| {
             legend.child(div().ml(px(4.)).tabular_figures().child(most))
         })
+}
+
+pub fn failed_legend(cx: &App) -> impl IntoElement + use<> {
+    entry(square(cx.colours().failure_mark), "Failed").text_color(cx.colours().text)
+}
+
+pub fn compactions_legend(cx: &App) -> impl IntoElement + use<> {
+    let colours = cx.colours();
+    let filled = div().flex_none().size(px(FILLED)).rounded_full().bg(colours.slate);
+    let hollow = div()
+        .flex_none()
+        .size(px(HOLLOW))
+        .rounded_full()
+        .border(px(WIDTH_OF_HOLLOW))
+        .border_color(colours.slate);
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(10.))
+        .text_color(colours.quiet_text)
+        .child(entry(filled, "Main thread"))
+        .child(entry(hollow, "Subagent"))
+}
+
+fn entry(sign: Div, name: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .label()
+        .whitespace_nowrap()
+        .child(sign)
+        .child(name)
 }

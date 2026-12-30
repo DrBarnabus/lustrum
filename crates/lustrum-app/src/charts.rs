@@ -33,7 +33,7 @@ pub use cost::CostOverTime;
 pub(crate) use cost::sum as sum_of;
 pub(crate) use groups::names_of;
 pub use heatmap::ActivityByHour;
-pub use legend::{cost_legend, heatmap_legend};
+pub use legend::{compactions_legend, cost_legend, failed_legend, heatmap_legend};
 pub use line::{LineOverTime, Share, TimedCalls};
 pub use sessions::SessionsAtOnce;
 pub use trend::TimeFrame;
