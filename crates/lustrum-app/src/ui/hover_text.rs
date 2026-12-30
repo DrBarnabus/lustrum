@@ -1,6 +1,7 @@
 use gpui_kit::{
     Action, AnyView, App, AppContext, Empty, InteractiveElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, TextLayout, Window, component::tooltip::Tooltip, div, px,
+    StatefulInteractiveElement, Styled, TestSupportExt, TextLayout, Window, base::TestTextExt,
+    component::tooltip::Tooltip, div, px,
 };
 
 use super::{ActiveColours, TextStyles};
@@ -69,13 +70,14 @@ pub fn hover_details(
     cx: &mut App,
 ) -> AnyView {
     let content = move |_: &mut Window, cx: &mut App| {
-        let labels = values.iter().map(|(label, _)| div().child(label.clone()));
-        let texts = values.iter().map(|(_, value)| div().child(value.clone()));
+        let text = |text: &SharedString| div().child(text.clone()).test_text(text.clone());
+        let labels = values.iter().map(|(label, _)| text(label));
+        let texts = values.iter().map(|(_, value)| text(value));
         div()
             .flex()
             .flex_col()
             .max_w(px(420.))
-            .child(div().strong().child(title.clone()))
+            .child(div().strong().child(title.clone()).test_text(title.clone()))
             .child(
                 div()
                     .flex()

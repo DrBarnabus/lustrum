@@ -7,8 +7,9 @@ use gpui_kit::{
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{
-    Cost, Evidence, Finding, FirstOf, Involved, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, SessionDetail,
-    SessionKey, ThreadId, Timestamp, Tokens, Tool, ToolKind, TranscriptLocation, Usage,
+    Cost, Evidence, Finding, FirstOf, Involved, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, ResultSizes,
+    SessionDetail, SessionKey, ThreadDetail, ThreadId, Timestamp, Tokens, Tool, ToolCallDetail, ToolKind, ToolRow,
+    ToolTime, ToolTotals, TranscriptLocation, Usage,
 };
 use lustrum_protocol::{Answer, Request, RequestError};
 
@@ -23,11 +24,11 @@ use crate::{
     timeline::{
         Selection,
         made_up::{
-            AFTERNOON, MINUTE, SECOND, afternoon_page, call, main_thread, many_subagents_page, session, subagent,
-            thread,
+            AFTERNOON, MINUTE, SECOND, afternoon_page, call, compaction, main_thread, many_subagents_page, session,
+            subagent, thread,
         },
     },
-    ui::GAP_BEFORE_NUMBER,
+    ui::{ActiveColours, GAP_BEFORE_NUMBER},
 };
 
 const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
@@ -252,6 +253,27 @@ impl App {
         self.draw();
     }
 
+    /// What resting the pointer there shows, as the title and then each label with its value.
+    fn hover_at(&mut self, at: Point<Pixels>) -> Vec<String> {
+        for position in [point(px(0.), px(0.)), at] {
+            self.cx.update(|window, cx| window.pointer_move(position, None, cx));
+            self.pass(Duration::from_secs(1));
+        }
+        let texts = self.cx.update(|window, _| gpui_kit::base::test_support::texts(window));
+        let Some((title, rest)) = texts.split_first() else {
+            return Vec::new();
+        };
+        let (labels, values) = rest.split_at(rest.len() / 2);
+        let pairs = labels.iter().zip(values);
+        let pairs = pairs.map(|(label, value)| format!("{}: {}", label.text(), value.text()));
+        [title.text().to_owned()].into_iter().chain(pairs).collect()
+    }
+
+    fn hover(&mut self, start: &str) -> Vec<String> {
+        let centre = self.element(start).bounds().center();
+        self.hover_at(centre)
+    }
+
     fn resize(&mut self, width: f32, height: f32) {
         self.cx.simulate_resize(size(gpui_kit::px(width), gpui_kit::px(height)));
         self.draw();
@@ -286,6 +308,7 @@ async fn the_page_has_the_numbers_tables_and_findings_of_the_session(cx: &mut Te
         app.element(name);
     }
     assert_eq!(app.names_of(Role::Table), ["Tools", "Subagents"]);
+    assert!(app.find("No subagents").is_none());
     let buttons = app.names_of(Role::Button);
     assert!(buttons.iter().all(|name| !name.is_empty()), "{buttons:?}");
 }
@@ -467,6 +490,7 @@ async fn a_session_of_which_nothing_is_known_says_so(cx: &mut TestAppContext) {
         "Context size: Not known. No compactions",
         "No transcript file is known",
         "No times are known",
+        "No subagents",
     ] {
         app.element(name);
     }
@@ -651,6 +675,24 @@ fn every_rule_is_said_in_words() {
             },
             "2 calls of Bash took over 2 minutes. Main thread, 14:38, the longest 3m 2s",
         ),
+        (
+            Evidence::SlowTool {
+                tool: "Read".to_owned(),
+                descriptor: Some("/srv/tides.rs".to_owned()),
+                calls: 1,
+                longest_ms: 182_000,
+                total_ms: 182_000,
+            },
+            "1 call of Read (tides.rs) took over 2 minutes. Main thread, 14:38, 3m 2s",
+        ),
+        (
+            Evidence::RepeatedFailure {
+                tool: "Read".to_owned(),
+                descriptor: Some("Read".to_owned()),
+                failures: 3,
+            },
+            "Read failed 3 times. Main thread, 14:38",
+        ),
     ] {
         assert_eq!(said(evidence, None), words);
     }
@@ -674,6 +716,9 @@ async fn no_findings_or_more_than_are_listed_is_said(cx: &mut TestAppContext) {
     detail.findings.total = 7;
     let mut app = App::open(detail, cx).await;
     app.element("3 more aren't listed");
+
+    app.show(afternoon_page());
+    assert!(app.find("0 more").is_none());
 
     let mut none = afternoon_page();
     none.findings = FirstOf {
@@ -777,6 +822,59 @@ async fn a_subagent_costs_what_it_spent_itself_and_hover_text_adds_its_subagents
         agents[1].starts_with("general-purpose. Active: 1.00s. Cost: $1.00. Share: 80"),
         "{agents:?}"
     );
+
+    assert_eq!(
+        app.hover("general-purpose. Active"),
+        [
+            "general-purpose",
+            "Active: 1.000s",
+            "Cost: $1.00, $4.00 with its subagents",
+            "Share: 80.0%, with its subagents, of the priced part only",
+        ]
+    );
+    assert_eq!(
+        app.hover("Explore. Active"),
+        [
+            "Explore",
+            "Active: 1.000s",
+            "Cost: $3.00",
+            "Share: 60.0%, of the priced part only",
+        ]
+    );
+    assert_eq!(
+        app.hover("Combined. Active"),
+        [
+            "Combined",
+            "Active: 0.000s",
+            "Cost: $4.00",
+            "Share: 80.0%, of the priced part only",
+        ]
+    );
+
+    let mut priced = session(vec![
+        thread(ThreadId::Main),
+        of("parent", "general-purpose", 1_000_000_000, 4_000_000_000),
+        of("child", "Explore", 3_000_000_000, 3_000_000_000),
+    ]);
+    priced.summary.usage.cost.nanodollars = Some(5_000_000_000);
+    app.show(priced);
+    assert_eq!(
+        app.hover("general-purpose. Active"),
+        [
+            "general-purpose",
+            "Active: 1.000s",
+            "Cost: $1.00, $4.00 with its subagents",
+            "Share: 80.0%, with its subagents",
+        ]
+    );
+    assert_eq!(
+        app.hover("Explore. Active"),
+        ["Explore", "Active: 1.000s", "Cost: $3.00",]
+    );
+    assert_eq!(
+        app.hover("Combined. Active"),
+        ["Combined", "Active: 0.000s", "Cost: $4.00",]
+    );
 }
 
 #[gpui_kit::test]
@@ -800,6 +898,230 @@ async fn tool_rows_mark_times_that_may_include_waiting_and_say_how_many_calls_we
         "{read}"
     );
     app.element("pick · fruit_bowl. Calls: 88");
+}
+
+#[gpui_kit::test]
+async fn a_tool_says_what_was_denied_and_marks_times_only_if_a_call_wasnt_timed_exactly(cx: &mut TestAppContext) {
+    let row = |name: &str, mcp_server: Option<&str>, denied, exactly_timed_calls| ToolRow {
+        tool: Tool {
+            name: name.to_owned(),
+            kind: ToolKind::Other,
+            mcp_server: mcp_server.map(str::to_owned),
+        },
+        totals: ToolTotals {
+            calls: 3 + denied,
+            succeeded: 2,
+            failed: 1,
+            denied,
+            time: Some(ToolTime {
+                total_ms: 6_000,
+                p50_ms: 2_000,
+                p95_ms: 3_000,
+                exactly_timed_calls,
+            }),
+            results: Some(ResultSizes {
+                total_bytes: 2_000,
+                largest_bytes: 1_000,
+            }),
+        },
+    };
+    let mut never_ran = row("Glob", None, 0, 0);
+    never_ran.totals = ToolTotals {
+        calls: 1,
+        denied: 1,
+        time: None,
+        results: None,
+        ..ToolTotals::ZERO
+    };
+    let mut detail = session(vec![thread(ThreadId::Main)]);
+    detail.tools = vec![
+        row("Read", None, 0, 3),
+        row("mcp__fruit_bowl__pick", Some("fruit_bowl"), 2, 2),
+        never_ran,
+    ];
+    let mut app = App::open(detail, cx).await;
+
+    let rows = app.names_of(Role::Row);
+    let tools: Vec<_> = rows.iter().filter(|row| row.contains("p50")).collect();
+    assert_eq!(
+        tools,
+        [
+            "Read. Calls: 3. Failed: 1. p50: 2.00s. p95: 3.00s. Total time: 6.00s. Results: 2.0 KB",
+            "pick · fruit_bowl. Calls: 5. Failed: 1. p50: 2.00s*. p95: 3.00s*. Total time: 6.00s*. Results: 2.0 KB. \
+             Denied: 2. * May include waiting for permission or for earlier calls",
+            "Glob. Calls: 1. Failed: 0. p50: -. p95: -. Total time: -. Results: -. Denied: 1",
+        ]
+    );
+    assert_eq!(
+        app.hover("Read. Calls"),
+        [
+            "Read",
+            "Calls: 3",
+            "Failed: 1",
+            "p50: 2.000s",
+            "p95: 3.000s",
+            "Total time: 6.000s",
+            "Results: 2,000 B",
+        ]
+    );
+    assert_eq!(
+        app.hover("pick · fruit_bowl. Calls"),
+        [
+            "pick · fruit_bowl",
+            "Calls: 5",
+            "Failed: 1",
+            "Denied: 2",
+            "p50: 2.000s",
+            "p95: 3.000s",
+            "Total time: 6.000s",
+            "Results: 2,000 B",
+            "Full name: mcp__fruit_bowl__pick",
+            "*: May include waiting for permission or for earlier calls",
+        ]
+    );
+    assert_eq!(
+        app.hover("Glob. Calls"),
+        [
+            "Glob",
+            "Calls: 1",
+            "Failed: 0",
+            "Denied: 1",
+            "Time: No call ran and finished",
+        ]
+    );
+}
+
+#[gpui_kit::test]
+async fn a_type_of_subagents_says_its_share_is_of_the_priced_part_only_if_a_price_is_missing(cx: &mut TestAppContext) {
+    let mut app = App::open(many_subagents_page(), cx).await;
+    assert_eq!(
+        app.hover("code-reviewer, 6. Active"),
+        [
+            "code-reviewer, 6",
+            "Agents: 6",
+            "Active: 49m 9.562s combined",
+            "Cost: $5.58",
+        ]
+    );
+
+    let mut detail = many_subagents_page();
+    detail.summary.usage.cost.unpriced_tokens = 7;
+    let reviewers = detail.threads.iter_mut();
+    let mut reviewers = reviewers.filter(|thread| thread.subagent_type.as_deref() == Some("code-reviewer"));
+    if let Some(agent) = reviewers.next() {
+        agent.usage.cost.unpriced_tokens = 7;
+    }
+    app.show(detail);
+    assert_eq!(
+        app.hover("code-reviewer, 6. Active"),
+        [
+            "code-reviewer, 6",
+            "Agents: 6",
+            "Active: 49m 9.562s combined",
+            "Cost: ≥ $5.58, without 7 tokens that have no price",
+            "Share: 15.6%, of the priced part only",
+        ]
+    );
+    assert_eq!(
+        app.hover("Explore, 26. Active"),
+        [
+            "Explore, 26",
+            "Agents: 26",
+            "Active: 3h 38m 16.088s combined",
+            "Cost: $0.52",
+            "Share: 1.5%, of the priced part only",
+        ]
+    );
+}
+
+#[gpui_kit::test]
+async fn a_type_has_the_colour_of_its_model_only_if_all_its_agents_used_the_same(cx: &mut TestAppContext) {
+    let mut detail = many_subagents_page();
+    let reviewers = detail.threads.iter_mut();
+    let mut reviewers = reviewers.filter(|thread| thread.subagent_type.as_deref() == Some("code-reviewer"));
+    if let Some(agent) = reviewers.next() {
+        agent.model = Some("claude-haiku-5-5".to_owned());
+    }
+    let mut app = App::open(detail, cx).await;
+    let square = |app: &mut App, row: &str| {
+        let row = app.element(row).bounds();
+        app.cx.update(|window, cx| {
+            let scale = window.scale_factor();
+            let within = row.scale(scale);
+            let size = px(9.).scale(scale);
+            let squares: Vec<_> = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds.size.width == size && quad.bounds.size.height == size)
+                .filter(|quad| within.contains(&quad.bounds.center()))
+                .map(|quad| quad.background)
+                .collect();
+            let mut squares = squares;
+            squares.dedup();
+            assert_eq!(squares.len(), 1, "{squares:?}");
+            (squares[0], squares[0] == cx.colours().slate.into())
+        })
+    };
+
+    let (sonnet, is_slate) = square(&mut app, "general-purpose, 18. Active");
+    assert!(!is_slate);
+    let (haiku, is_slate) = square(&mut app, "Explore, 26. Active");
+    assert!(!is_slate);
+    assert_ne!(sonnet, haiku);
+    assert!(square(&mut app, "code-reviewer, 6. Active").1);
+}
+
+#[gpui_kit::test]
+async fn a_session_that_cost_nothing_has_no_shares(cx: &mut TestAppContext) {
+    let mut detail = session(vec![
+        thread(ThreadId::Main),
+        subagent("one", "Explore", vec![call("a", "Read", AFTERNOON..AFTERNOON + SECOND)]),
+    ]);
+    detail.threads[0].usage.cost.nanodollars = Some(0);
+    detail.threads[1].usage.cost.nanodollars = Some(0);
+    detail.summary.usage.cost.nanodollars = Some(0);
+    let mut app = App::open(detail, cx).await;
+
+    assert_eq!(
+        app.label("Cost, API-equivalent"),
+        "Cost, API-equivalent: $0.00. Exactly $0.00"
+    );
+    assert_eq!(
+        app.label("Combined. Active"),
+        "Combined. Active: 0s. Cost: $0.00. Share: -"
+    );
+}
+
+#[test]
+fn the_numbers_at_the_top_add_only_what_there_is() {
+    let mut detail = session(vec![
+        ThreadDetail {
+            compactions: vec![compaction("first", AFTERNOON, 100, 10)],
+            ..thread(ThreadId::Main)
+        },
+        subagent("one", "Explore", Vec::new()),
+    ]);
+    detail.unattributed_nanodollars = Some(0);
+    let said = |detail: &SessionDetail| {
+        let [_, unattributed, .., tool_calls, context] = words::headlines(detail);
+        [
+            unattributed.value,
+            unattributed.exact,
+            tool_calls.second,
+            context.second,
+        ]
+    };
+    assert_eq!(said(&detail), ["$0.00", "$0.00", "0 failed", "1 compaction"]);
+
+    detail.tools[0].totals.denied = 2;
+    detail.threads[1].compactions = vec![
+        compaction("second", AFTERNOON, 100, 10),
+        compaction("third", AFTERNOON, 100, 10),
+    ];
+    assert_eq!(
+        said(&detail)[2..],
+        ["0 failed, 2 denied", "3 compactions, 2 in subagents"]
+    );
 }
 
 #[gpui_kit::test]
@@ -900,6 +1222,63 @@ async fn a_finding_about_the_longest_call_leads_to_that_one(cx: &mut TestAppCont
     assert!(matches!(app.selection(), Some(Selection::Call { id, .. }) if id == "long"));
 }
 
+#[gpui_kit::test]
+async fn a_finding_about_the_largest_result_leads_to_that_one(cx: &mut TestAppContext) {
+    let of = |id: &str, at, result_bytes| ToolCallDetail {
+        result_bytes: Some(result_bytes),
+        ..call(id, "Read", at..at + SECOND)
+    };
+    let mut detail = session(vec![main_thread(vec![
+        of("small", AFTERNOON, 200_000),
+        of("large", AFTERNOON + MINUTE, 900_000),
+    ])]);
+    let involved = |id: &str, occurred_at| Involved {
+        thread: ThreadId::Main,
+        id: id.to_owned(),
+        occurred_at,
+    };
+    let oversized = Finding {
+        evidence: Evidence::OversizedResult {
+            tool: "Read".to_owned(),
+            results: 2,
+            largest_bytes: 900_000,
+            total_bytes: 1_100_000,
+        },
+        involved: vec![involved("small", AFTERNOON), involved("large", AFTERNOON + MINUTE)],
+        ..afternoon_page().findings.first[0].clone()
+    };
+    detail.findings = FirstOf {
+        total: 1,
+        first: vec![oversized],
+    };
+    let mut app = App::open(detail, cx).await;
+    app.click("2 large results");
+    assert!(matches!(app.selection(), Some(Selection::Call { id, .. }) if id == "large"));
+}
+
+#[test]
+fn a_finding_has_its_day_only_in_a_session_of_several() {
+    const DAY: Timestamp = 24 * 60 * MINUTE;
+    let mut detail = afternoon_page();
+    let first = detail.findings.first[0].clone();
+    let at = first.first_at;
+    let said = |detail: &SessionDetail, last_at| {
+        let finding = Finding {
+            last_at,
+            ..first.clone()
+        };
+        findings::words(&finding, detail, &TimeZone::UTC).detail
+    };
+    assert!(said(&detail, at).starts_with("Main thread, 14:38. "));
+
+    detail.ended_at = Some(at + DAY);
+    assert!(said(&detail, at).starts_with("Main thread, 22 Dec 14:38. "));
+
+    detail.ended_at = None;
+    assert!(said(&detail, at).starts_with("Main thread, 14:38. "));
+    assert!(said(&detail, at + DAY).starts_with("Main thread, 22 Dec 14:38 to 23 Dec 14:38. "));
+}
+
 #[test]
 fn findings_about_files_name_the_tool_and_the_file_and_keep_the_path_for_hover() {
     let detail = afternoon_page();
@@ -927,6 +1306,7 @@ async fn a_closed_type_is_marked_while_one_of_its_agents_is_selected(cx: &mut Te
     app.press("down");
     app.press("enter");
     assert_eq!(app.element(row).selected(), None);
+    assert_eq!(app.element("Explore, 26. Active").selected(), None);
     app.click(row);
     assert_eq!(app.element(row).selected(), Some(true));
 }
