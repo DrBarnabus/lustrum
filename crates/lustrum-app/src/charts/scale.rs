@@ -249,6 +249,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_label_of_a_time_is_exact_and_no_shorter_step_is_passed_over() {
+        let written = |label: &str| {
+            let (number, unit) = label.split_at(label.len() - 1);
+            let unit = match unit {
+                "s" => SECOND,
+                "m" => MINUTE,
+                "h" => HOUR,
+                other => panic!("{other} is no unit"),
+            };
+            number.replace(',', "").parse::<f64>().unwrap() * unit as f64
+        };
+        let many = iter::successors(Some(1_u64), |time| Some(time + time.div_ceil(10)));
+        let many = many.take_while(|time| *time < 1000 * DAY);
+        // So that each step is taken at least once.
+        for longest in ROUND_TIMES.map(|time| 2 * time).into_iter().chain(many) {
+            for amount in Scale::of_times(longest).amounts() {
+                let label = round_time(amount);
+                let is_exact = (written(&label) - amount as f64).abs() < 1e-6;
+                assert!(is_exact, "{label} for {amount} of {longest}");
+            }
+        }
+        assert!(ROUND_TIMES.is_sorted(), "the first that is long enough is taken");
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
