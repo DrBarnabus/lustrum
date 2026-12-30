@@ -132,7 +132,9 @@ impl LivePage {
         );
         let find = |session: &_| picture.sessions.get(session).map(|pictured| &pictured.summary);
         let is_passing = |running: &Running| find(&running.session).is_some_and(|session| passes(&chosen, session));
-        let (mut sessions, next) = self.order.look(&picture, now, true);
+        let mut summaries = picture.sessions.values().map(|pictured| &pictured.summary);
+        let has_calls = summaries.any(|session| passes(&chosen, session));
+        let (mut sessions, next) = self.order.look(&picture, now, has_calls);
         if is_followed {
             let news = self.announcer.look(&sessions, is_passing);
             if self.outline.news.as_ref() != news {

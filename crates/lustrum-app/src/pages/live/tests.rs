@@ -1250,7 +1250,36 @@ async fn nothing_counts_while_the_filter_hides_every_session(cx: &mut TestAppCon
     };
     assert!(in_five_seconds(app) >= 5);
     app.change_filter(|chosen| chosen.projects = only("harbour-docs"));
+    app.pass(5000);
+    assert_eq!(in_five_seconds(app), 0, "its call goes on");
     app.end("a");
     app.pass(5000);
     assert_eq!(in_five_seconds(app), 0);
+}
+
+#[gpui_kit::test]
+async fn one_that_begins_to_wait_while_the_filter_hides_every_session_is_noticed(cx: &mut TestAppContext) {
+    let calling = |state| LiveSession {
+        at_work: in_call(Some("cargo test"), AT_NOON - 72 * SECOND),
+        ..in_project("a", state, "tidewater")
+    };
+    let app = &mut App::open(vec![calling(Busy), in_project("b", Busy, "tidewater")], cx).await;
+    app.app.cx.simulate_accessibility_activation();
+    app.change_filter(|chosen| chosen.projects = only("harbour-docs"));
+    app.tell(vec![calling(Waiting)]);
+    app.change_filter(|chosen| chosen.projects = Vec::new());
+    assert_eq!(app.board()[0], group("1 waits for you", &["a"]));
+    assert!(
+        !app.app.is_read_out("Session a waits for you"),
+        "it only came into view"
+    );
+
+    // It goes to another group five seconds later, also if nobody sees that.
+    app.change_filter(|chosen| chosen.projects = only("harbour-docs"));
+    app.tell(vec![calling(Busy)]);
+    app.pass(5000);
+    app.change_filter(|chosen| chosen.projects = Vec::new());
+    assert_eq!(app.board(), [group("2 busy", &["a", "b"])]);
+    app.tell(vec![calling(Waiting)]);
+    assert!(app.app.is_read_out("Session a waits for you"));
 }
