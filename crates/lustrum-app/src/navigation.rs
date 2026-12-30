@@ -29,6 +29,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new(main_modifier!("1"), GoToPage(Page::Overview), None),
         KeyBinding::new(main_modifier!("3"), GoToPage(Page::Sessions), None),
         KeyBinding::new(main_modifier!("4"), GoToPage(Page::Tools), None),
+        KeyBinding::new(main_modifier!("5"), GoToPage(Page::Efficiency), None),
         KeyBinding::new(main_modifier!("k"), GoToAnything, None),
         KeyBinding::new(main_modifier!("f"), FocusFilter, None),
         KeyBinding::new("escape", GoBack, Some(KEY_CONTEXT)),
@@ -45,7 +46,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 3] = [Self::Overview, Self::Sessions, Self::Tools];
+    pub const ALL: [Self; 4] = [Self::Overview, Self::Sessions, Self::Tools, Self::Efficiency];
 
     pub fn name(self) -> SharedString {
         match self {

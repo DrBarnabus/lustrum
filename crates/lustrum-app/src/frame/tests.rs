@@ -80,7 +80,13 @@ async fn a_click_in_the_navigation_opens_a_page(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn each_page_has_a_shortcut_that_works_from_anywhere(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
-    for (key, page) in [("3", "Sessions"), ("4", "Tools"), ("1", "Overview"), ("3", "Sessions")] {
+    for (key, page) in [
+        ("3", "Sessions"),
+        ("4", "Tools"),
+        ("5", "Efficiency"),
+        ("1", "Overview"),
+        ("3", "Sessions"),
+    ] {
         app.press_with_main_modifier(key);
         assert_eq!(app.shown_page(), page);
     }
@@ -97,24 +103,23 @@ async fn each_page_has_a_shortcut_that_works_from_anywhere(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn a_page_that_is_still_empty_is_led_to_by_nothing(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
-    for key in ["2", "5"] {
-        app.press_with_main_modifier(key);
-        assert_eq!(app.shown_page(), "Overview");
-    }
+    app.press_with_main_modifier("2");
+    assert_eq!(app.shown_page(), "Overview");
 
-    for page in [Page::Live, Page::Efficiency] {
-        let navigation = app.navigation();
-        navigation.update(&mut app.cx, |navigation, cx| navigation.open_page(page, cx));
-        app.draw();
-        assert_eq!(app.shown_page(), page.name());
-        assert_eq!(app.names_of(Role::Tab, |_| true), ["Overview", "Sessions", "Tools"]);
-    }
+    let navigation = app.navigation();
+    navigation.update(&mut app.cx, |navigation, cx| navigation.open_page(Page::Live, cx));
+    app.draw();
+    assert_eq!(app.shown_page(), "Live");
+    assert_eq!(
+        app.names_of(Role::Tab, |_| true),
+        ["Overview", "Sessions", "Tools", "Efficiency"]
+    );
 }
 
 #[gpui_kit::test]
 async fn a_session_leads_back_to_the_page_that_it_was_opened_from(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
-    for (key, page) in [("1", "Overview"), ("3", "Sessions")] {
+    for (key, page) in [("1", "Overview"), ("3", "Sessions"), ("5", "Efficiency")] {
         app.press_with_main_modifier(key);
         app.open_session();
         assert_eq!(app.shown_page(), "Session");
@@ -291,7 +296,10 @@ async fn only_the_keyboard_shows_where_the_focus_is(cx: &mut TestAppContext) {
 async fn every_control_has_a_name(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     app.open_session();
-    assert_eq!(app.names_of(Role::Tab, |_| true), ["Overview", "Sessions", "Tools"]);
+    assert_eq!(
+        app.names_of(Role::Tab, |_| true),
+        ["Overview", "Sessions", "Tools", "Efficiency"]
+    );
     let buttons = app.names_of(Role::Button, |_| true);
     assert!(buttons.contains(&"Back to Overview".to_owned()));
     assert!(buttons.iter().all(|name| !name.is_empty()), "{buttons:?}");

@@ -89,7 +89,13 @@ async fn an_empty_text_shows_the_pages_and_the_latest_sessions(cx: &mut TestAppC
 
     assert_eq!(
         app.found_rows(),
-        ["Overview", "Sessions", "Tools", "Preview the tide chart, 23 Dec"]
+        [
+            "Overview",
+            "Sessions",
+            "Tools",
+            "Efficiency",
+            "Preview the tide chart, 23 Dec"
+        ]
     );
 }
 
@@ -266,13 +272,13 @@ async fn enter_waits_a_moment_when_another_row_takes_the_place_of_the_cursor(cx:
     let (_, asked) = app.search();
     answer(asked, Vec::new());
     app.draw();
-    app.type_into_go_to("fix");
+    app.type_into_go_to("har");
     let (_, asked) = app.search();
-    answer(asked, vec![found("old", "fixture")]);
+    answer(asked, vec![found("old", "harbour")]);
     app.draw();
     app.press("backspace");
     let (_, asked) = app.search();
-    answer(asked, vec![found("new", "first")]);
+    answer(asked, vec![found("new", "hat")]);
     app.draw();
 
     app.press("enter");
