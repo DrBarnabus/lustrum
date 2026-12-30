@@ -22,7 +22,7 @@ struct Service {
     feed: Arc<LiveFeed>,
     store: Store,
     folder: TempDir,
-    _subscriber: Subscriber,
+    subscriber: Subscriber,
 }
 
 fn key(id: &str) -> SessionKey {
@@ -162,7 +162,7 @@ fn store_in(folder: &TempDir) -> Store {
 
 /// A client that is subscribed for as long as this is kept.
 struct Subscriber {
-    _connection: Arc<Connection>,
+    connection: Arc<Connection>,
     _client: Stream,
     _folder: TempDir,
 }
@@ -176,10 +176,14 @@ impl Subscriber {
         let connection = Arc::new(Connection::new(1, listener.accept().unwrap()));
         feed.subscribe(&connection, 1, None);
         Self {
-            _connection: connection,
+            connection,
             _client: client.join().unwrap(),
             _folder: folder,
         }
+    }
+
+    fn has_begun(&self) -> bool {
+        !self.connection.is_waiting_for_live()
     }
 }
 
@@ -218,8 +222,10 @@ impl Desk {
         let store = store_in(&folder);
         let feed = Arc::<LiveFeed>::default();
         let subscriber = Some(Subscriber::to(&feed));
+        let mut tracking = Tracking::new(folder.path().join("lustrum.db"), feed);
+        tracking.has_newcomers = true;
         Self {
-            tracking: Tracking::new(folder.path().join("lustrum.db"), feed),
+            tracking,
             now: Now {
                 at: Instant::now(),
                 date: 1_000 * HOUR,
@@ -267,6 +273,15 @@ impl Desk {
         shown_by(&self.tracking.feed)
     }
 
+    fn newcomer(&mut self) -> Subscriber {
+        self.tracking.has_newcomers = true;
+        Subscriber::to(&self.tracking.feed)
+    }
+
+    fn has_begun(&self) -> bool {
+        self.subscriber.as_ref().unwrap().has_begun()
+    }
+
     fn active_subagents(&mut self) -> u64 {
         self.shown()[0].active_subagents
     }
@@ -274,13 +289,21 @@ impl Desk {
 
 impl Service {
     fn start() -> Self {
+        let service = Self::before_its_sources(false);
+        service.tracker.welcome_subscribers();
+        service
+    }
+
+    /// Its subscriber comes before the tracker or after it.
+    fn before_its_sources(is_early: bool) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let database = folder.path().join("lustrum.db");
         let store = store_in(&folder);
         let feed = Arc::<LiveFeed>::default();
+        let early = is_early.then(|| Subscriber::to(&feed));
         let tracker = LiveTracker::start(database, Arc::clone(&feed)).unwrap();
         Self {
-            _subscriber: Subscriber::to(&feed),
+            subscriber: early.unwrap_or_else(|| Subscriber::to(&feed)),
             tracker,
             feed,
             store,
@@ -318,6 +341,11 @@ impl Service {
             assert!(started.elapsed() < PATIENCE, "still waiting: {what}: {shown:?}");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[track_caller]
+    fn until_begun(&self) {
+        self.until("the subscriber begins", |_| self.subscriber.has_begun());
     }
 
     #[track_caller]
@@ -789,6 +817,100 @@ fn nothing_is_read_while_nobody_is_subscribed() {
 
     let shown = shown_by(&desk.tracking.feed);
     assert_eq!(unpriced_tokens(&shown[0]), Some(2_600), "it was read before");
+}
+
+#[test]
+fn a_subscriber_waits_until_the_sources_are_known_even_if_there_are_none() {
+    for is_early in [false, true] {
+        let service = Service::before_its_sources(is_early);
+        service.tell(1, "home", &[open("session-1")]);
+        service.until_running(&["session-1"]);
+        assert!(!service.subscriber.has_begun(), "early: {is_early}");
+
+        service.tracker.welcome_subscribers();
+        service.until_begun();
+
+        let service = Service::before_its_sources(is_early);
+        service.tracker.welcome_subscribers();
+        service.until_begun();
+        assert_eq!(service.shown(), []);
+    }
+}
+
+#[test]
+fn a_subscriber_that_still_waits_is_told_nothing_when_the_tracker_stops() {
+    let service = Service::start();
+    service.tracker.events.send(Event::Followed(1)).unwrap();
+    service.tell(2, "away", &[open("session-2")]);
+    let newcomer = Subscriber::to(&service.feed);
+    service.until_running(&["session-2"]);
+    assert!(!newcomer.has_begun());
+
+    drop(service.tracker);
+
+    assert!(!newcomer.has_begun());
+    assert!(!Subscriber::to(&service.feed).has_begun());
+}
+
+#[test]
+fn a_first_picture_has_the_sessions_of_every_source() {
+    let mut desk = Desk::new();
+    desk.tracking.wait_for(1, desk.now);
+    desk.tracking.wait_for(2, desk.now);
+    desk.tracking.welcome(desk.now);
+    assert!(!desk.has_begun());
+    desk.tell(1, &[open("session-1")]);
+    desk.tracking.welcome(desk.now);
+    assert!(!desk.has_begun());
+
+    desk.tell(2, &[open("session-2")]);
+    desk.tracking.welcome(desk.now);
+
+    assert!(desk.has_begun());
+    assert_eq!(ids(&shown_by(&desk.tracking.feed)), ["session-1", "session-2"]);
+}
+
+#[test]
+fn a_source_that_says_nothing_holds_up_nobody_for_long() {
+    let limit = Timestamp::try_from(LONGEST_WAIT_FOR_SOURCE.as_millis()).unwrap();
+    let mut desk = Desk::new();
+    desk.tracking.wait_for(1, desk.now);
+    desk.tracking.wait_for(2, desk.now);
+    desk.tell(1, &[open("session-1")]);
+    desk.tracking.read_next(desk.now);
+    desk.pass(limit - 1);
+    desk.tracking.welcome(desk.now);
+    assert!(!desk.has_begun());
+    assert_eq!(desk.tracking.wait(desk.now), Some(Duration::from_millis(1)));
+
+    desk.pass(1);
+    desk.tracking.welcome(desk.now);
+
+    assert!(desk.has_begun());
+    assert_eq!(ids(&shown_by(&desk.tracking.feed)), ["session-1"]);
+    assert_eq!(desk.tracking.wait(desk.now), None);
+    let next = desk.newcomer();
+    desk.tracking.welcome(desk.now);
+    assert!(next.has_begun(), "it is given up only once");
+    desk.tell(2, &[open("session-2")]);
+    assert_eq!(ids(&desk.shown()), ["session-1", "session-2"]);
+}
+
+#[test]
+fn a_source_that_is_added_later_holds_up_only_new_subscribers() {
+    let mut desk = Desk::new();
+    desk.tracking.welcome(desk.now);
+    assert!(desk.has_begun());
+
+    desk.tracking.wait_for(1, desk.now);
+    assert_eq!(desk.tracking.wait(desk.now), None, "nobody waits");
+    let newcomer = desk.newcomer();
+    desk.tracking.welcome(desk.now);
+    assert!(desk.has_begun() && !newcomer.has_begun());
+
+    desk.tracking.replace(1, None, desk.now);
+    desk.tracking.welcome(desk.now);
+    assert!(newcomer.has_begun(), "the source is gone");
 }
 
 #[test]

@@ -41,6 +41,9 @@ const TIME_TO_RETRY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3
 /// The longest wait for a time of day. A machine that was asleep would otherwise wait on when it wakes up.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
+/// How long new subscribers wait for a source to say which sessions are running.
+const LONGEST_WAIT_FOR_SOURCE: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 2 });
+
 type SourceId = u64;
 
 type Mark<T> = (SessionKey, T, Timestamp);
@@ -58,6 +61,8 @@ struct News {
 
 #[derive(Debug)]
 enum Event {
+    /// Always comes before anything else of that source.
+    Followed(SourceId),
     Open(SourceId, OpenSessions),
     Left(SourceId),
     Stored(News),
@@ -93,17 +98,14 @@ impl Drop for LiveSource {
 }
 
 impl LiveTracker {
-    /// Drop it before the writer closes the database, which can't remove its log while anyone else has it open.
+    /// Subscribers wait until [`Self::welcome_subscribers`]. Drop it before the writer closes the database, which can't
+    /// remove its log while anyone else has it open.
     pub fn start(database: PathBuf, feed: Arc<LiveFeed>) -> io::Result<Self> {
         let (events, received) = mpsc::channel();
         let tracking = Tracking::new(database, Arc::clone(&feed));
         let thread = thread::Builder::new()
             .name("live".to_owned())
             .spawn(move || tracking.run(&received))?;
-        let subscribers = events.clone();
-        feed.attach(move || {
-            let _ = subscribers.send(Event::Subscribed);
-        });
         Ok(Self {
             events,
             feed,
@@ -112,8 +114,18 @@ impl LiveTracker {
         })
     }
 
+    /// To be called once the sources from the start are followed. Each subscriber then begins as soon as every source has
+    /// said which sessions are running, or has taken too long to.
+    pub fn welcome_subscribers(&self) {
+        let events = self.events.clone();
+        self.feed.attach(move || {
+            let _ = events.send(Event::Subscribed);
+        });
+    }
+
     pub fn follow(&self, source: &Source) -> io::Result<LiveSource> {
         let id = self.last_source.fetch_add(1, Relaxed) + 1;
+        let _ = self.events.send(Event::Followed(id));
         let events = self.events.clone();
         let (name, agent_type) = (source.name.clone(), source.agent_type.clone());
         let follower = RunningFollower::start(source, move |sessions| {
@@ -144,7 +156,6 @@ impl LiveTracker {
 
 impl Drop for LiveTracker {
     fn drop(&mut self) {
-        self.feed.detach();
         let _ = self.events.send(Event::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -295,6 +306,9 @@ struct Tracking {
     store: Option<ReadOnlyStore>,
     feed: Arc<LiveFeed>,
     sources: BTreeMap<SourceId, OpenSessions>,
+    /// Those that haven't said yet which sessions are running, and until when new subscribers wait for each.
+    awaited: BTreeMap<SourceId, Instant>,
+    has_newcomers: bool,
     sessions: BTreeMap<SessionKey, Tracked>,
     marks: HashMap<SessionKey, Marks>,
     /// Nothing is read again before.
@@ -308,6 +322,8 @@ impl Tracking {
             store: None,
             feed,
             sources: BTreeMap::new(),
+            awaited: BTreeMap::new(),
+            has_newcomers: false,
             sessions: BTreeMap::new(),
             marks: HashMap::new(),
             rested_at: None,
@@ -325,26 +341,30 @@ impl Tracking {
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            let mut has_subscribed = false;
             for event in first.into_iter().chain(events.try_iter()) {
                 match event {
+                    Event::Followed(source) => self.wait_for(source, Now::read()),
                     Event::Open(source, open) => self.replace(source, Some(open), Now::read()),
                     Event::Left(source) => self.replace(source, None, Now::read()),
                     Event::Stored(news) => self.note_stored(news, Now::read()),
                     Event::Repriced => self.note_new_prices(Now::read()),
-                    Event::Subscribed => has_subscribed = true,
+                    Event::Subscribed => self.has_newcomers = true,
                     Event::Stop => return,
                 }
             }
-            if has_subscribed {
-                self.catch_up(Now::read());
-            }
+            self.welcome(Now::read());
             self.read_next(Now::read());
         }
     }
 
     /// `None` if only an event can change anything.
     fn wait(&self, now: Now) -> Option<Duration> {
+        let given_up_at = self.awaited.values().max().filter(|_| self.has_newcomers);
+        let until_given_up = given_up_at.map(|at| at.saturating_duration_since(now.at));
+        until_given_up.into_iter().chain(self.time_until_reading(now)).min()
+    }
+
+    fn time_until_reading(&self, now: Now) -> Option<Duration> {
         if self.sessions.is_empty() || !self.feed.is_wanted() {
             return None;
         }
@@ -362,7 +382,21 @@ impl Tracking {
         waits.min()
     }
 
+    fn wait_for(&mut self, source: SourceId, now: Now) {
+        self.awaited.insert(source, now.at + LONGEST_WAIT_FOR_SOURCE);
+    }
+
+    /// Lets new subscribers begin, unless a source still has to say which sessions are running.
+    fn welcome(&mut self, now: Now) {
+        self.awaited.retain(|_, until| *until > now.at);
+        if self.has_newcomers && self.awaited.is_empty() {
+            self.has_newcomers = false;
+            self.catch_up(now);
+        }
+    }
+
     fn replace(&mut self, source: SourceId, open: Option<OpenSessions>, now: Now) {
+        self.awaited.remove(&source);
         let old = match open {
             Some(open) => self.sources.insert(source, open),
             None => self.sources.remove(&source),

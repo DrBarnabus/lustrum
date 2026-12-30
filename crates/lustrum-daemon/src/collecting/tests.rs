@@ -20,7 +20,11 @@ use unreadable::Unreadable;
 
 use super::*;
 use crate::{
-    Claim, Environment, Limits, UnknownKey, Warning, captured_log::CapturedLog, reindex, same_folder::tests::HANGING,
+    Claim, Environment, Limits, UnknownKey, Warning,
+    captured_log::CapturedLog,
+    reindex,
+    same_folder::tests::HANGING,
+    server::{Known, LiveFeed},
 };
 
 #[allow(dead_code)]
@@ -48,6 +52,7 @@ struct Service {
     folder: TempDir,
     status: Arc<StatusBoard>,
     changes: Arc<ChangeFeed>,
+    live: Arc<LiveFeed>,
     rereader: Rereader,
     syncer: Syncer,
     stopper: Stopper,
@@ -88,6 +93,7 @@ impl Service {
             folder,
             status: Arc::clone(&daemon.status),
             changes: Arc::clone(&daemon.changes),
+            live: Arc::clone(&daemon.live),
             rereader: inbox.rereader(),
             syncer: inbox.syncer(),
             stopper: inbox.stopper(),
@@ -132,6 +138,18 @@ impl Service {
             assert!(started.elapsed() < PATIENCE, "{error}");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// In this very process, which is sure to be running.
+    fn open_session(&self, source: &str, session: &str) {
+        let open = OpenSession {
+            process: std::process::id(),
+            session,
+            status: "busy",
+            started_at: Timestamp::now().as_millisecond(),
+            domain: "",
+        };
+        self.write(source, &open.path(), &open.json());
     }
 
     fn append(&self, source: &str, path: &str, content: &str) {
@@ -823,15 +841,7 @@ fn what_a_reindex_finds_is_no_sign_of_life() {
 fn a_start_without_the_override_of_the_last_one_changes_what_a_running_session_costs() {
     let service = Service::start(new_folder("source = []"));
     write_many(&service, "home");
-    // This very process, which is sure to be running.
-    let open = OpenSession {
-        process: std::process::id(),
-        session: SESSION,
-        status: "busy",
-        started_at: Timestamp::now().as_millisecond(),
-        domain: "",
-    };
-    service.write("home", &open.path(), &open.json());
+    service.open_session("home", SESSION);
     let entry = service.entry("home", "home");
     service.configure(&(entry.clone() + &override_with(5)));
     service.wait_until("everything is priced", |status| {
@@ -854,6 +864,38 @@ fn a_start_without_the_override_of_the_last_one_changes_what_a_running_session_c
         thread::sleep(Duration::from_millis(5));
     }
     service.stop();
+}
+
+#[test]
+fn the_first_picture_after_a_start_has_every_running_session() {
+    let service = Service::with(&["home", "away"]);
+    service.open_session("home", SESSION);
+    service.open_session("away", "5e550000-0000-4000-8000-000000000002");
+    let folder = service.stop();
+
+    let service = Service::start(folder);
+    let first = service.client().subscribe_to_live().unwrap().next().unwrap();
+
+    assert_eq!(first.sessions.len(), 2);
+    service.stop();
+}
+
+#[test]
+fn a_stop_ends_no_running_session() {
+    let service = Service::with(&["home"]);
+    service.open_session("home", SESSION);
+    let service = Service::start(service.stop());
+    let client = service.client();
+    let running = client.subscribe_to_live().unwrap();
+    assert_eq!(running.next().unwrap().sessions.len(), 1);
+    let live = Arc::clone(&service.live);
+
+    service.stop();
+
+    assert_eq!(live.update(&mut Known::default()).sessions.len(), 1);
+    while let Ok(update) = running.next() {
+        assert_eq!(update.ended, []);
+    }
 }
 
 #[test]

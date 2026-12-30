@@ -49,6 +49,19 @@ struct Service {
     inbox: Inbox,
 }
 
+fn let_subscribers_begin_at_once(feed: &Arc<LiveFeed>) {
+    let (told, subscribers) = mpsc::channel();
+    feed.attach(move || told.send(()).unwrap());
+    let feed = Arc::downgrade(feed);
+    thread::spawn(move || {
+        for () in subscribers {
+            if let Some(feed) = feed.upgrade() {
+                feed.let_subscribers_begin();
+            }
+        }
+    });
+}
+
 impl Service {
     fn start() -> Self {
         Self::start_in(tempfile::tempdir().unwrap())
@@ -59,6 +72,7 @@ impl Service {
         let inbox = Inbox::default();
         let changes = Arc::<ChangeFeed>::default();
         let live = Arc::<LiveFeed>::default();
+        let_subscribers_begin_at_once(&live);
         let folders = Folders {
             config: "/config".into(),
             data: DataFolder::new("/data"),
@@ -1854,7 +1868,7 @@ fn a_subscriber_to_live_waits_until_the_picture_is_up_to_date() {
     assert_eq!(live.next().unwrap().sessions.len(), 2);
     let again = client.subscribe_to_live().unwrap();
     subscribers.recv_timeout(PATIENCE).unwrap();
-    service.live.detach();
+    service.live.let_subscribers_begin();
     assert_eq!(again.next().unwrap().sessions.len(), 2);
 
     drop(client);

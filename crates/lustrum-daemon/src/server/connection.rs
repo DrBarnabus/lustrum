@@ -374,12 +374,12 @@ impl Connection {
     }
 
     /// It is answered with everything there is by the time that it can begin.
-    pub fn begin_live_subscription(&self, id: u64, slot: Option<String>, can_begin: bool) {
+    pub fn begin_live_subscription(&self, id: u64, slot: Option<String>) {
         let mut state = self.lock();
         let subscription = LiveSubscription {
             id,
             slot,
-            can_begin,
+            can_begin: false,
             has_news: true,
             next_notice: Instant::now(),
             known: Known::default(),
@@ -398,6 +398,11 @@ impl Connection {
     /// Returns whether there is a subscription.
     pub fn note_live_change(&self) -> bool {
         self.change_live(|live| live.has_news = true)
+    }
+
+    #[cfg(test)]
+    pub fn is_waiting_for_live(&self) -> bool {
+        self.lock().live.as_ref().is_some_and(|live| !live.can_begin)
     }
 
     pub fn is_subscribed_to_live(&self) -> bool {

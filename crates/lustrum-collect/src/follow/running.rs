@@ -46,8 +46,8 @@ enum Signal {
 }
 
 impl RunningFollower {
-    /// Tells of all of them each time that anything changes. None are open until it has told of any, and in a source that
-    /// can't be reached. Nothing is told any more once this has been dropped.
+    /// Tells of all of them as soon as it knows, even if there are none, and then each time that anything changes. None are
+    /// open in a source that can't be reached. Nothing is told any more once this has been dropped.
     pub fn start(source: &Source, tell: impl FnMut(Vec<RunningSession>) + Send + 'static) -> io::Result<Self> {
         Self::start_with(Options::default(), source, tell)
     }
@@ -66,7 +66,7 @@ impl RunningFollower {
             intervals: options.intervals,
             start_watcher: options.start_watcher,
             tell: Arc::clone(&tell),
-            told: Vec::new(),
+            told: None,
             signals: signals.clone(),
             received,
             has_missed_change: false,
@@ -116,7 +116,8 @@ struct Worker {
     intervals: Intervals,
     start_watcher: StartWatcher,
     tell: Arc<Mutex<Option<Tell>>>,
-    told: Vec<RunningSession>,
+    /// `None` until it has told of any, or that there are none.
+    told: Option<Vec<RunningSession>>,
     signals: Sender<Signal>,
     received: Receiver<Signal>,
     has_missed_change: bool,
@@ -214,11 +215,11 @@ impl Worker {
     }
 
     fn tell(&mut self, running: Vec<RunningSession>) {
-        if self.told != running
+        if self.told.as_ref() != Some(&running)
             && let Some(tell) = lock(&self.tell).as_mut()
         {
             tell(running.clone());
-            self.told = running;
+            self.told = Some(running);
         }
     }
 

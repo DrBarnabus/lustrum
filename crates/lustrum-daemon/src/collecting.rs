@@ -365,6 +365,7 @@ impl Daemon {
         let next_config = NextConfig::default();
         let mut collecting = Collecting {
             inbox,
+            live,
             sources: Vec::with_capacity(config.sources.len()),
             followed_before: 0,
             has_started: false,
@@ -372,7 +373,6 @@ impl Daemon {
             changes: Arc::clone(&self.changes),
             status: Arc::clone(&self.status),
             defects,
-            live,
             price_overrides,
             price_list,
             next_config: next_config.clone(),
@@ -380,6 +380,7 @@ impl Daemon {
         };
         collecting.take_up(config)?;
         collecting.has_started = true;
+        collecting.live.welcome_subscribers();
         let _watcher = ConfigWatcher::start(
             folders.config_file(),
             folders.default_source.clone(),
@@ -399,6 +400,8 @@ impl Daemon {
 
 struct Collecting<'a> {
     inbox: Inbox,
+    /// Dropped before the sources, whose sessions haven't ended only because nobody follows them any more.
+    live: LiveTracker,
     sources: Vec<Followed>,
     followed_before: FollowedId,
     /// Whether the sources from the start are followed.
@@ -407,7 +410,6 @@ struct Collecting<'a> {
     changes: Arc<ChangeFeed>,
     status: Arc<StatusBoard>,
     defects: DefectFinder,
-    live: LiveTracker,
     /// As they were last stored.
     price_overrides: Vec<Price>,
     price_list: PriceList,

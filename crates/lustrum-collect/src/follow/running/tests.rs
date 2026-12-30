@@ -75,7 +75,7 @@ fn worker(home: &Home, intervals: Intervals) -> Worker {
         intervals,
         start_watcher: Box::new(watch_folder),
         tell: Arc::default(),
-        told: Vec::new(),
+        told: None,
         signals,
         received,
         has_missed_change: false,
@@ -180,6 +180,7 @@ fn sessions_are_noticed_as_they_open_and_close_in_a_source_that_never_had_any() 
     for mode in [SourceMode::Watch, SourceMode::Poll] {
         let home = Home::new();
         let followed = Followed::start(&home, mode, watching());
+        assert_eq!(followed.next(), [], "{mode:?}");
         for _ in 0..2 {
             home.write(&elsewhere(1).path(), elsewhere(1).json());
             assert_eq!(followed.next().len(), 1, "{mode:?}");
@@ -187,6 +188,20 @@ fn sessions_are_noticed_as_they_open_and_close_in_a_source_that_never_had_any() 
             assert_eq!(followed.next(), [], "{mode:?}");
             home.remove("sessions");
         }
+    }
+}
+
+#[test]
+fn a_source_without_open_sessions_says_so_once_even_if_it_is_out_of_reach() {
+    for is_reachable in [true, false] {
+        let home = Home::new();
+        if !is_reachable {
+            std::fs::rename(home.root(), home.root().with_extension("away")).unwrap();
+        }
+        let followed = Followed::start(&home, SourceMode::Watch, watching());
+
+        assert_eq!(followed.next(), []);
+        assert!(followed.told.recv_timeout(SHORT * 10).is_err());
     }
 }
 
@@ -322,6 +337,7 @@ fn a_watcher_that_misses_a_change_is_not_relied_on_again() {
         start_watcher: Box::new(|_, _| Ok(Box::new(()))),
     };
     let followed = Followed::start(&home, SourceMode::Watch, options);
+    assert_eq!(followed.next(), []);
     home.write(&elsewhere(1).path(), elsewhere(1).json());
     assert_eq!(followed.next().len(), 1);
     drop(followed);

@@ -79,16 +79,14 @@ impl LiveFeed {
         }
     }
 
-    /// From now on, whoever keeps the picture up to date is told of each new subscriber, which then has to wait until
-    /// [`Self::let_subscribers_begin`].
+    /// From now on, whoever keeps the picture up to date is told of each new subscriber, and at once if there are any
+    /// already.
     pub fn attach(&self, tell_of_subscriber: impl Fn() + Send + 'static) {
-        self.lock().tell_of_subscriber = Some(Box::new(tell_of_subscriber));
-    }
-
-    /// The opposite of [`Self::attach`]. Nobody is left waiting.
-    pub fn detach(&self) {
-        self.lock().tell_of_subscriber = None;
-        self.let_subscribers_begin();
+        let mut picture = self.lock();
+        if !picture.subscribers.is_empty() {
+            tell_of_subscriber();
+        }
+        picture.tell_of_subscriber = Some(Box::new(tell_of_subscriber));
     }
 
     pub fn let_subscribers_begin(&self) {
@@ -101,10 +99,10 @@ impl LiveFeed {
         !picture.subscribers.is_empty()
     }
 
-    /// Everything that changes later than this reaches the connection.
+    /// The connection is told nothing until [`Self::let_subscribers_begin`], and of everything that changes from then on.
     pub fn subscribe(&self, connection: &Arc<Connection>, id: u64, slot: Option<String>) {
         let mut picture = self.lock();
-        connection.begin_live_subscription(id, slot, picture.tell_of_subscriber.is_none());
+        connection.begin_live_subscription(id, slot);
         let subscriber = Arc::downgrade(connection);
         if !picture.subscribers.iter().any(|other| other.ptr_eq(&subscriber)) {
             picture.subscribers.push(subscriber);
