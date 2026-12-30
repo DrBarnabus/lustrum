@@ -302,6 +302,144 @@ fn changes_during_a_slow_answer_lead_to_one_more_question_after_it(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_slow_answer_is_followed_by_a_rest_before_newer_data_is_asked_for(cx: &mut TestAppContext) {
+    for (took, rest) in [(130, 520), (2_000, 8_000), (2_500, 10_000), (9_000, 10_000)] {
+        let shows = Shows::answered(cx);
+        shows.tell(1);
+        let slow = shows.next();
+        shows.pass(took);
+        shows.tell(2);
+        slow.answer(numbered(2), as_of(1));
+
+        assert!(shows.is_asked_nothing());
+        shows.pass(rest / 2);
+        shows.tell(3);
+        shows.pass(rest / 2 - 1);
+        assert!(shows.is_asked_nothing(), "after {took} ms");
+        assert_eq!(shows.content(), "2");
+        shows.pass(1);
+        shows.answer(3, 3);
+        assert_eq!(shows.content(), "3");
+
+        // This one was quick, so the next needs no rest.
+        shows.tell(4);
+        shows.answer(4, 4);
+    }
+}
+
+#[gpui_kit::test]
+fn a_rest_that_is_over_when_the_data_changes_delays_nothing(cx: &mut TestAppContext) {
+    let shows = Shows::answered(cx);
+    shows.tell(1);
+    let slow = shows.next();
+    shows.pass(1_000);
+    slow.answer(numbered(2), as_of(1));
+    shows.pass(4_000);
+
+    shows.tell(2);
+
+    shows.answer(3, 2);
+    assert_eq!(shows.content(), "3");
+}
+
+#[gpui_kit::test]
+fn whatever_a_person_asks_for_ends_the_rest(cx: &mut TestAppContext) {
+    let resting = || {
+        let shows = Shows::answered(cx);
+        shows.tell(1);
+        let slow = shows.next();
+        shows.pass(2_000);
+        shows.tell(2);
+        slow.answer(numbered(2), as_of(1));
+        assert!(shows.is_asked_nothing());
+        shows
+    };
+
+    let shows = resting();
+    shows.choose(7);
+    let other = shows.next();
+    assert_eq!(days_of(&other), 7);
+    shows.choose(30);
+    assert_eq!(days_of(&shows.next()), 30);
+    assert!(shows.is_asked_nothing());
+
+    let shows = resting();
+    shows.panel.update(&mut cx.to_async(), Panel::ask_again);
+    shows.answer(3, 2);
+    shows.pass(60_000);
+    assert!(shows.is_asked_nothing());
+}
+
+#[gpui_kit::test]
+fn a_hidden_panel_does_not_ask_when_its_rest_is_over(cx: &mut TestAppContext) {
+    let shows = Shows::answered(cx);
+    shows.tell(1);
+    let slow = shows.next();
+    shows.pass(2_000);
+    shows.tell(2);
+    slow.answer(numbered(2), as_of(1));
+    shows.settle();
+    shows.show_window(false);
+    shows.pass(60_000);
+    assert!(shows.is_asked_nothing());
+
+    shows.show_window(true);
+
+    shows.answer(3, 2);
+    assert_eq!(shows.content(), "3");
+}
+
+#[gpui_kit::test]
+fn a_slow_refusal_is_followed_by_a_rest_too(cx: &mut TestAppContext) {
+    let shows = Shows::answered(cx);
+    shows.tell(1);
+    let slow = shows.next();
+    shows.pass(1_000);
+    shows.tell(2);
+    slow.refuse(RequestError::AnswerTooLarge);
+
+    shows.pass(3_999);
+    assert!(shows.is_asked_nothing());
+    shows.pass(1);
+    shows.answer(2, 2);
+    assert_eq!(shows.content(), "2");
+}
+
+#[gpui_kit::test]
+fn a_new_connection_ends_the_rest(cx: &mut TestAppContext) {
+    let shows = Shows::answered(cx);
+    let slow = |answer: fn(Asked)| {
+        shows.tell(1);
+        let slow = shows.next();
+        shows.pass(2_000);
+        shows.tell(2);
+        answer(slow);
+        assert!(shows.is_asked_nothing());
+        shows.service.restart();
+        shows.pass(100);
+    };
+
+    slow(|asked| asked.answer(numbered(2), as_of(1)));
+    shows.answer(3, 2);
+    assert_eq!(shows.content(), "3");
+}
+
+#[gpui_kit::test]
+fn a_new_connection_ends_the_rest_after_a_refusal(cx: &mut TestAppContext) {
+    let shows = Shows::new(cx);
+    let slow = shows.next();
+    shows.pass(2_000);
+    slow.refuse(RequestError::AnswerTooLarge);
+    assert!(shows.is_asked_nothing());
+
+    shows.service.restart();
+    shows.pass(100);
+
+    shows.answer(1, 0);
+    assert_eq!(shows.content(), "1");
+}
+
+#[gpui_kit::test]
 fn a_change_that_the_answer_already_includes_asks_nothing(cx: &mut TestAppContext) {
     let shows = Shows::answered(cx);
     shows.tell(1);

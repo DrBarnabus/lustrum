@@ -25,11 +25,15 @@ use super::{
 pub(super) const MOMENT: Duration = Duration::from_millis(200);
 /// As long as the command line tool. Analytics that are only being prepared are ready before that.
 const WORTH_SAYING: Duration = Duration::from_secs(5);
+/// How many times as long as its last answer took a panel rests before it asks for newer data. Otherwise the service would
+/// never rest while sessions run.
+const RESTS_TIMES: u32 = 4;
+const LONGEST_REST: Duration = Duration::from_secs(10);
 
 /// Something that is asked of the service, and kept up to date for as long as it can be seen.
 ///
 /// What it asks can depend on the filter. A changed question takes the place of the one before, whose answer is never
-/// shown any more. Changed data only leads to one more question once the present one is answered.
+/// shown any more. Changed data only leads to one more question once the present one is answered, and after a rest.
 pub struct Panel<Q: Question> {
     question: Box<dyn Fn(&Filter) -> Q>,
     place: Place,
@@ -43,6 +47,8 @@ pub struct Panel<Q: Question> {
     attempt: Attempt,
     /// What was told while an answer was under way, which may not include it.
     told: Option<Freshness>,
+    /// What is wanted isn't asked again before that.
+    rests_until: Option<Instant>,
     failing_since: Option<Instant>,
     trouble: Option<Trouble>,
     pause: Pause,
@@ -62,6 +68,7 @@ enum Attempt {
     None,
     UnderWay {
         as_of: Option<Freshness>,
+        since: Instant,
         _task: Task<()>,
     },
     Pausing {
@@ -123,6 +130,7 @@ impl<Q: Question> Panel<Q> {
             answer: None,
             attempt: Attempt::None,
             told: None,
+            rests_until: None,
             failing_since: None,
             trouble: None,
             pause: Pause::default(),
@@ -144,6 +152,7 @@ impl<Q: Question> Panel<Q> {
     pub fn ask_again(&mut self, cx: &mut Context<Self>) {
         self.connection.update(cx, Connection::try_again);
         self.pause = Pause::default();
+        self.rests_until = None;
         self.renew(cx);
     }
 
@@ -180,6 +189,7 @@ impl<Q: Question> Panel<Q> {
                 self.failing_since = None;
                 self.trouble = None;
                 self.told = None;
+                self.rests_until = None;
                 if let Some(answer) = &mut self.answer {
                     answer.is_outdated |= is_other_program || answer.is_changed_by(freshness);
                 }
@@ -238,6 +248,7 @@ impl<Q: Question> Panel<Q> {
             self.wanted = Some(wanted);
             self.attempt = Attempt::None;
             self.told = None;
+            self.rests_until = None;
             self.failing_since = None;
             self.trouble = None;
             self.pause = Pause::default();
@@ -245,7 +256,11 @@ impl<Q: Question> Panel<Q> {
         }
         let is_shown = self.shown.read(cx).shows(self.place, cx);
         if is_shown && self.needs_answer() && matches!(self.attempt, Attempt::None) {
-            self.ask(cx);
+            let now = cx.background_executor().now();
+            match self.rests_until.filter(|until| *until > now) {
+                Some(until) => self.look_after(until.duration_since(now), cx),
+                None => self.ask(cx),
+            }
         }
         self.wait(is_shown, cx);
     }
@@ -272,7 +287,12 @@ impl<Q: Question> Panel<Q> {
             });
         });
         let as_of = self.connection.read(cx).freshness();
-        self.attempt = Attempt::UnderWay { as_of, _task: task };
+        let since = cx.background_executor().now();
+        self.attempt = Attempt::UnderWay {
+            as_of,
+            since,
+            _task: task,
+        };
     }
 
     fn receive(&mut self, question: Q, answer: Result<Fresh<Answer>, ClientError>, cx: &mut Context<Self>) {
@@ -281,6 +301,9 @@ impl<Q: Question> Panel<Q> {
             Ok(Fresh { freshness, value })
         });
         let told = self.told.take();
+        if answer.as_ref().err().is_none_or(|error| !error.is_retryable()) {
+            self.rest(cx);
+        }
         match answer {
             Ok(Fresh { freshness, value }) => {
                 self.attempt = Attempt::None;
@@ -305,6 +328,14 @@ impl<Q: Question> Panel<Q> {
         self.look(cx);
     }
 
+    fn rest(&mut self, cx: &Context<Self>) {
+        if let Attempt::UnderWay { since, .. } = self.attempt {
+            let now = cx.background_executor().now();
+            let took = now.duration_since(since);
+            self.rests_until = Some(now + took.saturating_mul(RESTS_TIMES).min(LONGEST_REST));
+        }
+    }
+
     fn fail(&mut self, error: &ClientError, told: Option<Freshness>, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let since = *self.failing_since.get_or_insert(now);
@@ -324,7 +355,12 @@ impl<Q: Question> Panel<Q> {
         if now.duration_since(since) >= WORTH_SAYING {
             self.trouble = Some(Trouble::with_answer(error));
         }
-        let pause = cx.background_executor().timer(self.pause.next());
+        let pause = self.pause.next();
+        self.look_after(pause, cx);
+    }
+
+    fn look_after(&mut self, pause: Duration, cx: &mut Context<Self>) {
+        let pause = cx.background_executor().timer(pause);
         let task = cx.spawn(async move |panel, cx| {
             pause.await;
             let _ = panel.update(cx, |panel, cx| {
