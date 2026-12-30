@@ -7,9 +7,9 @@ mod words;
 use std::{collections::HashSet, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    App, AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Point, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    TestSupportExt, Window, canvas, div, point, prelude::FluentBuilder, px,
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
+    Window, canvas, div, point, prelude::FluentBuilder, px,
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{Cost, Group, LiveState, SessionDetail, SessionKey, SessionRequest, Timestamp};
@@ -20,7 +20,7 @@ use crate::{
     navigation::{GoBack, Navigation, Opening},
     panel_view::{panel_view, trouble_line},
     timeline::{MOST_WITH_OWN_LANE, ModelColours, Selection, SelectionChanged, Timeline, ViewMark, models_by_cost},
-    ui::{ActiveColours, Button, HoverText, Icon, TextStyles, scroll_area, size, top_bar},
+    ui::{ActiveColours, Button, HoverText, Icon, TextStyles, said, scroll_area, size, top_bar},
 };
 use words::{Fact, Headline};
 
@@ -546,16 +546,6 @@ fn model_costs(session: &SessionDetail) -> impl Iterator<Item = (Group, Cost)> {
             };
             (Group::Model(Some(model.to_owned())), cost)
         })
-}
-
-fn said<T: Into<SharedString>>(text: T) -> impl IntoElement + Styled + use<T> {
-    let text = text.into();
-    div()
-        .id(ElementId::Name(text.clone()))
-        .role(Role::Label)
-        .aria_label(text.clone())
-        .child(text)
-        .test_support()
 }
 
 /// Calls `then` once what comes before it has been laid out.
