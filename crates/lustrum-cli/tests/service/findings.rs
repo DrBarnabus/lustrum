@@ -81,6 +81,12 @@ pub fn findings_are_listed_under_their_sessions_in_all_three_outputs() {
         text,
         format!(
             "2025-12-31 to {today} (UTC), API-equivalent cost\n\
+             by rule:\n\
+             rule\tfindings\tsessions\tat most avoidable\n\
+             oversized-result\t1\t1\t-\n\
+             low-cache-hit\t1\t1\t$0.54\n\
+             context-pressure\t2\t2\t-\n\
+             slow-tool\t1\t1\t-\n\
              session {}, orchard: Prune the orchard\n\
              - low-cache-hit, main thread, 2026-03-02 10:13: 1 message read 0 of 200K context tokens from the cache; at most $0.54 avoidable\n\
              - context-pressure, whole session, 2026-03-02 10:13: 2 compactions, at up to 160K tokens\n\
@@ -119,7 +125,13 @@ pub fn findings_as_json_have_these_fields() {
          \"filter\":{{\"projects\":[{{\"name\":\"orchard\",\"path\":{path},\"host\":null}}],\"branches\":[],\"worktrees\":[],\"models\":[],\"sources\":[]}},\
          \"is_importing\":false,\"session\":null,\"is_synced\":null,\"cost_basis\":\"api_equivalent\",\
          \"sessions\":[{{\"agent_type\":\"claude-code\",\"id\":\"{}\",\"title\":\"Prune the orchard\",\
-         \"project\":{{\"name\":\"orchard\",\"path\":{path},\"host\":null}}}}],\"total\":4,\"items\":[\
+         \"project\":{{\"name\":\"orchard\",\"path\":{path},\"host\":null}}}}],\
+         \"by_rule\":[\
+         {{\"rule\":\"oversized-result\",\"findings\":1,\"sessions\":1,\"max_avoidable_cost_usd\":null,\"unpriced_findings\":null}},\
+         {{\"rule\":\"low-cache-hit\",\"findings\":1,\"sessions\":1,\"max_avoidable_cost_usd\":0.54,\"unpriced_findings\":0}},\
+         {{\"rule\":\"context-pressure\",\"findings\":1,\"sessions\":1,\"max_avoidable_cost_usd\":null,\"unpriced_findings\":null}},\
+         {{\"rule\":\"slow-tool\",\"findings\":1,\"sessions\":1,\"max_avoidable_cost_usd\":null,\"unpriced_findings\":null}}],\
+         \"total\":4,\"items\":[\
          {{\"session\":{session},\"rule\":\"low-cache-hit\",\"thread\":{{\"subagent\":null}},\"first_at\":\"2026-03-02T10:13:25.25Z\",\"last_at\":\"2026-03-02T10:13:25.25Z\",\"evidence\":{{\"messages\":1,\"cache_read_tokens\":0,\"uncached_tokens\":200000}},\"max_avoidable_cost_usd\":0.54,\"involved\":[{{\"subagent\":null,\"id\":\"msg_4\",\"occurred_at\":\"2026-03-02T10:13:25.25Z\"}}]}},\
          {{\"session\":{session},\"rule\":\"context-pressure\",\"thread\":null,\"first_at\":\"2026-03-02T10:13:30.25Z\",\"last_at\":\"2026-03-02T10:13:40.25Z\",\"evidence\":{{\"compactions\":2,\"in_subagents\":0,\"largest_tokens_before\":160000}},\"max_avoidable_cost_usd\":null,\"involved\":[{{\"subagent\":null,\"id\":\"00000000-0000-4000-8000-000000000810\",\"occurred_at\":\"2026-03-02T10:13:30.25Z\"}},{{\"subagent\":null,\"id\":\"00000000-0000-4000-8000-000000000820\",\"occurred_at\":\"2026-03-02T10:13:40.25Z\"}}]}},\
          {{\"session\":{session},\"rule\":\"oversized-result\",\"thread\":{{\"subagent\":null}},\"first_at\":\"2026-03-02T10:00:02.25Z\",\"last_at\":\"2026-03-02T10:00:02.25Z\",\"evidence\":{{\"tool\":\"Bash\",\"results\":1,\"largest_bytes\":120000,\"total_bytes\":120000}},\"max_avoidable_cost_usd\":null,\"involved\":[{{\"subagent\":null,\"id\":\"toolu_1\",\"occurred_at\":\"2026-03-02T10:00:02.25Z\"}}]}},\
@@ -231,6 +243,7 @@ pub fn a_session_has_the_same_findings_however_they_are_asked_for() {
     assert_eq!(*at(&by_id, "/cost_basis"), "api_equivalent");
     assert_eq!(*at(&by_id, "/period"), Value::Null);
     assert_eq!(*at(&by_id, "/filter"), Value::Null);
+    assert_eq!(by_id.pointer("/by_rule"), None);
 
     let text = findings(&installation, &["--session", fixtures::SESSION]);
     assert!(
@@ -296,6 +309,9 @@ pub fn a_limit_keeps_the_findings_that_rank_first() {
 
     let json = json_findings(&installation, &["--since", "all", "--limit", "2"]);
     assert_eq!(*at(&json, "/total"), 5);
+    let by_rule = at(&json, "/by_rule").as_array().unwrap().iter();
+    let totals: Vec<_> = by_rule.map(|of_rule| of_rule["findings"].clone()).collect();
+    assert_eq!(totals, [1, 1, 2, 1]);
     let ranked: Vec<_> = items(&json).iter().map(|item| item["rule"].clone()).collect();
     assert_eq!(ranked, ["low-cache-hit", "context-pressure"]);
     assert_eq!(*at(&json, "/items/1/session/id"), EARLIER);

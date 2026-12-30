@@ -11,6 +11,7 @@ use crate::{
     finding::{Findings, Session},
     project::Project,
     selection::Selection,
+    spent,
 };
 
 const COST_BASIS: &str = "api_equivalent";
@@ -27,6 +28,9 @@ pub struct Report {
     /// Those of the findings that are listed, each once, in the order of the first finding of each. The one that was
     /// asked for is there even without a finding.
     pub sessions: Vec<NamedSession>,
+    /// Of each rule that found something, listed or not. `None` for a session that was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_rule: Option<Vec<OfRule>>,
     #[serde(flatten)]
     pub findings: Findings,
     /// Whether there was no usage at all in what was asked about.
@@ -40,6 +44,39 @@ pub struct NamedSession {
     pub session: Session,
     pub title: Option<String>,
     pub project: Option<Project>,
+}
+
+/// What the findings of a rule add up to. Each counts as a whole, with what is outside the period or the filter.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct OfRule {
+    pub rule: &'static str,
+    pub findings: u64,
+    /// How many have one. A session can count for several rules.
+    pub sessions: u64,
+    /// The most that could have been saved. `None` if the rule has no cost, or if no price is known.
+    pub max_avoidable_cost_usd: Option<f64>,
+    /// How many findings aren't in the cost, because a price isn't known. `None` if the rule has no cost.
+    pub unpriced_findings: Option<u64>,
+    #[serde(skip)]
+    pub avoidable_nanodollars: Option<u64>,
+}
+
+impl OfRule {
+    pub fn of(found: &model::RuleFindings) -> Self {
+        let findings = found.findings.total;
+        let avoidable_nanodollars = found
+            .avoidable
+            .filter(|avoidable| avoidable.unpriced_findings < findings)
+            .map(|avoidable| avoidable.nanodollars);
+        Self {
+            rule: found.rule.name(),
+            findings,
+            sessions: found.sessions,
+            max_avoidable_cost_usd: avoidable_nanodollars.map(|nanodollars| spent::dollars(nanodollars as f64)),
+            unpriced_findings: found.avoidable.map(|avoidable| avoidable.unpriced_findings),
+            avoidable_nanodollars,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -62,6 +99,8 @@ impl Report {
             total,
             first: first.into_iter().cloned().collect(),
         };
+        let with_findings = efficiency.by_rule.iter().filter(|of_rule| of_rule.findings.total > 0);
+        let by_rule = with_findings.map(OfRule::of).collect();
         let model::Efficiency {
             period,
             buckets,
@@ -103,6 +142,7 @@ impl Report {
             is_synced: None,
             cost_basis: COST_BASIS,
             sessions: listed,
+            by_rule: Some(by_rule),
             findings,
             has_nothing_recorded,
         }
@@ -142,6 +182,7 @@ impl Report {
             is_synced,
             cost_basis: COST_BASIS,
             sessions: vec![named],
+            by_rule: None,
             findings,
             has_nothing_recorded: false,
         }

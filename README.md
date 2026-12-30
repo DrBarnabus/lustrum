@@ -185,6 +185,10 @@ $ lustrum findings --since 7d --project orchard
 2026-12-22 to 2026-12-28 (Europe/London), API-equivalent cost
 only: project orchard (/home/me/orchard)
 each finding is shown whole, with what is outside this period or filter
+by rule
+ rule           findings  sessions  at most avoidable
+ low-cache-hit         1         1              $0.54
+ slow-tool             1         1                  -
 session 5e550000-0000-4000-8000-000000000001, orchard: Prune the orchard
 - low-cache-hit, main thread, 2026-12-28 10:13: 1 message read 0 of 200K context tokens from the cache; at most $0.54 avoidable
 - slow-tool, main thread, 2026-12-28 10:02: Bash `cargo build` took 3m 18s
@@ -192,6 +196,8 @@ rules:
 low-cache-hit: Messages with a large context read little of it from the cache.
 slow-tool: A tool call ran for a long time.
 ```
+
+**By rule** adds up all findings, listed or not: how many there are, in how many sessions, and what could have been saved at most. A session can have findings of several rules. If a price isn't known, another column says how many findings aren't in that cost.
 
 It takes the same [options](#reports) as `report`, and each session is listed once, with its project and title, where its first finding ranks. A finding counts for a period if it overlaps it, and under the other options only if something involved in it passes them. Each finding is shown whole, with what is outside the period or filter, so its cost can be more than everything that was spent in them. `--session ID` shows the findings of one session instead, and can't be combined with those options. `--limit` shows more than 10 findings, but never more than the 100 that the service gives.
 

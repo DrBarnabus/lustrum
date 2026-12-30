@@ -6,11 +6,12 @@ use crate::{
     connection, dates,
     failure::Failure,
     filters::{FilterArguments, WiderPeriod},
-    output::{self, Block, Format, Tone},
+    format,
+    output::{self, Block, Column, Format, Table, Tone},
     project::Project,
     selection, session,
 };
-use json::{Report, Selected};
+use json::{OfRule, Report, Selected};
 
 /// Of one session if `session` is given, and otherwise of what `filters` chooses.
 pub fn run(session: Option<String>, filters: &FilterArguments, format: Format, limit: u32) -> Result<(), Failure> {
@@ -94,6 +95,7 @@ fn blocks(report: &Report, asked: Option<Asked>, zone: &dates::LocalZone) -> Vec
             let line = "each finding is shown whole, with what is outside this period or filter";
             blocks.push(Block::Line(Tone::Plain, line.to_owned()));
         }
+        blocks.extend(report.by_rule.as_deref().map(rules_table));
         let is_of_one_session = report.session.is_some();
         let heading = |key: &SessionKey| heading(report, &key.agent_type, &key.id);
         blocks.extend(
@@ -118,6 +120,40 @@ fn blocks(report: &Report, asked: Option<Asked>, zone: &dates::LocalZone) -> Vec
     blocks
 }
 
+fn rules_table(rules: &[OfRule]) -> Block {
+    let has_unpriced = rules.iter().any(|of_rule| of_rule.unpriced_findings > Some(0));
+    let mut columns = vec![Column::text("rule")];
+    columns.extend(["findings", "sessions", "at most avoidable"].map(Column::number));
+    if has_unpriced {
+        columns.push(Column::number("without a price"));
+    }
+    let rows = rules.iter().map(|of_rule| {
+        let cost = match (of_rule.avoidable_nanodollars, of_rule.unpriced_findings) {
+            (Some(cost), _) => format::money(cost),
+            (None, Some(_)) => "not known".to_owned(),
+            (None, None) => "-".to_owned(),
+        };
+        let mut cells = vec![
+            of_rule.rule.to_owned(),
+            format::exact_count(of_rule.findings),
+            format::exact_count(of_rule.sessions),
+            cost,
+        ];
+        if has_unpriced {
+            let unpriced = of_rule.unpriced_findings;
+            cells.push(unpriced.map_or_else(|| "-".to_owned(), format::exact_count));
+        }
+        cells.into_iter().map(|cell| (Tone::Plain, cell)).collect()
+    });
+    Block::Table(Table {
+        title: "by rule".to_owned(),
+        columns,
+        rows: rows.collect(),
+        omitted: 0,
+        limit_shows_more: false,
+    })
+}
+
 /// The line that the findings of a session are under.
 fn heading(report: &Report, agent_type: &str, id: &str) -> String {
     let named = report
@@ -136,4 +172,74 @@ fn heading(report: &Report, agent_type: &str, id: &str) -> String {
         .as_deref()
         .map_or_else(String::new, |title| format!(": {}", session::shortened(title)));
     format!("session {id}, {project}{title}")
+}
+
+#[cfg(test)]
+mod tests {
+    use lustrum_model::{Avoidable, FirstOf, Rule, RuleFindings};
+
+    use super::*;
+
+    fn of_rule(rule: Rule, total: u64, sessions: u64, avoidable: Option<(u64, u64)>) -> OfRule {
+        OfRule::of(&RuleFindings {
+            rule,
+            findings: FirstOf {
+                total,
+                first: Vec::new(),
+            },
+            sessions,
+            avoidable: avoidable.map(|(nanodollars, unpriced_findings)| Avoidable {
+                nanodollars,
+                unpriced_findings,
+            }),
+        })
+    }
+
+    #[test]
+    fn each_rule_says_what_all_its_findings_add_up_to() {
+        let text = |low_cache_hits| {
+            let rules = [low_cache_hits, of_rule(Rule::SlowTool, 7, 5, None)];
+            output::plain_text(&[rules_table(&rules)])
+        };
+        let low = |total, avoidable| of_rule(Rule::LowCacheHit, total, 32, Some(avoidable));
+
+        assert_eq!(
+            text(low(1_150, (84_120_000_000, 0))),
+            "by rule:\nrule\tfindings\tsessions\tat most avoidable\n\
+             low-cache-hit\t1,150\t32\t$84.12\nslow-tool\t7\t5\t-\n"
+        );
+        assert_eq!(
+            text(low(150, (84_120_000_000, 3))),
+            "by rule:\nrule\tfindings\tsessions\tat most avoidable\twithout a price\n\
+             low-cache-hit\t150\t32\t$84.12\t3\nslow-tool\t7\t5\t-\t-\n"
+        );
+        assert_eq!(
+            text(low(3, (0, 3))),
+            "by rule:\nrule\tfindings\tsessions\tat most avoidable\twithout a price\n\
+             low-cache-hit\t3\t32\tnot known\t3\nslow-tool\t7\t5\t-\t-\n"
+        );
+    }
+
+    #[test]
+    fn a_rule_in_json_tells_an_unknown_cost_from_none() {
+        let json = |of_rule: OfRule| serde_json::to_value(of_rule).unwrap();
+        let low = |avoidable| json(of_rule(Rule::LowCacheHit, 3, 2, Some(avoidable)));
+        let expected = |cost: Option<f64>, unpriced| {
+            serde_json::json!({
+                "rule": "low-cache-hit", "findings": 3, "sessions": 2,
+                "max_avoidable_cost_usd": cost, "unpriced_findings": unpriced,
+            })
+        };
+
+        assert_eq!(low((1_500_000_000, 1)), expected(Some(1.5), 1));
+        assert_eq!(low((0, 0)), expected(Some(0.0), 0));
+        assert_eq!(low((0, 3)), expected(None, 3));
+        assert_eq!(
+            json(of_rule(Rule::SlowTool, 7, 5, None)),
+            serde_json::json!({
+                "rule": "slow-tool", "findings": 7, "sessions": 5,
+                "max_avoidable_cost_usd": null, "unpriced_findings": null,
+            })
+        );
+    }
 }
