@@ -10,7 +10,8 @@
 //! `away` and `updated` are states of the service. `many` gives it 20,000 sessions, `wide` gives them long numbers, and
 //! with `empty` nothing passes the filter. With `without-findings`, nothing was inefficient, and with
 //! `many-compactions` there were more than one answer lists. Three sessions are running, unless it is `nobody`, `one`,
-//! `one-waiting` or `nine`. `filtered` begins with three projects chosen. The menus of the filter bar and going to
+//! `one-waiting` or `nine`. After a second and a half, `goes-on` has the first of them do more, `ends` ends it, and
+//! `lost` loses the connection. `filtered` begins with three projects chosen. The menus of the filter bar and going to
 //! anything are opened by the driver, as in `click "label:Dates: Last 30 days"` or `key ctrl-k` and `type tide`. With
 //! `own`, it is the real one of the folder in `LUSTRUM_HOME`, which has to be set, and `lustrumd` has to be beside this
 //! program.

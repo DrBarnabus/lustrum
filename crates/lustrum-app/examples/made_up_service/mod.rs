@@ -8,7 +8,15 @@ mod running;
 mod sessions;
 mod tools;
 
-use std::{env, future, sync::Arc};
+use std::{
+    env, future,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
 
 use futures_lite::{StreamExt, stream};
 use healthy::{AT, healthy};
@@ -54,9 +62,24 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
         let has_findings = !is_given("without-findings");
         let has_many_compactions = is_given("many-compactions");
         let running = running::update(is_given, NOW);
+        let later = if is_given("goes-on") {
+            Later::More(running::more(NOW))
+        } else if is_given("ends") {
+            Later::More(running::end_of_first(&running))
+        } else if is_given("lost") {
+            Later::Lost
+        } else {
+            Later::Nothing
+        };
+        let is_lost = Arc::new(AtomicBool::new(false));
         let session = session.map(Arc::new);
         Arc::new(move || {
+            if is_lost.load(Ordering::Relaxed) {
+                return Box::pin(future::ready(Err(ServiceError::Unreachable)));
+            }
             let service = Arc::new(MadeUp {
+                later: later.clone(),
+                is_lost: is_lost.clone(),
                 status: status.clone(),
                 is_empty,
                 has_findings,
@@ -81,7 +104,19 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
     }
 }
 
+/// What becomes of the running sessions after a while.
+#[derive(Clone)]
+enum Later {
+    Nothing,
+    More(LiveUpdate),
+    Lost,
+}
+
+const AFTER_A_WHILE: Duration = Duration::from_millis(1500);
+
 struct MadeUp {
+    later: Later,
+    is_lost: Arc<AtomicBool>,
     status: ServiceStatus,
     is_empty: bool,
     has_findings: bool,
@@ -137,12 +172,36 @@ impl Link for MadeUp {
     }
 
     fn changes(&self) -> Told<Freshness> {
-        Box::pin(stream::once(Ok(FRESHNESS)).chain(stream::pending()))
+        let first = stream::once(Ok(FRESHNESS));
+        if !matches!(self.later, Later::Lost) {
+            return Box::pin(first.chain(stream::pending()));
+        }
+        let is_lost = self.is_lost.clone();
+        let end = after_a_while(move || {
+            is_lost.store(true, Ordering::Relaxed);
+            Err(ClientError::Disconnected)
+        });
+        Box::pin(first.chain(end))
     }
 
     fn live(&self) -> Told<LiveUpdate> {
-        Box::pin(stream::once(Ok(self.running.clone())).chain(stream::pending()))
+        let first = stream::once(Ok(self.running.clone()));
+        match self.later.clone() {
+            Later::More(update) => Box::pin(first.chain(after_a_while(move || Ok(update)))),
+            Later::Nothing | Later::Lost => Box::pin(first.chain(stream::pending())),
+        }
     }
+}
+
+/// Comes once, and nothing after it.
+fn after_a_while<T: Send + 'static>(message: impl FnOnce() -> T + Send + 'static) -> stream::Boxed<T> {
+    let (sender, messages) = async_channel::bounded(1);
+    thread::spawn(move || {
+        thread::sleep(AFTER_A_WHILE);
+        // Nobody may be there any more.
+        let _ = sender.send_blocking(message());
+    });
+    Box::pin(Box::pin(messages).take(1).chain(stream::pending()))
 }
 
 fn session(title: &str) -> SessionKey {
