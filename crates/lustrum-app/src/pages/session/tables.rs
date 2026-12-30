@@ -219,7 +219,7 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
             let rule = finding.evidence.rule();
             let id = format!("{} {:?} {}", rule.name(), first.thread, first.id);
             let timeline = shown.timeline.clone();
-            let words = findings::words(finding, session, &shown.zone);
+            let words = findings::words(finding, &**session, &shown.zone);
             let session_shown = Arc::clone(session);
             let show = cx.listener(move |page, _, _, cx| {
                 if let Some(selection) = leads_to(&session_shown, place) {

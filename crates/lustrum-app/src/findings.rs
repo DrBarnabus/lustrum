@@ -4,6 +4,36 @@ use lustrum_model::{Evidence, Finding, LONGEST_CALL_MS, SessionDetail, ThreadId,
 
 use crate::timeline::{clock, thread_name};
 
+/// What the words have to know of the session that a finding is about.
+pub trait AboutSession {
+    fn kind_of(&self, tool: &str) -> Option<ToolKind>;
+
+    fn name_of(&self, thread: &ThreadId) -> Option<String>;
+
+    /// Whether its times are written with their day.
+    fn has_days(&self, finding: &Finding, zone: &TimeZone) -> bool;
+}
+
+impl AboutSession for SessionDetail {
+    fn kind_of(&self, tool: &str) -> Option<ToolKind> {
+        let row = self.tools.iter().find(|row| row.tool.name == tool)?;
+        Some(row.tool.kind)
+    }
+
+    fn name_of(&self, thread: &ThreadId) -> Option<String> {
+        let detail = self.threads.iter().find(|detail| detail.thread == *thread)?;
+        Some(thread_name(detail).into_owned())
+    }
+
+    fn has_days(&self, finding: &Finding, zone: &TimeZone) -> bool {
+        let day = |at| clock(at, zone, "%F");
+        match [self.summary.started_at, self.ended_at] {
+            [Some(started), Some(ended)] => day(started) != day(ended),
+            _ => day(finding.first_at) != day(finding.last_at),
+        }
+    }
+}
+
 pub struct Words {
     pub title: String,
     pub detail: String,
@@ -11,9 +41,12 @@ pub struct Words {
     pub path: Option<String>,
 }
 
-pub fn words(finding: &Finding, session: &SessionDetail, zone: &TimeZone) -> Words {
+pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> Words {
     let when = when(finding, session, zone);
-    let place = finding.thread.as_ref().map(|thread| name_of(thread, session));
+    let place = finding.thread.as_ref().map(|thread| {
+        let name = session.name_of(thread);
+        name.unwrap_or_else(|| "Subagent".to_owned())
+    });
     let here = match &place {
         Some(place) => format!("{place}, {when}"),
         None => when,
@@ -134,13 +167,8 @@ fn telling<'a>(tool: &str, descriptor: Option<&'a str>) -> Option<&'a str> {
     descriptor.filter(|descriptor| *descriptor != tool)
 }
 
-fn kind_of(session: &SessionDetail, tool: &str) -> Option<ToolKind> {
-    let row = session.tools.iter().find(|row| row.tool.name == tool)?;
-    Some(row.tool.kind)
-}
-
-fn is_shell(session: &SessionDetail, tool: &str) -> bool {
-    kind_of(session, tool) == Some(ToolKind::Shell)
+fn is_shell(session: &dyn AboutSession, tool: &str) -> bool {
+    session.kind_of(tool) == Some(ToolKind::Shell)
 }
 
 /// Splits at both separators, because a session of another machine can be read.
@@ -149,8 +177,8 @@ fn file_name(path: &str) -> &str {
 }
 
 /// Files by their name, with the path kept for the hover text.
-fn shortened<'a>(session: &SessionDetail, tool: &str, descriptor: &'a str, path: &mut Option<String>) -> &'a str {
-    match kind_of(session, tool) {
+fn shortened<'a>(session: &dyn AboutSession, tool: &str, descriptor: &'a str, path: &mut Option<String>) -> &'a str {
+    match session.kind_of(tool) {
         Some(ToolKind::FileRead | ToolKind::FileEdit) => {
             *path = Some(descriptor.to_owned());
             file_name(descriptor)
@@ -160,7 +188,7 @@ fn shortened<'a>(session: &SessionDetail, tool: &str, descriptor: &'a str, path:
 }
 
 /// A shell command whose program isn't certain has the name of the shell as its descriptor.
-fn unnamed(session: &SessionDetail, tool: &str, descriptor: Option<&str>) -> String {
+fn unnamed(session: &dyn AboutSession, tool: &str, descriptor: Option<&str>) -> String {
     match descriptor {
         Some(_) if is_shell(session, tool) => format!("{tool} (command not known)"),
         _ => tool.to_owned(),
@@ -172,24 +200,75 @@ fn number(count: u64, what: &str) -> String {
     format!("{} {what}{ending}", exact_count(count))
 }
 
-fn name_of(thread: &ThreadId, session: &SessionDetail) -> String {
-    let detail = session.threads.iter().find(|detail| detail.thread == *thread);
-    detail.map_or_else(|| "Subagent".to_owned(), |detail| thread_name(detail).into_owned())
-}
-
-/// With the day, if the session has several.
-fn when(finding: &Finding, session: &SessionDetail, zone: &TimeZone) -> String {
-    let day = |at| clock(at, zone, "%F");
-    let ends = [session.summary.started_at, session.ended_at];
-    let has_several_days = match ends {
-        [Some(started), Some(ended)] => day(started) != day(ended),
-        _ => day(finding.first_at) != day(finding.last_at),
-    };
-    let pattern = if has_several_days { "%-d %b %H:%M" } else { "%H:%M" };
+fn when(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> String {
+    let has_days = session.has_days(finding, zone);
+    let pattern = if has_days { "%-d %b %H:%M" } else { "%H:%M" };
     let [first, last] = [finding.first_at, finding.last_at].map(|at| clock(at, zone, pattern));
     if first == last {
         first
     } else {
         format!("{first} to {last}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lustrum_model::SessionKey;
+
+    use super::*;
+
+    /// As a page of many sessions has it, which gets less of each.
+    struct OfMany;
+
+    impl AboutSession for OfMany {
+        fn kind_of(&self, tool: &str) -> Option<ToolKind> {
+            (tool == "PowerShell").then_some(ToolKind::Shell)
+        }
+
+        fn name_of(&self, thread: &ThreadId) -> Option<String> {
+            (*thread == ThreadId::Main).then(|| "Main thread".to_owned())
+        }
+
+        fn has_days(&self, _: &Finding, _: &TimeZone) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_finding_is_said_with_what_is_known_of_its_session() {
+        let said = |tool: &str, thread: ThreadId| {
+            let finding = Finding {
+                session: SessionKey {
+                    agent_type: "claude-code".to_owned(),
+                    id: "a-session".to_owned(),
+                },
+                thread: Some(thread),
+                evidence: Evidence::RepeatedFailure {
+                    tool: tool.to_owned(),
+                    descriptor: Some("cargo test".to_owned()),
+                    failures: 3,
+                },
+                first_at: 1_797_948_000_000,
+                last_at: 1_797_948_060_000,
+                involved: Vec::new(),
+                avoidable_nanodollars: None,
+            };
+            let words = words(&finding, &OfMany, &TimeZone::UTC);
+            [words.title, words.detail]
+        };
+        assert_eq!(
+            said("PowerShell", ThreadId::Main),
+            [
+                "cargo test failed 3 times in a row",
+                "Main thread, 22 Dec 14:00 to 22 Dec 14:01"
+            ]
+        );
+        assert_eq!(
+            said("Unheard", ThreadId::Subagent("gone".to_owned())),
+            [
+                "Unheard of cargo test failed 3 times in a row",
+                "Subagent, 22 Dec 14:00 to 22 Dec 14:01"
+            ]
+        );
     }
 }
