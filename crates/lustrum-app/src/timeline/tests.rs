@@ -72,8 +72,12 @@ impl Page {
             gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
                 let model_colours: ModelColours = Rc::new(|_| Some(4));
                 let timeline = cx.new(|cx| Timeline::new(Arc::new(session), now, model_colours, TimeZone::UTC, cx));
-                let subscription = cx.subscribe(&timeline, move |_, SelectionChanged(selection), _| {
-                    telling.borrow_mut().push(selection.clone());
+                let subscription = cx.subscribe(&timeline, move |_, change: &SelectionChanged, _| {
+                    let selection = match change {
+                        SelectionChanged::Selected(selection) => Some(selection.clone()),
+                        SelectionChanged::LetGo | SelectionChanged::Lost => None,
+                    };
+                    telling.borrow_mut().push(selection);
                 });
                 cx.new(|cx| Holder {
                     timeline,

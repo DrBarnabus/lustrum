@@ -8,8 +8,8 @@ use std::{collections::HashSet, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
-    Window, canvas, div, point, prelude::FluentBuilder, px,
+    Point, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TestSupportExt, Window, canvas, div, point, prelude::FluentBuilder, px,
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{Cost, Group, LiveState, SessionDetail, SessionKey, SessionRequest, Timestamp};
@@ -17,9 +17,9 @@ use lustrum_model::{Cost, Group, LiveState, SessionDetail, SessionKey, SessionRe
 use crate::{
     data::{Content, Data, FilterChanged, Panel, Place},
     data_colours::ColourPlaces,
-    navigation::{GoBack, Navigation},
+    navigation::{GoBack, Navigation, Opening},
     panel_view::{panel_view, trouble_line},
-    timeline::{MOST_WITH_OWN_LANE, ModelColours, Selection, SelectionChanged, Timeline, models_by_cost},
+    timeline::{MOST_WITH_OWN_LANE, ModelColours, Selection, SelectionChanged, Timeline, ViewMark, models_by_cost},
     ui::{ActiveColours, Button, HoverText, Icon, TextStyles, scroll_area, size, top_bar},
 };
 use words::{Fact, Headline};
@@ -37,6 +37,7 @@ pub struct SessionPage {
     data: Data,
     panel: Entity<Panel<SessionRequest>>,
     shown: Option<Shown>,
+    wait: Option<Wait>,
     scroll: ScrollHandle,
     bar_focus: FocusHandle,
     had_bar_focus: bool,
@@ -53,6 +54,18 @@ pub struct SessionPage {
     reveal: Reveal,
     _subscriptions: [Subscription; 4],
 }
+
+/// For an answer that has what the session was opened at.
+struct Wait {
+    opening: Opening,
+    /// Said while the session doesn't even have the thread.
+    missing: Option<&'static str>,
+    /// `None` until the page is laid out with what there is of it.
+    view: Option<View>,
+}
+
+/// Where the page is scrolled to, and the timeline on it.
+type View = (Point<Pixels>, ViewMark);
 
 struct Shown {
     detail: Arc<SessionDetail>,
@@ -93,6 +106,7 @@ impl SessionPage {
             data,
             panel,
             shown: None,
+            wait: None,
             scroll: ScrollHandle::new(),
             bar_focus: cx.focus_handle(),
             had_bar_focus: false,
@@ -119,6 +133,90 @@ impl SessionPage {
         self.shown.as_ref().map(|shown| &shown.timeline)
     }
 
+    pub fn begin_with(&mut self, opening: Opening, cx: &mut Context<Self>) {
+        self.wait = Some(Wait {
+            opening,
+            missing: None,
+            view: None,
+        });
+        self.show_opening(cx);
+    }
+
+    /// If only the thread is there yet, the place in time is shown until an answer has the rest.
+    fn show_opening(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = &self.shown else { return };
+        let Some(wait) = self.wait.take() else { return };
+        cx.notify();
+        let timeline = shown.timeline.clone();
+        let selection = match &wait.opening {
+            Opening::At(selection) => Some(selection.clone()),
+            Opening::Finding(finding) => tables::leads_to(finding, &shown.detail),
+        };
+        let Some(selection) = selection else { return };
+        let (opening, missing) = if !self.show_in_timeline(selection.clone(), &timeline, cx) {
+            (wait.opening, Some(words::missing(selection.thread())))
+        } else if timeline.read(cx).lists(&selection) {
+            return;
+        } else {
+            (Opening::At(selection), None)
+        };
+        self.wait = Some(Wait {
+            opening,
+            missing,
+            view: None,
+        });
+    }
+
+    fn go_on_waiting(&mut self, cx: &mut Context<Self>) {
+        let (Some(shown), Some(wait)) = (&self.shown, &mut self.wait) else {
+            return;
+        };
+        let timeline = shown.timeline.read(cx);
+        let is_place_shown = matches!(
+            &wait.opening,
+            Opening::At(selection) if timeline.selection() == Some(selection) && !timeline.lists(selection)
+        );
+        if is_place_shown {
+            wait.view = None;
+        } else {
+            self.show_opening(cx);
+        }
+    }
+
+    /// Whoever has moved the view is looking at something else, which an answer must not take away.
+    fn end_wait_if_view_moved(&mut self, cx: &App) {
+        let seen = self.wait.as_ref().and_then(|wait| wait.view);
+        if seen.is_some() && seen != self.view(cx) {
+            self.wait = None;
+        }
+    }
+
+    fn view(&self, cx: &App) -> Option<View> {
+        let timeline = self.timeline()?.read(cx);
+        Some((self.scroll.offset(), timeline.view_mark()))
+    }
+
+    fn remember_view(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let view = self.view(cx);
+        if let Some(wait) = &mut self.wait {
+            wait.view = wait.view.or(view);
+        }
+    }
+
+    fn follow_selection(&mut self, change: &SelectionChanged) {
+        self.is_selection_new = true;
+        let goes_on = match change {
+            SelectionChanged::Selected(selected) => {
+                matches!(&self.wait, Some(Wait { opening: Opening::At(awaited), .. }) if awaited == selected)
+            }
+            SelectionChanged::LetGo => false,
+            SelectionChanged::Lost => true,
+        };
+        if !goes_on {
+            self.wait = None;
+        }
+    }
+
     /// Hands on what is new: the session itself, whether it runs, or the time zone.
     fn follow_data(&mut self, cx: &mut Context<Self>) {
         let Content::Value { value, .. } = self.panel.read(cx).content(cx) else {
@@ -142,7 +240,9 @@ impl SessionPage {
         if is_new {
             let last = self.shown.as_ref().and_then(|shown| shown.now);
             let now = is_at_work.then(|| last.filter(|_| known.is_none()).unwrap_or_else(|| self.data.now()));
+            self.end_wait_if_view_moved(cx);
             self.show(detail, is_running, now, zone, cx);
+            self.go_on_waiting(cx);
         }
         self.keep_time(cx);
     }
@@ -209,8 +309,8 @@ impl SessionPage {
                 places.renew(model_costs(&detail));
                 let model_colours = places.of_models();
                 let timeline = cx.new(|cx| Timeline::new(detail.clone(), now, model_colours.clone(), zone.clone(), cx));
-                let subscription = cx.subscribe(&timeline, |page, _, _: &SelectionChanged, cx| {
-                    page.is_selection_new = true;
+                let subscription = cx.subscribe(&timeline, |page, _, change: &SelectionChanged, cx| {
+                    page.follow_selection(change);
                     cx.notify();
                 });
                 self.shown = Some(Shown {
@@ -238,12 +338,15 @@ impl SessionPage {
         self.had_bar_focus = has_focus;
     }
 
-    fn show_in_timeline(&mut self, selection: Selection, timeline: &Entity<Timeline>, cx: &mut Context<Self>) {
-        if timeline.update(cx, |timeline, cx| timeline.show(selection, cx)) {
+    /// Returns whether the session has the thread of it.
+    fn show_in_timeline(&mut self, selection: Selection, timeline: &Entity<Timeline>, cx: &mut Context<Self>) -> bool {
+        let is_there = timeline.update(cx, |timeline, cx| timeline.show(selection, cx));
+        if is_there {
             self.scroll.scroll_to_item(TIMELINE_PLACE);
             self.is_lane_wanted = true;
             cx.notify();
         }
+        is_there
     }
 
     fn scroll_to_lane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -500,6 +603,18 @@ impl Render for SessionPage {
                 .px(size::PAGE_PADDING)
                 .child(trouble_line(&trouble, &self.panel, cx))
         });
+        let missing = self.wait.as_ref().and_then(|wait| wait.missing).map(|missing| {
+            div()
+                .id("missing")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(missing)
+                .flex_none()
+                .px(size::PAGE_PADDING)
+                .py(px(8.))
+                .text_color(cx.colours().quiet_text)
+                .child(missing)
+        });
         let content = self.shown.as_ref().map(|shown| {
             let summary = self.summary(shown, window, cx);
             // Without any time, the timeline would have to make some up.
@@ -549,6 +664,8 @@ impl Render for SessionPage {
             .size_full()
             .child(bar)
             .children(trouble)
+            .children(missing)
             .child(content)
+            .child(after_layout(cx.entity(), Self::remember_view))
     }
 }

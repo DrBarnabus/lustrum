@@ -222,7 +222,8 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
             let words = findings::words(finding, &**session, &shown.zone);
             let session_shown = Arc::clone(session);
             let show = cx.listener(move |page, _, _, cx| {
-                if let Some(selection) = leads_to(&session_shown, place) {
+                let finding = session_shown.findings.first.get(place);
+                if let Some(selection) = finding.and_then(|finding| leads_to(finding, &session_shown)) {
                     page.show_in_timeline(selection, &timeline, cx);
                 }
             });
@@ -264,11 +265,10 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
         .children(note.map(|note| said(note).text_color(cx.colours().quiet_text)))
 }
 
-/// Where the finding at `place` leads. It searches the calls, so it is for when the finding is chosen.
-fn leads_to(session: &SessionDetail, place: usize) -> Option<Selection> {
+/// Searches the calls, so it is for when the finding is chosen.
+pub fn leads_to(finding: &Finding, session: &SessionDetail) -> Option<Selection> {
     #[cfg(test)]
     SEARCHES.with(|searches| searches.set(searches.get() + 1));
-    let finding = session.findings.first.get(place)?;
     let involved = led_to(finding, session).or_else(|| finding.involved.first())?;
     Some(Selection::involved(finding.evidence.rule(), involved))
 }

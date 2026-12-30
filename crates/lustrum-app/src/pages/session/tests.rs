@@ -1,8 +1,9 @@
-use std::{cell::RefCell, fs, rc::Rc, time::Duration};
+use std::{cell::RefCell, fs, ops::Range, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    Entity, InputEvent, Modifiers, MouseButton, Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    AppContext, Context, Entity, InputEvent, InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement,
+    Pixels, Point, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, Styled, TestAppContext, VisualTestContext,
+    Window, div, point, px, size,
     test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
 };
 use jiff::tz::TimeZone;
@@ -21,6 +22,7 @@ use crate::{
     },
     findings,
     frame::Frame,
+    navigation::{Navigation, Opening},
     test_app::App as TestApp,
     timeline::{
         Selection,
@@ -29,7 +31,10 @@ use crate::{
             subagent, thread,
         },
     },
-    ui::{ActiveColours, GAP_BEFORE_NUMBER},
+    ui::{
+        ActiveColours, Column, GAP_BEFORE_NUMBER, Link, LinkList, Roving, Row, Table, Tone, scroll_area,
+        with_scroll_keys,
+    },
 };
 
 const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
@@ -81,6 +86,18 @@ impl App {
         });
         self.cx.run_until_parked();
         self.page = self.frame.read_with(&self.cx, |frame, _| frame.session.clone());
+        self.draw();
+    }
+
+    fn open_at(&mut self, selection: Selection) {
+        self.begin_with(Opening::At(selection));
+    }
+
+    fn begin_with(&mut self, opening: Opening) {
+        let session = self.page().read_with(&self.cx, |page, _| page.session().clone());
+        self.data.navigation.update(&mut self.cx, |navigation, cx| {
+            navigation.open_session_at(session, opening, cx);
+        });
         self.draw();
     }
 
@@ -281,6 +298,7 @@ impl App {
     }
 }
 
+const NO_SUBAGENT: &str = "This session has no such subagent";
 const LOW_CACHE: &str = "Low cache hit rate in 1 message";
 const FAILURES: &str = "cargo test failed 3 times in a row";
 
@@ -1803,4 +1821,464 @@ async fn page_down_scrolls_the_page_from_the_navigation(cx: &mut TestAppContext)
     app.press("pagedown");
 
     assert!(top(&app) < before);
+}
+
+/// Leads into sessions from a table and from links below it, in the way that every page has to.
+struct WaysIn {
+    navigation: Entity<Navigation>,
+    openings: Vec<(&'static str, Opening)>,
+    scroll: ScrollHandle,
+    row_stops: Entity<Roving>,
+    link_stops: Entity<Roving>,
+}
+
+impl WaysIn {
+    fn open(&self, opening: &Opening) -> impl Fn(&mut gpui_kit::App) + use<> {
+        let (navigation, opening) = (self.navigation.clone(), opening.clone());
+        move |cx| {
+            let session = afternoon_page().summary.session;
+            navigation.update(cx, |navigation, cx| {
+                navigation.open_session_at(session, opening.clone(), cx);
+            });
+        }
+    }
+}
+
+impl Render for WaysIn {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.openings.iter().map(|(name, opening)| {
+            let open = self.open(opening);
+            Row::new(*name, [(format!("Row of {name}"), Tone::Plain)]).on_click(move |_, _, cx| open(cx))
+        });
+        let links = self.openings.iter().map(|(name, opening)| {
+            let open = self.open(opening);
+            Link::new(*name, format!("Link to {name}"), "", "", move |_, _, cx| open(cx))
+        });
+        let rows = Table::new("rows", "Rows", [Column::text("Name")], &self.scroll)
+            .rows(rows)
+            .stops(&self.row_stops);
+        let links = LinkList::new("links", "Links", links, &self.scroll).stops(&self.link_stops);
+        // Not everything fits, so that there is something to scroll.
+        let above = div().flex_none().h(px(700.));
+        let page = div()
+            .id("ways-in")
+            .flex()
+            .flex_col()
+            .child(above)
+            .child(rows)
+            .child(links);
+        with_scroll_keys(&self.scroll, div().size_full()).child(scroll_area(&self.scroll, page))
+    }
+}
+
+fn is_lane_in_sight(app: &App) -> bool {
+    app.page().read_with(&app.cx, |page, cx| {
+        let lane = page.timeline().and_then(|timeline| timeline.read(cx).selected_lane());
+        let seen = page.scroll.bounds();
+        lane.is_some_and(|lane| lane.start >= seen.top() && lane.end <= seen.bottom())
+    })
+}
+
+#[gpui_kit::test]
+async fn a_session_opens_at_what_led_to_it_and_leads_back_to_the_same_row(cx: &mut TestAppContext) {
+    let detail = afternoon_page();
+    let main = &detail.threads[0];
+    let (call, compaction) = (&main.tool_calls[7], &main.compactions[1]);
+    let at_call = Selection::Call {
+        thread: ThreadId::Main,
+        id: call.id.clone(),
+        started_at: call.started_at,
+    };
+    let at_message = Selection::Message {
+        thread: detail.threads[2].thread.clone(),
+        id: "a-message".to_owned(),
+        occurred_at: detail.threads[2].tool_calls[0].started_at,
+    };
+    let at_compaction = Selection::Compaction {
+        thread: ThreadId::Main,
+        id: compaction.id.clone(),
+        occurred_at: compaction.occurred_at,
+    };
+    let at_thread = Selection::Thread(detail.threads[4].thread.clone());
+    let finding = detail.findings.first[1].clone();
+    let of_finding = Selection::involved(finding.evidence.rule(), &finding.involved[0]);
+    let ways = [
+        ("a call", Opening::At(at_call.clone()), at_call),
+        ("a message", Opening::At(at_message.clone()), at_message),
+        ("a compaction", Opening::At(at_compaction.clone()), at_compaction),
+        ("a thread", Opening::At(at_thread.clone()), at_thread),
+        ("a finding", Opening::Finding(finding), of_finding),
+    ];
+
+    let mut app = TestApp::open(cx).await;
+    let (navigation, scroll) = (app.navigation(), ScrollHandle::new());
+    app.show_as_overview(|cx| WaysIn {
+        navigation,
+        openings: ways.iter().map(|(name, opening, _)| (*name, opening.clone())).collect(),
+        scroll: scroll.clone(),
+        row_stops: cx.new(|_| Roving::default()),
+        link_stops: cx.new(|_| Roving::default()),
+    });
+    let mut app = App::of(app);
+    app.resize(900., 520.);
+
+    for kind in ["Row of", "Link to"] {
+        for (name, _, selection) in &ways {
+            let name = format!("{kind} {name}");
+            app.tab_to(&format!("{kind} "));
+            app.press("home");
+            while !app.focused().starts_with(&name) {
+                app.press("down");
+            }
+            let scrolled = scroll.offset();
+            assert!(scrolled.y < px(0.));
+
+            app.press("enter");
+            app.page = app.frame.read_with(&app.cx, |frame, _| frame.session.clone());
+            app.answer(afternoon_page());
+            assert_eq!(app.selection().as_ref(), Some(selection), "{name}");
+            assert!(is_lane_in_sight(&app), "{name}");
+
+            app.press("escape");
+            app.press("escape");
+            assert!(app.focused().starts_with(&name), "{} is not {name}", app.focused());
+            assert_eq!(scroll.offset(), scrolled, "{name}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn a_session_that_is_open_already_goes_to_another_place(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.click(FAILURES);
+    let thread = afternoon_page().threads[3].thread.clone();
+    let page = app.page();
+
+    app.open_at(Selection::Thread(thread.clone()));
+
+    assert_eq!(app.selection(), Some(Selection::Thread(thread)));
+    assert_eq!(
+        app.frame.read_with(&app.cx, |frame, _| frame.session.clone()),
+        Some(page)
+    );
+}
+
+#[gpui_kit::test]
+async fn a_thread_that_the_session_does_not_have_is_said_until_something_is_selected(cx: &mut TestAppContext) {
+    let mut app = App::ask_for(afternoon_page().summary.session, cx).await;
+    app.open_at(Selection::Call {
+        thread: ThreadId::Subagent("gone".to_owned()),
+        id: "a-call".to_owned(),
+        started_at: AFTERNOON,
+    });
+    assert!(app.find(NO_SUBAGENT).is_none());
+
+    app.answer(afternoon_page());
+    app.element(NO_SUBAGENT);
+    assert_eq!(app.selection(), None);
+
+    app.show(afternoon_page());
+    app.element(NO_SUBAGENT);
+
+    app.click(FAILURES);
+    assert!(app.find(NO_SUBAGENT).is_none());
+
+    let mut without_main = afternoon_page();
+    without_main.threads.remove(0);
+    app.show(without_main);
+    app.open_at(Selection::Thread(ThreadId::Main));
+    app.element("This session has no main thread");
+}
+
+#[gpui_kit::test]
+async fn what_a_session_was_opened_at_is_shown_only_once(cx: &mut TestAppContext) {
+    let mut app = App::ask_for(afternoon_page().summary.session, cx).await;
+    app.open_at(Selection::Thread(ThreadId::Main));
+    app.answer(afternoon_page());
+    assert!(app.selection().is_some());
+    app.press("escape");
+
+    app.show(afternoon_page());
+
+    assert_eq!(app.selection(), None);
+}
+
+fn without_a_subagent() -> SessionDetail {
+    let mut detail = afternoon_page();
+    detail.threads.remove(3);
+    detail
+}
+
+fn missing_thread() -> Selection {
+    Selection::Thread(afternoon_page().threads[3].thread.clone())
+}
+
+const LATER: Range<Timestamp> = AFTERNOON + 90 * MINUTE..AFTERNOON + 91 * MINUTE;
+
+fn later_call() -> Selection {
+    Selection::Call {
+        thread: ThreadId::Main,
+        id: "later".to_owned(),
+        started_at: LATER.start,
+    }
+}
+
+fn with_a_later_call() -> SessionDetail {
+    let mut detail = afternoon_page();
+    detail.threads[0].tool_calls.push(call("later", "Bash", LATER));
+    detail.ended_at = Some(LATER.end);
+    detail
+}
+
+#[gpui_kit::test]
+async fn a_thread_that_a_later_answer_has_is_shown_then(cx: &mut TestAppContext) {
+    let detail = afternoon_page();
+    let thread = &detail.threads[3];
+    let started_at = thread.tool_calls[5].started_at;
+    let in_thread = thread.thread.clone();
+    let finding = Finding {
+        involved: vec![Involved {
+            thread: in_thread.clone(),
+            id: thread.tool_calls[5].id.clone(),
+            occurred_at: started_at,
+        }],
+        ..detail.findings.first[1].clone()
+    };
+    for opening in [
+        Opening::At(Selection::Thread(in_thread.clone())),
+        Opening::At(Selection::Call {
+            thread: in_thread.clone(),
+            id: thread.tool_calls[5].id.clone(),
+            started_at,
+        }),
+        Opening::At(Selection::Message {
+            thread: in_thread.clone(),
+            id: "a-message".to_owned(),
+            occurred_at: started_at,
+        }),
+        Opening::At(Selection::Compaction {
+            thread: in_thread.clone(),
+            id: "a-compaction".to_owned(),
+            occurred_at: started_at,
+        }),
+        Opening::Finding(finding),
+    ] {
+        let mut app = App::ask_for(detail.summary.session.clone(), cx).await;
+        app.begin_with(opening.clone());
+        app.answer(without_a_subagent());
+        app.element(NO_SUBAGENT);
+
+        app.show(afternoon_page());
+
+        assert!(app.find(NO_SUBAGENT).is_none(), "{opening:?}");
+        let selection = app.selection();
+        assert!(
+            selection.is_some_and(|selection| *selection.thread() == in_thread),
+            "{opening:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+async fn a_call_that_a_later_answer_has_comes_into_view_then(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.open_at(later_call());
+    assert_eq!(app.selection(), Some(later_call()));
+
+    app.show(with_a_later_call());
+    let shown = app.zoom_label();
+    assert!(shown.contains("Selected: Bash. "), "{shown}");
+    assert!(!shown.contains(" to 14:57"), "{shown}");
+
+    // From then on, the view belongs to whoever looks at it.
+    app.click("Show the whole session");
+    let whole = app.zoom_label();
+    app.show(with_a_later_call());
+    assert_eq!(app.zoom_label(), whole);
+}
+
+/// A way to move the view, and whether it scrolls the page.
+type Move = (fn(&mut App), bool);
+
+const MOVES: [Move; 4] = [
+    (|app| app.click("Zoom in"), false),
+    (
+        |app| {
+            app.click("Zoom in");
+            app.click("Show the whole session");
+        },
+        false,
+    ),
+    (
+        |app| {
+            app.click("Zoom in");
+            let lanes = app.element("Timeline from").bounds();
+            let at = point(lanes.center().x, lanes.top() + px(60.));
+            app.wheel(Modifiers::shift(), at, 200.);
+        },
+        false,
+    ),
+    (|app| app.press("pagedown"), true),
+];
+
+#[gpui_kit::test]
+async fn a_later_answer_moves_nothing_for_somebody_who_has_moved_on_from_a_thread(cx: &mut TestAppContext) {
+    for (number, (move_on, is_scroll)) in MOVES.into_iter().enumerate() {
+        let mut app = App::open(without_a_subagent(), cx).await;
+        app.resize(1200., 520.);
+        app.open_at(missing_thread());
+        let before = (app.scrolled(), app.zoom_label());
+        move_on(&mut app);
+        let view = (app.scrolled(), app.zoom_label());
+        assert_eq!(view.0 != before.0, is_scroll, "{number}");
+
+        app.show(afternoon_page());
+
+        assert_eq!((app.scrolled(), app.zoom_label()), view, "{number}");
+        assert_eq!(app.selection(), None, "{number}");
+        assert!(app.find(NO_SUBAGENT).is_none(), "{number}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_later_answer_moves_nothing_for_somebody_who_has_moved_on_from_a_call(cx: &mut TestAppContext) {
+    let time = |app: &mut App| {
+        let label = app.zoom_label();
+        label.split(". ").next().unwrap_or_default().to_owned()
+    };
+    for (number, (move_on, is_scroll)) in MOVES.into_iter().enumerate() {
+        let mut app = App::open(afternoon_page(), cx).await;
+        app.resize(1200., 520.);
+        app.open_at(later_call());
+        let before = app.scrolled();
+        move_on(&mut app);
+        let view = (app.scrolled(), time(&mut app));
+        assert_eq!(view.0 != before, is_scroll, "{number}");
+
+        app.show(with_a_later_call());
+
+        assert_eq!(app.scrolled(), view.0, "{number}");
+        // The whole session stays whole as it grows.
+        let is_whole = view.1.starts_with("Timeline from 14:02");
+        let expected = if is_whole {
+            view.1.replace("14:57", "15:31")
+        } else {
+            view.1
+        };
+        assert_eq!(time(&mut app), expected, "{number}");
+        let label = app.zoom_label();
+        assert!(label.contains("Selected: Bash. "), "{number}: {label}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_later_answer_leaves_lanes_that_somebody_has_scrolled(cx: &mut TestAppContext) {
+    let whole = many_subagents_page();
+    let last = whole.threads.len() - 1;
+    let mut without = whole.clone();
+    let missing = without.threads.remove(last).thread;
+    let mut app = App::open(without, cx).await;
+    app.resize(1200., 800.);
+    app.click("One lane each");
+    app.open_at(Selection::Thread(missing));
+    let lanes = app.element("Timeline from").bounds();
+    let first_lane = |app: &mut App| {
+        let lane = app.element("Explore. Started: 09:18:51.").bounds().top();
+        lane - app.element("Timeline from").bounds().top()
+    };
+    let top = first_lane(&mut app);
+    app.wheel(
+        Modifiers::default(),
+        point(lanes.center().x, lanes.top() + px(100.)),
+        -100.,
+    );
+    assert_eq!((first_lane(&mut app), app.scrolled()), (top - px(100.), px(0.)));
+
+    app.show(whole);
+
+    assert_eq!((first_lane(&mut app), app.scrolled()), (top - px(100.), px(0.)));
+    assert_eq!(app.selection(), None);
+}
+
+#[gpui_kit::test]
+async fn what_moves_by_itself_in_a_running_session_does_not_end_the_wait(cx: &mut TestAppContext) {
+    let running = |mut detail: SessionDetail| {
+        detail.ended_at = None;
+        detail
+    };
+    let (mut app, clock) = running_at_three(cx).await;
+    app.show(running(without_a_subagent()));
+    app.open_at(missing_thread());
+    let before = app.zoom_label();
+    clock.set("2026-12-22T15:02:00+00:00[UTC]");
+    app.pass(Duration::from_secs(5));
+    assert_ne!(app.zoom_label(), before);
+
+    app.show(running(afternoon_page()));
+
+    assert_eq!(app.selection(), Some(missing_thread()));
+}
+
+#[gpui_kit::test]
+async fn asking_again_for_what_is_not_there_yet_brings_its_place_back_into_view(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    app.resize(1200., 520.);
+    app.open_at(later_call());
+    let view = (app.scrolled(), app.zoom_label());
+    app.click("Show the whole session");
+    app.press("pagedown");
+    assert_ne!((app.scrolled(), app.zoom_label()), view);
+
+    app.open_at(later_call());
+
+    assert_eq!(app.zoom_label(), view.1);
+    assert!(app.is_in_sight("Main thread"));
+}
+
+#[gpui_kit::test]
+async fn letting_go_of_something_else_ends_the_wait_but_losing_it_does_not(cx: &mut TestAppContext) {
+    let mut app = App::open(without_a_subagent(), cx).await;
+    app.click(FAILURES);
+    app.open_at(missing_thread());
+    app.element(NO_SUBAGENT);
+    app.press("escape");
+    assert_eq!(app.selection(), None);
+    assert!(app.find(NO_SUBAGENT).is_none());
+    app.show(afternoon_page());
+    assert_eq!(app.selection(), None);
+
+    let other = Selection::Thread(afternoon_page().threads[2].thread.clone());
+    app.show(without_a_subagent());
+    app.open_at(other);
+    app.open_at(missing_thread());
+    let mut without_both = without_a_subagent();
+    without_both.threads.remove(2);
+    app.show(without_both);
+    assert_eq!(app.selection(), None);
+    app.element(NO_SUBAGENT);
+    app.show(afternoon_page());
+    assert_eq!(app.selection(), Some(missing_thread()));
+}
+
+#[gpui_kit::test]
+async fn what_somebody_selects_or_lets_go_of_ends_the_wait_for_what_was_opened(cx: &mut TestAppContext) {
+    let mut app = App::open(without_a_subagent(), cx).await;
+    app.open_at(missing_thread());
+    app.click(FAILURES);
+    let selected = app.selection();
+    app.show(afternoon_page());
+    assert_eq!(app.selection(), selected);
+
+    app.show(without_a_subagent());
+    app.open_at(missing_thread());
+    app.element(NO_SUBAGENT);
+    app.open_at(Selection::Thread(ThreadId::Main));
+    assert!(app.find(NO_SUBAGENT).is_none());
+    app.show(afternoon_page());
+    assert_eq!(app.selection(), Some(Selection::Thread(ThreadId::Main)));
+
+    app.open_at(later_call());
+    app.press("escape");
+    app.show(with_a_later_call());
+    assert_eq!(app.selection(), None);
 }

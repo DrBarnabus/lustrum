@@ -222,9 +222,20 @@ impl Selection {
     }
 }
 
-/// Something else is selected, or nothing any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelectionChanged(pub Option<Selection>);
+pub enum SelectionChanged {
+    Selected(Selection),
+    LetGo,
+    /// The session doesn't have its thread any more.
+    Lost,
+}
+
+/// Says whether somebody has moved the view, unlike what is shown, which can also move by itself as the session grows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ViewMark {
+    moves_in_time: usize,
+    scrolled: Point<Pixels>,
+}
 
 impl EventEmitter<SelectionChanged> for Timeline {}
 
@@ -232,6 +243,7 @@ pub struct Timeline {
     layout: Layout,
     lanes: Lanes,
     zoom: Zoom,
+    moves_in_time: usize,
     model_colours: ModelColours,
     zone: TimeZone,
     /// Never changes by itself, so that new subagents don't rearrange what somebody is looking at.
@@ -324,6 +336,7 @@ impl Timeline {
             is_grouped: has_groups(&layout),
             lanes: Lanes::default(),
             zoom: Zoom::new(layout.time()),
+            moves_in_time: 0,
             layout,
             model_colours,
             zone,
@@ -356,7 +369,7 @@ impl Timeline {
             .as_ref()
             .and_then(|selection| selection.find(&self.layout));
         if self.selected.is_none() && self.selection.take().is_some() {
-            cx.emit(SelectionChanged(None));
+            cx.emit(SelectionChanged::Lost);
         }
         cx.notify();
     }
@@ -380,6 +393,13 @@ impl Timeline {
         self.selection.as_ref()
     }
 
+    pub(crate) fn view_mark(&self) -> ViewMark {
+        ViewMark {
+            moves_in_time: self.moves_in_time,
+            scrolled: self.scroll.offset(),
+        }
+    }
+
     /// Selects something and brings it into view, close enough to make it out. Returns whether the session has its thread,
     /// and does nothing if not.
     pub fn show(&mut self, selection: Selection, cx: &mut Context<Self>) -> bool {
@@ -392,6 +412,12 @@ impl Timeline {
         }
         self.reveal_lane(item);
         true
+    }
+
+    /// Whether the session has the thing itself, and not only its thread. Messages are never listed.
+    pub(crate) fn lists(&self, selection: &Selection) -> bool {
+        let item = selection.find(&self.layout);
+        item.is_some_and(|item| !matches!(item, Item::Moment { .. }))
     }
 
     /// Where the lane of what is selected was last laid out, in the window.
@@ -451,8 +477,12 @@ impl Timeline {
     fn change_selection(&mut self, selection: Option<Selection>, item: Option<Item>, cx: &mut Context<Self>) {
         self.selected = item;
         if self.selection != selection {
+            cx.emit(
+                selection
+                    .clone()
+                    .map_or(SelectionChanged::LetGo, SelectionChanged::Selected),
+            );
             self.selection = selection;
-            cx.emit(SelectionChanged(self.selection.clone()));
         }
         cx.notify();
     }
@@ -549,6 +579,7 @@ impl Timeline {
         let before = self.zoom.clone();
         change(&mut self.zoom);
         if self.zoom != before {
+            self.moves_in_time += 1;
             self.hover.forget(cx);
             cx.notify();
         }

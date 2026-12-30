@@ -18,6 +18,13 @@ pub fn title(session: &SessionDetail) -> SharedString {
     title.map_or_else(|| UNTITLED.into(), |title| one_line(&title).into_owned().into())
 }
 
+pub fn missing(thread: &ThreadId) -> &'static str {
+    match thread {
+        ThreadId::Main => "This session has no main thread",
+        ThreadId::Subagent(_) => "This session has no such subagent",
+    }
+}
+
 pub fn cost(cost: Cost) -> String {
     wording::cost(cost, money)
 }

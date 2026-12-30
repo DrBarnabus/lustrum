@@ -113,7 +113,9 @@ impl Frame {
     }
 
     fn follow_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let session = self.data.navigation.read(cx).session().cloned();
+        let (session, opening) = self.data.navigation.update(cx, |navigation, _| {
+            (navigation.session().cloned(), navigation.take_opening())
+        });
         match session {
             Some(session) if self.shows(&session, cx) => {}
             Some(session) => {
@@ -131,6 +133,9 @@ impl Frame {
                 }
             }
             None => {}
+        }
+        if let (Some(page), Some(opening)) = (&self.session, opening) {
+            page.update(cx, |page, cx| page.begin_with(opening, cx));
         }
         cx.notify();
     }

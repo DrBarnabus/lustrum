@@ -1,7 +1,7 @@
 use gpui_kit::{Action, App, Context, EventEmitter, KeyBinding, SharedString, actions};
-use lustrum_model::{Direction, SessionColumn, SessionKey};
+use lustrum_model::{Direction, Finding, SessionColumn, SessionKey};
 
-use crate::ui::Icon;
+use crate::{timeline::Selection, ui::Icon};
 
 actions!(lustrum, [GoBack, GoToAnything, FocusFilter]);
 
@@ -78,6 +78,17 @@ impl Page {
 pub struct Navigation {
     page: Page,
     session: Option<SessionKey>,
+    /// Until the page of the session takes it.
+    opening: Option<Opening>,
+}
+
+/// What a session begins with when it is opened from somewhere that is about a part of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opening {
+    /// A thread, or something in one.
+    At(Selection),
+    /// Leads to the same as a click on it in the session.
+    Finding(Finding),
 }
 
 /// The list of sessions was opened in this order, whichever it had before.
@@ -94,6 +105,7 @@ impl Navigation {
         Self {
             page: Page::Overview,
             session: None,
+            opening: None,
         }
     }
 
@@ -109,6 +121,7 @@ impl Navigation {
     pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.session = None;
+        self.opening = None;
         cx.notify();
     }
 
@@ -119,11 +132,23 @@ impl Navigation {
 
     pub fn open_session(&mut self, session: SessionKey, cx: &mut Context<Self>) {
         self.session = Some(session);
+        self.opening = None;
         cx.notify();
+    }
+
+    /// Shows a part of the session as if it had been chosen there. The session can also be open already.
+    pub fn open_session_at(&mut self, session: SessionKey, opening: Opening, cx: &mut Context<Self>) {
+        self.open_session(session, cx);
+        self.opening = Some(opening);
+    }
+
+    pub(crate) fn take_opening(&mut self) -> Option<Opening> {
+        self.opening.take()
     }
 
     /// From a session to the page that it was opened from.
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        self.opening = None;
         if self.session.take().is_some() {
             cx.notify();
         }
