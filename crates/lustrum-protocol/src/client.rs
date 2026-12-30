@@ -641,8 +641,8 @@ impl Changes {
     }
 }
 
-/// What [`Request::SubscribeToLive`] tells of, at most twice a second. [`LivePicture`](lustrum_model::LivePicture) puts it
-/// together. Dropping it ends the subscription, so that the service needn't read the sessions any more.
+/// What [`Request::SubscribeToLive`] tells of, at most four times a second. [`LivePicture`](lustrum_model::LivePicture)
+/// puts it together. Dropping it ends the subscription, so that the service needn't read the sessions any more.
 #[derive(Debug)]
 pub struct Live {
     messages: Receiver<Received>,

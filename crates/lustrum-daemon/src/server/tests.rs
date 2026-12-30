@@ -1704,7 +1704,7 @@ fn a_subscriber_to_live_gets_everything_first_and_then_what_changes() {
 }
 
 #[test]
-fn a_subscriber_to_live_hears_at_most_twice_a_second_and_never_of_nothing() {
+fn a_subscriber_to_live_hears_at_most_four_times_a_second_and_never_of_nothing() {
     let service = Service::start();
     let client = service.client();
     let live = client.subscribe_to_live().unwrap();
@@ -1730,7 +1730,7 @@ fn a_subscriber_to_live_hears_at_most_twice_a_second_and_never_of_nothing() {
         notices += 1;
     }
 
-    let most = started.elapsed().as_millis() / TIME_BETWEEN_NOTICES.as_millis() + 2;
+    let most = started.elapsed().as_millis() / TIME_BETWEEN_LIVE_UPDATES.as_millis() + 2;
     assert!(notices >= 2 && notices <= most, "{notices} of at most {most}");
 }
 
@@ -1878,7 +1878,7 @@ fn a_subscriber_to_live_that_does_not_read_holds_up_nobody() {
     let mut round = 0;
 
     // Enough to fill any pipe or socket many times over.
-    while started.elapsed() < TIME_BETWEEN_NOTICES * 6 {
+    while started.elapsed() < TIME_BETWEEN_LIVE_UPDATES * 12 {
         round += 1;
         let before = Instant::now();
         for id in 0..20 {

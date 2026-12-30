@@ -58,7 +58,7 @@ pub enum Request {
     #[serde(rename = "changes.subscribe")]
     SubscribeToChanges,
     /// Answered with [`ServiceMessage::Live`], first with every session that is running, and then whenever anything in them
-    /// changes, but at most twice a second. Those that a source has open are only known shortly after the service has
+    /// changes, but at most four times a second. Those that a source has open are only known shortly after the service has
     /// started. A connection has one of these subscriptions as well, and a new one ends the last.
     #[serde(rename = "live.subscribe")]
     SubscribeToLive,

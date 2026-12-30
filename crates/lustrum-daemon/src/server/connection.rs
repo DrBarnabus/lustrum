@@ -26,6 +26,8 @@ use crate::{
 /// this process remember.
 pub const MOST_UNFINISHED: usize = 16;
 pub const TIME_BETWEEN_NOTICES: Duration = Duration::from_millis(500);
+/// Shorter, because no client asks anything because of one.
+pub const TIME_BETWEEN_LIVE_UPDATES: Duration = Duration::from_millis(250);
 
 #[derive(Debug)]
 pub struct Connection {
@@ -552,7 +554,7 @@ impl LiveSubscription {
             return Some(Notice::In(self.next_notice - now));
         }
         self.has_news = false;
-        self.next_notice = now + TIME_BETWEEN_NOTICES;
+        self.next_notice = now + TIME_BETWEEN_LIVE_UPDATES;
         Some(Notice::Due(Next::Live {
             id: self.id,
             known: mem::take(&mut self.known),
@@ -675,5 +677,33 @@ mod tests {
         assert_eq!(notice(None, after(600)), Ok(Some(3)));
         assert_eq!(notice(None, after(5_000)), Err(None));
         assert_eq!(notice(Some(4), after(5_000)), Ok(Some(4)));
+    }
+
+    #[test]
+    fn live_updates_are_at_least_a_quarter_of_a_second_apart() {
+        let start = Instant::now();
+        let mut subscription = LiveSubscription {
+            id: 3,
+            slot: None,
+            can_begin: true,
+            has_news: false,
+            next_notice: start,
+            known: Known::default(),
+        };
+        let mut notice = |has_news: bool, milliseconds| {
+            subscription.has_news |= has_news;
+            match subscription.notice(start + Duration::from_millis(milliseconds)) {
+                Some(Notice::Due(_)) => Some(0),
+                Some(Notice::In(time)) => Some(time.as_millis()),
+                None => None,
+            }
+        };
+
+        assert_eq!(notice(true, 100), Some(0));
+        assert_eq!(notice(false, 200), None);
+        assert_eq!(notice(true, 200), Some(150));
+        assert_eq!(notice(true, 349), Some(1));
+        assert_eq!(notice(false, 350), Some(0));
+        assert_eq!(notice(false, 5_000), None);
     }
 }
