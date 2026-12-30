@@ -3,7 +3,7 @@
 use lustrum_model::{
     Batch, BucketSize, CallList, DateRange, DescriptorChoice, DescriptorOrder, DescriptorRow, Filter, FirstOf,
     ListedCall, Message, NamedSession, NamedSubagent, Outcome, ResultSizes, Session, SessionKey, ThreadId, ThreadKind,
-    ToolBucket, ToolCall, ToolDetail, ToolKind, ToolRequest, ToolTime, ToolTotals, Weekday,
+    ToolBucket, ToolCall, ToolDetail, ToolKind, ToolRequest, ToolResult, ToolTime, ToolTotals, Weekday,
 };
 
 use super::{
@@ -443,7 +443,7 @@ type Ran = Option<(Outcome, i64)>;
 #[test]
 fn descriptors_are_in_the_order_asked_for() {
     use Outcome::{Denied, Failed, Succeeded};
-    let calls: [(Option<&str>, Ran); 15] = [
+    let few: [(Option<&str>, Ran); 15] = [
         (Some("a"), Some((Succeeded, 1))),
         (Some("a"), Some((Succeeded, 1))),
         (Some("a"), Some((Failed, 4))),
@@ -460,6 +460,9 @@ fn descriptors_are_in_the_order_asked_for() {
         (None, Some((Denied, 1))),
         (Some("f"), Some((Succeeded, 5))),
     ];
+    // The longest one isn't the 95th percentile.
+    let many = (0..20).map(|number| (Some("g"), Some((Succeeded, if number == 7 { 9 } else { 4 }))));
+    let calls = few.into_iter().chain(many);
     let mut message = said(
         "message-1",
         main_thread("session-1"),
@@ -468,7 +471,7 @@ fn descriptors_are_in_the_order_asked_for() {
         vec![call("model-a", 1, 0)],
     );
     let mut results = Vec::new();
-    for (number, (descriptor, ran)) in calls.into_iter().enumerate() {
+    for (number, (descriptor, ran)) in calls.enumerate() {
         let called = shell(&format!("call-{number}"), descriptor, "2026-10-25T10:00Z");
         if let Some((outcome, took)) = ran {
             let mut finished = result(&called.id, "2026-10-25T10:00Z", outcome, None);
@@ -485,11 +488,11 @@ fn descriptors_are_in_the_order_asked_for() {
 
     // `-` stands for the calls without one.
     for (order, expected) in [
-        (DescriptorOrder::Calls, "eabcdf-"),
-        (DescriptorOrder::FailureRate, "bacdfe-"),
-        (DescriptorOrder::P50, "cdfbae-"),
-        (DescriptorOrder::P95, "cdfabe-"),
-        (DescriptorOrder::TotalTime, "cdabfe-"),
+        (DescriptorOrder::Calls, "geabcdf-"),
+        (DescriptorOrder::FailureRate, "bagcdfe-"),
+        (DescriptorOrder::P50, "cdfgbae-"),
+        (DescriptorOrder::P95, "cdfgabe-"),
+        (DescriptorOrder::TotalTime, "gcdabfe-"),
     ] {
         let request = ToolRequest {
             descriptors_by: order,
@@ -502,6 +505,80 @@ fn descriptors_are_in_the_order_asked_for() {
             .collect();
         assert_eq!(in_order, expected, "{order:?}");
     }
+}
+
+/// How long the calls took, in seconds, with those that were timed exactly.
+fn seconds(total: u64, (p50, p95): (u64, u64), exact: (u64, u64, u64)) -> Option<ToolTime> {
+    let (exactly_timed_calls, exact_p50, exact_p95) = exact;
+    Some(ToolTime {
+        total_ms: total * 1000,
+        p50_ms: p50 * 1000,
+        p95_ms: p95 * 1000,
+        exactly_timed_calls,
+        exact_p50_ms: Some(exact_p50 * 1000),
+        exact_p95_ms: Some(exact_p95 * 1000),
+    })
+}
+
+#[test]
+fn the_95th_percentile_of_many_calls_is_not_the_longest() {
+    let mut message = said(
+        "message-1",
+        main_thread("session-1"),
+        "2026-10-25T10:00Z",
+        "2026-10-26T10:00Z",
+        vec![call("model-a", 1, 0)],
+    );
+    let (mut starts, mut results) = (Vec::new(), Vec::new());
+    // One of each length from 1 second to 40, in no order.
+    for took in (1..=40).map(|number| number * 17 % 41) {
+        let id = format!("call-{took}");
+        let descriptor = if took <= 24 { "cargo build" } else { "cargo test" };
+        let called_at = if took <= 10 {
+            "2026-10-26T10:00Z"
+        } else {
+            "2026-10-25T10:00Z"
+        };
+        let mut started = exact_start(&id, called_at);
+        if (5..=25).contains(&took) {
+            started.started_at += 1000;
+            starts.push(started.clone());
+        }
+        results.push(ToolResult {
+            ended_at: started.started_at + took * 1000,
+            ..result(&id, called_at, Outcome::Succeeded, None)
+        });
+        message.tool_calls.push(shell(&id, Some(descriptor), called_at));
+    }
+    let (_fixture, replica) = copy_of([Batch {
+        messages: vec![message],
+        tool_starts: starts,
+        tool_results: results,
+        ..batch("item-1")
+    }]);
+
+    // Of 1 to 40, and 5 to 25
+    let all = seconds(820, (20, 38), (21, 15, 24));
+    // Of 1 to 24, and 5 to 24
+    let of_build = seconds(300, (12, 23), (20, 14, 23));
+    // Of 25 to 40, and 25
+    let of_test = seconds(520, (32, 40), (1, 25, 25));
+    // Of 11 to 40, and 11 to 25
+    let on_sunday = seconds(765, (25, 39), (15, 18, 25));
+    // Of 1 to 10, and 5 to 10
+    let on_monday = seconds(55, (5, 10), (6, 7, 10));
+
+    assert_eq!(tool_report(&replica, weekend()).rows[0].totals.time, all);
+    let detail = tool(&replica, weekend(), "Shell");
+    assert_eq!(detail.totals.time, all);
+    assert_eq!(detail.calls.first[0].elapsed_ms, Some(40_000));
+    let times: Vec<_> = detail.descriptors.first.iter().map(|row| row.totals.time).collect();
+    assert_eq!(times, [of_build, of_test]);
+    let times: Vec<_> = detail.over_time.buckets.iter().map(|day| day.totals.time).collect();
+    assert_eq!(times, [None, on_sunday, on_monday]);
+
+    let chosen = detail_of_descriptor(&replica, weekend(), "Shell", "cargo build");
+    assert_eq!(chosen.totals.time, of_build);
 }
 
 #[test]
