@@ -3,7 +3,10 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use lustrum_format::{branch_name, count, duration, exact_count, exact_duration, money, one_line, percentage};
 use lustrum_model::{Direction, SessionColumn, SessionRow};
 
-use crate::wording::{self, NOT_KNOWN, UNTITLED};
+use crate::{
+    ui::OrderWords,
+    wording::{self, NOT_KNOWN, UNTITLED},
+};
 
 /// Width in the window of 1360 pixels, and the least that the numbers fit in.
 fn widths_of_number(column: SessionColumn) -> Option<(f32, f32)> {
@@ -111,37 +114,13 @@ pub fn spoken_head(column: SessionColumn) -> &'static str {
 }
 
 pub fn spoken_order(column: SessionColumn, direction: Direction) -> &'static str {
-    let is_ascending = direction == Direction::Ascending;
-    match column {
-        SessionColumn::Title | SessionColumn::Project | SessionColumn::Branches => {
-            if is_ascending {
-                "A to Z"
-            } else {
-                "Z to A"
-            }
-        }
-        SessionColumn::StartedAt => {
-            if is_ascending {
-                "earliest first"
-            } else {
-                "latest first"
-            }
-        }
-        SessionColumn::ActiveMs => {
-            if is_ascending {
-                "shortest first"
-            } else {
-                "longest first"
-            }
-        }
-        _ => {
-            if is_ascending {
-                "lowest first"
-            } else {
-                "highest first"
-            }
-        }
-    }
+    let words = match column {
+        SessionColumn::Title | SessionColumn::Project | SessionColumn::Branches => OrderWords::Names,
+        SessionColumn::StartedAt => OrderWords::Times,
+        SessionColumn::ActiveMs => OrderWords::Durations,
+        _ => OrderWords::Amounts,
+    };
+    words.of(direction)
 }
 
 pub fn first_direction(column: SessionColumn) -> Direction {

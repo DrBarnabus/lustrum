@@ -1,12 +1,15 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Axis, ClickEvent, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    div, prelude::FluentBuilder, px, relative,
+    AnyElement, App, Axis, ClickEvent, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window, div, prelude::FluentBuilder, px, relative,
 };
+use lustrum_model::Direction;
 
-use super::{ActiveColours, FocusRingInside, HoverText, Icon, TextStyles, roving::Roving, scroll_on_focus, size};
+use super::{
+    ActiveColours, FocusRingInside, HoverText, Icon, OrderWords, TextStyles, roving::Roving, scroll_on_focus, size,
+};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -14,6 +17,7 @@ const SQUARE: Pixels = px(9.);
 /// Always free before a number, so that it never touches what is beside it.
 pub const GAP_BEFORE_NUMBER: Pixels = px(6.);
 const CHEVRON: Pixels = px(14.);
+const ARROW: Pixels = px(11.);
 const BAR_HEIGHT: Pixels = px(8.);
 /// How the names and the bars share the room that the numbers leave.
 const PARTS_OF_NAME: f32 = 7.;
@@ -23,7 +27,7 @@ const GAP_BEFORE_BAR: Pixels = px(8.);
 const LEAST_NAME_BESIDE_BAR: Pixels = px(140.);
 
 /// Rows of numbers under named columns. Rows that do something are one stop of the Tab key together, and the arrow keys
-/// move between them.
+/// move between them. So are the heads that sort the rows.
 #[derive(IntoElement)]
 pub struct Table {
     id: ElementId,
@@ -40,6 +44,18 @@ pub struct Table {
 pub struct Column {
     head: SharedString,
     kind: Kind,
+    /// If the head is too short to be read out.
+    spoken: Option<SharedString>,
+    hover: Option<SharedString>,
+    order_words: OrderWords,
+    sorting: Option<Sorting>,
+}
+
+#[derive(Clone)]
+struct Sorting {
+    /// `None` if the rows are sorted by another column.
+    direction: Option<Direction>,
+    on_click: OnClick,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +71,10 @@ impl Column {
         Self {
             head: head.into(),
             kind: Kind::Text,
+            spoken: None,
+            hover: None,
+            order_words: OrderWords::Names,
+            sorting: None,
         }
     }
 
@@ -62,6 +82,10 @@ impl Column {
         Self {
             head: head.into(),
             kind: Kind::Number(width),
+            spoken: None,
+            hover: None,
+            order_words: OrderWords::Amounts,
+            sorting: None,
         }
     }
 
@@ -70,6 +94,61 @@ impl Column {
         Self {
             head: SharedString::default(),
             kind: Kind::Bar,
+            spoken: None,
+            hover: None,
+            order_words: OrderWords::Amounts,
+            sorting: None,
+        }
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "no table can be sorted yet"))]
+impl Column {
+    /// Takes the place of the head for a screen reader.
+    pub fn spoken(mut self, name: impl Into<SharedString>) -> Self {
+        self.spoken = Some(name.into());
+        self
+    }
+
+    pub fn hover_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.hover = Some(text.into());
+        self
+    }
+
+    /// Only needed if the column has neither names nor amounts.
+    pub fn order_words(mut self, words: OrderWords) -> Self {
+        self.order_words = words;
+        self
+    }
+
+    /// Makes the head ask for another order of the rows. `direction` is given if they are sorted by this column, which an
+    /// arrow then says. The width has to have room for it.
+    pub fn sortable(
+        mut self,
+        direction: Option<Direction>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.sorting = Some(Sorting {
+            direction,
+            on_click: Rc::new(on_click),
+        });
+        self
+    }
+}
+
+impl Column {
+    fn head_id(&self) -> ElementId {
+        SharedString::from(format!("head {}", self.head)).into()
+    }
+
+    fn name(&self) -> &SharedString {
+        self.spoken.as_ref().unwrap_or(&self.head)
+    }
+
+    fn name_with_order(&self) -> SharedString {
+        match self.sorting.as_ref().and_then(|sorting| sorting.direction) {
+            Some(direction) => format!("{}, sorted, {}", self.name(), self.order_words.of(direction)).into(),
+            None => self.name().clone(),
         }
     }
 }
@@ -218,34 +297,22 @@ impl RenderOnce for Table {
             .map(|row| row.id.clone())
             .collect();
         let roving = Roving::of_kept(self.stops, self.id.clone(), &clickable, window, cx);
-        let colours = cx.colours();
         let look = Look {
             columns: self.columns,
             edge: self.edge,
             has_code_names: self.has_code_names,
         };
-        let head = look.columns.iter().enumerate().map(|(place, column)| {
-            if column.kind == Kind::Bar {
-                return bar_box().into_any_element();
-            }
-            let cell = div()
-                .id(("head", place))
-                .test_support()
-                .role(Role::ColumnHeader)
-                .aria_label(column.head.clone())
-                .whitespace_nowrap()
-                .child(column.head.clone());
-            let cell = match column.kind {
-                Kind::Number(width) => cell
-                    .flex_none()
-                    .w(width)
-                    .text_right()
-                    .label()
-                    .text_color(colours.quiet_text),
-                Kind::Text | Kind::Bar => name_box(cell, &look).strong(),
-            };
-            cell.into_any_element()
-        });
+        let sortable = look.columns.iter().filter(|column| column.sorting.is_some());
+        let sortable: Vec<_> = sortable.map(Column::head_id).collect();
+        let head_stops = Roving::of((self.id.clone(), "heads").into(), &sortable, window, cx);
+        let heads: Vec<_> = look
+            .columns
+            .iter()
+            .map(|column| {
+                let stop = head_stops.read(cx).stop(&column.head_id());
+                head_cell(column, &look, stop, &self.scroll, window, cx)
+            })
+            .collect();
         let head = div()
             .id("head")
             .role(Role::Row)
@@ -253,7 +320,10 @@ impl RenderOnce for Table {
             .items_center()
             .h(size::TABLE_HEAD_HEIGHT)
             .px(look.edge)
-            .children(head);
+            .on_key_down(move |event, window, cx| {
+                Roving::follow_key(&head_stops, &sortable, Axis::Horizontal, event, window, cx)
+            })
+            .children(heads);
         let rows: Vec<_> = self
             .rows
             .into_iter()
@@ -271,11 +341,16 @@ impl RenderOnce for Table {
             .flex()
             .flex_col()
             .mx(-look.edge)
-            .on_key_down(move |event, window, cx| {
-                Roving::follow_key(&roving, &clickable, Axis::Vertical, event, window, cx)
-            })
             .child(head)
-            .children(rows)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .on_key_down(move |event, window, cx| {
+                        Roving::follow_key(&roving, &clickable, Axis::Vertical, event, window, cx)
+                    })
+                    .children(rows),
+            )
     }
 }
 
@@ -302,6 +377,87 @@ fn bar_box() -> gpui_kit::Div {
         .ml(GAP_BEFORE_BAR)
 }
 
+fn head_cell(
+    column: &Column,
+    look: &Look,
+    stop: Option<FocusHandle>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if column.kind == Kind::Bar {
+        return bar_box().into_any_element();
+    }
+    let colours = cx.colours();
+    let direction = column.sorting.as_ref().and_then(|sorting| sorting.direction);
+    let cell = div()
+        .id(column.head_id())
+        .test_support()
+        .role(Role::ColumnHeader)
+        .aria_label(column.name_with_order())
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .h_full()
+        .whitespace_nowrap()
+        .when_some(column.hover.clone(), HoverText::hover_text)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                // Aligned by itself, because the box around a text is rounded up.
+                .when(matches!(column.kind, Kind::Number(_)), |text| {
+                    text.flex_1().text_right()
+                })
+                .child(column.head.clone()),
+        )
+        .children(direction.map(|direction| {
+            let arrow = match direction {
+                Direction::Ascending => Icon::More,
+                Direction::Descending => Icon::Less,
+            };
+            arrow.with_size(ARROW).flex_none()
+        }));
+    let cell = match column.kind {
+        Kind::Number(width) => cell
+            .flex_none()
+            .justify_end()
+            .w(width)
+            .label()
+            .when(direction.is_none(), |cell| cell.text_color(colours.quiet_text))
+            .when(direction.is_some(), TextStyles::strong),
+        Kind::Text | Kind::Bar => name_box(cell, look).strong(),
+    };
+    let (Some(Sorting { on_click, .. }), Some(stop)) = (column.sorting.clone(), stop) else {
+        return cell.into_any_element();
+    };
+    let has_ring = stop.is_focused(window) && window.last_input_was_keyboard();
+    // Past the text only, on the side where the neighbour leaves room.
+    let (past_left, past_right) = match column.kind {
+        Kind::Number(_) => (px(2.), px(-4.)),
+        Kind::Text | Kind::Bar => (px(-4.), px(4.)),
+    };
+    let ring = has_ring.then(|| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(past_left)
+            .right(past_right)
+            .rounded(px(4.))
+            .border(size::FOCUS_RING_WIDTH)
+            .border_color(colours.accent)
+    });
+    cell.relative()
+        .cursor_pointer()
+        .track_focus(&stop)
+        .hover(|style| style.bg(colours.hover))
+        .on_click(move |click, window, cx| on_click(click, window, cx))
+        .children(ring)
+        .child(scroll_on_focus(&stop, scroll, window, cx))
+        .into_any_element()
+}
+
 fn row_element(
     row: Row,
     look: &Look,
@@ -316,7 +472,7 @@ fn row_element(
     let spoken = said()
         .zip(&row.cells)
         .skip(1)
-        .map(|(column, (text, _))| format!(". {}: {text}", column.head));
+        .map(|(column, (text, _))| format!(". {}: {text}", column.name()));
     let notes = row.spoken.iter().map(|text| format!(". {text}"));
     let name = [title.to_string()].into_iter().chain(spoken).chain(notes);
     let name: SharedString = name.collect::<String>().into();
@@ -411,9 +567,11 @@ fn row_element(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use gpui_kit::{
-        AppContext, Bounds, Context, Render, TestAppContext, VisualTestContext, WindowOptions,
-        test::{TestQueryExt, TestWindowExt},
+        AppContext, Bounds, Context, Point, Render, TestAppContext, VisualTestContext, WindowOptions,
+        test::{TestEventExt, TestQueryExt, TestWindowExt},
     };
 
     use super::*;
@@ -437,6 +595,194 @@ mod tests {
                 .edge(EDGE)
                 .rows(rows);
             div().size_full().px(px(20.)).child(table)
+        }
+    }
+
+    /// Sorts its rows as a page would.
+    struct Fleets {
+        scroll: ScrollHandle,
+        order: (&'static str, Direction),
+    }
+
+    impl Render for Fleets {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (by, direction) = self.order;
+            let sortable = |name: &'static str, column: Column, cx: &mut Context<Self>| {
+                let sort = cx.listener(move |fleets: &mut Self, _, _, cx| {
+                    let direction = match fleets.order {
+                        (by, Direction::Descending) if by == name => Direction::Ascending,
+                        _ => Direction::Descending,
+                    };
+                    fleets.order = (name, direction);
+                    cx.notify();
+                });
+                column.sortable((by == name).then_some(direction), sort)
+            };
+            let voyage = Column::number("Trip*", px(60.))
+                .spoken("Longest trip")
+                .hover_text("With the way back");
+            let columns = [
+                sortable("Harbour", Column::text("Harbour"), cx),
+                Column::number("Depth", px(60.)),
+                sortable("Trip", voyage.order_words(OrderWords::Durations), cx),
+                sortable("Boats", Column::number("Boats", px(60.)), cx),
+            ];
+            let mut rows = [("east", 2), ("north", 8), ("south", 4)];
+            rows.sort_by(|one, other| {
+                let order = if by == "Boats" {
+                    one.1.cmp(&other.1)
+                } else {
+                    one.0.cmp(other.0)
+                };
+                if direction == Direction::Ascending {
+                    order
+                } else {
+                    order.reverse()
+                }
+            });
+            let rows = rows.map(|(name, boats)| {
+                let cells = [name.to_owned(), "9".to_owned(), "3h".to_owned(), boats.to_string()];
+                Row::new(name, cells.map(|cell| (cell, Tone::Plain))).on_click(|_, _, _| {})
+            });
+            let table = Table::new("fleets", "Fleets", columns, &self.scroll).rows(rows);
+            div().size_full().px(px(20.)).child(table)
+        }
+    }
+
+    async fn open_fleets(cx: &mut TestAppContext) -> crate::test_app::App {
+        let mut app = crate::test_app::App::open(cx).await;
+        app.show_as_overview(|_| Fleets {
+            scroll: ScrollHandle::new(),
+            order: ("Boats", Direction::Descending),
+        });
+        app
+    }
+
+    fn heads(app: &mut crate::test_app::App) -> Vec<String> {
+        app.names_of(Role::ColumnHeader, |_| true)
+    }
+
+    fn first_row(app: &mut crate::test_app::App) -> String {
+        app.cx.update(|window, _| {
+            let rows = window.find_all_by_role(Role::Row);
+            let named = rows
+                .iter()
+                .filter(|row| row.label().is_some_and(|name| name.contains("Boats: ")));
+            let first = named.min_by_key(|row| row.bounds().top());
+            first.and_then(|row| row.label().map(str::to_owned)).unwrap_or_default()
+        })
+    }
+
+    #[gpui_kit::test]
+    async fn a_click_on_a_head_sorts_and_the_head_says_so(cx: &mut TestAppContext) {
+        let mut app = open_fleets(cx).await;
+        assert_eq!(
+            heads(&mut app),
+            ["Harbour", "Depth", "Longest trip", "Boats, sorted, highest first"]
+        );
+        assert_eq!(first_row(&mut app), "north. Depth: 9. Longest trip: 3h. Boats: 8");
+
+        app.click("Boats, sorted, highest first");
+        assert_eq!(
+            heads(&mut app),
+            ["Harbour", "Depth", "Longest trip", "Boats, sorted, lowest first"]
+        );
+        assert_eq!(first_row(&mut app), "east. Depth: 9. Longest trip: 3h. Boats: 2");
+
+        app.click("Harbour");
+        assert_eq!(
+            heads(&mut app),
+            ["Harbour, sorted, Z to A", "Depth", "Longest trip", "Boats"]
+        );
+        app.click("Harbour, sorted, Z to A");
+        assert_eq!(
+            heads(&mut app),
+            ["Harbour, sorted, A to Z", "Depth", "Longest trip", "Boats"]
+        );
+
+        app.click("Longest trip");
+        assert_eq!(heads(&mut app)[2], "Longest trip, sorted, longest first");
+        app.click("Harbour");
+
+        app.click("Depth");
+        assert_eq!(heads(&mut app)[0], "Harbour, sorted, Z to A");
+    }
+
+    #[gpui_kit::test]
+    async fn a_head_explains_itself_on_hover(cx: &mut TestAppContext) {
+        let mut app = open_fleets(cx).await;
+        let trip = app
+            .cx
+            .update(|window, _| window.find_by_label("Longest trip").bounds().center());
+        for position in [Point::default(), trip] {
+            app.cx.update(|window, cx| window.pointer_move(position, None, cx));
+            app.pass(Duration::from_secs(1));
+        }
+        assert_eq!(app.names_of(Role::Tooltip, |_| true), ["With the way back"]);
+    }
+
+    #[gpui_kit::test]
+    async fn the_heads_are_one_stop_of_the_keyboard_and_the_rows_another(cx: &mut TestAppContext) {
+        let mut app = open_fleets(cx).await;
+        app.tab_to("Harbour");
+        assert!(app.shows_focus());
+        app.press("right");
+        assert_eq!(app.focused().as_deref(), Some("Longest trip"));
+        app.press("right");
+        assert_eq!(app.focused().as_deref(), Some("Boats, sorted, highest first"));
+
+        app.press("enter");
+        assert_eq!(app.focused().as_deref(), Some("Boats, sorted, lowest first"));
+        app.press("down");
+        assert_eq!(app.focused().as_deref(), Some("Boats, sorted, lowest first"));
+
+        app.press("tab");
+        app.press("down");
+        let row = app.focused();
+        assert!(row.as_ref().is_some_and(|row| row.contains("Boats: ")), "{row:?}");
+        app.press("shift-tab");
+        app.press("space");
+        assert_eq!(app.focused().as_deref(), Some("Boats, sorted, highest first"));
+        app.press("tab");
+        assert_eq!(app.focused(), row, "the focus goes with its row");
+    }
+
+    /// Underlined, because a line is as long as the text above it.
+    struct Underlined {
+        scroll: ScrollHandle,
+    }
+
+    const NUMBERS: [&str; 6] = ["Calls", "Failed", "p50", "Total time", "Results", "Cost"];
+
+    impl Render for Underlined {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let columns = NUMBERS.map(|head| Column::number(head, px(77.)));
+            let columns = [Column::text("Tool")].into_iter().chain(columns);
+            let row = Row::new(
+                "row",
+                [("Read", Tone::Plain)].into_iter().chain([("0", Tone::Plain); 6]),
+            );
+            let table = Table::new("tools", "Tools", columns, &self.scroll).rows([row]);
+            div().size_full().px(px(20.)).underline().child(table)
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn the_heads_of_numbers_end_where_the_numbers_do(cx: &mut TestAppContext) {
+        let mut app = crate::test_app::App::open(cx).await;
+        app.show_as_overview(|_| Underlined {
+            scroll: ScrollHandle::new(),
+        });
+        for scale in [1., 1.25, 1.5, 2.] {
+            app.cx.simulate_scale_factor_change(scale);
+            app.draw();
+            let ends = app.cx.update(|window, _| {
+                let lines = window.painted_underlines();
+                let ends = lines.iter().map(|line| line.bounds.right().0);
+                ends.collect::<Vec<_>>()
+            });
+            let (heads, numbers) = ends.split_at(1 + NUMBERS.len());
+            assert_eq!(heads, numbers, "at a scale of {scale}");
         }
     }
 

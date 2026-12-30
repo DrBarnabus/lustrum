@@ -15,7 +15,7 @@ pub fn columns() -> [Column; 7] {
         Column::number("Failed", px(54.)),
         Column::number("p50", px(58.)),
         Column::number("p95", px(58.)),
-        Column::number("Total time", px(77.)),
+        Column::number("Total time", px(80.)),
         Column::number("Results", px(62.)),
     ]
 }
