@@ -12,8 +12,20 @@ pub struct Roving {
 }
 
 impl Roving {
+    /// The stops of a list, which are forgotten once it isn't drawn.
     pub fn of(list: ElementId, rows: &[ElementId], window: &mut Window, cx: &mut App) -> Entity<Self> {
-        let roving = window.use_keyed_state(list, cx, |_, _| Self::default());
+        Self::of_kept(None, list, rows, window, cx)
+    }
+
+    /// Those that a page keeps, or else as [`of`](Self::of).
+    pub fn of_kept(
+        kept: Option<Entity<Self>>,
+        list: ElementId,
+        rows: &[ElementId],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let roving = kept.unwrap_or_else(|| window.use_keyed_state(list, cx, |_, _| Self::default()));
         roving.update(cx, |roving, cx| roving.arrange(rows, window, cx));
         roving
     }

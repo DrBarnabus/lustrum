@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Axis, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
+    App, Axis, ClickEvent, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
 };
 
 use super::{ActiveColours, FocusRingInside, HoverText, TextStyles, roving::Roving, scroll_on_focus, size};
@@ -17,6 +17,7 @@ pub struct LinkList {
     name: SharedString,
     links: Vec<Link>,
     scroll: ScrollHandle,
+    stops: Option<Entity<Roving>>,
 }
 
 pub struct Link {
@@ -58,14 +59,21 @@ impl LinkList {
             name: name.into(),
             links: links.into_iter().collect(),
             scroll: scroll.clone(),
+            stops: None,
         }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "no such page is there yet"))]
+    pub fn stops(mut self, stops: &Entity<Roving>) -> Self {
+        self.stops = Some(stops.clone());
+        self
     }
 }
 
 impl RenderOnce for LinkList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rows: Vec<_> = self.links.iter().map(|link| link.id.clone()).collect();
-        let roving = Roving::of(self.id.clone(), &rows, window, cx);
+        let roving = Roving::of_kept(self.stops, self.id.clone(), &rows, window, cx);
         let colours = cx.colours();
         let links: Vec<_> = self
             .links

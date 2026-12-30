@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Axis, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
-    prelude::FluentBuilder, px, relative,
+    App, Axis, ClickEvent, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    div, prelude::FluentBuilder, px, relative,
 };
 
 use super::{ActiveColours, FocusRingInside, HoverText, Icon, TextStyles, roving::Roving, scroll_on_focus, size};
@@ -32,6 +32,7 @@ pub struct Table {
     rows: Vec<Row>,
     footer: Option<Row>,
     scroll: ScrollHandle,
+    stops: Option<Entity<Roving>>,
     edge: Pixels,
     has_code_names: bool,
 }
@@ -172,9 +173,17 @@ impl Table {
             rows: Vec::new(),
             footer: None,
             scroll: scroll.clone(),
+            stops: None,
             edge: size::FOCUS_RING_WIDTH,
             has_code_names: false,
         }
+    }
+
+    /// For rows that open a session, so that the focus can come back to them.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no such page is there yet"))]
+    pub fn stops(mut self, stops: &Entity<Roving>) -> Self {
+        self.stops = Some(stops.clone());
+        self
     }
 
     /// How far a row reaches beyond its text on both sides, and out of the table. Never less than the focus ring needs.
@@ -208,7 +217,7 @@ impl RenderOnce for Table {
             .filter(|row| row.on_click.is_some())
             .map(|row| row.id.clone())
             .collect();
-        let roving = Roving::of(self.id.clone(), &clickable, window, cx);
+        let roving = Roving::of_kept(self.stops, self.id.clone(), &clickable, window, cx);
         let colours = cx.colours();
         let look = Look {
             columns: self.columns,

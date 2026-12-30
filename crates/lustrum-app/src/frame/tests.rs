@@ -10,7 +10,7 @@ use super::*;
 use crate::{
     data::stand_in::StandIn,
     test_app::{App, a_session},
-    ui::{ActiveColours, Button},
+    ui::{ActiveColours, Button, Column, Link, LinkList, Roving, Row, Table, Tone},
 };
 
 fn shown_session(app: &App) -> Option<Entity<SessionPage>> {
@@ -30,6 +30,38 @@ impl Render for PageWithSession {
             navigation.update(cx, |navigation, cx| navigation.open_session(a_session(), cx));
         })
         .track_focus(&self.open)
+    }
+}
+
+/// Opens a session from a row and from a link, whose focus the page keeps.
+struct ListsWithSession {
+    navigation: Entity<Navigation>,
+    scroll: ScrollHandle,
+    row_stops: Entity<Roving>,
+    link_stops: Entity<Roving>,
+}
+
+impl Render for ListsWithSession {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let open = || {
+            let navigation = self.navigation.clone();
+            move |cx: &mut gpui_kit::App| {
+                navigation.update(cx, |navigation, cx| navigation.open_session(a_session(), cx))
+            }
+        };
+        let rows = ["First row", "Second row"].map(|name| {
+            let open = open();
+            Row::new(name, [(name, Tone::Plain)]).on_click(move |_, _, cx| open(cx))
+        });
+        let links = ["First link", "Second link"].map(|name| {
+            let open = open();
+            Link::new(name, name, "Detail", "Hover", move |_, _, cx| open(cx))
+        });
+        let table = Table::new("rows", "Rows", [Column::text("Name")], &self.scroll);
+        let list = LinkList::new("links", "Links", links, &self.scroll);
+        div()
+            .child(table.rows(rows).stops(&self.row_stops))
+            .child(list.stops(&self.link_stops))
     }
 }
 
@@ -120,6 +152,29 @@ async fn the_focus_returns_to_what_opened_the_session(cx: &mut TestAppContext) {
     assert_eq!(app.focused().as_deref(), Some("Session"));
     app.press("escape");
     assert_eq!(app.focused().as_deref(), Some("Open a session"));
+}
+
+#[gpui_kit::test]
+async fn the_focus_returns_to_the_row_or_link_that_opened_the_session(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    let navigation = app.navigation();
+    app.show_as_overview(|cx| ListsWithSession {
+        navigation,
+        scroll: ScrollHandle::new(),
+        row_stops: cx.new(|_| Roving::default()),
+        link_stops: cx.new(|_| Roving::default()),
+    });
+    for (first, second) in [
+        ("First row", "Second row"),
+        ("First link. Detail. Hover", "Second link. Detail. Hover"),
+    ] {
+        app.tab_to(first);
+        app.press("down");
+        app.press("enter");
+        assert_eq!(app.focused().as_deref(), Some("Session"));
+        app.press("escape");
+        assert_eq!(app.focused().as_deref(), Some(second));
+    }
 }
 
 #[gpui_kit::test]
