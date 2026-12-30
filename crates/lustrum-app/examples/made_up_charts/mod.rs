@@ -2,6 +2,7 @@
 #![allow(clippy::expect_used, reason = "it only ever runs with the same made-up numbers")]
 
 mod page;
+pub mod trends;
 
 use std::cmp::Reverse;
 
