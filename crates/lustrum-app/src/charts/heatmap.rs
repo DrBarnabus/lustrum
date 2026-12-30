@@ -313,12 +313,27 @@ mod tests {
             (details.title.as_str(), details.amount.as_str()),
             ("Tuesdays, 14:00 to 15:00", "4h 34m")
         );
+        assert_eq!(details.note.as_deref(), Some("Active time"));
+        assert_eq!(figure.most().as_deref(), Some("4h 34m"));
 
         let empty = Cell { weekday: 6, hour: 23 };
         assert_eq!(figure.name(empty), "Sundays, 23:00 to 00:00, no active time");
+        let nothing = figure.details(empty);
+        assert_eq!(
+            (nothing.amount.as_str(), nothing.note.as_deref()),
+            ("", Some("No active time"))
+        );
         let slice = figure.slice(empty);
         assert_eq!(slice.weekdays, [Weekday::Sunday]);
         assert_eq!(slice.hours, [23.try_into().unwrap()]);
+    }
+
+    #[test]
+    fn a_cell_keeps_its_id_when_only_its_time_changes() {
+        let (before, after) = (activity(&[(1, 14, MINUTE)]), activity(&[(1, 14, 2 * MINUTE)]));
+        let (cell, next) = (Cell { weekday: 1, hour: 14 }, Cell { weekday: 1, hour: 15 });
+        assert_eq!(before.id(cell), after.id(cell));
+        assert_ne!(before.id(cell), before.id(next));
     }
 
     #[test]
