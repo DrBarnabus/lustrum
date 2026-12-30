@@ -5,8 +5,8 @@ mod words;
 
 use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, Render, Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
-    prelude::FluentBuilder, px, relative, transparent_black,
+    ParentElement, Pixels, Render, Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    base::TestTextExt, div, prelude::FluentBuilder, px, relative, transparent_black,
 };
 use jiff::tz::TimeZone;
 use lustrum_format::exact_count;
@@ -446,6 +446,7 @@ impl Activity {
             )
             .children(outcome)
             .children(row.took.map(|took| {
+                let text = SharedString::from(took.text);
                 div()
                     .flex_none()
                     .pl(px(8.))
@@ -456,7 +457,8 @@ impl Activity {
                     } else {
                         colours.quiet_text
                     })
-                    .child(took.text)
+                    .child(text.clone())
+                    .test_text(text)
             }));
         framed(line, row.is_turn, at, cx)
     }

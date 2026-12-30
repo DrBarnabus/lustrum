@@ -138,6 +138,18 @@ impl App {
         self.settle();
     }
 
+    /// The times in this part, from the first to the last.
+    fn drawn_in(&mut self, id: &'static str) -> Vec<String> {
+        self.app.cx.update(|window, cx| {
+            // A part that hasn't changed isn't drawn again, and its text is only known from the frame that it is drawn in.
+            window.refresh();
+            window.render_frame(cx);
+            let texts = gpui_kit::base::test_support::texts(window).into_iter();
+            let texts = texts.filter(|text| text.path().contains(&id.into()));
+            texts.map(|text| text.text().to_owned()).collect()
+        })
+    }
+
     /// Each group with its cards.
     fn board(&mut self) -> Vec<(String, Vec<String>)> {
         self.app.cx.update(|window, _| {
@@ -667,6 +679,83 @@ async fn times_count_while_they_are_known_and_stand_still_without_the_service(cx
     app.app.service.come_back();
     app.pass(10_000);
     assert_eq!(times(app), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+async fn every_time_counts_from_the_start_of_its_own_call_or_turn(cx: &mut TestAppContext) {
+    let began = |seconds| AT_NOON - seconds * SECOND;
+    let of_thread = |id: &str, open_call| ThreadAtWork {
+        thread: ThreadId::Subagent(id.to_owned()),
+        subagent_type: Some(id.to_owned()),
+        open_call,
+    };
+    let mut at_work = in_call(Some("cargo test"), began(72));
+    at_work.first.extend([
+        of_thread("pear", Some(detail("pear", began(5), None))),
+        of_thread("plum", None),
+        of_thread("fig", Some(detail("fig", began(340), None))),
+    ]);
+    at_work.total = 4;
+    let calling = LiveSession {
+        at_work,
+        ..session("a", Some(Busy), 1)
+    };
+    let app = &mut App::open(vec![calling.clone()], cx).await;
+    app.send(&LiveUpdate {
+        sessions: vec![LiveSessionUpdate {
+            summary: calling,
+            events: vec![
+                turn("one", began(400), began(9)),
+                of_subagent("fig", call("fig", began(340), None)),
+                call("test", began(72), None),
+                call("done", began(20), Some(began(18))),
+                of_subagent("pear", call("pear", began(5), None)),
+            ],
+            replaces_events: false,
+        }],
+        ended: Vec::new(),
+    });
+
+    let threads = |app: &mut App| -> Vec<_> {
+        app.app.cx.update(|window, _| {
+            let times = window.find_all_by_role(Role::Label);
+            let threads = window.find_all_by_role(Role::ListItem);
+            let time_of = |thread: Bounds<Pixels>| {
+                let time = times.iter().find(|time| thread.contains(&time.bounds().center()));
+                time.map_or("none", |time| time.label().unwrap()).to_owned()
+            };
+            let threads = threads.iter();
+            threads
+                .map(|thread| format!("{}: {}", thread.label().unwrap(), time_of(thread.bounds())))
+                .collect()
+        })
+    };
+    assert_eq!(
+        threads(app),
+        [
+            "Main thread, Bash cargo test: 1m 12s",
+            "pear, Bash cargo pear: 5s",
+            "plum, Between calls: none",
+            "fig, Bash cargo fig: 5m 40s",
+        ]
+    );
+    assert_eq!(app.drawn_in("board"), [", 1m 12s"]);
+    assert_eq!(
+        app.drawn_in("activity"),
+        ["6m 40s so far", "5m 40s", "1m 12s", "2.00s", "5s"]
+    );
+
+    app.pass(3000);
+    let times: Vec<_> = threads(app)
+        .iter()
+        .map(|thread| thread.split(": ").nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(times, ["1m 15s", "8s", "none", "5m 43s"]);
+    assert_eq!(app.drawn_in("board"), [", 1m 15s"]);
+    assert_eq!(
+        app.drawn_in("activity"),
+        ["6m 43s so far", "5m 43s", "1m 15s", "2.00s", "8s"]
+    );
 }
 
 #[gpui_kit::test]

@@ -3,7 +3,7 @@
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
     Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    container_query, div, prelude::FluentBuilder, px, transparent_black,
+    base::TestTextExt, container_query, div, prelude::FluentBuilder, px, transparent_black,
 };
 use lustrum_format::{count, counted, exact_count, money, one_line};
 use lustrum_model::SessionKey;
@@ -285,10 +285,8 @@ fn state_line(card: &Card, is_waiting: bool, cx: &App) -> impl IntoElement + use
                 .min_w_0()
                 .child(div().min_w_0().truncate().child(doing))
                 .children(seconds.map(|seconds| {
-                    div()
-                        .flex_none()
-                        .tabular_figures()
-                        .child(format!(", {}", running::counting(seconds)))
+                    let text = SharedString::from(format!(", {}", running::counting(seconds)));
+                    div().flex_none().tabular_figures().child(text.clone()).test_text(text)
                 })),
         )
 }
