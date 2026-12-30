@@ -70,21 +70,26 @@ pub fn hover_details(
     cx: &mut App,
 ) -> AnyView {
     let content = move |_: &mut Window, cx: &mut App| {
+        let quiet = cx.colours().quiet_text;
         let text = |text: &SharedString| div().child(text.clone()).test_text(text.clone());
-        let labels = values.iter().map(|(label, _)| text(label));
-        let texts = values.iter().map(|(_, value)| text(value));
+        // Every label, without any height, so that the values of all rows line up.
+        let widest = || {
+            let labels = values.iter().map(|(label, _)| div().child(label.clone()));
+            div().h_0().overflow_hidden().invisible().children(labels)
+        };
+        let rows = values.iter().map(|(label, value)| {
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(div().flex_none().text_color(quiet).child(text(label)).child(widest()))
+                .child(div().min_w_0().child(text(value)))
+        });
         div()
             .flex()
             .flex_col()
             .max_w(px(420.))
             .child(div().strong().child(title.clone()).test_text(title.clone()))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(div().flex_none().text_color(cx.colours().quiet_text).children(labels))
-                    .child(div().children(texts)),
-            )
+            .children(rows)
     };
     Tooltip::element(content)
         .label()

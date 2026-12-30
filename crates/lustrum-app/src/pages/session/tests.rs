@@ -281,9 +281,10 @@ impl App {
         let Some((title, rest)) = texts.split_first() else {
             return Vec::new();
         };
-        let (labels, values) = rest.split_at(rest.len() / 2);
-        let pairs = labels.iter().zip(values);
-        let pairs = pairs.map(|(label, value)| format!("{}: {}", label.text(), value.text()));
+        let pairs = rest.chunks(2).map(|pair| match pair {
+            [label, value] => format!("{}: {}", label.text(), value.text()),
+            alone => format!("{alone:?}"),
+        });
         [title.text().to_owned()].into_iter().chain(pairs).collect()
     }
 
