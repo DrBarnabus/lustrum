@@ -21,15 +21,15 @@ pub struct Launch {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
-    DatesOnOverview,
-    DatesOnSessions,
-    OpeningOverview,
-    OpeningSessions,
+    OtherDates,
+    Opening,
 }
 
 /// How long after the click each step was reached.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Change {
+    /// As the navigation names it.
+    pub page: String,
     pub kind: Kind,
     /// As the menu names them.
     pub dates: String,

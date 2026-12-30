@@ -19,12 +19,9 @@ const RANGES: [(&str, &str, Duration); 3] = [
     ("All time", "all time", Duration::from_secs(3)),
 ];
 
-const KINDS: [(Kind, &str); 4] = [
-    (Kind::DatesOnOverview, "other dates on the Overview"),
-    (Kind::DatesOnSessions, "other dates in Sessions"),
-    (Kind::OpeningOverview, "opening the Overview"),
-    (Kind::OpeningSessions, "opening Sessions"),
-];
+const PAGES: [&str; 4] = ["Overview", "Sessions", "Tools", "Efficiency"];
+
+const KINDS: [(Kind, &str); 2] = [(Kind::OtherDates, "other dates on"), (Kind::Opening, "opening")];
 
 type Step = (&'static str, fn(&Launch) -> Duration);
 
@@ -42,8 +39,8 @@ const STEPS: [Step; 8] = [
 pub fn hidden(launches: &Launches, changes: &[Change]) {
     let mut rows = launch_rows(launches, REFRESH);
     rows.extend(RANGES.iter().filter_map(|&(dates, range, limit)| {
-        let kinds = KINDS.map(|(kind, name)| (name, drawn(changes, kind, dates)));
-        let (name, times) = kinds.into_iter().max_by_key(|(_, times)| times.median())?;
+        let (name, times) = kinds_of(changes, dates).max_by_key(|(_, changes)| drawn(changes).median())?;
+        let times = drawn(&times);
         let name = format!("Page or filter change, {range}. The slowest is {name}");
         Some(target_row(name, limit, &times, REFRESH))
     }));
@@ -63,17 +60,15 @@ pub fn hidden(launches: &Launches, changes: &[Change]) {
     println!("## Changes of page and filter\n");
     println!(
         "Times in ms from the click, without a refresh, with the worker running. A page is opened when it has only \
-         seen other dates. Everything was asked once before. No other part of the filter is changed, and no session is \
-         opened.\n"
+         seen other dates. Tools is there once both its table and the chosen tool are. Everything was asked once \
+         before. No other part of the filter is changed, and no session is opened.\n"
     );
     let mut rows = Vec::new();
     for (dates, range, _) in RANGES {
-        for (kind, name) in KINDS {
-            let is_wanted = |change: &&Change| change.kind == kind && change.dates == dates;
-            let answered: Timings = changes.iter().filter(is_wanted).map(|change| change.answered).collect();
-            let names = [range, name].map(str::to_owned);
+        for (name, changes) in kinds_of(changes, dates) {
+            let answered: Timings = changes.iter().map(|change| change.answered).collect();
             let answered = [milliseconds(answered.median())];
-            rows.push([&names[..], &answered, &drawn(changes, kind, dates).cells()].concat());
+            rows.push([&[range.to_owned(), name][..], &answered, &drawn(&changes).cells()].concat());
         }
     }
     let header = [&["Range", "Change", "Median until the answer"][..], &TIMING_COLUMNS].concat();
@@ -99,10 +94,19 @@ pub fn visible(launches: &Launches, first_frame_of_program: Timings) {
     print_table(1, &[&["First frame"][..], &TIMING_COLUMNS].concat(), rows);
 }
 
-fn drawn(changes: &[Change], kind: Kind, dates: &str) -> Timings {
-    let changes = changes.iter();
-    let wanted = changes.filter(|change| change.kind == kind && change.dates == dates);
-    wanted.map(|change| change.drawn).collect()
+/// Every kind of change to these dates, with its name.
+fn kinds_of<'a>(changes: &'a [Change], dates: &'a str) -> impl Iterator<Item = (String, Vec<&'a Change>)> {
+    let kinds = PAGES
+        .iter()
+        .flat_map(|page| KINDS.map(|(kind, name)| (page, kind, name)));
+    kinds.map(move |(page, kind, name)| {
+        let is_wanted = |change: &&Change| change.page == *page && change.kind == kind && change.dates == dates;
+        (format!("{name} {page}"), changes.iter().filter(is_wanted).collect())
+    })
+}
+
+fn drawn(changes: &[&Change]) -> Timings {
+    changes.iter().map(|change| change.drawn).collect()
 }
 
 fn launch_rows(launches: &Launches, added: Duration) -> Vec<Vec<String>> {

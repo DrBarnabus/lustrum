@@ -11,8 +11,7 @@ use gpui_kit::{
     AnyWindowHandle, App as Context, AsyncApp, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, Size, Window, px, test::TestQueryExt,
 };
-use lustrum_app::{data::Data, navigation::Page};
-use lustrum_format::{counted, exact_count};
+use lustrum_app::data::Data;
 
 use crate::watched::{Answered, Event, Notes, What};
 
@@ -67,8 +66,8 @@ impl App<'_> {
         event.await.ok_or_else(|| "nothing happened for too long".into())
     }
 
-    /// Returns when the frame with this answer was there.
-    pub async fn show(&mut self, answered: Answered) -> Result<Instant, Box<dyn Error>> {
+    /// Returns when the frame with these answers was there.
+    pub async fn show(&mut self, answers: &[Answered]) -> Result<Instant, Box<dyn Error>> {
         let at = if self.is_visible {
             let notes = self.notes.clone();
             // As the app does it for its first frame.
@@ -85,14 +84,15 @@ impl App<'_> {
             self.draw()?;
             Instant::now()
         };
-        let sessions = match answered.page {
-            Page::Overview => format!("Sessions: {}", exact_count(answered.sessions)),
-            Page::Sessions => counted(answered.sessions, "session"),
-            page @ (Page::Live | Page::Tools | Page::Efficiency) => return Err(not_measured(page)),
-        };
-        // What it is compared with can follow.
-        if self.find(|name| name.split(". ").next() == Some(&sessions))?.is_none() {
-            return Err("the frame doesn't have the numbers of the answer".into());
+        for Answered { says, .. } in answers {
+            // More can follow it.
+            let is_said = |name: &str| {
+                let rest = name.strip_prefix(says.as_str());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(". ") || rest.starts_with(", "))
+            };
+            if self.find(is_said)?.is_none() {
+                return Err("the frame doesn't have the numbers of the answer".into());
+            }
         }
         Ok(at)
     }
@@ -159,8 +159,4 @@ impl App<'_> {
 fn has_size(window: &Window, size: Size<Pixels>) -> bool {
     let shown = window.viewport_size();
     (shown.width - size.width).abs() < px(1.) && (shown.height - size.height).abs() < px(1.)
-}
-
-pub fn not_measured(page: Page) -> Box<dyn Error> {
-    format!("{} isn't measured", page.name()).into()
 }

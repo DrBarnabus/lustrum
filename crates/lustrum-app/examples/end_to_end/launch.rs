@@ -31,9 +31,9 @@ pub async fn measure(app: &mut App<'_>, beginning: Beginning, window_at: Instant
             _ => events.push(event),
         }
     };
-    let drawn_at = app.show(answered).await?;
-    let first = |what| events.iter().find(|event| event.what == what).map(|event| event.at);
-    let step = |what| {
+    let drawn_at = app.show(&[answered]).await?;
+    let first = |what: &What| events.iter().find(|event| event.what == *what).map(|event| event.at);
+    let step = |what: &What| {
         let at = first(what).ok_or_else(|| format!("the launch had no step {what:?}"))?;
         Ok::<_, Box<dyn Error>>(beginning.until(at))
     };
@@ -42,9 +42,9 @@ pub async fn measure(app: &mut App<'_>, beginning: Beginning, window_at: Instant
         begun: beginning.until(beginning.begun_at),
         window: beginning.until(window_at),
         // An answer that came sooner than it is already in it.
-        first_frame: beginning.until(first(What::Presented).unwrap_or(drawn_at)),
-        connected: step(What::Connected)?,
-        asked: step(What::Asked)?,
+        first_frame: beginning.until(first(&What::Presented).unwrap_or(drawn_at)),
+        connected: step(&What::Connected)?,
+        asked: step(&What::Asked)?,
         answered: beginning.until(answered_at),
         drawn: beginning.until(drawn_at),
     })

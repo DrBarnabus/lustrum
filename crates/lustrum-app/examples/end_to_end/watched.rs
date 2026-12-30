@@ -8,16 +8,17 @@ use lustrum_app::{
     data::{Answering, Link, Surroundings, Told},
     navigation::Page,
 };
-use lustrum_model::{DateRange, LiveUpdate, OverviewRequest, Timestamp};
+use lustrum_format::{counted, exact_count};
+use lustrum_model::{DateRange, Dimension, LiveUpdate, OverviewRequest, Report, Timestamp};
 use lustrum_protocol::{Answer, Fresh, Freshness, Request};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub struct Event {
     pub at: Instant,
     pub what: What,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum What {
     Connected,
     Asked,
@@ -25,11 +26,12 @@ pub enum What {
     Presented,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Answered {
     pub page: Page,
     pub dates: DateRange,
-    pub sessions: u64,
+    /// A number of the answer, in the words that the page has for it.
+    pub says: String,
 }
 
 #[derive(Clone)]
@@ -90,6 +92,18 @@ impl Link for Watched {
                 let dates = request.filter.dates;
                 (Request::Sessions(request), Page::Sessions, dates)
             }
+            Request::Report(request) if request.by == Dimension::Tool => {
+                let dates = request.filter.dates;
+                (Request::Report(request), Page::Tools, dates)
+            }
+            Request::Tool(request) => {
+                let dates = request.filter.dates;
+                (Request::Tool(request), Page::Tools, dates)
+            }
+            Request::Efficiency(request) => {
+                let dates = request.filter.dates;
+                (Request::Efficiency(request), Page::Efficiency, dates)
+            }
             other => return self.service.ask(other, slot),
         };
         self.notes.add(What::Asked);
@@ -97,12 +111,9 @@ impl Link for Watched {
         let notes = self.notes.clone();
         Box::pin(async move {
             let answer = answering.await;
-            let sessions = match &answer {
-                Ok(Fresh { value, .. }) => sessions_in(value),
-                Err(_) => None,
-            };
-            if let Some(sessions) = sessions {
-                notes.add(What::Answered(Answered { page, dates, sessions }));
+            let says = answer.as_ref().ok().and_then(|Fresh { value, .. }| number_in(value));
+            if let Some(says) = says {
+                notes.add(What::Answered(Answered { page, dates, says }));
             }
             answer
         })
@@ -117,10 +128,19 @@ impl Link for Watched {
     }
 }
 
-fn sessions_in(answer: &Answer) -> Option<u64> {
-    match answer {
-        Answer::Overview(overview) => Some(overview.totals.sessions),
-        Answer::Sessions(page) => Some(page.total),
-        _ => None,
-    }
+fn number_in(answer: &Answer) -> Option<String> {
+    let says = match answer {
+        Answer::Overview(overview) => format!("Sessions: {}", exact_count(overview.totals.sessions)),
+        Answer::Sessions(page) => counted(page.total, "session"),
+        Answer::Report(Report::Tools(report)) => exact_count(report.rows.first()?.totals.calls),
+        Answer::Tool(tool) => counted(tool.totals.calls, "call"),
+        Answer::Efficiency(efficiency) => {
+            format!(
+                "Compactions, by context size: {}",
+                exact_count(efficiency.compactions.total)
+            )
+        }
+        _ => return None,
+    };
+    Some(says)
 }

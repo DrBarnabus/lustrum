@@ -73,6 +73,9 @@ enum Mode {
     App {
         #[arg(value_enum, default_value_t = Windows::Hidden)]
         windows: Windows,
+        /// With hardly any samples, to see whether everything works. The numbers say nothing.
+        #[arg(long)]
+        trial: bool,
     },
     /// Measures how soon a client hears of what happens in ten busy sessions instead, which are made up, and prints
     /// Markdown.
@@ -102,7 +105,7 @@ fn main() -> ExitCode {
         Some(Mode::FirstImport { samples, folder }) => {
             Programs::find().and_then(|programs| first_import::run(&programs, folder.as_deref(), samples.max(1)))
         }
-        Some(Mode::App { windows }) => app::run(windows, spec),
+        Some(Mode::App { windows, trial }) => app::run(windows, trial, spec),
         Some(Mode::RunningSessions { seconds, calls }) => {
             Programs::find().and_then(|programs| running::run(&programs, seconds.max(2), calls))
         }

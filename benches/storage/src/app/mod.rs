@@ -36,6 +36,7 @@ use crate::{
 use measured::{Change, Launch};
 
 const LAUNCHES: usize = 15;
+const LAUNCHES_IN_A_TRIAL: usize = 2;
 const TIME_BETWEEN_LAUNCHES: Duration = Duration::from_millis(500);
 const TIME_BETWEEN_LOOKS: Duration = Duration::from_millis(100);
 const LONGEST_WAIT: Duration = Duration::from_mins(2);
@@ -55,7 +56,7 @@ struct Launches {
     cold: Vec<Launch>,
 }
 
-pub fn run(windows: Windows, spec: Spec) -> Result<(), Error> {
+pub fn run(windows: Windows, is_trial: bool, spec: Spec) -> Result<(), Error> {
     if windows == Windows::Visible && !io::stdin().is_terminal() {
         return Err(Error::Unexpected(
             "the windows only show if somebody agrees at a terminal, so run this in one",
@@ -66,7 +67,7 @@ pub fn run(windows: Windows, spec: Spec) -> Result<(), Error> {
     let dataset = dataset::find_or_generate(&programs.files().join("datasets"), spec)?;
     let interruption = Interruption::by_signal()?;
     // The service and the app are told to stop as well, so that may be noticed first.
-    let measured = measure(programs, dataset, windows, spec, &interruption);
+    let measured = measure(programs, dataset, windows, is_trial, spec, &interruption);
     measured.map_err(|error| interruption.check().err().unwrap_or(error))
 }
 
@@ -74,21 +75,23 @@ fn measure(
     programs: Programs,
     dataset: PathBuf,
     windows: Windows,
+    is_trial: bool,
     spec: Spec,
     interruption: &Interruption,
 ) -> Result<(), Error> {
+    let launches = if is_trial { LAUNCHES_IN_A_TRIAL } else { LAUNCHES };
     let folder = programs.files().join("app");
     stop_service_left_in(&home_in(&folder))?;
     let scratch = Scratch::new(folder)?;
     eprintln!("Preparing the service");
     let bench = Bench::prepare(programs, scratch.path(), dataset, windows, spec, interruption)?;
     if windows == Windows::Visible {
-        wait_for_consent(interruption)?;
+        wait_for_consent(3 * launches + 1, interruption)?;
     }
 
     eprintln!("Launches with a worker that has stopped");
     let mut cold = Vec::new();
-    for _ in 0..LAUNCHES {
+    for _ in 0..launches {
         let service = bench.start_service()?;
         cold.push(bench.launch()?);
         bench.stop(service)?;
@@ -98,20 +101,20 @@ fn measure(
     let service = bench.start_service()?;
     bench.wait_until_settled()?;
     bench.launch()?;
-    let warm = (0..LAUNCHES).map(|_| bench.launch()).collect::<Result<_, _>>()?;
-    let launches = Launches { warm, cold };
+    let warm = (0..launches).map(|_| bench.launch()).collect::<Result<_, _>>()?;
+    let measured = Launches { warm, cold };
 
     println!("# Desktop app\n");
     machine::describe(&format!("{} events, seed {}", spec.events, spec.seed))?;
     match windows {
         Windows::Hidden => {
             eprintln!("Changes of page and filter");
-            report::hidden(&launches, &bench.changes()?);
+            report::hidden(&measured, &bench.changes(is_trial)?);
         }
         Windows::Visible => {
             eprintln!("Launches of lustrum-app itself");
-            let first_frames = (0..LAUNCHES).map(|_| bench.first_frame_of_program());
-            report::visible(&launches, first_frames.collect::<Result<_, _>>()?);
+            let first_frames = (0..launches).map(|_| bench.first_frame_of_program());
+            report::visible(&measured, first_frames.collect::<Result<_, _>>()?);
         }
     }
     bench.stop(service)
@@ -122,12 +125,11 @@ fn home_in(folder: &Path) -> PathBuf {
 }
 
 /// Whoever sits at the computer has to agree.
-fn wait_for_consent(interruption: &Interruption) -> Result<(), Error> {
+fn wait_for_consent(windows: usize, interruption: &Interruption) -> Result<(), Error> {
     eprintln!(
-        "\nIn a moment, {} windows of Lustrum open one after another. Each takes the focus and closes by itself, for \
+        "\nIn a moment, {windows} windows of Lustrum open one after another. Each takes the focus and closes by itself, for \
          about a minute altogether. Please don't type or click until it is over.\n\n\
-         Press Enter to begin, or type anything else before it to leave.",
-        3 * LAUNCHES + 1
+         Press Enter to begin, or type anything else before it to leave."
     );
     let mut line = String::new();
     let has_agreed = io::stdin().read_line(&mut line)? > 0 && line.trim().is_empty();
@@ -236,8 +238,9 @@ impl<'a> Bench<'a> {
         self.interruption.check()
     }
 
-    fn changes(&self) -> Result<Vec<Change>, Error> {
-        printed_by(&mut self.end_to_end("changes"))
+    fn changes(&self, is_trial: bool) -> Result<Vec<Change>, Error> {
+        let mut command = self.end_to_end("changes");
+        printed_by(command.args(is_trial.then_some("--trial")))
     }
 
     fn end_to_end(&self, mode: &str) -> Command {

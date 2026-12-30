@@ -45,7 +45,11 @@ enum Mode {
         #[arg(long)]
         visible: bool,
     },
-    Changes,
+    Changes {
+        /// Each change only once, to see whether everything works.
+        #[arg(long)]
+        trial: bool,
+    },
 }
 
 fn main() {
@@ -101,8 +105,8 @@ fn main() {
                         let launch = launch::measure(&mut app, beginning, window_at).await?;
                         serde_json::to_writer(io::stdout(), &launch)?;
                     }
-                    Mode::Changes => {
-                        let changes = changes::measure(&mut app).await?;
+                    Mode::Changes { trial } => {
+                        let changes = changes::measure(&mut app, trial).await?;
                         serde_json::to_writer(io::stdout(), &changes)?;
                     }
                 }

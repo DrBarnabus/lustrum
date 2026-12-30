@@ -40,10 +40,10 @@ bench-storage samples="8" seed="1" events="2000000":
     cargo run --release --locked --quiet --bin storage-bench -- --samples {{ samples }} --seed {{ seed }} --events {{ events }}
 
 [doc("Measure how long the desktop app takes to start and to change its page or filter. With `visible`, its windows show")]
-bench-app windows="hidden":
+bench-app windows="hidden" *options:
     cargo build --workspace --release --locked --quiet --bin lustrumd --bin storage-bench --bin lustrum-app
     cargo build --package lustrum-app --release --locked --quiet --example end_to_end
-    cargo run --release --locked --quiet --bin storage-bench -- app {{ quote(windows) }}
+    cargo run --release --locked --quiet --bin storage-bench -- app {{ quote(windows) }} {{ options }}
 
 [doc("Measure the first import of your Claude Code folder, or of another one, and print the results as Markdown")]
 bench-import samples="5" folder="":
