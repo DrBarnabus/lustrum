@@ -242,6 +242,15 @@ fn click_row(app: &mut App, start: &str) {
     app.click(&name);
 }
 
+/// The switch above the chart of cost, whose buttons are named like columns of the tables below.
+fn stack_by(app: &mut App, name: &str) {
+    app.cx.update(|window, cx| {
+        let centre = window.within("stack-by").find_by_label(name).bounds().center();
+        window.drag(centre, centre, cx);
+    });
+    app.draw();
+}
+
 fn chosen(app: &App) -> Chosen {
     app.data.filter.read_with(&app.cx, |filter, _| filter.chosen().clone())
 }
@@ -313,6 +322,10 @@ async fn the_page_has_every_number_chart_and_table(cx: &mut TestAppContext) {
         app.names_of(Role::Table, |_| true),
         ["By project", "By model", "By subagent type"]
     );
+    let columns = app.names_of(Role::ColumnHeader, |_| true);
+    for first in ["Project", "Model", "Subagent type"] {
+        assert!(columns.iter().any(|column| column == first), "{first} in {columns:?}");
+    }
     assert_eq!(
         app.names_of(Role::Heading, |_| true),
         [
@@ -524,7 +537,7 @@ async fn one_project_has_its_branches_until_it_is_let_go_of(cx: &mut TestAppCont
     serve(app, &Made::default());
     assert_eq!(app.names_of(Role::Table, |_| true)[0], "By branch");
     assert!(has_name_like(app, Role::Row, "main. "));
-    app.click("Project");
+    stack_by(app, "Project");
     let request = serve(app, &Made::default());
     assert_eq!(request.stack_by, StackBy::Project);
     let main = name_like(app, Role::Row, "main. ");
@@ -589,7 +602,7 @@ async fn only_a_row_with_a_colour_of_its_own_and_the_rest_have_a_square(cx: &mut
             of_squares.into_iter().any(|colour| colours.contains(&colour.into()))
         })
     };
-    app.click("Project");
+    stack_by(app, "Project");
     serve(app, &nine_projects());
     assert!(has_square(app, "a. ") && has_square(app, "g. ") && has_square(app, "2 more projects"));
 
@@ -683,9 +696,9 @@ async fn whoever_has_a_colour_keeps_it_until_something_else_is_chosen(cx: &mut T
     renew(app, &turned, 1);
     assert_eq!(of(app), [Some(0), Some(1)]);
 
-    app.click("Project");
+    stack_by(app, "Project");
     serve(app, &turned);
-    app.click("Model");
+    stack_by(app, "Model");
     serve(app, &turned);
     assert_eq!(of(app), [Some(0), Some(1)]);
 
@@ -979,7 +992,7 @@ async fn a_legend_of_two_lines_takes_its_room_from_the_chart(cx: &mut TestAppCon
         let (chart, below) = places(app);
         assert_eq!(chart.bottom() + px(26.), below);
 
-        app.click("Project");
+        stack_by(app, "Project");
         serve(app, &made);
         let (lower, still_below) = places(app);
         assert!(lower.size.height < chart.size.height, "the legend has one line");
@@ -987,7 +1000,7 @@ async fn a_legend_of_two_lines_takes_its_room_from_the_chart(cx: &mut TestAppCon
         if width > 1000. {
             assert_cannot_scroll(app);
         }
-        app.click("Model");
+        stack_by(app, "Model");
         serve(app, &made);
     }
 }

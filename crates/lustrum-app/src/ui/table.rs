@@ -217,6 +217,7 @@ impl RenderOnce for Table {
             }
             let cell = div()
                 .id(("head", place))
+                .test_support()
                 .role(Role::ColumnHeader)
                 .aria_label(column.head.clone())
                 .whitespace_nowrap()
