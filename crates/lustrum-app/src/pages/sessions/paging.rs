@@ -98,6 +98,44 @@ mod tests {
     }
 
     #[test]
+    fn rows_are_asked_for_once_the_view_leaves_them_or_nears_the_end_it_heads_for() {
+        const DOWN: bool = false;
+        const UP: bool = true;
+        for (wanted, in_view, total, is_heading_up, expected) in [
+            (1_000, 1_000..1_030, 20_000, DOWN, None),
+            (1_000, 990..1_020, 20_000, DOWN, Some(965)),
+            (1_000, 1_095..1_125, 20_000, DOWN, None),
+            (1_000, 1_096..1_126, 20_000, DOWN, Some(1_071)),
+            (1_000, 1_010..1_190, 1_200, DOWN, None),
+            (1_000, 1_075..1_105, 20_000, UP, None),
+            (1_000, 1_074..1_104, 20_000, UP, Some(929)),
+            (0, 10..190, 20_000, UP, None),
+        ] {
+            let offset = next_offset(wanted, true, in_view.clone(), total, is_heading_up);
+            assert_eq!(
+                offset, expected,
+                "{wanted}: {in_view:?} of {total}, up: {is_heading_up}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_jump_is_one_that_leaves_more_than_a_window_between() {
+        for (in_view, expected) in [
+            (1_400..1_430, None),
+            (1_401..1_431, Some(1_376)),
+            (770..800, None),
+            (769..799, Some(744)),
+        ] {
+            assert_eq!(
+                next_offset(1_000, false, in_view.clone(), 20_000, false),
+                expected,
+                "{in_view:?}"
+            );
+        }
+    }
+
+    #[test]
     fn only_a_jump_replaces_a_question_that_is_under_way() {
         assert_eq!(next_offset(105, false, 280..310, 20_000, false), None);
         assert_eq!(next_offset(105, false, 500..530, 20_000, false), None);

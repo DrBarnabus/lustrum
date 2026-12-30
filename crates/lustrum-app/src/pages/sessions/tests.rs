@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    Modifiers, MouseButton, Pixels, Role, ScrollDelta, TestAppContext, point, px, size,
+    Bounds, Modifiers, MouseButton, Pixels, Role, ScrollDelta, TestAppContext, point, px, size,
     test::{TestQueryExt, TestWindowExt},
 };
 use lustrum_model::{
@@ -17,6 +17,7 @@ use crate::{
     },
     test_app::App,
     timeline::made_up::{session as session_detail, thread},
+    ui::ActiveColours,
 };
 
 /// A session by its number, which says where it stands in the list at first.
@@ -260,6 +261,14 @@ async fn the_arrow_stays_at_the_order_of_the_rows_that_are_shown(cx: &mut TestAp
     app.click("Title, sorted, A to Z");
 
     assert_eq!(serve(&mut app, 3).direction, Direction::Descending);
+    for (head, heard) in [
+        ("Started", "Started, sorted, latest first"),
+        ("Active time", "Active time, sorted, longest first"),
+    ] {
+        app.click(head);
+        serve(&mut app, 3);
+        assert_eq!(sorted(&mut app), [heard]);
+    }
 }
 
 #[gpui_kit::test]
@@ -425,6 +434,35 @@ async fn rows_that_cannot_be_had_leave_placeholders_and_say_why(cx: &mut TestApp
     serve(&mut app, 1_000);
     assert!(!app.has_button("Try again"));
     assert_eq!(titles_in_view(&mut app)[0], "Session 500");
+}
+
+#[gpui_kit::test]
+async fn a_row_that_is_still_to_come_has_its_bars_where_its_words_and_numbers_will_be(cx: &mut TestAppContext) {
+    let mut app = open(1_000, cx).await;
+    scroll_down(&mut app, 33. * 500.);
+    app.cx.update(|window, cx| {
+        let row = window.find_all_by_role(Role::Row);
+        let row = row.iter().find(|row| row.label() == Some("Loading")).unwrap().bounds();
+        let scale = window.scale_factor();
+        let bars: Vec<Bounds<f32>> = window
+            .painted_quads()
+            .iter()
+            .filter(|quad| quad.background == cx.colours().track.into())
+            .map(|quad| quad.bounds.map(|side| side.0 / scale))
+            .filter(|bar| bar.center().y > f32::from(row.top()) && bar.center().y < f32::from(row.bottom()))
+            .collect();
+        let head = |name: &str| {
+            let heads = window.find_all_by_role(Role::ColumnHeader);
+            let head = heads
+                .iter()
+                .find(|head| head.label().is_some_and(|label| label.starts_with(name)));
+            head.unwrap().bounds()
+        };
+        let starts_at = |x: Pixels| bars.iter().any(|bar| (bar.left() - f32::from(x)).abs() < 1.);
+        let ends_at = |x: Pixels| bars.iter().any(|bar| (bar.right() - f32::from(x)).abs() < 1.);
+        assert!(starts_at(head("Project").left()), "{bars:?}");
+        assert!(ends_at(head("Cost").right()), "{bars:?}");
+    });
 }
 
 #[gpui_kit::test]

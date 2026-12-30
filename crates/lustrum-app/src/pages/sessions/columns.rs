@@ -341,6 +341,24 @@ mod tests {
     }
 
     #[test]
+    fn columns_grow_and_shrink_with_the_table_up_to_a_limit() {
+        for (table, expected) in [
+            (1168., &[290.3, 98., 196.7, 99., 76., 80., 64., 74., 54., 54., 82.][..]),
+            (
+                2364.,
+                &[846.2, 220., 539.9, 128.7, 98.8, 104., 83.2, 96.2, 70.2, 70.2, 106.6],
+            ),
+            (900., &[226., 98., 98., 76., 80., 58., 74., 54., 54., 82.]),
+        ] {
+            let widths: Vec<_> = layout(px(table), SessionColumn::Cost)
+                .iter()
+                .map(|(_, width)| (f32::from(*width) * 10.).round() / 10.)
+                .collect();
+            assert_eq!(widths, expected, "{table}");
+        }
+    }
+
+    #[test]
     fn what_is_not_known_says_so_and_a_date_of_another_year_has_it() {
         let calendar = Calendar {
             zone: TimeZone::UTC,
@@ -374,5 +392,17 @@ mod tests {
         assert_eq!(text(&row, SessionColumn::Title), "Pears and plums");
         row.branches = vec!["HEAD".to_owned(), "main".to_owned()];
         assert_eq!(text(&row, SessionColumn::Branches), "detached, main");
+
+        let tone = |row: &SessionRow, column| value(column, row, &calendar).tone;
+        row.failed_tool_calls = 2;
+        for (column, written, expected) in [
+            (SessionColumn::ToolCalls, "0", Tone::Quiet),
+            (SessionColumn::FailedToolCalls, "2", Tone::Failed),
+            (SessionColumn::Subagents, "0", Tone::Quiet),
+        ] {
+            assert_eq!((text(&row, column).as_ref(), tone(&row, column)), (written, expected));
+        }
+        row.tool_calls = 3;
+        assert_eq!(tone(&row, SessionColumn::ToolCalls), Tone::Plain);
     }
 }
