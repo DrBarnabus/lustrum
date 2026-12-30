@@ -169,12 +169,27 @@ async fn the_focus_returns_to_the_row_or_link_that_opened_the_session(cx: &mut T
         ("First row", "Second row"),
         ("First link. Detail. Hover", "Second link. Detail. Hover"),
     ] {
-        app.tab_to(first);
-        app.press("down");
-        app.press("enter");
-        assert_eq!(app.focused().as_deref(), Some("Session"));
-        app.press("escape");
-        assert_eq!(app.focused().as_deref(), Some(second));
+        for (way_out, focused) in [
+            ("escape", second),
+            ("key of the page", second),
+            // The item that was clicked keeps it.
+            ("navigation", "Overview"),
+        ] {
+            app.tab_to(first);
+            app.press("down");
+            app.press("enter");
+            assert_eq!(app.focused().as_deref(), Some("Session"));
+            match way_out {
+                "escape" => app.press("escape"),
+                "navigation" => app.click("Overview"),
+                _ => app.press_with_main_modifier("1"),
+            }
+            assert_eq!(app.focused().as_deref(), Some(focused), "{way_out}");
+            assert_eq!(app.shown_page(), "Overview");
+            if focused == second {
+                app.press("up");
+            }
+        }
     }
 }
 

@@ -15,6 +15,7 @@ use crate::{
         Chosen, Dates,
         stand_in::{NOON, SetClock, as_of},
     },
+    navigation::Page,
     test_app::App,
     timeline::made_up::{session as session_detail, thread},
     ui::ActiveColours,
@@ -812,4 +813,26 @@ async fn the_list_can_be_opened_in_an_order_and_keeps_it(cx: &mut TestAppContext
     app.service.tell(as_of(2));
     app.draw();
     assert_eq!(order(&serve(&mut app, 3)), lowest_first);
+}
+
+#[gpui_kit::test]
+async fn a_list_opened_in_an_order_from_a_session_doesnt_get_the_focus_back(cx: &mut TestAppContext) {
+    let mut app = open(3, cx).await;
+    for (is_in_an_order, focused) in [(false, "3 sessions"), (true, "Sessions")] {
+        app.tab_to("Column heads");
+        app.press("tab");
+        app.press("down");
+        app.press("enter");
+        assert_eq!(app.shown_page(), "Session");
+        app.navigation().update(&mut app.cx, |navigation, cx| {
+            if is_in_an_order {
+                navigation.open_sessions_by(SessionColumn::Cost, Direction::Ascending, cx);
+            } else {
+                navigation.open_page(Page::Sessions, cx);
+            }
+        });
+        app.draw();
+        assert_eq!(app.shown_page(), "Sessions");
+        assert_eq!(app.focused().as_deref(), Some(focused));
+    }
 }

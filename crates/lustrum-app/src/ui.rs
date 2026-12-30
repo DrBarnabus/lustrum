@@ -11,6 +11,7 @@ mod focus_ring;
 pub mod hover;
 mod hover_text;
 mod icon;
+mod kept_place;
 mod link_list;
 mod logo;
 mod message;
@@ -29,7 +30,6 @@ mod text;
 mod theme;
 mod title_bar;
 mod top_bar;
-#[cfg_attr(not(test), expect(dead_code, reason = "no page has two panes yet"))]
 mod two_panes;
 mod virtual_rows;
 #[cfg(windows)]
@@ -47,6 +47,7 @@ pub use focus_ring::{FocusRingInside, focus_ring_around};
 pub use gpui_kit::base::cached_unless_a11y as cached;
 pub use hover_text::{HoverText, hover_details};
 pub use icon::Icon;
+pub use kept_place::{KeptPlace, ListRows, RowBounds};
 pub use link_list::{Link, LinkList};
 pub use message::Message;
 pub use navigation_list::{NavigationItem, NavigationList};
@@ -65,6 +66,7 @@ pub use text::{TextStyles, width_of_body};
 pub use theme::{follow_system, init};
 pub use title_bar::TitleBar;
 pub use top_bar::top_bar;
+pub use two_panes::{Fixed, Pane, TwoPanes};
 pub use virtual_rows::{RowScroll, virtual_rows};
 
 pub fn bind_keys(cx: &mut gpui_kit::App) {

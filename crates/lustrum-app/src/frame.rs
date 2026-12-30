@@ -14,7 +14,7 @@ use crate::{
     data::{Chosen as Filtered, Data},
     filter_bar::{Condition, FilterBar},
     go_to::{Chosen, GoTo, Target},
-    navigation::{FocusFilter, GoBack, GoToAnything, GoToPage, KEY_CONTEXT, Navigation, Page},
+    navigation::{FocusFilter, GoBack, GoToAnything, GoToPage, KEY_CONTEXT, Navigation, Page, ToolsOpening},
     pages::{EfficiencyPage, LivePage, OverviewPage, SessionPage, SessionsPage, ToolsPage},
     status_item::StatusItem,
     timeline::{Timeline, with_keys_of},
@@ -29,6 +29,7 @@ pub struct Frame {
     live: Scrolled,
     sessions: AnyView,
     tools: Scrolled,
+    tools_page: Entity<ToolsPage>,
     efficiency: Scrolled,
     pub(crate) session: Option<Entity<SessionPage>>,
     status: Entity<StatusItem>,
@@ -39,7 +40,7 @@ pub struct Frame {
     navigation_focus: FocusHandle,
     /// What had the focus when the session was opened.
     opened_from: Option<WeakFocusHandle>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 /// A page that `Page Up` and `Page Down` scroll from everywhere in the window.
@@ -82,13 +83,29 @@ impl Frame {
                     .shown
                     .update(cx, |shown, cx| shown.set_window_visible(visibility.is_visible(), cx));
             }),
+            cx.subscribe_in(
+                &data.navigation,
+                window,
+                |frame, _, opening: &ToolsOpening, window, cx| {
+                    frame.page_focus.focus(window, cx);
+                    frame
+                        .tools_page
+                        .update(cx, |page, cx| page.begin_with(opening, &frame.page_focus, cx));
+                },
+            ),
             cx.on_focus_lost(window, |frame, window, cx| frame.page_focus.focus(window, cx)),
         ];
+        let scroll_of_tools = ScrollHandle::new();
+        let tools_page = cx.new(|cx| ToolsPage::new(data.clone(), scroll_of_tools.clone(), cx));
         Self {
             overview: Scrolled::new(&data, cx, OverviewPage::new),
             live: Scrolled::new(&data, cx, LivePage::new),
             sessions: cx.new(|cx| SessionsPage::new(data.clone(), cx)).into(),
-            tools: Scrolled::new(&data, cx, ToolsPage::new),
+            tools: Scrolled {
+                view: tools_page.clone().into(),
+                scroll: scroll_of_tools,
+            },
+            tools_page,
             efficiency: Scrolled::new(&data, cx, EfficiencyPage::new),
             data,
             session: None,
@@ -119,8 +136,9 @@ impl Frame {
     }
 
     fn follow_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (session, opening) = self.data.navigation.update(cx, |navigation, _| {
-            (navigation.session().cloned(), navigation.take_opening())
+        let (session, opening, begins_anew) = self.data.navigation.update(cx, |navigation, _| {
+            let session = navigation.session().cloned();
+            (session, navigation.take_opening(), navigation.take_begins_anew())
         });
         match session {
             Some(session) if self.shows(&session, cx) => {}
@@ -133,7 +151,8 @@ impl Frame {
                 self.page_focus.focus(window, cx);
             }
             None if self.session.take().is_some() => {
-                let opened_from = self.opened_from.take().and_then(|focus| focus.upgrade());
+                let opened_from = self.opened_from.take().filter(|_| !begins_anew);
+                let opened_from = opened_from.and_then(|focus| focus.upgrade());
                 if !self.navigation_focus.contains_focused(window, cx) {
                     opened_from.as_ref().unwrap_or(&self.page_focus).focus(window, cx);
                 }
@@ -214,7 +233,7 @@ impl Frame {
         }
     }
 
-    /// Closes the search, or else lets go of what the timeline has selected, or else goes back.
+    /// Closes the search, or else lets go of what the timeline or the page of tools has selected, or else goes back.
     ///
     /// A press on the button of the search that leads to no click leaves it open with the focus outside, and the timeline's
     /// own key for letting go doesn't reach beside the page.
@@ -229,8 +248,13 @@ impl Frame {
             .cloned()
         {
             Some(timeline) => timeline.update(cx, Timeline::let_go),
+            None if self.shows_tools(cx) && self.tools_page.update(cx, ToolsPage::let_go) => {}
             None => self.data.navigation.update(cx, Navigation::go_back),
         }
+    }
+
+    fn shows_tools(&self, cx: &App) -> bool {
+        self.session.is_none() && self.data.navigation.read(cx).page() == Page::Tools
     }
 
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {

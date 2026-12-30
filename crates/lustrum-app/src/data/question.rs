@@ -3,7 +3,8 @@ use std::{sync::Arc, time::Duration};
 use jiff::Timestamp;
 use lustrum_model::{
     Filter, FilterOptions, FindSessionsRequest, FoundSession, Overview, OverviewRequest, Project, Report,
-    ReportRequest, ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest, StackBy,
+    ReportRequest, ServiceStatus, SessionDetail, SessionPage, SessionRequest, SessionsRequest, StackBy, ToolDetail,
+    ToolRequest,
 };
 use lustrum_protocol::{FromAnswer, Request};
 
@@ -57,6 +58,14 @@ impl Question for ReportRequest {
 
     fn request(&self, _: Timestamp) -> Request {
         Request::Report(self.clone())
+    }
+}
+
+impl Question for ToolRequest {
+    type Answer = ToolDetail;
+
+    fn request(&self, _: Timestamp) -> Request {
+        Request::Tool(self.clone())
     }
 }
 

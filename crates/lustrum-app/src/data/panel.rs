@@ -232,7 +232,8 @@ impl<Q: Question> Panel<Q> {
         self.look(cx);
     }
 
-    fn needs_answer(&self) -> bool {
+    /// Whether what it has, if anything, is older than the data or answers another question.
+    pub fn needs_answer(&self) -> bool {
         self.wanted.is_some()
             && self
                 .answer

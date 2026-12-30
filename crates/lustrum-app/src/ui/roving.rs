@@ -40,6 +40,18 @@ impl Roving {
         self.handles.get(self.current.as_ref()?).cloned()
     }
 
+    /// For a row that something else than the focus has led to, so that the Tab key goes there as well.
+    pub fn set_current(&mut self, row: ElementId) {
+        self.current = Some(row);
+    }
+
+    /// Gives the focus to a row that the next frame shows, even if the last one didn't.
+    pub fn focus(&mut self, row: ElementId, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.handles.entry(row.clone()).or_insert_with(|| cx.focus_handle());
+        handle.focus(window, cx);
+        self.current = Some(row);
+    }
+
     /// Has to be called before each frame that shows them. If the one with the focus has gone, a neighbour gets it.
     pub fn arrange(&mut self, rows: &[ElementId], window: &mut Window, cx: &mut Context<Self>) {
         let gone = self.order.iter().position(|row| {
@@ -120,7 +132,7 @@ impl Roving {
 }
 
 /// Where the nearest row is that is still there once the one at `at` has gone, first below it and then above.
-fn neighbour_left<T>(rows: &[T], at: usize, is_left: impl Fn(&T) -> bool) -> Option<usize> {
+pub(super) fn neighbour_left<T>(rows: &[T], at: usize, is_left: impl Fn(&T) -> bool) -> Option<usize> {
     let (above, below) = rows.split_at_checked(at)?;
     let below = below.iter().position(&is_left).map(|down| at + down);
     below.or_else(|| above.iter().rposition(is_left))

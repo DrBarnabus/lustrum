@@ -30,6 +30,7 @@ pub struct TwoPanes {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Fixed {
     First(Pixels),
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
     Second(Pixels),
 }
 
@@ -37,6 +38,7 @@ pub struct Pane {
     /// What the content scrolls by, and has to follow the focus with. Both panes have the same one while they are below
     /// each other.
     pub scroll: ScrollHandle,
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
     pub width: Pixels,
     pub is_beside: bool,
 }
@@ -54,6 +56,7 @@ impl TwoPanes {
 
     /// For a second pane that brings a scroll area of its own, and acts on [`ScrollUp`] and [`ScrollDown`] if it is to
     /// have these keys. The panes then stay side by side, with these widths if there is less room.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
     pub fn second_scrolls_itself(mut self, narrow: Fixed) -> Self {
         self.narrow = Some(narrow);
         self

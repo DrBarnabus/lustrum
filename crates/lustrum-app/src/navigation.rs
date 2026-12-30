@@ -1,5 +1,5 @@
 use gpui_kit::{Action, App, Context, EventEmitter, KeyBinding, SharedString, actions};
-use lustrum_model::{Direction, Finding, SessionColumn, SessionKey};
+use lustrum_model::{Direction, Finding, SessionColumn, SessionKey, Tool};
 
 use crate::{timeline::Selection, ui::Icon};
 
@@ -80,6 +80,8 @@ pub struct Navigation {
     session: Option<SessionKey>,
     /// Until the page of the session takes it.
     opening: Option<Opening>,
+    /// Until the frame takes it. Whether the page was opened with something else than it showed before.
+    begins_anew: bool,
 }
 
 /// What a session begins with when it is opened from somewhere that is about a part of it.
@@ -103,12 +105,13 @@ impl EventEmitter<SessionsOrdered> for Navigation {}
 /// What the page of tools was opened with, whatever it showed before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolsOpening {
-    Tool(String),
+    Tool(Tool),
     Descriptor {
-        tool: String,
+        tool: Tool,
         /// `None` for the calls without one.
         descriptor: Option<String>,
     },
+    /// With the first tool in this order.
     SortedBy {
         column: ToolColumn,
         direction: Direction,
@@ -134,6 +137,7 @@ impl Navigation {
             page: Page::Overview,
             session: None,
             opening: None,
+            begins_anew: false,
         }
     }
 
@@ -150,12 +154,14 @@ impl Navigation {
         self.page = page;
         self.session = None;
         self.opening = None;
+        self.begins_anew = false;
         cx.notify();
     }
 
     pub fn open_sessions_by(&mut self, by: SessionColumn, direction: Direction, cx: &mut Context<Self>) {
         cx.emit(SessionsOrdered { by, direction });
         self.open_page(Page::Sessions, cx);
+        self.begins_anew = true;
     }
 
     pub fn open_session(&mut self, session: SessionKey, cx: &mut Context<Self>) {
@@ -174,9 +180,14 @@ impl Navigation {
         self.opening.take()
     }
 
+    pub(crate) fn take_begins_anew(&mut self) -> bool {
+        std::mem::take(&mut self.begins_anew)
+    }
+
     pub fn open_tools(&mut self, opening: ToolsOpening, cx: &mut Context<Self>) {
         cx.emit(opening);
         self.open_page(Page::Tools, cx);
+        self.begins_anew = true;
     }
 
     /// From a session to the page that it was opened from.

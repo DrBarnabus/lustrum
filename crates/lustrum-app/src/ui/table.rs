@@ -8,8 +8,8 @@ use gpui_kit::{
 use lustrum_model::Direction;
 
 use super::{
-    ActiveColours, FocusRingInside, HoverText, Icon, OrderWords, TextStyles, roving::Roving, scroll_on_focus,
-    scroll_to, size,
+    ActiveColours, FocusRingInside, HoverText, Icon, OrderWords, RowBounds, TextStyles, roving::Roving,
+    scroll_on_focus, scroll_to, size,
 };
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -43,7 +43,8 @@ pub struct Table {
     edge: Pixels,
     has_code_names: bool,
     has_heads: bool,
-    reveals_selected: bool,
+    revealed: Option<ElementId>,
+    bounds: Option<RowBounds>,
 }
 
 pub struct Column {
@@ -84,7 +85,6 @@ impl Column {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
     /// For texts that are all about as long, such as dates.
     pub fn fixed(head: impl Into<SharedString>, width: Pixels) -> Self {
         Self {
@@ -117,7 +117,6 @@ impl Column {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no table can be sorted yet"))]
 impl Column {
     /// Takes the place of the head for a screen reader.
     pub fn spoken(mut self, name: impl Into<SharedString>) -> Self {
@@ -152,7 +151,6 @@ impl Column {
 }
 
 impl Column {
-    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
     /// How much a text takes of the room that is left, compared with the other texts.
     pub fn parts(mut self, parts: f32) -> Self {
         if let Kind::Text(own) = &mut self.kind {
@@ -237,12 +235,15 @@ impl Row {
         self
     }
 
+    pub fn id(&self) -> &ElementId {
+        &self.id
+    }
+
     pub fn selected(mut self, is_selected: bool) -> Self {
         self.is_selected = is_selected;
         self
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
     /// A quieter text that belongs to the name and gives way to it, from its start.
     pub fn beside_name(mut self, text: Option<impl Into<SharedString>>) -> Self {
         self.beside_name = text.map(Into::into);
@@ -289,26 +290,30 @@ impl Table {
             edge: size::FOCUS_RING_WIDTH,
             has_code_names: false,
             has_heads: true,
-            reveals_selected: false,
+            revealed: None,
+            bounds: None,
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
     /// The heads are only read out then, with each cell.
     pub fn without_heads(mut self) -> Self {
         self.has_heads = false;
         self
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "no page needs it yet"))]
-    /// Scrolls the selected row into view. Only for the frame after something else has selected it.
-    pub fn reveal_selected(mut self, is_wanted: bool) -> Self {
-        self.reveals_selected = is_wanted;
+    /// Scrolls the row into view. Only for one frame, or nobody could scroll away from it.
+    pub fn reveal(mut self, row: Option<ElementId>) -> Self {
+        self.revealed = row;
+        self
+    }
+
+    /// Says where the rows are, for a page that keeps its place among them.
+    pub fn measured_by(mut self, bounds: &RowBounds) -> Self {
+        self.bounds = Some(bounds.clone());
         self
     }
 
     /// For rows that open a session, so that the focus can come back to them.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no such page is there yet"))]
     pub fn stops(mut self, stops: &Entity<Roving>) -> Self {
         self.stops = Some(stops.clone());
         self
@@ -350,7 +355,7 @@ impl RenderOnce for Table {
             columns: self.columns,
             edge: self.edge,
             has_code_names: self.has_code_names,
-            reveals_selected: self.reveals_selected,
+            revealed: self.revealed,
         };
         let sortable = look.columns.iter().filter(|column| column.sorting.is_some());
         let sortable: Vec<_> = sortable.map(Column::head_id).collect();
@@ -397,12 +402,14 @@ impl RenderOnce for Table {
             .children(head)
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .on_key_down(move |event, window, cx| {
                         Roving::follow_key(&roving, &clickable, Axis::Vertical, event, window, cx)
                     })
-                    .children(rows),
+                    .children(rows)
+                    .children(self.bounds.map(|bounds| bounds.measure())),
             )
     }
 }
@@ -411,7 +418,7 @@ struct Look {
     columns: Vec<Column>,
     edge: Pixels,
     has_code_names: bool,
-    reveals_selected: bool,
+    revealed: Option<ElementId>,
 }
 
 fn text_box<E: Styled>(cell: E, (place, parts): (usize, f32), look: &Look) -> E {
@@ -623,7 +630,7 @@ fn row_element(
         Some(cell.into_any_element())
     });
     let cells: Vec<_> = cells.collect();
-    let revealed = (row.is_selected && look.reveals_selected).then(|| scroll_to(scroll));
+    let revealed = (look.revealed.as_ref() == Some(&row.id)).then(|| scroll_to(scroll));
     let element = div()
         .id(row.id)
         .test_support()
@@ -922,7 +929,6 @@ mod tests {
         assert!(beside_with_less_room < beside, "{beside_with_less_room} {beside}");
     }
 
-    /// The last of many rows is selected.
     struct Voyages {
         scroll: ScrollHandle,
         reveals: bool,
@@ -938,11 +944,11 @@ mod tests {
             let rows = (0..80).map(|number| {
                 let port = if number == 0 { "" } else { "Whitby" };
                 let cells = [format!("Day {number}"), "Kittiwake".to_owned(), port.to_owned()];
-                Row::new(("row", number as usize), cells.map(|cell| (cell, Tone::Plain))).selected(number == 79)
+                Row::new(("row", number as usize), cells.map(|cell| (cell, Tone::Plain)))
             });
             let table = Table::new("voyages", "Voyages", columns, &self.scroll)
                 .without_heads()
-                .reveal_selected(self.reveals)
+                .reveal(self.reveals.then(|| ("row", 79_usize).into()))
                 .rows(rows);
             super::super::scroll_area(&self.scroll, div().id("scrolled").child(table))
         }
@@ -972,7 +978,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    async fn the_selected_row_comes_into_view_only_if_that_is_wanted(cx: &mut TestAppContext) {
+    async fn a_row_comes_into_view_only_if_that_is_wanted(cx: &mut TestAppContext) {
         let mut app = crate::test_app::App::open(cx).await;
         for reveals in [false, true] {
             let scroll = ScrollHandle::new();

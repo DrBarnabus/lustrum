@@ -1,12 +1,12 @@
 //! What a table of tools says of each.
 
-use gpui_kit::{SharedString, px};
+use gpui_kit::{ElementId, SharedString, px};
 use lustrum_format::{duration, exact_count, exact_duration, exact_size, one_line, size};
-use lustrum_model::{Tool, ToolRow, ToolTime};
+use lustrum_model::{Tool, ToolRow, ToolTime, ToolTotals};
 
 use crate::ui::{Column, Row, Tone};
 
-const MAY_INCLUDE_WAITING: &str = "May include waiting for permission or for earlier calls";
+pub const MAY_INCLUDE_WAITING: &str = "May include waiting for permission or for earlier calls";
 
 pub fn columns() -> [Column; 7] {
     [
@@ -24,13 +24,16 @@ pub fn row(row: &ToolRow) -> Row {
     let totals = row.totals;
     let failed = if totals.failed > 0 { Tone::Failed } else { Tone::Quiet };
     let time = |of: fn(ToolTime) -> u64| totals.time.map_or_else(|| "-".to_owned(), |time| duration(of(time)));
-    let is_waiting_counted = totals
-        .time
-        .is_some_and(|time| time.exactly_timed_calls < totals.succeeded + totals.failed);
+    let is_waiting_counted = is_waiting_counted(&totals);
     let mark = if is_waiting_counted { "*" } else { "" };
     let results = totals.results.map(|results| results.total_bytes);
+    let (name, server) = name(&row.tool);
+    let name = match server {
+        Some(server) => format!("{name} · {server}"),
+        None => name,
+    };
     let cells = [
-        (name(&row.tool), Tone::Plain),
+        (name, Tone::Plain),
         (exact_count(totals.calls), Tone::Plain),
         (exact_count(totals.failed), failed),
         (format!("{}{mark}", time(|time| time.p50_ms)), Tone::Plain),
@@ -38,6 +41,31 @@ pub fn row(row: &ToolRow) -> Row {
         (format!("{}{mark}", time(|time| time.total_ms)), Tone::Plain),
         (results.map_or_else(|| "-".to_owned(), size), Tone::Plain),
     ];
+    let mut element = Row::new(id(&row.tool.name), cells).details(details_of_tool(row));
+    if totals.denied > 0 {
+        element = element.spoken(format!("Denied: {}", exact_count(totals.denied)));
+    }
+    if is_waiting_counted {
+        element = element.spoken(format!("* {MAY_INCLUDE_WAITING}"));
+    }
+    element
+}
+
+pub fn id(tool: &str) -> ElementId {
+    SharedString::from(format!("tool {tool}")).into()
+}
+
+pub fn details_of_tool(row: &ToolRow) -> Vec<(&'static str, String)> {
+    let full_name = row
+        .tool
+        .mcp_server
+        .is_some()
+        .then(|| one_line(&row.tool.name).into_owned());
+    details(&row.totals, full_name.map(|name| ("Full name", name)))
+}
+
+/// `whole` is what the row shortens, if it does.
+pub fn details(totals: &ToolTotals, whole: Option<(&'static str, String)>) -> Vec<(&'static str, String)> {
     let mut details = vec![
         ("Calls", exact_count(totals.calls)),
         ("Failed", exact_count(totals.failed)),
@@ -53,31 +81,29 @@ pub fn row(row: &ToolRow) -> Row {
         ]),
         None => details.push(("Time", "No call ran and finished".to_owned())),
     }
-    if let Some(bytes) = results {
-        details.push(("Results", exact_size(bytes)));
+    if let Some(results) = totals.results {
+        details.push(("Results", exact_size(results.total_bytes)));
     }
-    if row.tool.mcp_server.is_some() {
-        details.push(("Full name", one_line(&row.tool.name).into_owned()));
-    }
-    if is_waiting_counted {
+    details.extend(whole);
+    if is_waiting_counted(totals) {
         details.push(("*", MAY_INCLUDE_WAITING.to_owned()));
     }
-    let mut element = Row::new(SharedString::from(format!("tool {}", row.tool.name)), cells).details(details);
-    if totals.denied > 0 {
-        element = element.spoken(format!("Denied: {}", exact_count(totals.denied)));
-    }
-    if is_waiting_counted {
-        element = element.spoken(format!("* {MAY_INCLUDE_WAITING}"));
-    }
-    element
+    details
 }
 
-/// The tool before its server, because names are cut at their end.
-fn name(tool: &Tool) -> String {
+fn is_waiting_counted(totals: &ToolTotals) -> bool {
+    totals
+        .time
+        .is_some_and(|time| time.exactly_timed_calls < totals.succeeded + totals.failed)
+}
+
+/// As its server calls it, and the server if it has one.
+pub fn name(tool: &Tool) -> (String, Option<String>) {
+    let line = |text: &str| one_line(text).into_owned();
     let server = tool.mcp_server.as_deref();
     let within = server.and_then(|server| {
         let name = tool.name.strip_prefix("mcp__")?.strip_prefix(server)?;
-        Some(format!("{} · {server}", name.strip_prefix("__")?))
+        Some((line(name.strip_prefix("__")?), Some(line(server))))
     });
-    one_line(&within.unwrap_or_else(|| tool.name.clone())).into_owned()
+    within.unwrap_or_else(|| (line(&tool.name), None))
 }
