@@ -317,7 +317,7 @@ async fn the_page_has_the_numbers_tables_and_findings_of_the_session(cx: &mut Te
         "Bash. Calls: 74. Failed: 5. p50: 0.77s. p95: 47.2s. Total time: 11m 41s. Results: 343 KB",
         "code-reviewer. Active: 6m 10s. Cost: $1.25. Share: 11.7%",
         "Combined. Active: 35m 46s. Cost: $3.61. Share: 33.7%",
-        "Low cache hit rate in 1 message. Main thread, 14:38. At most $0.68 avoidable",
+        "Low cache hit rate in 1 message, over 5 minutes after the one before. Main thread, 14:38. At most $0.68 avoidable",
         "cargo test failed 3 times in a row. Main thread, 14:31 to 14:34",
         "2 compactions. The largest context before one was 168K",
         "1 call of cargo build took over 2 minutes. Main thread, 14:23, 2m 48s",

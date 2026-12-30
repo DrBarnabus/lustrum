@@ -115,8 +115,15 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
             format!("{} was read {} times", file_name(read), exact_count(*reads)),
             format!("{here}, {} each", size(*result_bytes)),
         ),
-        Evidence::LowCacheHit { messages, .. } => {
-            (format!("Low cache hit rate in {}", number(*messages, "message")), here)
+        Evidence::LowCacheHit {
+            messages,
+            after_5m_lifetime,
+            after_1h_lifetime,
+            ..
+        } => {
+            let before = after_lifetime(*messages, *after_5m_lifetime, *after_1h_lifetime);
+            let messages = number(*messages, "message");
+            (format!("Low cache hit rate in {messages}{before}"), here)
         }
         Evidence::ContextPressure {
             compactions,
@@ -178,6 +185,25 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
         title: line(title),
         detail: line(detail),
         path: path.map(line),
+    }
+}
+
+/// How many of the messages came so late that the cache had run out. Says nothing if none did, because it can also be that
+/// no earlier write to the cache is known.
+fn after_lifetime(messages: u64, after_5m: u64, after_1h: u64) -> String {
+    let after = after_5m.saturating_add(after_1h);
+    let which = if messages == 1 {
+        String::new()
+    } else if after == messages {
+        "all of them ".to_owned()
+    } else {
+        format!("{} of them ", exact_count(after))
+    };
+    match (after_5m, after_1h) {
+        (0, 0) => String::new(),
+        (_, 0) => format!(", {which}over 5 minutes after the one before"),
+        (0, _) => format!(", {which}over 1 hour after the one before"),
+        _ => format!(", {which}after their cache's lifetime"),
     }
 }
 
@@ -298,6 +324,58 @@ mod tests {
                 "Subagent, 22 Dec 14:00 to 22 Dec 14:01"
             ]
         );
+    }
+
+    #[test]
+    fn a_low_cache_hit_says_how_many_messages_came_after_the_lifetime_of_the_cache() {
+        for (messages, after_5m, after_1h, title) in [
+            (12, 0, 0, "Low cache hit rate in 12 messages"),
+            (
+                12,
+                11,
+                0,
+                "Low cache hit rate in 12 messages, 11 of them over 5 minutes after the one before",
+            ),
+            (
+                7,
+                7,
+                0,
+                "Low cache hit rate in 7 messages, all of them over 5 minutes after the one before",
+            ),
+            (
+                1,
+                1,
+                0,
+                "Low cache hit rate in 1 message, over 5 minutes after the one before",
+            ),
+            (
+                2_000,
+                0,
+                1_234,
+                "Low cache hit rate in 2,000 messages, 1,234 of them over 1 hour after the one before",
+            ),
+            (
+                4,
+                1,
+                2,
+                "Low cache hit rate in 4 messages, 3 of them after their cache's lifetime",
+            ),
+            (
+                2,
+                1,
+                1,
+                "Low cache hit rate in 2 messages, all of them after their cache's lifetime",
+            ),
+        ] {
+            let evidence = Evidence::LowCacheHit {
+                messages,
+                cache_read_tokens: 0,
+                uncached_tokens: 5_400_000,
+                after_5m_lifetime: after_5m,
+                after_1h_lifetime: after_1h,
+            };
+            assert_eq!(words(&finding(evidence), &OfMany, &TimeZone::UTC).title, title);
+        }
     }
 
     #[test]
