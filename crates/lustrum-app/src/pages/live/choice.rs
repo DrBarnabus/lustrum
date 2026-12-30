@@ -92,10 +92,7 @@ impl Choice {
             }
             let is_over = self.ended.is_some() && self.is_page_opening;
             if is_over || (self.is_hidden && !moment.shown.is_empty()) {
-                *self = Self {
-                    is_page_opening: self.is_page_opening,
-                    ..Self::default()
-                };
+                *self = Self::default();
             }
         }
         if moment.is_now {
