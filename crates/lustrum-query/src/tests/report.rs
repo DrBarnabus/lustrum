@@ -478,9 +478,9 @@ fn requests_and_results_survive_being_sent_as_json() {
     let page = sessions(&replica, filter.clone());
     let json = serde_json::to_string(&page).unwrap();
     assert_eq!(serde_json::from_str::<lustrum_model::SessionPage>(&json).unwrap(), page);
-    let shell = super::work::tools(&replica, filter.clone(), Some("Shell"));
+    let shell = tool(&replica, filter.clone(), "Shell");
     let json = serde_json::to_string(&shell).unwrap();
-    assert_eq!(serde_json::from_str::<lustrum_model::Tools>(&json).unwrap(), shell);
+    assert_eq!(serde_json::from_str::<lustrum_model::ToolDetail>(&json).unwrap(), shell);
     let efficiency = efficiency(&fixture, &replica, filter);
     let json = serde_json::to_string(&efficiency).unwrap();
     assert_eq!(

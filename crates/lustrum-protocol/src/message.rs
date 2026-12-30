@@ -1,7 +1,7 @@
 use lustrum_model::{
     Efficiency, EfficiencyRequest, FilterOptions, FindSessionsRequest, FoundSession, ListedPrice, LiveUpdate, Overview,
     OverviewRequest, PricesRequest, Project, ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail,
-    SessionPage, SessionRequest, SessionsRequest, Timestamp, Tools, ToolsRequest,
+    SessionPage, SessionRequest, SessionsRequest, Timestamp, ToolDetail, ToolRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,8 +32,9 @@ pub enum Request {
     /// Answered without the analytics, so also while they are being prepared.
     #[serde(rename = "session")]
     Session(SessionRequest),
-    #[serde(rename = "tools")]
-    Tools(ToolsRequest),
+    /// One tool. The table of all of them is a report by tool.
+    #[serde(rename = "tool")]
+    Tool(ToolRequest),
     /// The prices in use and those that are known to start later. Answered without the analytics, but refused with
     /// [`RequestError::Preparing`] until this start's prices are stored. A client asks again after a moment, because no
     /// change need be told of when that ends.
@@ -112,7 +113,7 @@ pub enum Answer {
     Report(Report),
     Sessions(SessionPage),
     Session(Box<SessionDetail>),
-    Tools(Box<Tools>),
+    Tool(Box<ToolDetail>),
     Efficiency(Efficiency),
     Prices(Vec<ListedPrice>),
     Projects(Vec<Project>),
@@ -263,7 +264,7 @@ mod tests {
             | Request::Report(_)
             | Request::Sessions(_)
             | Request::Session(_)
-            | Request::Tools(_)
+            | Request::Tool(_)
             | Request::Efficiency(_)
             | Request::Prices(_)
             | Request::Projects
@@ -288,7 +289,7 @@ mod tests {
             | Answer::Report(Report::Usage(_) | Report::Tools(_))
             | Answer::Sessions(_)
             | Answer::Session(_)
-            | Answer::Tools(_)
+            | Answer::Tool(_)
             | Answer::Efficiency(_)
             | Answer::Prices(_)
             | Answer::Projects(_)

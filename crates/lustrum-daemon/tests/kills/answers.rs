@@ -7,7 +7,8 @@ use std::{
 };
 
 use lustrum_model::{
-    DateRange, Filter, Report, SessionDetail, SessionRequest, Timestamp, Tokens, ToolReport, Usage, UsageReport,
+    DateRange, DescriptorChoice, Filter, Report, SessionDetail, SessionRequest, Timestamp, Tokens, ToolReport, Usage,
+    UsageReport,
 };
 use lustrum_protocol::{Answer, Request};
 use lustrum_query::{Opened, RebuildReason, Replica};
@@ -49,6 +50,7 @@ struct Amounts {
     sessions: u64,
     tool_calls: u64,
     compactions: u64,
+    calls_of_tool: BTreeMap<String, u64>,
     calls_of_session: BTreeMap<String, u64>,
 }
 
@@ -68,6 +70,13 @@ impl Amounts {
             )
             .unwrap();
         let of_sessions = of_sessions.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)));
+        let mut of_tools = connection
+            .prepare(
+                "SELECT tool.name, count(*) FROM tool_call JOIN tool ON tool.id = tool_id
+                 WHERE message_id IS NOT NULL GROUP BY tool.id",
+            )
+            .unwrap();
+        let of_tools = of_tools.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)));
         Self {
             calls: count("SELECT count(*) FROM model_call WHERE NOT withdrawn"),
             sessions: count(
@@ -75,6 +84,7 @@ impl Amounts {
             ),
             tool_calls: count("SELECT count(*) FROM tool_call WHERE message_id IS NOT NULL"),
             compactions: count("SELECT count(*) FROM compaction"),
+            calls_of_tool: of_tools.unwrap().map(Result::unwrap).collect(),
             calls_of_session: of_sessions.unwrap().map(Result::unwrap).collect(),
         }
     }
@@ -127,7 +137,7 @@ impl State {
             Request::Overview(request) => Answer::Overview(Box::new(replica.overview(request).unwrap())),
             Request::Report(request) => Answer::Report(replica.report(request).unwrap()),
             Request::Sessions(request) => Answer::Sessions(replica.sessions(request).unwrap()),
-            Request::Tools(request) => Answer::Tools(Box::new(replica.tools(request).unwrap())),
+            Request::Tool(request) => Answer::Tool(Box::new(replica.tool(request).unwrap())),
             Request::Efficiency(request) => {
                 let snapshot = self.store.snapshot().unwrap();
                 Answer::Efficiency(replica.efficiency(request, snapshot).unwrap())
@@ -462,7 +472,16 @@ fn amounts_in(request: &Request, answer: &Answer) -> Vec<Amount> {
         (Request::Sessions(request), Answer::Sessions(page)) if has_everything(&request.filter) => {
             vec![("sessions", page.total, Box::new(|stored| stored.sessions))]
         }
-        (Request::Tools(request), Answer::Tools(tools)) if has_everything(&request.filter) => of_tools(&tools.report),
+        (Request::Tool(request), Answer::Tool(tool))
+            if has_everything(&request.filter) && request.descriptor == DescriptorChoice::Any =>
+        {
+            let name = request.name.clone();
+            vec![(
+                "calls of the tool",
+                tool.totals.calls,
+                Box::new(move |stored| stored.calls_of_tool.get(&name).copied().unwrap_or(0)),
+            )]
+        }
         (Request::Efficiency(request), Answer::Efficiency(efficiency)) if has_everything(&request.filter) => {
             let buckets = || efficiency.buckets.iter();
             vec![

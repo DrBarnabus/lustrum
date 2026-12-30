@@ -32,11 +32,12 @@ use jiff::Timestamp;
 use lustrum_collect::claude_code::PARSER_VERSION;
 use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, Supervisor};
 use lustrum_model::{
-    ConfigurationProblemKind, DateRange, Defect, Dimension, Direction, EfficiencyRequest, Evidence, Filter,
-    FindSessionsRequest, FirstOf, Following, LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveState, LiveUpdate,
-    MalformedLines, Measure, OverviewRequest, Place, PriceCheckProblem, PricesRequest, ReindexRequest, Remaining,
-    Report, ReportRequest, SelectedTool, ServiceStatus, SessionColumn, SessionDetail, SessionRequest, SessionsRequest,
-    SourceState, SourceStatus, StackBy, StoringFailureReason, ToolsRequest, UnreadableError, WaitingReason,
+    CallList, ConfigurationProblemKind, DateRange, Defect, DescriptorChoice, DescriptorOrder, Dimension, Direction,
+    EfficiencyRequest, Evidence, Filter, FindSessionsRequest, FirstOf, Following, LiveEvent, LiveEventKind,
+    LivePicture, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure, OverviewRequest, Place,
+    PriceCheckProblem, PricesRequest, ReindexRequest, Remaining, Report, ReportRequest, ServiceStatus, SessionColumn,
+    SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason,
+    ToolRequest, UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Live, Pending, Request,
@@ -1093,14 +1094,13 @@ fn sessions_of(filter: Filter, sort_by: SessionColumn) -> SessionsRequest {
     }
 }
 
-fn tools_of(filter: Filter, name: &str, descriptor: Option<&str>) -> ToolsRequest {
-    let selected = SelectedTool {
-        name: name.to_owned(),
-        descriptor: descriptor.map(str::to_owned),
-    };
-    ToolsRequest {
+fn tool_of(filter: Filter, name: &str, descriptor: Option<&str>) -> ToolRequest {
+    ToolRequest {
         filter,
-        selected: Some(selected),
+        name: name.to_owned(),
+        descriptor: descriptor.map_or(DescriptorChoice::Any, |value| DescriptorChoice::Only(value.to_owned())),
+        descriptors_by: DescriptorOrder::Calls,
+        calls: CallList::Slowest,
     }
 }
 
@@ -1130,7 +1130,7 @@ fn every_request() -> Vec<Request> {
         | Request::Report(_)
         | Request::Sessions(_)
         | Request::Session(_)
-        | Request::Tools(_)
+        | Request::Tool(_)
         | Request::Efficiency(_)
         | Request::Prices(_)
         | Request::Projects
@@ -1166,13 +1166,15 @@ fn every_request() -> Vec<Request> {
         requests.push(Request::Sessions(sessions_of(filter(), sort_by)));
     }
     requests.extend([
-        Request::Tools(ToolsRequest {
-            filter: filter(),
-            selected: None,
+        Request::Tool(tool_of(filter(), "Bash", None)),
+        Request::Tool(tool_of(filter(), "Bash", Some("git commit"))),
+        Request::Tool(tool_of(filter(), CONTENT, Some(CONTENT))),
+        Request::Tool(ToolRequest {
+            descriptor: DescriptorChoice::Without,
+            descriptors_by: DescriptorOrder::FailureRate,
+            calls: CallList::Denied,
+            ..tool_of(filter(), "Bash", None)
         }),
-        Request::Tools(tools_of(filter(), "Bash", None)),
-        Request::Tools(tools_of(filter(), "Bash", Some("git commit"))),
-        Request::Tools(tools_of(filter(), CONTENT, Some(CONTENT))),
         Request::Efficiency(EfficiencyRequest { filter: filter() }),
         Request::Prices(PricesRequest { now: 0 }),
         Request::Projects,
@@ -1851,7 +1853,7 @@ fn clients_get_what_the_worker_answers_to_each_kind_of_request() {
     let mut filter = everything_in("Europe/London");
     filter.branches = vec![Some("feature/pears".to_owned())];
     let sessions = sessions_of(filter.clone(), SessionColumn::StartedAt);
-    let tools = tools_of(filter.clone(), "Bash", None);
+    let tools = tool_of(filter.clone(), "Bash", None);
     let overview = OverviewRequest {
         filter: filter.clone(),
         stack_by: StackBy::Model,
@@ -1862,7 +1864,7 @@ fn clients_get_what_the_worker_answers_to_each_kind_of_request() {
     let client = Client::connect(&state).unwrap();
 
     let page = client.sessions(sessions.clone(), Some("page")).unwrap().wait().unwrap();
-    let usage = client.tools(tools.clone(), None).unwrap().wait().unwrap();
+    let usage = client.tool(tools.clone(), None).unwrap().wait().unwrap();
     let trends = client.efficiency(efficiency.clone(), None).unwrap().wait().unwrap();
     let summary = client.overview(overview.clone(), None).unwrap().wait().unwrap();
 
@@ -1870,7 +1872,7 @@ fn clients_get_what_the_worker_answers_to_each_kind_of_request() {
     let worker = Supervisor::start(WORKER_PROGRAM.into(), home.data(), Limits::default()).unwrap();
     let answer = |request| worker.request(&request).unwrap();
     assert_eq!((page.value.total, page.value.rows.len()), (1, 1));
-    assert_eq!(usage.value.report.total.calls, 1);
+    assert_eq!(usage.value.totals.calls, 1);
     let calls = trends.value.buckets.iter().map(|bucket| bucket.succeeded_tool_calls);
     assert_eq!(calls.sum::<u64>(), 1);
     assert_eq!(summary.value.totals.sessions, 1);
@@ -1883,8 +1885,8 @@ fn clients_get_what_the_worker_answers_to_each_kind_of_request() {
         worker::Answer::Sessions(page.value)
     );
     assert_eq!(
-        answer(worker::Request::Tools(tools)),
-        worker::Answer::Tools(Box::new(usage.value))
+        answer(worker::Request::Tool(tools)),
+        worker::Answer::Tool(Box::new(usage.value))
     );
     assert_eq!(
         answer(worker::Request::Efficiency(efficiency)),

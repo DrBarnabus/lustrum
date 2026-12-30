@@ -1,8 +1,8 @@
 use std::{io::Cursor, sync::mpsc};
 
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, ReportRequest, SelectedTool, SessionColumn,
-    SessionsRequest, ToolsRequest,
+    CallList, DateRange, DescriptorChoice, DescriptorOrder, Dimension, Direction, EfficiencyRequest, Filter,
+    ReportRequest, SessionColumn, SessionsRequest, ToolRequest,
 };
 use lustrum_protocol::frame::{MAX_FRAME_BYTES, read};
 use lustrum_store::Store;
@@ -66,12 +66,12 @@ fn each_request_has_its_own_answer() {
             offset: 0,
             limit: 50,
         }),
-        Request::Tools(ToolsRequest {
+        Request::Tool(ToolRequest {
             filter: filter.clone(),
-            selected: Some(SelectedTool {
-                name: "Shell".to_owned(),
-                descriptor: None,
-            }),
+            name: "Shell".to_owned(),
+            descriptor: DescriptorChoice::Any,
+            descriptors_by: DescriptorOrder::Calls,
+            calls: CallList::Slowest,
         }),
         Request::Efficiency(EfficiencyRequest { filter }),
     ] {
@@ -96,7 +96,7 @@ fn each_request_has_its_own_answer() {
                     ..
                 },
                 Reply::Answered {
-                    answer: Answer::Tools(_),
+                    answer: Answer::Tool(_),
                     ..
                 },
                 Reply::Answered {

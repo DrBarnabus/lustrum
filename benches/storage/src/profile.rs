@@ -89,7 +89,7 @@ fn answer(replica: &mut Replica, store: &mut ReadOnlyStore, request: &Request) -
         Request::Overview(request) => drop(replica.overview(request)?),
         Request::Report(request) => drop(replica.report(request)?),
         Request::Sessions(request) => drop(replica.sessions(request)?),
-        Request::Tools(request) => drop(replica.tools(request)?),
+        Request::Tool(request) => drop(replica.tool(request)?),
         Request::Efficiency(request) => drop(replica.efficiency(request, main_database)?),
         _ => return Err(Error::Unexpected("a request that only catches up can't be profiled")),
     }

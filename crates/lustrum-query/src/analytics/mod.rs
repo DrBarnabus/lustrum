@@ -15,7 +15,7 @@ use jiff::ToSpan;
 use lustrum_model::{
     ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, Cost, CostBucket, CostSeries, CostStack, DateRange,
     Dimension, Efficiency, EfficiencyRequest, Filter, Group, Overview, OverviewRequest, Period, PreviousPeriod, Report,
-    ReportRequest, SessionPage, SessionPeak, SessionsRequest, StackBy, Timestamp, Tools, ToolsRequest, Totals,
+    ReportRequest, SessionPage, SessionPeak, SessionsRequest, StackBy, Timestamp, ToolDetail, ToolRequest, Totals,
     UsageReport, UsageRow,
 };
 use lustrum_store::Snapshot;
@@ -25,8 +25,6 @@ use activity::Activity;
 use calendar::Calendar;
 use grouping::{Grouping, sorted};
 use selection::Selection;
-#[cfg(test)]
-pub use tools::{MOST_DESCRIPTORS, MOST_SLOW_CALLS};
 use usage::{Cell, Usage};
 
 /// Some results have an entry for each day.
@@ -59,10 +57,10 @@ impl Replica {
         })
     }
 
-    pub fn tools(&self, request: &ToolsRequest) -> Result<Tools, QueryError> {
+    pub fn tool(&self, request: &ToolRequest) -> Result<ToolDetail, QueryError> {
         self.using_copy(|copy| {
             let transaction = copy.unchecked_transaction()?;
-            tools::tools(&transaction, request)
+            tools::tool(&transaction, request)
         })
     }
 

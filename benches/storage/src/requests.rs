@@ -1,7 +1,8 @@
 use jiff::{Timestamp as Moment, ToSpan};
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, Group, Hour, Overview, OverviewRequest, ProjectKey,
-    ReportRequest, SelectedTool, SessionColumn, SessionsRequest, StackBy, ThreadKind, Timestamp, ToolsRequest, Weekday,
+    CallList, DateRange, DescriptorChoice, DescriptorOrder, Dimension, Direction, EfficiencyRequest, Filter, Group,
+    Hour, Overview, OverviewRequest, ProjectKey, ReportRequest, SessionColumn, SessionsRequest, StackBy, ThreadKind,
+    Timestamp, ToolRequest, Weekday,
 };
 use lustrum_query::worker::Request;
 
@@ -28,10 +29,23 @@ const SESSION_ORDERS: [(&str, SessionColumn); 3] = [
 ];
 const SESSIONS_ON_A_PAGE: u32 = 50;
 
-/// The one with the most calls in the dataset, and the one with the most descriptors.
-const SELECTED_TOOLS: [(&str, &str); 2] = [
-    ("tools with Bash selected", "Bash"),
-    ("tools with Read selected", "Read"),
+/// Bash has the most calls in the dataset, and Read the most descriptors. The first two are what is asked first, and
+/// the others sort and list by what has to be worked out for every descriptor or counted apart.
+const SELECTED_TOOLS: [(&str, &str, DescriptorOrder, CallList); 4] = [
+    ("tool Bash", "Bash", DescriptorOrder::Calls, CallList::Slowest),
+    ("tool Read", "Read", DescriptorOrder::Calls, CallList::Slowest),
+    (
+        "tool Bash, failed, by failure rate",
+        "Bash",
+        DescriptorOrder::FailureRate,
+        CallList::Failed,
+    ),
+    (
+        "tool Read, largest results, by p95",
+        "Read",
+        DescriptorOrder::P95,
+        CallList::LargestResults,
+    ),
 ];
 
 #[derive(Debug, Clone)]
@@ -177,18 +191,17 @@ pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) ->
             };
             question(name, Request::Sessions(request))
         }));
-        let of_tool = |selected: Option<&str>| {
-            Request::Tools(ToolsRequest {
+        questions.extend(SELECTED_TOOLS.map(|(name, tool, descriptors_by, calls)| {
+            let request = ToolRequest {
                 filter: filter.clone(),
-                selected: selected.map(|name| SelectedTool {
-                    name: name.to_owned(),
-                    descriptor: None,
-                }),
-            })
-        };
-        questions.extend(SELECTED_TOOLS.map(|(name, tool)| question(name, of_tool(Some(tool)))));
+                name: tool.to_owned(),
+                descriptor: DescriptorChoice::Any,
+                descriptors_by,
+                calls,
+            };
+            question(name, Request::Tool(request))
+        }));
         questions.extend([
-            question("tools", of_tool(None)),
             question("efficiency", Request::Efficiency(EfficiencyRequest { filter })),
             question(
                 "efficiency of one model",

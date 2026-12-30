@@ -125,9 +125,9 @@ fn answer(request: &Request, replica: &mut Replica, store: &mut ReadOnlyStore) -
             .map(|overview| Answer::Overview(Box::new(overview))),
         Request::Report(request) => caught_up(replica, store)?.report(request).map(Answer::Report),
         Request::Sessions(request) => caught_up(replica, store)?.sessions(request).map(Answer::Sessions),
-        Request::Tools(request) => caught_up(replica, store)?
-            .tools(request)
-            .map(|tools| Answer::Tools(Box::new(tools))),
+        Request::Tool(request) => caught_up(replica, store)?
+            .tool(request)
+            .map(|tool| Answer::Tool(Box::new(tool))),
         Request::Efficiency(request) => {
             let main_database = replica.catch_up(store)?;
             replica.efficiency(request, main_database).map(Answer::Efficiency)

@@ -55,7 +55,10 @@ pub use status::{
     ServiceFolders, ServiceStatus, SourceStatus, StoringFailure, StoringFailureReason, UnknownType, Unreadable,
     UnreadableError, WaitingConfiguration, WaitingReason,
 };
-pub use tools::{DescriptorRow, SelectedTool, SlowCall, ToolBucket, ToolDetail, ToolSeries, Tools, ToolsRequest};
+pub use tools::{
+    CallList, DescriptorChoice, DescriptorOrder, DescriptorRow, ListedCall, ToolBucket, ToolDetail, ToolRequest,
+    ToolSeries,
+};
 pub use totals::{Cost, Group, Totals, Usage, UsageSum};
 
 /// Milliseconds since the Unix epoch, in UTC.

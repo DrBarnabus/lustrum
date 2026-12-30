@@ -1,20 +1,26 @@
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{BTreeMap, HashMap, btree_map::Entry},
+    ops::Range,
+};
 
 use duckdb::{Connection, OptionalExt, Row, params, types::FromSqlError};
 use lustrum_model::{
-    BucketSize, DescriptorRow, Period, ResultSizes, SelectedTool, SessionKey, SlowCall, ThreadId, Timestamp, Tool,
-    ToolBucket, ToolDetail, ToolKind, ToolReport, ToolRow, ToolSeries, ToolTime, ToolTotals, Tools, ToolsRequest,
+    BucketSize, CallList, DescriptorChoice, DescriptorOrder, DescriptorRow, FirstOf, ListedCall, NamedSession,
+    NamedSubagent, Outcome, Period, Project, ResultSizes, SessionKey, ThreadId, Timestamp, Tool, ToolBucket,
+    ToolDetail, ToolKind, ToolReport, ToolRequest, ToolRow, ToolSeries, ToolTime, ToolTotals,
 };
 
-use super::{bucket_size, calendar::Calendar, grouping::id_list, recorded, resolve, selection::Selection};
+use super::{
+    bucket_size,
+    calendar::Calendar,
+    grouping::{Grouping, id_list, project},
+    recorded, resolve,
+    selection::Selection,
+};
 use crate::{
     QueryError,
     rows::{self, rows},
 };
-
-/// A tool can have one for each file that it ever touched.
-pub const MOST_DESCRIPTORS: usize = 100;
-pub const MOST_SLOW_CALLS: usize = 20;
 
 /// What [`totals`] reads, of the rows of [`calls`].
 const TOTALS: &str = "count(*) AS calls,
@@ -75,34 +81,53 @@ fn calls_with(selection: &Selection, condition: &str) -> String {
     selection.in_hours(&calls, "started_at") + " AS call"
 }
 
-pub fn tools(connection: &Connection, request: &ToolsRequest) -> Result<Tools, QueryError> {
+pub fn tool(connection: &Connection, request: &ToolRequest) -> Result<ToolDetail, QueryError> {
     let filter = &request.filter;
     let calendar = Calendar::new(&filter.time_zone)?;
     let Some(period) = resolve(filter.dates, recorded(connection, &calendar)?)? else {
-        return Ok(Tools {
-            report: nothing_called(),
-            selected: request.selected.as_ref().map(|_| ToolDetail {
-                totals: ToolTotals::ZERO,
-                descriptors: 0,
-                by_descriptor: Vec::new(),
-                over_time: ToolSeries {
-                    bucket_size: BucketSize::Day,
-                    buckets: Vec::new(),
-                },
-                slowest: Vec::new(),
-            }),
-        });
+        return Ok(not_called(None, BucketSize::Day, &[]));
     };
     let range = calendar.range(period)?;
     let selection = Selection::create(connection, filter, &calendar, &range)?;
-    let selected = match &request.selected {
-        Some(selected) => Some(detail(connection, &selection, &calendar, period, selected)?),
-        None => None,
+    let bucket_size = bucket_size(period);
+    let starts = calendar.buckets(period, bucket_size)?;
+    let Some(chosen) = Chosen::find(connection, request)? else {
+        return Ok(not_called(Some(period), bucket_size, &starts));
     };
-    Ok(Tools {
-        report: report(connection, &selection, period, &range)?,
-        selected,
+    let of_tool = calls_with(&selection, &chosen.of_tool);
+    let descriptors = by_descriptor(connection, &of_tool, request.descriptors_by, &range)?;
+    let of_descriptor = calls_with(&selection, &chosen.of_descriptor);
+    let (totals, buckets) = over_time(connection, &of_descriptor, &range, &starts)?;
+    let (calls, sessions) = listed(connection, &of_descriptor, request.calls, &totals, &range)?;
+    Ok(ToolDetail {
+        period: Some(period),
+        totals,
+        over_time: ToolSeries { bucket_size, buckets },
+        descriptors,
+        calls,
+        sessions,
     })
+}
+
+fn not_called(period: Option<Period>, bucket_size: BucketSize, starts: &[Timestamp]) -> ToolDetail {
+    ToolDetail {
+        period,
+        totals: ToolTotals::ZERO,
+        over_time: ToolSeries {
+            bucket_size,
+            buckets: filled(starts, &HashMap::new()),
+        },
+        descriptors: none(),
+        calls: none(),
+        sessions: Vec::new(),
+    }
+}
+
+fn none<T>() -> FirstOf<T> {
+    FirstOf {
+        total: 0,
+        first: Vec::new(),
+    }
 }
 
 pub fn nothing_called() -> ToolReport {
@@ -189,27 +214,26 @@ fn totals(row: &Row<'_>, first: usize) -> duckdb::Result<ToolTotals> {
 
 /// Conditions for [`calls_with`], by ID so that DuckDB can use them while it reads the calls.
 struct Chosen {
-    kind: ToolKind,
     of_tool: String,
-    /// The same as `of_tool` if no descriptor was selected.
-    of_selected: String,
+    /// The same as `of_tool` if any descriptor will do.
+    of_descriptor: String,
 }
 
 impl Chosen {
     /// `None` if there is no such tool.
-    fn find(connection: &Connection, selected: &SelectedTool) -> Result<Option<Self>, QueryError> {
-        let tool = connection
-            .query_row("SELECT id, kind FROM tool WHERE name = ?", [&selected.name], |row| {
-                Ok((row.get::<_, i64>(0)?, kind(row, 1)?))
-            })
+    fn find(connection: &Connection, request: &ToolRequest) -> Result<Option<Self>, QueryError> {
+        let query = "SELECT id FROM tool WHERE name = ?";
+        let id: Option<i64> = connection
+            .query_row(query, [&request.name], |row| row.get(0))
             .optional()?;
-        let Some((id, kind)) = tool else {
+        let Some(id) = id else {
             return Ok(None);
         };
         let of_tool = format!("AND tool_id = {id}");
-        let of_selected = match &selected.descriptor {
-            None => of_tool.clone(),
-            Some(value) => {
+        let of_descriptor = match &request.descriptor {
+            DescriptorChoice::Any => of_tool.clone(),
+            DescriptorChoice::Without => format!("{of_tool} AND descriptor_id IS NULL"),
+            DescriptorChoice::Only(value) => {
                 let query = "SELECT id FROM descriptor WHERE value = ?";
                 let id: Option<i64> = connection.query_row(query, [value], |row| row.get(0)).optional()?;
                 id.map_or_else(
@@ -218,77 +242,44 @@ impl Chosen {
                 )
             }
         };
-        Ok(Some(Self {
-            kind,
-            of_tool,
-            of_selected,
-        }))
+        Ok(Some(Self { of_tool, of_descriptor }))
     }
 }
 
-fn detail(
-    connection: &Connection,
-    selection: &Selection,
-    calendar: &Calendar,
-    period: Period,
-    selected: &SelectedTool,
-) -> Result<ToolDetail, QueryError> {
-    let range = calendar.range(period)?;
-    let bucket_size = bucket_size(period);
-    let starts = calendar.buckets(period, bucket_size)?;
-    let Some(chosen) = Chosen::find(connection, selected)? else {
-        return Ok(ToolDetail {
-            totals: ToolTotals::ZERO,
-            descriptors: 0,
-            by_descriptor: Vec::new(),
-            over_time: ToolSeries {
-                bucket_size,
-                buckets: filled(&starts, &HashMap::new()),
-            },
-            slowest: Vec::new(),
-        });
-    };
-    let (descriptors, by_descriptor) = by_descriptor(connection, &calls_with(selection, &chosen.of_tool), &range)?;
-    let calls = calls_with(selection, &chosen.of_selected);
-    let (totals, buckets) = over_time(connection, &calls, &range, &starts)?;
-    Ok(ToolDetail {
-        totals,
-        descriptors,
-        by_descriptor,
-        over_time: ToolSeries { bucket_size, buckets },
-        slowest: if chosen.kind.waits_for_a_person() {
-            Vec::new()
-        } else {
-            slowest(connection, &calls, &range)?
-        },
-    })
-}
-
-/// How many descriptors there are, and the most called ones.
 fn by_descriptor(
     connection: &Connection,
     calls: &str,
+    order: DescriptorOrder,
     range: &Range<Timestamp>,
-) -> Result<(u64, Vec<DescriptorRow>), QueryError> {
+) -> Result<FirstOf<DescriptorRow>, QueryError> {
+    let value = match order {
+        DescriptorOrder::Calls => "calls",
+        DescriptorOrder::FailureRate => {
+            "count(*) FILTER (WHERE outcome = 'failed') / nullif(count(*) FILTER (WHERE has_run), 0)"
+        }
+        DescriptorOrder::P50 => "quantile_disc(elapsed_ms, 0.5)",
+        DescriptorOrder::P95 => "quantile_disc(elapsed_ms, 0.95)",
+        DescriptorOrder::TotalTime => "sum(elapsed_ms)",
+    };
     let query = format!(
         "SELECT count(*) OVER () AS descriptors, any_value(value), {TOTALS}
          FROM {calls} LEFT JOIN descriptor ON descriptor.id = descriptor_id
          GROUP BY descriptor_id
-         ORDER BY calls DESC, any_value(value) NULLS LAST
-         LIMIT {MOST_DESCRIPTORS}"
+         ORDER BY {value} DESC NULLS LAST, calls DESC, any_value(value) NULLS LAST
+         LIMIT {}",
+        FirstOf::<DescriptorRow>::MOST
     );
     let mut statement = connection.prepare(&query)?;
-    let mut descriptors = 0;
-    let mut most_called = Vec::new();
+    let mut descriptors = none();
     let mut rows = statement.query([range.start, range.end])?;
     while let Some(row) = rows.next()? {
-        descriptors = row.get(0)?;
-        most_called.push(DescriptorRow {
+        descriptors.total = row.get(0)?;
+        descriptors.first.push(DescriptorRow {
             descriptor: row.get(1)?,
             totals: totals(row, 2)?,
         });
     }
-    Ok((descriptors, most_called))
+    Ok(descriptors)
 }
 
 /// The totals of all calls, and those of each bucket.
@@ -328,40 +319,111 @@ fn filled(starts: &[Timestamp], called: &HashMap<Timestamp, ToolTotals>) -> Vec<
     starts.iter().map(bucket).collect()
 }
 
-fn slowest(connection: &Connection, calls: &str, range: &Range<Timestamp>) -> Result<Vec<SlowCall>, QueryError> {
+/// The first calls of a list, and their sessions. `totals` are those of `calls`.
+fn listed(
+    connection: &Connection,
+    calls: &str,
+    list: CallList,
+    totals: &ToolTotals,
+    range: &Range<Timestamp>,
+) -> Result<(FirstOf<ListedCall>, Vec<NamedSession>), QueryError> {
+    let (condition, order) = match list {
+        CallList::Slowest => ("elapsed_ms IS NOT NULL", "elapsed_ms DESC, started_at DESC"),
+        CallList::Failed => ("outcome = 'failed'", "started_at DESC"),
+        CallList::Denied => ("outcome = 'denied'", "started_at DESC"),
+        CallList::LargestResults => (
+            "has_run AND result_bytes IS NOT NULL",
+            "result_bytes DESC, started_at DESC",
+        ),
+    };
+    let total = match list {
+        CallList::Slowest => totals.succeeded + totals.failed,
+        CallList::Failed => totals.failed,
+        CallList::Denied => totals.denied,
+        CallList::LargestResults => {
+            let query = format!("SELECT count(*) FROM {calls} WHERE {condition}");
+            connection.query_row(&query, [range.start, range.end], |row| row.get(0))?
+        }
+    };
     let query = format!(
-        "SELECT agent_type, session.external_id, thread.external_id, slow.external_id, value, started_at, elapsed_ms,
-                has_exact_start
-         FROM (
-             SELECT * FROM {calls} WHERE elapsed_ms IS NOT NULL
-             ORDER BY elapsed_ms DESC, started_at DESC, id LIMIT {MOST_SLOW_CALLS}
-         ) AS slow
-         JOIN session ON session.id = slow.session_id
-         JOIN thread ON thread.id = slow.thread_id
+        "SELECT {}, agent_type, session.external_id, title, subagent_type, thread.external_id, listed.external_id,
+                value, started_at, outcome, elapsed_ms, has_exact_start,
+                CASE WHEN has_run THEN result_bytes END
+         FROM (SELECT * FROM {calls} WHERE {condition} ORDER BY {order}, external_id LIMIT {}) AS listed
+         JOIN session ON session.id = listed.session_id
+         JOIN thread ON thread.id = listed.thread_id
+         LEFT JOIN project ON project.id = session.project_id
          LEFT JOIN descriptor ON descriptor.id = descriptor_id
-         ORDER BY elapsed_ms DESC, started_at DESC, slow.id"
+         ORDER BY {order}, listed.external_id",
+        Grouping::Project.columns(),
+        FirstOf::<ListedCall>::MOST
     );
+    let first_column = Grouping::Project.column_count();
     let mut statement = connection.prepare(&query)?;
-    let slowest = statement.query_map([range.start, range.end], |row| {
-        let thread: String = row.get(2)?;
-        Ok(SlowCall {
-            session: SessionKey {
-                agent_type: row.get(0)?,
-                id: row.get(1)?,
-            },
-            thread: if thread.is_empty() {
-                ThreadId::Main
-            } else {
-                ThreadId::Subagent(thread)
-            },
-            id: row.get(3)?,
-            descriptor: row.get(4)?,
-            started_at: row.get(5)?,
-            elapsed_ms: row.get(6)?,
-            has_exact_start: row.get(7)?,
-        })
-    })?;
-    Ok(slowest.collect::<Result<_, _>>()?)
+    let mut rows = statement.query([range.start, range.end])?;
+    let mut listed = Vec::new();
+    let mut sessions: BTreeMap<SessionKey, Description> = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let session = SessionKey {
+            agent_type: row.get(first_column)?,
+            id: row.get(first_column + 1)?,
+        };
+        let description = match sessions.entry(session.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(Description {
+                title: row.get(first_column + 2)?,
+                project: project(row)?,
+                subagents: BTreeMap::new(),
+            }),
+        };
+        let thread: String = row.get(first_column + 4)?;
+        let thread = if thread.is_empty() {
+            ThreadId::Main
+        } else {
+            description.subagents.insert(thread.clone(), row.get(first_column + 3)?);
+            ThreadId::Subagent(thread)
+        };
+        listed.push(ListedCall {
+            session,
+            thread,
+            id: row.get(first_column + 5)?,
+            descriptor: row.get(first_column + 6)?,
+            started_at: row.get(first_column + 7)?,
+            outcome: outcome(row, first_column + 8)?,
+            elapsed_ms: row.get(first_column + 9)?,
+            has_exact_start: row.get(first_column + 10)?,
+            result_bytes: row.get(first_column + 11)?,
+        });
+    }
+    let sessions = sessions.into_iter().map(named).collect();
+    Ok((FirstOf { total, first: listed }, sessions))
+}
+
+struct Description {
+    title: Option<String>,
+    project: Option<Project>,
+    /// The type of each, by its ID.
+    subagents: BTreeMap<String, Option<String>>,
+}
+
+fn named((session, description): (SessionKey, Description)) -> NamedSession {
+    let Description {
+        title,
+        project,
+        subagents,
+    } = description;
+    let subagent = |(id, subagent_type)| NamedSubagent { id, subagent_type };
+    NamedSession {
+        session,
+        title,
+        project,
+        subagents: subagents.into_iter().map(subagent).collect(),
+    }
+}
+
+fn outcome(row: &Row<'_>, column: usize) -> duckdb::Result<Outcome> {
+    let name: String = row.get(column)?;
+    Outcome::from_name(&name).ok_or(FromSqlError::InvalidType.into())
 }
 
 /// The calls of each session that has any.

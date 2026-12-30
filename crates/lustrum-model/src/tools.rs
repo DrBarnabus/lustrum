@@ -1,41 +1,61 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{BucketSize, Filter, SessionKey, ThreadId, Timestamp, ToolReport, ToolTotals};
+use crate::{BucketSize, Filter, FirstOf, NamedSession, Outcome, Period, SessionKey, ThreadId, Timestamp, ToolTotals};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ToolsRequest {
+pub struct ToolRequest {
     pub filter: Filter,
-    #[serde(default)]
-    pub selected: Option<SelectedTool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SelectedTool {
     pub name: String,
-    /// `None` for every call of the tool, with a descriptor or without.
-    #[serde(default)]
-    pub descriptor: Option<String>,
+    pub descriptor: DescriptorChoice,
+    pub descriptors_by: DescriptorOrder,
+    pub calls: CallList,
 }
 
+/// Which calls of the tool the totals, the trend and the list of calls are of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tools {
-    pub report: ToolReport,
-    /// `None` if no tool was selected.
-    pub selected: Option<ToolDetail>,
+#[serde(rename_all = "snake_case")]
+pub enum DescriptorChoice {
+    Any,
+    Without,
+    Only(String),
 }
 
-/// `totals`, `over_time` and `slowest` cover the selected descriptor, or the whole tool if none was selected. All of it
-/// is empty for a tool that wasn't called.
+/// The largest first. Descriptors without a value come last, and equal ones start with the most called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DescriptorOrder {
+    Calls,
+    FailureRate,
+    P50,
+    P95,
+    TotalTime,
+}
+
+/// Equal calls start with the latest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallList {
+    /// Those that ran and finished, the slowest first.
+    Slowest,
+    /// The latest first, as are the denied ones.
+    Failed,
+    Denied,
+    /// Those that ran and finished and whose result's size is known, the largest first.
+    LargestResults,
+}
+
+/// All of it is empty for a tool that wasn't called.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolDetail {
+    /// `None` if the filter leaves a date open and nothing has been recorded.
+    pub period: Option<Period>,
     pub totals: ToolTotals,
-    /// How many descriptors the tool has, counting the calls without one as one. Only the most called ones have a row.
-    pub descriptors: u64,
-    /// Always of the whole tool, and the most calls first.
-    pub by_descriptor: Vec<DescriptorRow>,
     pub over_time: ToolSeries,
-    /// The slowest first. Always empty for a tool that waits for a person.
-    pub slowest: Vec<SlowCall>,
+    /// Always of the whole tool, whichever descriptor was chosen. The calls without one count as one.
+    pub descriptors: FirstOf<DescriptorRow>,
+    pub calls: FirstOf<ListedCall>,
+    /// Each session of the calls that are listed, in the order of their keys.
+    pub sessions: Vec<NamedSession>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,16 +79,19 @@ pub struct ToolBucket {
     pub totals: ToolTotals,
 }
 
-/// A call that ran and finished.
+/// A call that ran and finished, or was denied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SlowCall {
+pub struct ListedCall {
     pub session: SessionKey,
     pub thread: ThreadId,
     /// The agent's own ID for the call.
     pub id: String,
     pub descriptor: Option<String>,
     pub started_at: Timestamp,
-    pub elapsed_ms: u64,
+    pub outcome: Outcome,
+    /// `None` for a denied call, as is `result_bytes`.
+    pub elapsed_ms: Option<u64>,
     /// If not, the time may include waiting for permission or for earlier calls.
     pub has_exact_start: bool,
+    pub result_bytes: Option<u64>,
 }

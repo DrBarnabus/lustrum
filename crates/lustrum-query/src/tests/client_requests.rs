@@ -250,8 +250,8 @@ fn all_time_begins_and_ends_with_a_request_if_nothing_else_does() {
         assert_eq!(page.rows[0].usage.cost, priced(8));
         assert_eq!(page, sessions(&replica, same_days.clone()));
         assert_eq!(
-            tools(&replica, all_time.clone(), None),
-            tools(&replica, same_days.clone(), None)
+            tool(&replica, all_time.clone(), "Shell"),
+            tool(&replica, same_days.clone(), "Shell")
         );
         assert_eq!(
             efficiency(&fixture, &replica, all_time),

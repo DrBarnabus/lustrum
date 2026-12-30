@@ -196,7 +196,7 @@ impl Connection {
             Request::Overview(request) => worker::Request::Overview(request),
             Request::Report(request) => worker::Request::Report(request),
             Request::Sessions(request) => worker::Request::Sessions(request),
-            Request::Tools(request) => worker::Request::Tools(request),
+            Request::Tool(request) => worker::Request::Tool(request),
             Request::Efficiency(request) => worker::Request::Efficiency(request),
             Request::Session(request) => return self.begin_session(id, slot, request, &services.desk),
             Request::Prices(_) if !services.status.has_stored_prices() => {
@@ -574,7 +574,7 @@ fn answer_of(outcome: Outcome, is_importing: bool) -> Result<(Answer, Freshness)
         worker::Answer::Overview(overview) => Answer::Overview(overview),
         worker::Answer::Report(report) => Answer::Report(report),
         worker::Answer::Sessions(page) => Answer::Sessions(page),
-        worker::Answer::Tools(tools) => Answer::Tools(tools),
+        worker::Answer::Tool(tool) => Answer::Tool(tool),
         worker::Answer::Efficiency(efficiency) => Answer::Efficiency(efficiency),
         _ => return Err(RequestError::AnalyticsFailed),
     };

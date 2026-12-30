@@ -1,6 +1,6 @@
 use lustrum_model::{
     Efficiency, EfficiencyRequest, Overview, OverviewRequest, Report, ReportRequest, SessionPage, SessionsRequest,
-    Timestamp, Tools, ToolsRequest,
+    Timestamp, ToolDetail, ToolRequest,
 };
 use lustrum_store::Position;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ pub enum Request {
     Overview(OverviewRequest),
     Report(ReportRequest),
     Sessions(SessionsRequest),
-    Tools(ToolsRequest),
+    Tool(ToolRequest),
     Efficiency(EfficiencyRequest),
 }
 
@@ -24,7 +24,7 @@ pub enum Answer {
     Overview(Box<Overview>),
     Report(Report),
     Sessions(SessionPage),
-    Tools(Box<Tools>),
+    Tool(Box<ToolDetail>),
     Efficiency(Efficiency),
 }
 

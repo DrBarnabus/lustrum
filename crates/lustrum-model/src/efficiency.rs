@@ -28,7 +28,7 @@ pub struct NamedSession {
     pub session: SessionKey,
     pub title: Option<String>,
     pub project: Option<Project>,
-    /// Those that a listed finding is about or involves, in the order of their IDs.
+    /// Those that something listed is about or involves, in the order of their IDs.
     pub subagents: Vec<NamedSubagent>,
 }
 

@@ -17,7 +17,7 @@ use async_channel::{Receiver, RecvError, Sender};
 use lustrum_model::{
     Efficiency, EfficiencyRequest, FilterOptions, FindSessionsRequest, FoundSession, ListedPrice, LiveUpdate, Overview,
     OverviewRequest, PricesRequest, Project, ReindexRequest, Report, ReportRequest, ServiceStatus, SessionDetail,
-    SessionPage, SessionRequest, SessionsRequest, Tools, ToolsRequest,
+    SessionPage, SessionRequest, SessionsRequest, ToolDetail, ToolRequest,
 };
 
 use crate::{
@@ -235,8 +235,8 @@ impl Client {
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
-    pub fn tools(&self, request: ToolsRequest, slot: Option<&str>) -> Result<Pending<Tools>, ClientError> {
-        self.ask_for(Request::Tools(request), slot)
+    pub fn tool(&self, request: ToolRequest, slot: Option<&str>) -> Result<Pending<ToolDetail>, ClientError> {
+        self.ask_for(Request::Tool(request), slot)
     }
 
     /// If something else is still being asked in the same slot, that ends with [`RequestError::Superseded`].
@@ -545,10 +545,10 @@ impl FromAnswer for Arc<SessionDetail> {
     }
 }
 
-impl FromAnswer for Tools {
+impl FromAnswer for ToolDetail {
     fn from_answer(answer: Answer) -> Option<Self> {
         match answer {
-            Answer::Tools(tools) => Some(*tools),
+            Answer::Tool(tool) => Some(*tool),
             _ => None,
         }
     }

@@ -1,9 +1,9 @@
 //! Every expected number here is worked out by hand from the calls described.
 
 use lustrum_model::{
-    Batch, BucketSize, DateRange, DescriptorRow, Filter, Message, Outcome, ResultSizes, SelectedTool, SessionKey,
-    SlowCall, ThreadId, ThreadKind, ToolBucket, ToolCall, ToolDetail, ToolKind, ToolTime, ToolTotals, ToolsRequest,
-    Weekday,
+    Batch, BucketSize, CallList, DateRange, DescriptorChoice, DescriptorOrder, DescriptorRow, Filter, FirstOf,
+    ListedCall, Message, NamedSession, NamedSubagent, Outcome, ResultSizes, Session, SessionKey, ThreadId, ThreadKind,
+    ToolBucket, ToolCall, ToolDetail, ToolKind, ToolRequest, ToolTime, ToolTotals, Weekday,
 };
 
 use super::{
@@ -11,10 +11,9 @@ use super::{
     overview::{in_hours, minutes, of_threads, of_type, project_key, sunday},
     work::*,
 };
-use crate::{
-    Replica,
-    analytics::{MOST_DESCRIPTORS, MOST_SLOW_CALLS},
-};
+use crate::Replica;
+
+const MOST: usize = FirstOf::<()>::MOST;
 
 fn shell(id: &str, descriptor: Option<&str>, called_at: &str) -> ToolCall {
     ToolCall {
@@ -32,7 +31,10 @@ fn calls() -> [Batch; 2] {
     let mut question = tool_call("question", "Ask", "2026-10-25T13:00Z");
     question.tool.kind = ToolKind::Question;
     let home = Batch {
-        sessions: vec![session("session-1", Some("shop"))],
+        sessions: vec![Session {
+            title: Some("Stock the shop".to_owned()),
+            ..session("session-1", Some("shop"))
+        }],
         threads: vec![subagent(agent("session-1", "agent-1"), Some("reviewer"))],
         messages: vec![
             with_calls(
@@ -105,20 +107,27 @@ fn weekend() -> Filter {
     Filter::new(LONDON, dates("2026-10-24", "2026-10-26"))
 }
 
-fn detail(replica: &Replica, filter: Filter, tool: &str) -> ToolDetail {
-    tools(replica, filter, Some(tool)).selected.unwrap()
+fn chosen(replica: &Replica, filter: Filter, name: &str, descriptor: DescriptorChoice, calls: CallList) -> ToolDetail {
+    let request = ToolRequest {
+        descriptor,
+        calls,
+        ..tool_request(filter, name)
+    };
+    replica.tool(&request).unwrap()
 }
 
-pub fn detail_of_descriptor(replica: &Replica, filter: Filter, tool: &str, descriptor: &str) -> ToolDetail {
-    let selected = Some(SelectedTool {
-        name: tool.to_owned(),
-        descriptor: Some(descriptor.to_owned()),
-    });
-    replica
-        .tools(&ToolsRequest { filter, selected })
-        .unwrap()
-        .selected
-        .unwrap()
+pub fn detail_of_descriptor(replica: &Replica, filter: Filter, name: &str, descriptor: &str) -> ToolDetail {
+    let descriptor = DescriptorChoice::Only(descriptor.to_owned());
+    chosen(replica, filter, name, descriptor, CallList::Slowest)
+}
+
+fn ids(detail: &ToolDetail) -> Vec<&str> {
+    detail.calls.first.iter().map(|call| call.id.as_str()).collect()
+}
+
+fn descriptors(detail: &ToolDetail) -> Vec<Option<&str>> {
+    let rows = detail.descriptors.first.iter();
+    rows.map(|row| row.descriptor.as_deref()).collect()
 }
 
 fn time(total: i64, p50: i64, p95: i64) -> Option<ToolTime> {
@@ -153,21 +162,20 @@ fn a_call_counts_in_the_hour_and_thread_that_it_started_in() {
     let (_fixture, replica) = copy_of(calls());
     let all_time = || Filter::new(LONDON, DateRange::default());
     let shell_calls = |filter: Filter| {
-        let totals = detail(&replica, filter, "Shell").totals;
+        let totals = tool(&replica, filter, "Shell").totals;
         (totals.calls, totals.succeeded, totals.failed, totals.denied)
     };
     // Its message began two days earlier, at another hour.
     assert_eq!(shell_calls(in_hours(&[], &[10], sunday())), (2, 1, 1, 0));
-    let at_ten = detail(&replica, in_hours(&[], &[10], sunday()), "Shell");
-    assert_eq!(at_ten.by_descriptor.len(), 1);
-    let slowest: Vec<_> = at_ten.slowest.iter().map(|call| call.id.as_str()).collect();
-    assert_eq!(slowest, ["exact", "failed"]);
+    let at_ten = tool(&replica, in_hours(&[], &[10], sunday()), "Shell");
+    assert_eq!(at_ten.descriptors.total, 1);
+    assert_eq!(ids(&at_ten), ["exact", "failed"]);
     // At noon in UTC on Friday, when the clocks were an hour ahead
     assert_eq!(
         shell_calls(in_hours(&[Weekday::Friday], &[13], all_time())),
         (1, 1, 0, 0)
     );
-    let at_one = tools(&replica, in_hours(&[], &[13], all_time()), None).report;
+    let at_one = tool_report(&replica, in_hours(&[], &[13], all_time()));
     assert_eq!((at_one.total.calls, at_one.rows.len()), (2, 2));
     // What model called it doesn't depend on the hour of its message.
     let of_model = Filter {
@@ -190,7 +198,7 @@ fn a_call_counts_in_the_hour_and_thread_that_it_started_in() {
 #[test]
 fn a_selected_tool_is_divided_by_descriptor() {
     let (_fixture, replica) = copy_of(calls());
-    let detail = detail(&replica, weekend(), "Shell");
+    let detail = tool(&replica, weekend(), "Shell");
 
     let once = ToolTotals {
         calls: 1,
@@ -232,8 +240,8 @@ fn a_selected_tool_is_divided_by_descriptor() {
         descriptor: descriptor.map(str::to_owned),
         totals,
     });
-    assert_eq!(detail.descriptors, 4);
-    assert_eq!(detail.by_descriptor, expected);
+    assert_eq!(detail.descriptors.total, 4);
+    assert_eq!(detail.descriptors.first, expected);
     assert_eq!(
         detail.totals,
         ToolTotals {
@@ -249,16 +257,13 @@ fn a_selected_tool_is_divided_by_descriptor() {
 }
 
 #[test]
-fn a_selected_descriptor_has_a_trend_and_slowest_calls_of_its_own() {
+fn a_selected_descriptor_has_a_trend_and_calls_of_its_own() {
     let (_fixture, replica) = copy_of(calls());
-    let whole = detail(&replica, weekend(), "Shell");
+    let whole = tool(&replica, weekend(), "Shell");
     let build = detail_of_descriptor(&replica, weekend(), "Shell", "cargo build");
 
-    assert_eq!(
-        (build.descriptors, &build.by_descriptor),
-        (whole.descriptors, &whole.by_descriptor)
-    );
-    assert_eq!(build.totals, whole.by_descriptor[0].totals);
+    assert_eq!(build.descriptors, whole.descriptors);
+    assert_eq!(build.totals, whole.descriptors.first[0].totals);
     let sunday = ToolTotals {
         calls: 3,
         succeeded: 1,
@@ -278,8 +283,7 @@ fn a_selected_descriptor_has_a_trend_and_slowest_calls_of_its_own() {
     };
     let trend: Vec<_> = build.over_time.buckets.iter().map(|bucket| bucket.totals).collect();
     assert_eq!(trend, [ToolTotals::ZERO, sunday, monday]);
-    let slowest: Vec<_> = build.slowest.iter().map(|call| call.id.as_str()).collect();
-    assert_eq!(slowest, ["exact", "elsewhere", "failed"]);
+    assert_eq!(ids(&build), ["exact", "elsewhere", "failed"]);
 
     let on_till = Filter {
         branches: vec![Some("till".to_owned())],
@@ -292,22 +296,218 @@ fn a_selected_descriptor_has_a_trend_and_slowest_calls_of_its_own() {
 }
 
 #[test]
+fn the_calls_without_a_descriptor_can_be_chosen() {
+    let (_fixture, replica) = copy_of(calls());
+    let without = chosen(
+        &replica,
+        weekend(),
+        "Shell",
+        DescriptorChoice::Without,
+        CallList::Slowest,
+    );
+
+    assert_eq!(
+        without.totals,
+        tool(&replica, weekend(), "Shell").descriptors.first[3].totals
+    );
+    assert_eq!(without.descriptors.total, 4);
+    assert_eq!(ids(&without), ["monday"]);
+    let buckets = without.over_time.buckets.iter();
+    assert_eq!(buckets.map(|bucket| bucket.totals.calls).collect::<Vec<_>>(), [0, 0, 1]);
+}
+
+#[test]
 fn a_descriptor_without_calls_of_the_tool_leaves_the_rest_of_the_detail() {
     let (_fixture, replica) = copy_of(calls());
     // The question has none, and no call at all has the other.
-    for (tool, descriptor, descriptors) in [("Ask", "cargo build", 1), ("Shell", "never", 4)] {
-        let detail = detail_of_descriptor(&replica, weekend(), tool, descriptor);
-        assert_eq!((detail.totals, detail.slowest), (ToolTotals::ZERO, vec![]));
+    for (name, descriptor, rows) in [("Ask", "cargo build", 1), ("Shell", "never", 4)] {
+        let detail = detail_of_descriptor(&replica, weekend(), name, descriptor);
+        assert_eq!((detail.totals, detail.calls.total), (ToolTotals::ZERO, 0));
+        assert_eq!((detail.calls.first, detail.sessions), (vec![], vec![]));
         let mut trend = detail.over_time.buckets.iter();
         assert!(trend.len() == 3 && trend.all(|bucket| bucket.totals == ToolTotals::ZERO));
-        assert_eq!(detail.descriptors, descriptors);
+        assert_eq!(detail.descriptors.total, rows);
+    }
+}
+
+#[test]
+fn each_list_has_its_calls_and_as_many_as_the_totals_say() {
+    let (_fixture, replica) = copy_of(calls());
+    let listed = |list| {
+        let detail = chosen(&replica, weekend(), "Shell", DescriptorChoice::Any, list);
+        let calls: Vec<_> = detail
+            .calls
+            .first
+            .iter()
+            .map(|call| (call.id.clone(), call.outcome, call.elapsed_ms, call.result_bytes))
+            .collect();
+        (detail.calls.total, calls, detail.totals)
+    };
+    let call = |id: &str, outcome, elapsed: Option<i64>, bytes| (id.to_owned(), outcome, elapsed.map(minutes), bytes);
+    let failed = || call("failed", Outcome::Failed, Some(2), Some(50));
+    let succeeded = |id, elapsed, bytes| call(id, Outcome::Succeeded, Some(elapsed), bytes);
+
+    let (total, calls, totals) = listed(CallList::Slowest);
+    assert_eq!(total, totals.succeeded + totals.failed);
+    assert_eq!(
+        calls,
+        [
+            succeeded("of-agent", 9, None),
+            succeeded("exact", 4, Some(100)),
+            succeeded("elsewhere", 3, None),
+            failed(),
+            succeeded("monday", 1, Some(7)),
+        ]
+    );
+    let (total, calls, totals) = listed(CallList::Failed);
+    assert_eq!((total, calls), (totals.failed, vec![failed()]));
+    // What was said about its denial is no result, and it never ran.
+    let (total, calls, totals) = listed(CallList::Denied);
+    assert_eq!(
+        (total, calls),
+        (totals.denied, vec![call("denied", Outcome::Denied, None, None)])
+    );
+    let (total, calls, totals) = listed(CallList::LargestResults);
+    assert_eq!(
+        (total, calls),
+        (
+            3,
+            vec![
+                succeeded("exact", 4, Some(100)),
+                failed(),
+                succeeded("monday", 1, Some(7)),
+            ]
+        )
+    );
+    assert_eq!(totals.results, bytes(157, 100));
+}
+
+#[test]
+fn equal_calls_start_with_the_latest_and_then_go_by_their_id() {
+    let at_ten = "2026-10-25T10:00Z";
+    let later = "2026-10-25T10:01Z";
+    let called = [
+        ("e", at_ten),
+        ("b", at_ten),
+        ("f", later),
+        ("d", at_ten),
+        ("c", later),
+        ("a", at_ten),
+        ("slow", at_ten),
+        ("unfinished", at_ten),
+    ];
+    let failed = |id, ended_at| result(id, ended_at, Outcome::Failed, Some(10));
+    let denied = |id| result(id, later, Outcome::Denied, None);
+    let message = said(
+        "message-1",
+        main_thread("session-1"),
+        at_ten,
+        later,
+        vec![call("model-a", 1, 0)],
+    );
+    let called = called.map(|(id, called_at)| shell(id, None, called_at));
+    let (_fixture, replica) = copy_of([Batch {
+        messages: vec![with_calls(message, called.to_vec())],
+        tool_starts: vec![exact_start("unfinished", at_ten)],
+        tool_results: vec![
+            failed("b", "2026-10-25T10:02Z"),
+            failed("a", "2026-10-25T10:02Z"),
+            failed("c", "2026-10-25T10:03Z"),
+            result("slow", "2026-10-25T10:05Z", Outcome::Succeeded, None),
+            denied("e"),
+            denied("d"),
+            denied("f"),
+        ],
+        ..batch("item-1")
+    }]);
+    let listed = |list| chosen(&replica, sunday(), "Shell", DescriptorChoice::Any, list);
+
+    for (list, total, expected) in [
+        (CallList::Slowest, 4, ["slow", "c", "a", "b"].as_slice()),
+        (CallList::Failed, 3, &["c", "a", "b"]),
+        (CallList::Denied, 3, &["f", "d", "e"]),
+        (CallList::LargestResults, 3, &["c", "a", "b"]),
+    ] {
+        let detail = listed(list);
+        assert_eq!(ids(&detail), expected, "{list:?}");
+        assert_eq!(detail.calls.total, total, "{list:?}");
+    }
+    let detail = listed(CallList::Slowest);
+    assert_eq!((detail.totals.calls, detail.totals.unfinished()), (8, 1));
+    assert_eq!(detail.totals.time.unwrap().exactly_timed_calls, 0);
+}
+
+/// What became of a call and how many minutes it took, or `None` if it is unfinished.
+type Ran = Option<(Outcome, i64)>;
+
+#[test]
+fn descriptors_are_in_the_order_asked_for() {
+    use Outcome::{Denied, Failed, Succeeded};
+    let calls: [(Option<&str>, Ran); 15] = [
+        (Some("a"), Some((Succeeded, 1))),
+        (Some("a"), Some((Succeeded, 1))),
+        (Some("a"), Some((Failed, 4))),
+        (Some("b"), Some((Failed, 2))),
+        (Some("b"), Some((Failed, 3))),
+        (Some("d"), Some((Succeeded, 5))),
+        (Some("d"), Some((Succeeded, 5))),
+        (Some("c"), Some((Succeeded, 5))),
+        (Some("c"), Some((Succeeded, 5))),
+        (Some("e"), None),
+        (Some("e"), None),
+        (Some("e"), None),
+        (Some("e"), None),
+        (None, Some((Denied, 1))),
+        (Some("f"), Some((Succeeded, 5))),
+    ];
+    let mut message = said(
+        "message-1",
+        main_thread("session-1"),
+        "2026-10-25T10:00Z",
+        "2026-10-25T10:00Z",
+        vec![call("model-a", 1, 0)],
+    );
+    let mut results = Vec::new();
+    for (number, (descriptor, ran)) in calls.into_iter().enumerate() {
+        let called = shell(&format!("call-{number}"), descriptor, "2026-10-25T10:00Z");
+        if let Some((outcome, took)) = ran {
+            let mut finished = result(&called.id, "2026-10-25T10:00Z", outcome, None);
+            finished.ended_at += minutes(took) as i64;
+            results.push(finished);
+        }
+        message.tool_calls.push(called);
+    }
+    let (_fixture, replica) = copy_of([Batch {
+        messages: vec![message],
+        tool_results: results,
+        ..batch("item-1")
+    }]);
+
+    // `-` stands for the calls without one.
+    for (order, expected) in [
+        (DescriptorOrder::Calls, "eabcdf-"),
+        (DescriptorOrder::FailureRate, "bacdfe-"),
+        (DescriptorOrder::P50, "cdfbae-"),
+        (DescriptorOrder::P95, "cdfabe-"),
+        (DescriptorOrder::TotalTime, "cdabfe-"),
+    ] {
+        let request = ToolRequest {
+            descriptors_by: order,
+            ..tool_request(sunday(), "Shell")
+        };
+        let detail = replica.tool(&request).unwrap();
+        let in_order: String = descriptors(&detail)
+            .into_iter()
+            .map(|descriptor| descriptor.unwrap_or("-"))
+            .collect();
+        assert_eq!(in_order, expected, "{order:?}");
     }
 }
 
 #[test]
 fn a_selected_tool_has_a_trend_with_the_days_without_calls() {
     let (_fixture, replica) = copy_of(calls());
-    let trend = detail(&replica, weekend(), "Shell").over_time;
+    let trend = tool(&replica, weekend(), "Shell").over_time;
 
     let sunday = ToolTotals {
         calls: 5,
@@ -342,52 +542,71 @@ fn a_selected_tool_has_a_trend_with_the_days_without_calls() {
 }
 
 #[test]
-fn a_slow_call_says_which_one_it_is() {
+fn a_listed_call_says_which_one_it_is_and_of_which_session() {
     let (_fixture, replica) = copy_of(calls());
-    let slow_call = |id: &str, descriptor: Option<&str>, started_at, elapsed| SlowCall {
-        session: SessionKey {
-            agent_type: AGENT.to_owned(),
-            id: "session-1".to_owned(),
-        },
+    let key = |id: &str| SessionKey {
+        agent_type: AGENT.to_owned(),
+        id: id.to_owned(),
+    };
+    let listed_call = |id: &str, descriptor: Option<&str>, started_at, elapsed, result_bytes| ListedCall {
+        session: key("session-1"),
         thread: ThreadId::Main,
         id: id.to_owned(),
         descriptor: descriptor.map(str::to_owned),
         started_at: at(started_at),
-        elapsed_ms: minutes(elapsed),
+        outcome: Outcome::Succeeded,
+        elapsed_ms: Some(minutes(elapsed)),
         has_exact_start: false,
+        result_bytes,
     };
     let build = Some("cargo build");
-    let elsewhere = slow_call("elsewhere", build, "2026-10-26T10:00Z", 3);
+    let detail = tool(&replica, weekend(), "Shell");
     assert_eq!(
-        detail(&replica, weekend(), "Shell").slowest,
+        detail.calls.first,
         [
-            SlowCall {
+            ListedCall {
                 thread: ThreadId::Subagent("agent-1".to_owned()),
-                ..slow_call("of-agent", Some("git status"), "2026-10-25T11:00Z", 9)
+                ..listed_call("of-agent", Some("git status"), "2026-10-25T11:00Z", 9, None)
             },
-            SlowCall {
+            ListedCall {
                 has_exact_start: true,
-                ..slow_call("exact", build, "2026-10-25T10:01Z", 4)
+                ..listed_call("exact", build, "2026-10-25T10:01Z", 4, Some(100))
             },
-            SlowCall {
-                session: SessionKey {
-                    id: "session-2".to_owned(),
-                    ..elsewhere.session.clone()
-                },
-                ..elsewhere
+            ListedCall {
+                session: key("session-2"),
+                ..listed_call("elsewhere", build, "2026-10-26T10:00Z", 3, None)
             },
-            slow_call("failed", build, "2026-10-25T10:10Z", 2),
-            slow_call("monday", None, "2026-10-26T09:00Z", 1),
+            ListedCall {
+                outcome: Outcome::Failed,
+                ..listed_call("failed", build, "2026-10-25T10:10Z", 2, Some(50))
+            },
+            listed_call("monday", None, "2026-10-26T09:00Z", 1, Some(7)),
         ]
     );
+    let shop = NamedSession {
+        session: key("session-1"),
+        title: Some("Stock the shop".to_owned()),
+        project: Some(project("shop")),
+        subagents: vec![NamedSubagent {
+            id: "agent-1".to_owned(),
+            subagent_type: Some("reviewer".to_owned()),
+        }],
+    };
+    let site = NamedSession {
+        session: key("session-2"),
+        title: None,
+        project: Some(project("site")),
+        subagents: vec![],
+    };
+    assert_eq!(detail.sessions, [shop, site]);
 }
 
 #[test]
-fn a_tool_that_waits_for_a_person_has_no_slowest_calls() {
+fn a_tool_that_waits_for_a_person_has_its_slowest_calls_too() {
     let (_fixture, replica) = copy_of(calls());
-    let detail = detail(&replica, weekend(), "Ask");
-    assert_eq!(detail.by_descriptor[0].totals.time, time(50, 50, 50));
-    assert_eq!(detail.slowest, []);
+    let detail = tool(&replica, weekend(), "Ask");
+    assert_eq!(detail.descriptors.first[0].totals.time, time(50, 50, 50));
+    assert_eq!(ids(&detail), ["question"]);
 }
 
 #[test]
@@ -396,9 +615,9 @@ fn a_selected_tool_follows_the_filter() {
     let slowest = |change: fn(&mut Filter)| {
         let mut filter = weekend();
         change(&mut filter);
-        let detail = detail(&replica, filter, "Shell");
+        let detail = tool(&replica, filter, "Shell");
         let calls = |totals: &ToolTotals| totals.calls;
-        let by_descriptor: u64 = detail.by_descriptor.iter().map(|row| calls(&row.totals)).sum();
+        let by_descriptor: u64 = detail.descriptors.first.iter().map(|row| calls(&row.totals)).sum();
         let over_time: u64 = detail
             .over_time
             .buckets
@@ -406,8 +625,7 @@ fn a_selected_tool_follows_the_filter() {
             .map(|bucket| calls(&bucket.totals))
             .sum();
         assert_eq!(by_descriptor, over_time);
-        let slowest = detail.slowest.into_iter().map(|call| call.id);
-        (over_time, slowest.collect::<Vec<_>>().join(" "))
+        (over_time, ids(&detail).join(" "))
     };
     let of_first_message = (5, "exact failed monday".to_owned());
     let of_agent = (1, "of-agent".to_owned());
@@ -430,25 +648,15 @@ fn a_selected_tool_follows_the_filter() {
 }
 
 #[test]
-fn the_report_is_the_one_by_tool() {
-    let (_fixture, replica) = copy_of(calls());
-    for filter in [weekend(), sunday(), Filter::new(LONDON, DateRange::default())] {
-        let tools = tools(&replica, filter.clone(), None);
-        assert_eq!(tools.report, tool_report(&replica, filter));
-        assert_eq!(tools.selected, None);
-    }
-}
-
-#[test]
-fn only_the_most_called_descriptors_and_the_slowest_calls_have_a_row() {
+fn only_the_first_descriptors_and_calls_are_listed_with_how_many_there_are() {
     let descriptor = |number: usize| format!("program-{number:03}");
-    let many = MOST_DESCRIPTORS + 5;
+    let many = MOST + 5;
     let mut message = said(
         "message-1",
         main_thread("session-1"),
         "2026-10-25T10:00Z",
         "2026-10-25T10:00Z",
-        Vec::new(),
+        vec![call("model-a", 1, 0)],
     );
     let mut results = Vec::new();
     for number in 0..many {
@@ -458,7 +666,7 @@ fn only_the_most_called_descriptors_and_the_slowest_calls_have_a_row() {
             "2026-10-25T10:00Z",
         );
         called.called_at += number as i64;
-        let mut finished = result(&called.id, "2026-10-25T10:01Z", Outcome::Succeeded, None);
+        let mut finished = result(&called.id, "2026-10-25T10:01Z", Outcome::Failed, Some(1));
         finished.ended_at += number as i64;
         results.push(finished);
         message.tool_calls.push(called);
@@ -471,26 +679,29 @@ fn only_the_most_called_descriptors_and_the_slowest_calls_have_a_row() {
         ..batch("item-1")
     }]);
 
-    let detail = detail(&replica, sunday(), "Shell");
-    assert_eq!(detail.descriptors, many as u64);
-    let rows = detail.by_descriptor.into_iter();
-    let descriptors: Vec<_> = rows.filter_map(|row| row.descriptor).collect();
-    let expected: Vec<_> = [many - 1]
-        .into_iter()
-        .chain(0..MOST_DESCRIPTORS - 1)
-        .map(descriptor)
+    let detail = tool(&replica, sunday(), "Shell");
+    assert_eq!(detail.descriptors.total, many as u64);
+    let expected: Vec<_> = [many - 1].into_iter().chain(0..MOST - 1).map(descriptor).collect();
+    let listed: Vec<_> = descriptors(&detail).into_iter().flatten().collect();
+    assert_eq!(listed, expected);
+    // All took a minute and have results of one size, so the latest come first.
+    let latest: Vec<_> = (0..many)
+        .rev()
+        .take(MOST)
+        .map(|number| format!("call-{number}"))
         .collect();
-    assert_eq!(descriptors, expected);
-    // All took a minute, so the latest come first.
-    let slowest: Vec<_> = detail.slowest.into_iter().map(|call| call.id).collect();
-    let latest = (0..many).rev().take(MOST_SLOW_CALLS);
-    assert_eq!(
-        slowest,
-        latest.map(|number| format!("call-{number}")).collect::<Vec<_>>()
-    );
+    for list in [CallList::Slowest, CallList::Failed, CallList::LargestResults] {
+        let detail = chosen(&replica, sunday(), "Shell", DescriptorChoice::Any, list);
+        assert_eq!(detail.calls.total, many as u64);
+        assert_eq!(
+            (detail.totals.failed, detail.totals.calls),
+            (many as u64, many as u64 + 1)
+        );
+        assert_eq!(ids(&detail), latest, "{list:?}");
+    }
 
     let without_a_row = descriptor(many - 2);
-    assert!(!descriptors.contains(&without_a_row));
+    assert!(!listed.contains(&without_a_row.as_str()));
     let detail = detail_of_descriptor(&replica, sunday(), "Shell", &without_a_row);
     assert_eq!((detail.totals.calls, detail.totals.time), (1, time(1, 1, 1)));
 }
@@ -501,18 +712,21 @@ fn a_tool_that_was_not_called_has_an_empty_detail() {
     let (_other_fixture, empty) = copy_of([]);
     let all_time = Filter::new(LONDON, DateRange::default());
     let later = Filter::new(LONDON, dates("2026-11-01", "2026-11-03"));
-    for (replica, filter, tool, buckets) in [
+    for (replica, filter, name, buckets) in [
         (&replica, weekend(), "Never", 3),
         (&replica, later, "Shell", 3),
         (&empty, weekend(), "Shell", 3),
         (&empty, all_time, "Shell", 0),
     ] {
-        let tools = tools(replica, filter, Some(tool));
-        assert_eq!(tools.report.period.is_none(), buckets == 0);
-        let detail = tools.selected.unwrap();
+        let detail = tool(replica, filter, name);
+        assert_eq!(detail.period.is_none(), buckets == 0);
         assert_eq!(
-            (detail.totals, detail.descriptors, detail.by_descriptor, detail.slowest),
-            (ToolTotals::ZERO, 0, vec![], vec![])
+            (detail.totals, detail.descriptors.total, detail.calls.total),
+            (ToolTotals::ZERO, 0, 0)
+        );
+        assert_eq!(
+            (detail.descriptors.first, detail.calls.first, detail.sessions),
+            (vec![], vec![], vec![])
         );
         let trend: Vec<_> = detail.over_time.buckets.iter().map(|bucket| bucket.totals).collect();
         assert_eq!(trend, vec![ToolTotals::ZERO; buckets]);

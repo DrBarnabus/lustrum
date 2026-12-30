@@ -13,9 +13,9 @@ use std::{
 };
 
 use lustrum_model::{
-    DateRange, Dimension, Direction, EfficiencyRequest, Filter, FindSessionsRequest, LiveUpdate, OverviewRequest,
-    PricesRequest, ReportRequest, SelectedTool, SessionColumn, SessionRequest, SessionsRequest, StackBy, Timestamp,
-    ToolsRequest,
+    CallList, DateRange, DescriptorChoice, DescriptorOrder, Dimension, Direction, EfficiencyRequest, Filter,
+    FindSessionsRequest, LiveUpdate, OverviewRequest, PricesRequest, ReportRequest, SessionColumn, SessionRequest,
+    SessionsRequest, StackBy, Timestamp, ToolRequest,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, Freshness, Request, RequestError, Service, ServiceError, connection::ConnectError,
@@ -436,12 +436,14 @@ impl Asker<'_> {
                     sync: self.random.below(2) == 0,
                 })
             }
-            7 => Request::Tools(ToolsRequest {
+            7 => Request::Tool(ToolRequest {
                 filter,
-                selected: self.random.one_of(&[None, Some("Bash")]).map(|name| SelectedTool {
-                    name: name.to_owned(),
-                    descriptor: None,
-                }),
+                name: "Bash".to_owned(),
+                descriptor: DescriptorChoice::Any,
+                descriptors_by: DescriptorOrder::Calls,
+                calls: self
+                    .random
+                    .one_of(&[CallList::Slowest, CallList::Failed, CallList::LargestResults]),
             }),
             8 => Request::Efficiency(EfficiencyRequest { filter }),
             9 => Request::Prices(PricesRequest { now: NOW }),
@@ -470,7 +472,7 @@ fn name_of(request: &Request) -> &'static str {
         Request::Sessions(_) => "sessions",
         Request::Session(request) if request.id == UNKNOWN_SESSION => UNKNOWN_SESSION_NAME,
         Request::Session(_) => "session",
-        Request::Tools(_) => "tools",
+        Request::Tool(_) => "tool",
         Request::Efficiency(_) => "efficiency",
         Request::SubscribeToChanges => "changes",
         Request::SubscribeToLive => "live",
@@ -508,7 +510,7 @@ fn begin(client: &Client, request: Request, slot: Option<&str>) -> Result<Box<dy
                 session
             )))
         }
-        Request::Tools(request) => waiting!(client.tools(request, slot), |tools| Answer::Tools(Box::new(tools))),
+        Request::Tool(request) => waiting!(client.tool(request, slot), |tool| Answer::Tool(Box::new(tool))),
         Request::Efficiency(request) => waiting!(client.efficiency(request, slot), Answer::Efficiency),
         Request::Prices(request) => waiting!(client.prices(request, slot), Answer::Prices),
         Request::Projects => waiting!(client.projects(slot), Answer::Projects),

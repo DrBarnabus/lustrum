@@ -5,9 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 use jiff::civil::Date;
 use lustrum_dataset::Spec;
 use lustrum_model::{
-    BreakdownRow, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyBucket, Filter, Finding, FirstOf, Group,
-    Overview, ProjectKey, SessionColumn, SessionDetail, SessionKey, SessionPage, ThreadKind, Tokens, ToolReport,
-    ToolTotals, Weekday,
+    BreakdownRow, CallList, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyBucket, Filter, Finding,
+    FirstOf, Group, Overview, ProjectKey, SessionColumn, SessionDetail, SessionKey, SessionPage, ThreadKind, Tokens,
+    ToolReport, ToolRequest, ToolTotals, Weekday,
 };
 
 use super::{
@@ -19,7 +19,7 @@ use super::{
     tools::detail_of_descriptor,
     work::*,
 };
-use crate::{Replica, analytics::MOST_SLOW_CALLS};
+use crate::Replica;
 
 const EVENTS: u64 = 20_000;
 const PAGE: u32 = 20;
@@ -201,40 +201,48 @@ fn assert_same_counts<'a>(parts: impl Iterator<Item = &'a ToolTotals>, whole: &T
 
 fn assert_tools_agree(replica: &Replica, filter: &Filter, report: &ToolReport, starts: &[i64]) {
     for row in report.rows.iter().take(3) {
-        let tools = tools(replica, filter.clone(), Some(&row.tool.name));
-        assert_eq!(tools.report, *report);
-        let detail = tools.selected.unwrap();
+        let detail = tool(replica, filter.clone(), &row.tool.name);
+        assert_eq!(detail.period, report.period);
         assert_eq!(detail.totals, row.totals);
         assert_same_counts(
             detail.over_time.buckets.iter().map(|bucket| &bucket.totals),
             &row.totals,
         );
-        if detail.descriptors == detail.by_descriptor.len() as u64 {
-            assert_same_counts(detail.by_descriptor.iter().map(|row| &row.totals), &row.totals);
+        if detail.descriptors.total == detail.descriptors.first.len() as u64 {
+            assert_same_counts(detail.descriptors.first.iter().map(|row| &row.totals), &row.totals);
         }
         let buckets = detail.over_time.buckets.iter();
         assert_eq!(buckets.map(|bucket| bucket.starts_at).collect::<Vec<_>>(), starts);
 
         let finished = row.totals.succeeded + row.totals.failed;
-        assert_eq!(detail.slowest.len() as u64, finished.min(MOST_SLOW_CALLS as u64));
-        assert!(
-            detail
-                .slowest
-                .is_sorted_by(|one, next| one.elapsed_ms >= next.elapsed_ms)
-        );
-        let slowest = detail.slowest.first().map(|call| call.elapsed_ms);
+        for (list, total) in [
+            (CallList::Slowest, finished),
+            (CallList::Failed, row.totals.failed),
+            (CallList::Denied, row.totals.denied),
+        ] {
+            let request = ToolRequest {
+                calls: list,
+                ..tool_request(filter.clone(), &row.tool.name)
+            };
+            let listed = replica.tool(&request).unwrap().calls;
+            assert_eq!(listed.total, total, "{list:?}");
+            assert_eq!(listed.first.len() as u64, total.min(FirstOf::<()>::MOST as u64));
+        }
+        let slowest = &detail.calls.first;
+        assert!(slowest.is_sorted_by(|one, next| one.elapsed_ms >= next.elapsed_ms));
+        let slowest = slowest.first().and_then(|call| call.elapsed_ms);
         assert!(slowest >= row.totals.time.map(|time| time.p95_ms));
 
-        for of_descriptor in detail.by_descriptor.iter().take(2) {
+        for of_descriptor in detail.descriptors.first.iter().take(2) {
             let Some(descriptor) = &of_descriptor.descriptor else {
                 continue;
             };
             let narrower = detail_of_descriptor(replica, filter.clone(), &row.tool.name, descriptor);
-            assert_eq!(narrower.by_descriptor, detail.by_descriptor);
+            assert_eq!(narrower.descriptors, detail.descriptors);
             assert_eq!(narrower.totals, of_descriptor.totals);
             let buckets = narrower.over_time.buckets.iter().map(|bucket| &bucket.totals);
             assert_same_counts(buckets, &of_descriptor.totals);
-            let mut slowest = narrower.slowest.iter();
+            let mut slowest = narrower.calls.first.iter();
             assert!(slowest.all(|call| call.descriptor.as_ref() == Some(descriptor)));
         }
     }
