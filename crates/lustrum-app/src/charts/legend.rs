@@ -1,6 +1,7 @@
 use gpui_kit::{
     App, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, base::Button, div, prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::Button, div,
+    prelude::FluentBuilder, px,
 };
 
 use super::{
@@ -66,6 +67,7 @@ impl RenderOnce for CostLegend {
         });
         div()
             .id("cost-legend")
+            .test_support()
             .role(Role::Group)
             .aria_label(if figure.is_by_model() { "Models" } else { "Projects" })
             .key_context(LEGEND_CONTEXT)

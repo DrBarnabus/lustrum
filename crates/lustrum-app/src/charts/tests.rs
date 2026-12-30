@@ -11,10 +11,11 @@ use gpui_kit::{
 use jiff::{civil::Date, tz::TimeZone};
 use lustrum_model::{
     ActivityHeatmap, BucketSize, ConcurrentSessions, Cost, CostBucket, CostSeries, CostStack, Filter, Group, Overview,
-    OverviewRequest, Period, SessionPeak, Timestamp, Weekday,
+    OverviewRequest, Period, SessionPeak, StackBy, Timestamp, Weekday,
 };
 
 use super::{
+    picture::{Picture, testing::canvas},
     testing::{overview, request},
     view::Figure,
     *,
@@ -22,7 +23,11 @@ use super::{
 use crate::{
     data::Slice,
     data_colours::ColourPlaces,
-    ui::{ActiveColours, scroll_area},
+    ui::{
+        ActiveColours,
+        drawing::{LINE_HEIGHT, Shape},
+        scroll_area,
+    },
 };
 
 const DAY: Timestamp = 86_400_000;
@@ -89,16 +94,21 @@ fn activity(filter: Filter) -> ActivityByHour {
 }
 
 fn sessions() -> SessionsAtOnce {
-    let peaks = [2, 0, 1].into_iter().zip(-1..).map(|(sessions, day)| SessionPeak {
-        starts_at: MONDAY + day * DAY,
-        sessions,
+    sessions_from(MONDAY - DAY, &[2, 0, 1])
+}
+
+fn sessions_from(first: Timestamp, peaks: &[u64]) -> SessionsAtOnce {
+    let days = period(first, peaks.len());
+    let peaks = peaks.iter().zip(0..).map(|(sessions, day)| SessionPeak {
+        starts_at: first + day * DAY,
+        sessions: *sessions,
     });
     let sessions = ConcurrentSessions {
         bucket_size: BucketSize::Day,
         peaks: peaks.collect(),
     };
     let overview = Overview {
-        period: Some(period(MONDAY - DAY, 3)),
+        period: Some(days),
         concurrent_sessions: sessions,
         ..overview()
     };
@@ -399,6 +409,170 @@ async fn the_arrows_go_from_mark_to_mark_and_enter_clicks(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+async fn the_arrows_go_from_bar_to_bar_of_the_sessions(cx: &mut TestAppContext) {
+    let mut page = Page::open(cx).await;
+    page.press("tab tab tab tab");
+    let (sunday, monday, tuesday) = (
+        "Sunday 27 December, 2 sessions at once",
+        "Monday 28 December, no sessions",
+        "Tuesday 29 December so far, 1 session",
+    );
+    for (key, name) in [
+        ("left", monday),
+        ("left", sunday),
+        ("left", sunday),
+        ("right", monday),
+        ("end", tuesday),
+        ("right", tuesday),
+        ("home", sunday),
+    ] {
+        page.press(key);
+        assert_eq!(page.focused_mark().as_deref(), Some(name), "{key}");
+    }
+}
+
+#[gpui_kit::test]
+async fn new_data_leaves_the_focus_on_the_same_cell_and_bar_of_sessions(cx: &mut TestAppContext) {
+    let mut page = Page::open(cx).await;
+    let (activity_chart, sessions_chart) = page
+        .holder
+        .read_with(&page.cx, |holder, _| (holder.activity.clone(), holder.sessions.clone()));
+    page.press("tab tab tab right");
+    activity_chart.update(&mut page.cx, |chart, cx| {
+        chart.set_figure(activity(request(NOW).filter), cx)
+    });
+    page.draw();
+    assert_eq!(
+        page.focused_mark().as_deref(),
+        Some("Tuesdays, 15:00 to 16:00, no active time")
+    );
+
+    page.press("tab left");
+    sessions_chart.update(&mut page.cx, |chart, cx| {
+        chart.set_figure(sessions_from(MONDAY - 2 * DAY, &[3, 2, 0, 1]), cx)
+    });
+    page.draw();
+    assert_eq!(page.focused_mark().as_deref(), Some("Monday 28 December, no sessions"));
+}
+
+#[gpui_kit::test]
+async fn a_chart_with_too_little_room_keeps_its_cells_apart(cx: &mut TestAppContext) {
+    let mut page = Page::open(cx).await;
+    page.change(|holder| holder.width = px(10.));
+    let chart = page.holder.read_with(&page.cx, |holder, _| holder.activity.clone());
+    let at = |name| page.place(&chart, name).x;
+    let first = at("Mondays, 00:00 to 01:00, no active time");
+    let second = at("Mondays, 01:00 to 02:00, no active time");
+    assert!(second - first >= px(5.), "{first:?} {second:?}");
+}
+
+#[test]
+fn texts_stay_with_their_bars_and_cells_at_every_scale_of_the_screen() {
+    let mut costs = [10; 14];
+    costs[5] = 100;
+    let cost = cost_from(MONDAY - 12 * DAY, &costs, &[0; 14]);
+    let sessions = sessions_from(MONDAY - 12 * DAY, &[1; 14]);
+    let activity = activity(request(NOW).filter);
+    let mut dates_and_amounts = None;
+    for scale_factor in [1.0, 1.5, 2.0] {
+        let canvas = canvas(460.0, scale_factor);
+        let pixel = 1.0 / scale_factor;
+        let is_near = |one: f32, other: f32| (one - other).abs() <= pixel;
+
+        let picture = cost.picture(&canvas);
+        let bars: Vec<_> = picture
+            .places
+            .iter()
+            .filter(|place| place.reach.y.start == 0.0)
+            .collect();
+        let written = placed_texts(&picture);
+        let foot = bars.iter().map(|bar| bar.area.y.end).fold(0.0, f32::max);
+        for (date, bar) in [("21 Dec", 5), ("28 Dec", 12)] {
+            let (x, top) = written
+                .iter()
+                .find(|(text, ..)| *text == date)
+                .map(|(_, x, top)| (*x, *top))
+                .unwrap();
+            let middle = f32::midpoint(bars[bar].area.x.start, bars[bar].area.x.end);
+            assert!(
+                is_near(x + (canvas.measure)(date) / 2.0, middle),
+                "{date} at {scale_factor}"
+            );
+            assert!(
+                top >= foot && top + LINE_HEIGHT <= canvas.height,
+                "{date} at {scale_factor}"
+            );
+        }
+        let labels: Vec<_> = written.iter().filter(|(_, x, top)| *x >= 40.0 && *top < foot).collect();
+        assert_eq!(labels.len(), 2, "{labels:?} at {scale_factor}");
+        for ((text, x, top), bar) in labels.into_iter().zip([5, 13]) {
+            let width = (canvas.measure)(text);
+            let area = &bars[bar].area;
+            let middle = f32::midpoint(area.x.start, area.x.end).min(canvas.width - width / 2.0);
+            assert!(is_near(x + width / 2.0, middle), "{text} at {scale_factor}");
+            let gap = area.y.start - (top + LINE_HEIGHT);
+            assert!(
+                (0.0..=4.0).contains(&gap),
+                "{text} is {gap} above its bar at {scale_factor}"
+            );
+        }
+
+        let texts_of_cost: Vec<_> = written.iter().map(|(text, ..)| (*text).to_owned()).collect();
+
+        let picture = sessions.picture(&canvas);
+        let written = placed_texts(&picture);
+        for (date, bar) in [("21 Dec", 5), ("28 Dec", 12)] {
+            let (x, top) = written
+                .iter()
+                .find(|(text, ..)| *text == date)
+                .map(|(_, x, top)| (*x, *top))
+                .unwrap();
+            let area = &picture.places[bar].area;
+            let middle = f32::midpoint(area.x.start, area.x.end);
+            assert!(
+                is_near(x + (canvas.measure)(date) / 2.0, middle),
+                "{date} at {scale_factor}"
+            );
+            assert!(top >= area.y.end, "{date} at {scale_factor}");
+        }
+        let texts: Vec<_> = written.iter().map(|(text, ..)| (*text).to_owned()).collect();
+        let texts = (texts_of_cost, texts);
+        assert_eq!(
+            *dates_and_amounts.get_or_insert_with(|| texts.clone()),
+            texts,
+            "{scale_factor}"
+        );
+
+        let picture = activity.picture(&canvas);
+        let written = placed_texts(&picture);
+        let cell = |weekday: usize, hour: usize| &picture.places[weekday * 24 + hour].area;
+        for (weekday, name) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            .into_iter()
+            .enumerate()
+        {
+            let (_, _, top) = written.iter().find(|(text, ..)| *text == name).unwrap();
+            let row = &cell(weekday, 0).y;
+            let off = top + LINE_HEIGHT / 2.0 - f32::midpoint(row.start, row.end);
+            assert!(off.abs() <= 2.0, "{name} is {off} beside its row at {scale_factor}");
+        }
+        for (hour, name) in [(0, "00:00"), (6, "06:00"), (12, "12:00"), (18, "18:00")] {
+            let (_, x, top) = written.iter().find(|(text, ..)| *text == name).unwrap();
+            assert!(is_near(*x, cell(0, hour).x.start), "{name} at {scale_factor}");
+            assert!(*top >= cell(6, hour).y.end, "{name} at {scale_factor}");
+        }
+    }
+}
+
+/// Each text of a picture, with where it starts and its top.
+fn placed_texts<K>(picture: &Picture<K>) -> Vec<(&str, f32, f32)> {
+    let texts = picture.shapes.iter().filter_map(|shape| match shape {
+        Shape::Text { text, x, top, .. } => Some((text.as_ref(), *x, *top)),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[gpui_kit::test]
 async fn hover_text_waits_until_the_pointer_rests(cx: &mut TestAppContext) {
     let mut page = Page::open(cx).await;
     page.point_at(below(page.cost_at("Sunday 27 December, opus, $40.00"), 3.0));
@@ -626,7 +800,16 @@ async fn the_text_of_the_keyboard_goes_when_its_mark_is_scrolled_away(cx: &mut T
 async fn an_entry_of_the_legend_is_a_plain_button(cx: &mut TestAppContext) {
     let mut page = Page::open(cx).await;
     page.cx.update(|window, _| {
+        assert_eq!(window.find("cost-legend").label(), Some("Models"));
         let entry = window.find_by_label("opus, $60.00");
         assert_eq!((entry.role(), entry.checked()), (Some(Role::Button), None));
+    });
+    let request = OverviewRequest {
+        stack_by: StackBy::Project,
+        ..request(NOW)
+    };
+    page.set_cost(CostOverTime::new(&request, &overview(), &ColourPlaces::default()).unwrap());
+    page.cx.update(|window, _| {
+        assert_eq!(window.find("cost-legend").label(), Some("Projects"));
     });
 }
