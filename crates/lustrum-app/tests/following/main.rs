@@ -14,6 +14,7 @@
 mod analytics;
 mod app;
 mod cases;
+mod efficiency;
 #[path = "../../../lustrum-format/src/problems/healthy.rs"]
 mod healthy;
 mod history;
@@ -113,6 +114,16 @@ async fn tools_by_mouse(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn tools_by_keyboard(cx: &mut TestAppContext) {
     tools::follow(Hand::Keyboard, cx).await;
+}
+
+#[gpui_kit::test]
+async fn efficiency_by_mouse(cx: &mut TestAppContext) {
+    efficiency::follow(Hand::Mouse, cx).await;
+}
+
+#[gpui_kit::test]
+async fn efficiency_by_keyboard(cx: &mut TestAppContext) {
+    efficiency::follow(Hand::Keyboard, cx).await;
 }
 
 /// Notices a new headline number, a new table or chart, and a new field of the answer. It doesn't notice a new number in

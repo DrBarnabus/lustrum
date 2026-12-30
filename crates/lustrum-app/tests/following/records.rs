@@ -1,18 +1,20 @@
 //! Made-up sessions for the pages that need more than the history of the Overview can hold, record by record.
 
 use lustrum_model::{
-    Batch, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, Session, Thread, ThreadId,
-    ThreadKey, Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn,
+    Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, Session, Thread,
+    ThreadId, ThreadKey, Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn,
 };
 
 use crate::history::{project, source};
 
 pub const PRICED: &str = "model-2";
+pub const UNPRICED: &str = "model-new";
 
 #[derive(Debug, Clone)]
 pub struct Made {
     pub session: &'static str,
     pub messages: Vec<Msg>,
+    pub compactions: Vec<Shrunk>,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +46,13 @@ pub struct Ended {
     pub bytes: Option<u64>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Shrunk {
+    pub at: Timestamp,
+    pub subagent: Option<&'static str>,
+    pub before: u64,
+}
+
 pub const SECOND: i64 = 1000;
 
 pub fn at(time: &str) -> Timestamp {
@@ -62,8 +71,18 @@ pub fn said(time: &str) -> Msg {
 }
 
 impl Msg {
+    pub fn tokens(mut self, input: u64, cache_read: u64) -> Self {
+        (self.input, self.cache_read) = (input, cache_read);
+        self
+    }
+
     pub fn by(mut self, subagent: &'static str) -> Self {
         self.subagent = Some(subagent);
+        self
+    }
+
+    pub fn model(mut self, model: &'static str) -> Self {
+        self.model = model;
         self
     }
 
@@ -113,7 +132,11 @@ impl Call {
 
 impl Made {
     pub fn new(session: &'static str, messages: Vec<Msg>) -> Self {
-        Self { session, messages }
+        Self {
+            session,
+            messages,
+            compactions: Vec::new(),
+        }
     }
 
     /// When the first message began, and when the last of anything ended.
@@ -203,6 +226,19 @@ impl Made {
                         outcome: ended.outcome,
                         result_bytes: ended.bytes,
                     })
+                })
+                .collect(),
+            compactions: self
+                .compactions
+                .iter()
+                .map(|shrunk| Compaction {
+                    thread: self.thread(shrunk.subagent),
+                    id: format!("compaction-{}", shrunk.at),
+                    occurred_at: shrunk.at,
+                    triggered_by: Some("auto".to_owned()),
+                    tokens_before: Some(shrunk.before),
+                    tokens_after: Some(20_000),
+                    duration_ms: None,
                 })
                 .collect(),
             ..Batch::default()
