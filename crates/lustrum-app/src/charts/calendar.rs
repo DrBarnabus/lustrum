@@ -7,6 +7,9 @@ use jiff::{
 };
 use lustrum_model::{BucketSize, Hour, Period, Timestamp};
 
+use super::view::Direction;
+use crate::data::Slice;
+
 pub const MOST_BARS: usize = 120;
 
 const FIRST_MONDAY: Date = Date::constant(1970, 1, 5);
@@ -115,9 +118,42 @@ impl Calendar {
         self.spans.binary_search_by_key(&starts_at, |span| span.starts_at).ok()
     }
 
+    pub fn same(&self, earlier: &Self, bar: usize) -> Option<usize> {
+        let starts_at = earlier.spans.get(bar)?.starts_at;
+        // A day and its first hour start together.
+        self.find(starts_at).filter(|_| self.step == earlier.step)
+    }
+
     pub fn latest(&self) -> Option<usize> {
         let begun = self.spans.partition_point(|span| span.phase != Phase::ToCome);
         (!self.spans.is_empty()).then(|| begun.saturating_sub(1))
+    }
+
+    pub fn next(&self, bar: usize, direction: Direction) -> Option<usize> {
+        let last = self.spans.len().checked_sub(1)?;
+        match direction {
+            Direction::Before => bar.checked_sub(1),
+            Direction::After => Some(bar + 1).filter(|bar| *bar <= last),
+            Direction::First => Some(0),
+            Direction::Last => Some(last),
+            Direction::Above | Direction::Below => None,
+        }
+    }
+
+    pub fn slice(&self, bar: usize) -> Slice {
+        let span = self.spans.get(bar);
+        let hour = span.and_then(|span| span.hour.as_ref());
+        Slice {
+            dates: span.map(|span| span.dates),
+            hours: hour.map(|hour| hour.hour).into_iter().collect(),
+            ..Slice::default()
+        }
+    }
+
+    /// Stays the same for as long as the bar stands for the same time.
+    pub fn id(&self, bar: usize) -> String {
+        let starts_at = self.spans.get(bar).map_or(0, |span| span.starts_at);
+        format!("{} {starts_at}", self.step.unit())
     }
 
     pub fn words(&self, span: &Span) -> String {
@@ -417,6 +453,16 @@ mod tests {
         assert_eq!(calendar.words(last), "Tuesday 29 December");
         assert_eq!(calendar.period().unwrap(), "30 November to 29 December 2026");
         assert_eq!(calendar.step.unit(), "day");
+    }
+
+    #[test]
+    fn a_day_is_not_the_same_as_its_first_hour() {
+        let day = date(2026, 12, 29);
+        let [days, hours] =
+            [BucketSize::Day, BucketSize::Hour].map(|size| calendar(size, day, day, (day, 16), "Europe/London"));
+        assert_eq!(days.spans[0].starts_at, hours.spans[0].starts_at);
+        assert_eq!((hours.same(&days, 0), hours.same(&hours, 0)), (None, Some(0)));
+        assert_ne!(days.id(0), hours.id(0));
     }
 
     #[test]

@@ -29,6 +29,12 @@ impl Area {
         let Self { x, y } = self.clone();
         Shape::Box { x, y, colour, corners }
     }
+
+    /// Of a bar that is round at its top.
+    pub fn radius_that_fits(&self, radius: f32) -> f32 {
+        let Self { x, y } = self;
+        radius.min(y.end - y.start).min((x.end - x.start) / 4.0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

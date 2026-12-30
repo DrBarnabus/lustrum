@@ -205,7 +205,7 @@ impl CostOverTime {
                 });
                 let area = canvas.area(x.clone(), top..foot - up.start);
                 let is_top = part + 1 == heights.len();
-                let radius = if is_top { round_corners(&area, RADIUS) } else { 0.0 };
+                let radius = if is_top { area.radius_that_fits(RADIUS) } else { 0.0 };
                 let colour = self.kinds.get(*kind).and_then(|kind| kind.colour);
                 let shape = area.filled(data_colour(colour, canvas.colours), round_at_top(radius));
                 picture.shapes.push(shape);
@@ -269,11 +269,10 @@ impl CostOverTime {
     }
 
     fn slice(&self, mark: CostMark) -> Slice {
-        let span = self.calendar.spans.get(mark.bar);
-        let hour = span.and_then(|span| span.hour.as_ref());
+        let Slice { dates, hours, .. } = self.calendar.slice(mark.bar);
         Slice {
-            dates: span.map(|span| span.dates),
-            hours: hour.map(|hour| hour.hour).into_iter().collect(),
+            dates,
+            hours,
             ..mark.kind.map(|kind| self.slice_of_kind(kind)).unwrap_or_default()
         }
     }
@@ -615,8 +614,4 @@ fn note(cost: &Cost) -> Option<String> {
         (Some(_), _) => Some(format!("Without {tokens} tokens that have no known price")),
         (None, _) => Some(format!("{tokens} tokens have no known price")),
     }
-}
-
-fn round_corners(Area { x, y }: &Area, radius: f32) -> f32 {
-    radius.min(y.end - y.start).min((x.end - x.start) / 4.0)
 }

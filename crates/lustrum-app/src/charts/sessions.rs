@@ -61,16 +61,6 @@ impl SessionsAtOnce {
     pub fn title(&self) -> String {
         format!("Most sessions at once, per {}", self.calendar.step.unit())
     }
-
-    fn slice(&self, bar: usize) -> Slice {
-        let span = self.calendar.spans.get(bar);
-        let hour = span.and_then(|span| span.hour.as_ref());
-        Slice {
-            dates: span.map(|span| span.dates),
-            hours: hour.map(|hour| hour.hour).into_iter().collect(),
-            ..Slice::default()
-        }
-    }
 }
 
 impl Figure for SessionsAtOnce {
@@ -140,18 +130,11 @@ impl Figure for SessionsAtOnce {
     }
 
     fn next(&self, bar: usize, direction: Direction) -> Option<usize> {
-        let last = self.peaks.len().checked_sub(1)?;
-        match direction {
-            Direction::Before => bar.checked_sub(1),
-            Direction::After => Some(bar + 1).filter(|bar| *bar <= last),
-            Direction::First => Some(0),
-            Direction::Last => Some(last),
-            Direction::Above | Direction::Below => None,
-        }
+        self.calendar.next(bar, direction)
     }
 
     fn same(&self, earlier: &Self, bar: usize) -> Option<usize> {
-        self.calendar.find(earlier.calendar.spans.get(bar)?.starts_at)
+        self.calendar.same(&earlier.calendar, bar)
     }
 
     fn name(&self, bar: usize) -> String {
@@ -186,15 +169,11 @@ impl Figure for SessionsAtOnce {
     }
 
     fn id(&self, bar: usize) -> String {
-        self.calendar
-            .spans
-            .get(bar)
-            .map_or(0, |span| span.starts_at)
-            .to_string()
+        self.calendar.id(bar)
     }
 
     fn click(&self, bar: usize) -> Option<Slice> {
-        if_within(&self.filter, self.slice(bar))
+        if_within(&self.filter, self.calendar.slice(bar))
     }
 }
 
@@ -278,7 +257,7 @@ mod tests {
             ("Mon 28 Dec 2026", Some("No sessions"))
         );
         assert_eq!(
-            figure.slice(2).dates,
+            figure.calendar.slice(2).dates,
             Some(Period {
                 first: LAST,
                 last: LAST
@@ -302,7 +281,7 @@ mod tests {
             }),
             ..Slice::default()
         };
-        assert_eq!(figure.slice(52), week);
+        assert_eq!(figure.calendar.slice(52), week);
     }
 
     #[test]
@@ -329,7 +308,7 @@ mod tests {
             hours: vec![9.try_into().unwrap()],
             ..Slice::default()
         };
-        assert_eq!(figure.slice(9), hour);
+        assert_eq!(figure.calendar.slice(9), hour);
     }
 
     #[test]
