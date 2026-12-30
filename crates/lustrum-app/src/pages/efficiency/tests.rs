@@ -1,9 +1,10 @@
 mod trends;
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
-    Bounds, InputEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px, size,
+    Bounds, Context, InputEvent, IntoElement, ParentElement, Pixels, Point, Render, Role, ScrollDelta, ScrollEvent,
+    ScrollHandle, Styled, TestAppContext, Window, div, point, px, size,
     test::{ElementSnapshot, TestEventExt, TestQueryExt},
 };
 use jiff::civil::date;
@@ -26,7 +27,7 @@ use crate::{
     navigation::Page,
     test_app::{App, a_session},
     timeline::{Selection, made_up::afternoon_page},
-    ui::GAP_BEFORE_NUMBER,
+    ui::{ActiveColours, GAP_BEFORE_NUMBER},
 };
 
 #[path = "../../../examples/made_up_service/efficiency.rs"]
@@ -250,9 +251,14 @@ fn a_cost_claims_no_more_than_is_known() {
         Totals::of(&some, low).cost.exactly().as_deref(),
         Some("At most $1.00, 1 without a price")
     );
+    assert_eq!(Totals::of(&some, Some(Rule::RepeatedFailure)).cost.exactly(), None);
 
     let unknown = of([low_cache_hit("a", 2, None), failures(3)]);
     assert_eq!([said(&unknown, None), said(&unknown, low)], ["No price"; 2]);
+    assert_eq!(
+        Totals::of(&unknown, low).cost.exactly().as_deref(),
+        Some("1 without a price")
+    );
 
     let free = of([low_cache_hit("a", 2, Some(0)), low_cache_hit("b", 2, None)]);
     assert_eq!(said(&free, low), "at most $0.00 *");
@@ -715,6 +721,10 @@ async fn the_findings_are_beside_the_rules_or_below_them(cx: &mut TestAppContext
                 (of_rows("\"text\""), of_rows("\"cell\""))
             });
             assert_eq!((texts.len(), cells.len()), (3, 4));
+            assert!(
+                cells[3].right() <= rules.right(),
+                "{scale} {width}: {cells:?} {rules:?}"
+            );
             for (text, cell) in texts.iter().zip(&cells[1..]) {
                 assert!(text.left() >= cell.left() + GAP_BEFORE_NUMBER, "{text:?} {cell:?}");
             }
@@ -827,6 +837,56 @@ fn a_year_is_only_written_if_it_is_not_this_one() {
     };
     assert_eq!(detail(date(2026, 12, 29)), "22 Dec, 14:03 to 14:04");
     assert_eq!(detail(date(2027, 1, 2)), "22 Dec 2026, 14:03 to 14:04");
+}
+
+#[test]
+fn both_years_are_written_over_new_year() {
+    let at_midnight = AFTERNOON + 9 * 86_400_000 + 10 * 3_600_000;
+    let over_new_year = of([Finding {
+        first_at: at_midnight - 600_000,
+        last_at: at_midnight + 600_000,
+        ..failures(3)
+    }]);
+    let listed = list::listed(&over_new_year, None, &jiff::tz::TimeZone::UTC, Some(date(2027, 1, 2)));
+    assert_eq!(listed[0].detail.to_string(), "31 Dec 2026, 23:50 to 1 Jan 2027, 00:10");
+}
+
+/// Underlined, because a line has the colour of the text above it.
+struct Rules {
+    efficiency: Efficiency,
+    scroll: ScrollHandle,
+}
+
+impl Render for Rules {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let choose: rules::Choose = Rc::new(|_, _| {});
+        let width = px(400.);
+        let table = rules::table(&self.efficiency, None, width, &self.scroll, &choose, cx);
+        div().w(width).underline().child(table)
+    }
+}
+
+#[gpui_kit::test]
+async fn a_rule_without_findings_is_quiet(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.show_as_overview(|_| Rules {
+        efficiency: of([failures(3), low_cache_hit("a", 1, Some(DOLLAR))]),
+        scroll: ScrollHandle::new(),
+    });
+    let (lines, colours) = app.cx.update(|window, cx| (window.painted_underlines(), cx.colours()));
+    let rows: Vec<_> = lines
+        .chunk_by(|one, other| one.bounds.top() == other.bounds.top())
+        .map(|row| row.iter().map(|line| line.color).collect::<Vec<_>>())
+        .collect();
+    let (found, none) = (colours.text, colours.quiet_text);
+    let expected = [found, found, none, none, found, none, none];
+    assert!(rows.len() > expected.len(), "{rows:?}");
+    for (row, expected) in rows[1..].iter().zip(expected) {
+        assert!(
+            row.len() >= 3 && row.iter().all(|colour| *colour == expected),
+            "{rows:?}"
+        );
+    }
 }
 
 #[test]

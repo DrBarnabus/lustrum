@@ -1,4 +1,4 @@
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::{Quad, test::TestWindowExt};
 use lustrum_model::{
     Compactions, Direction, EfficiencyBucket, Report, SessionColumn, SessionCompaction, Tokens, Tool, ToolKind,
     ToolReport, ToolRow, ToolTotals,
@@ -101,6 +101,10 @@ async fn each_trend_has_the_value_of_the_whole_period(cx: &mut TestAppContext) {
     ] {
         element(&mut app, name);
     }
+    let words = bounds(&mut app, "Cache hit rate: ").center();
+    let details = app.hover(words);
+    let from_cache = ["From the cache", "2,980 of 3,000 context tokens"];
+    assert!(details.windows(2).any(|pair| pair == from_cache), "{details:?}");
 }
 
 #[gpui_kit::test]
@@ -110,9 +114,13 @@ async fn without_any_value_a_trend_says_what_is_missing(cx: &mut TestAppContext)
         ..of_days(&[])
     };
     let mut app = open_with(nothing, cx).await;
-    element(&mut app, "Cache hit rate: -, No context tokens");
-    element(&mut app, "Compactions, by context size: 1");
-    element(&mut app, "Tool calls that failed: -, No finished calls");
+    for whole in [
+        "Cache hit rate: -, No context tokens",
+        "Compactions, by context size: 1",
+        "Tool calls that failed: -, No finished calls",
+    ] {
+        assert_eq!(element(&mut app, whole).label(), Some(whole));
+    }
     element(&mut app, "1 without a known size has no dot");
 }
 
@@ -260,6 +268,52 @@ async fn a_compaction_opens_in_its_session_and_leads_back(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+async fn a_compaction_of_a_subagent_names_the_type_of_that_one(cx: &mut TestAppContext) {
+    let subagent = |id: &str, subagent_type: &str| NamedSubagent {
+        id: id.to_owned(),
+        subagent_type: Some(subagent_type.to_owned()),
+    };
+    let of_subagent = SessionCompaction {
+        thread: ThreadId::Subagent("pear".to_owned()),
+        ..compaction(1, Some(150_000))
+    };
+    let efficiency = Efficiency {
+        sessions: vec![NamedSession {
+            session: session_of(1),
+            title: Some("Tides".to_owned()),
+            project: None,
+            subagents: vec![subagent("fig", "Explore"), subagent("pear", "code-reviewer")],
+        }],
+        ..with_compactions([of_subagent])
+    };
+    let mut app = open_with(efficiency, cx).await;
+    focus(&mut app, COMPACTIONS);
+    let dot = element(&mut app, "22 Dec, 14:00");
+    assert!(
+        dot.label().unwrap().ends_with(", Tides, code-reviewer"),
+        "{:?}",
+        dot.label()
+    );
+}
+
+#[gpui_kit::test]
+async fn dots_are_explained_if_there_are_any_and_there_is_room(cx: &mut TestAppContext) {
+    let mut app = open_with(two_days(), cx).await;
+    let is_explained = |app: &mut App, width| {
+        resize(app, width, 700.);
+        // No compaction is of a subagent, so only the explanation has a ring.
+        app.cx.update(|window, cx| {
+            let is_ring = |quad: &Quad| quad.border_color == cx.colours().slate && quad.border_widths.top.0 > 0.;
+            window.painted_quads().iter().any(is_ring)
+        })
+    };
+    assert!(!is_explained(&mut app, 1360.));
+    renew(&mut app, with_compactions([compaction(1, Some(150_000))]), 1);
+    assert!(is_explained(&mut app, 1360.));
+    assert!(!is_explained(&mut app, 900.));
+}
+
+#[gpui_kit::test]
 async fn an_update_leaves_the_focus_on_the_same_compaction(cx: &mut TestAppContext) {
     let dots = |numbers: std::ops::Range<u64>| numbers.map(|number| compaction(number, Some(100_000 + number * 1_000)));
     let mut app = open_with(with_compactions(dots(5..9)), cx).await;
@@ -328,6 +382,7 @@ async fn the_trends_keep_to_their_columns_at_every_width(cx: &mut TestAppContext
             }
             assert!((columns[0].size.width - px(column)).abs() < px(2.), "{scale} {width}");
             let note = bounds(&mut app, "Latest 1,000 only");
+            assert!(note.right() > columns[1].right(), "it may use the gap as well");
             assert!(
                 note.right() <= columns[2].left(),
                 "{scale} {width}: {note:?} {columns:?}"
