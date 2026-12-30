@@ -41,9 +41,14 @@ Keep `README.md` true to what the project does today. A change that alters what 
 
 `just check` must pass before a change is finished. `just` lists the individual checks.
 
+- **While working,** format, and run Clippy and the tests of the crates you change. Run `just check` once, on the final commit before it lands, and check each changed commit then.
+- **Never repeat a check on a commit that has passed it.**
+- **Repeat only new tests** that depend on time, threads, processes or random input (`--stress-count 50`), never a whole suite.
+
 ## Tests
 
 - **Fixtures must be realistic and based on evidence.** Copy the structure of real records, including their types, fields, order and quirks, and replace every value with made-up content. Never invent a record shape you haven't seen in a real file.
+- **A fix for a serious fault comes with a test that failed without it.** If it only fails on macOS or Linux, one CI run with the test alone proves that, beside the run with the fix.
 - Never commit a real transcript, or any text taken from one.
 - Never touch the real `~/.claude` or an installed Lustrum. Set `LUSTRUM_HOME` to a temporary folder.
 
