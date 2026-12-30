@@ -21,6 +21,11 @@ impl Area {
         self.x.contains(&x) && self.y.contains(&y)
     }
 
+    fn distance_from_middle(&self, x: f32, y: f32) -> f32 {
+        let middle = |edges: &Range<f32>| f32::midpoint(edges.start, edges.end);
+        (x - middle(&self.x)).hypot(y - middle(&self.y))
+    }
+
     pub fn bounds(&self, origin: Point<Pixels>) -> Bounds<Pixels> {
         bounds_of(&self.x, &self.y, origin)
     }
@@ -54,6 +59,8 @@ pub struct Picture<K> {
     /// From back to front.
     pub shapes: Vec<Shape>,
     pub places: Vec<Place<K>>,
+    /// Of several places at a pointer, the one whose middle is nearest is meant instead of the first.
+    pub is_nearest_meant: bool,
 }
 
 impl<K> Default for Picture<K> {
@@ -61,13 +68,23 @@ impl<K> Default for Picture<K> {
         Self {
             shapes: Vec::new(),
             places: Vec::new(),
+            is_nearest_meant: false,
         }
     }
 }
 
 impl<K: Copy + PartialEq> Picture<K> {
     pub fn at(&self, x: f32, y: f32) -> Option<K> {
-        let place = self.places.iter().find(|place| place.reach.contains(x, y));
+        let mut there = self.places.iter().filter(|place| place.reach.contains(x, y));
+        let place = if self.is_nearest_meant {
+            // The later one of two at the same place is drawn over the other.
+            let distance = |place: &&Place<K>| place.area.distance_from_middle(x, y);
+            there
+                .rev()
+                .min_by(|one, other| distance(one).total_cmp(&distance(other)))
+        } else {
+            there.next()
+        };
         place.map(|place| place.mark)
     }
 
@@ -225,6 +242,7 @@ mod tests {
         let picture = Picture {
             shapes: Vec::new(),
             places: vec![place('a', 5.0..10.0), place('b', 0.0..20.0)],
+            is_nearest_meant: false,
         };
         assert_eq!(picture.at(5.0, 7.0), Some('a'));
         assert_eq!(picture.at(5.0, 12.0), Some('b'));

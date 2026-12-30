@@ -168,6 +168,16 @@ impl Calendar {
         (!self.spans.is_empty()).then(|| begun.saturating_sub(1))
     }
 
+    /// How many bars a time is after the start of the first one. That can be a part of one.
+    pub fn position(&self, at: Timestamp) -> f32 {
+        let begun = self.spans.partition_point(|span| span.starts_at <= at);
+        let Some((bar, span)) = begun.checked_sub(1).and_then(|bar| Some((bar, self.spans.get(bar)?))) else {
+            return 0.0;
+        };
+        let share = (at - span.starts_at) as f64 / (span.ends_at - span.starts_at).max(1) as f64;
+        (bar as f64 + share.min(1.0)) as f32
+    }
+
     /// Stays the same for as long as the bar stands for the same time.
     pub fn id(&self, bar: usize) -> String {
         let starts_at = self.spans.get(bar).map_or(0, |span| span.starts_at);
@@ -196,6 +206,15 @@ impl Calendar {
 
     fn is_this_year(&self, span: &Span) -> bool {
         [span.dates.first, span.dates.last].map(|date| date.year()) == [self.this_year; 2]
+    }
+
+    /// With its date, and with its year unless that is this one.
+    pub fn time(&self, at: Timestamp, zone: &TimeZone) -> String {
+        let Some(at) = local(at, zone) else {
+            return String::new();
+        };
+        let year = if at.date().year() == self.this_year { "" } else { " %Y" };
+        at.strftime(&format!("%-d %b{year}, %H:%M")).to_string()
     }
 
     pub fn period(&self) -> Option<String> {

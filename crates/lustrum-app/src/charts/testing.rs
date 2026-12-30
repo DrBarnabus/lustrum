@@ -1,10 +1,10 @@
 use jiff::{ToSpan, civil::Date};
 use lustrum_model::{
     ActivityHeatmap, BucketSize, ConcurrentSessions, CostSeries, DateRange, Filter, Overview, OverviewRequest, Period,
-    StackBy, Timestamp, Totals,
+    SessionKey, StackBy, ThreadId, Timestamp, Totals,
 };
 
-use super::TimeFrame;
+use super::{Compaction, TimeFrame};
 
 pub fn request(now: Timestamp) -> OverviewRequest {
     OverviewRequest {
@@ -30,6 +30,23 @@ pub fn days(count: i64) -> (TimeFrame, impl Iterator<Item = Timestamp>) {
         now: LAST_START + DAY / 2,
     };
     (frame, (0..count).map(move |day| LAST_START - (count - 1 - day) * DAY))
+}
+
+pub fn compaction(id: &str, occurred_at: Timestamp, tokens_before: u64) -> Compaction {
+    Compaction {
+        session: SessionKey {
+            agent_type: "claude-code".to_owned(),
+            id: "0b6f".to_owned(),
+        },
+        session_title: Some("Import buoy readings".to_owned()),
+        thread: ThreadId::Main,
+        subagent_type: None,
+        id: id.to_owned(),
+        occurred_at,
+        tokens_before: Some(tokens_before),
+        tokens_after: Some(27_000),
+        triggered_by: Some("auto".to_owned()),
+    }
 }
 
 pub fn overview() -> Overview {

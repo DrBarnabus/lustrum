@@ -1,5 +1,8 @@
 //! What the charts of something over time have in common, whether they draw lines, bars or dots.
 
+#[cfg(test)]
+mod tests;
+
 use std::ops::Range;
 
 use lustrum_model::{BucketSize, Filter, Period, Timestamp};
