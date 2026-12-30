@@ -45,7 +45,7 @@ lustrum report --by tool --since today --limit 100   # slow and failing tools, r
 - **Cache hit rate:** cache read / (input + cache read + cache write).
 - **Cost:** US dollars at API list prices, at the date of each call. It isn't what a subscription bills. **Unpriced** usage has no known price. It is counted apart, in tokens, and no cost includes it.
 - **Active time:** when the main agent or any subagent was working, with overlaps counted once, so rows can add up to more than the total.
-- **Tool time:** from a call's start to its result. One marked `*`, or `may_include_waiting` in JSON, may include waiting for permission or earlier calls. p50 and p95 are percentiles.
+- **Tool time:** from a call's start to its result. One marked `*`, or `may_include_waiting` in JSON, may include waiting for permission or earlier calls. p50 and p95 are percentiles. `report --by tool` also has `exact calls`, `exact p50` and `exact p95` (in JSON `exactly_timed_calls`, `exact_p50_ms`, `exact_p95_ms`): only the exactly timed calls, whose times include no waiting for permission or earlier calls. A tool that asks a person still waits for the answer.
 - **Failure rate:** failed / (succeeded + failed) calls. Denied calls are counted apart.
 
 ## Configuration

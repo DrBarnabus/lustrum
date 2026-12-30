@@ -110,6 +110,9 @@ pub struct ToolTotals {
     pub p95_ms: Option<u64>,
     /// How many of the timed calls have an exact start.
     pub exactly_timed_calls: Option<u64>,
+    /// Of the calls with an exact start alone, as is `exact_p95_ms`.
+    pub exact_p50_ms: Option<u64>,
+    pub exact_p95_ms: Option<u64>,
     /// Whether some time may include waiting for permission or for earlier calls.
     pub may_include_waiting: bool,
     pub result_bytes: Option<u64>,
@@ -265,6 +268,8 @@ fn tool_totals_of(totals: model::ToolTotals) -> ToolTotals {
         p50_ms: time.map(|time| time.p50_ms),
         p95_ms: time.map(|time| time.p95_ms),
         exactly_timed_calls: time.map(|time| time.exactly_timed_calls),
+        exact_p50_ms: time.and_then(|time| time.exact_p50_ms),
+        exact_p95_ms: time.and_then(|time| time.exact_p95_ms),
         may_include_waiting: time.is_some_and(|time| time.exactly_timed_calls < succeeded + failed),
         result_bytes: results.map(|results| results.total_bytes),
         largest_result_bytes: results.map(|results| results.largest_bytes),

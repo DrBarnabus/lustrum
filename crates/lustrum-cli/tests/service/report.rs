@@ -322,10 +322,10 @@ pub fn tool_calls_are_reported_without_a_cost() {
         text,
         "2026-03-01 to 2026-03-05 (UTC)\n\
          by tool:\n\
-         tool\tcalls\tfailed\tfailure rate\tdenied\tp50\tp95\ttime\tresults\tlargest\n\
-         Bash\t2\t0\t0.0%\t1\t9.00s\t9.00s\t9.00s\t25 B\t25 B\n\
-         Read\t1\t1\t100.0%\t0\t2.00s*\t2.00s*\t2.00s*\t25 B\t25 B\n\
-         total\t3\t1\t50.0%\t1\t2.00s*\t9.00s*\t11.0s*\t50 B\t25 B\n\
+         tool\tcalls\tfailed\tfailure rate\tdenied\tp50\tp95\texact calls\texact p50\texact p95\ttime\tresults\tlargest\n\
+         Bash\t2\t0\t0.0%\t1\t9.00s\t9.00s\t1\t9.00s\t9.00s\t9.00s\t25 B\t25 B\n\
+         Read\t1\t1\t100.0%\t0\t2.00s*\t2.00s*\t0\t-\t-\t2.00s*\t25 B\t25 B\n\
+         total\t3\t1\t50.0%\t1\t2.00s*\t9.00s*\t1\t9.00s\t9.00s\t11.0s*\t50 B\t25 B\n\
          * may include waiting for permission or for earlier calls\n"
     );
 
@@ -335,6 +335,7 @@ pub fn tool_calls_are_reported_without_a_cost() {
         json!({
             "calls": 3, "succeeded": 1, "failed": 1, "denied": 1, "unfinished": 0, "failure_rate": 0.5,
             "total_ms": 11_000, "p50_ms": 2_000, "p95_ms": 9_000, "exactly_timed_calls": 1,
+            "exact_p50_ms": 9_000, "exact_p95_ms": 9_000,
             "may_include_waiting": true, "result_bytes": 50, "largest_result_bytes": 25,
         })
     );

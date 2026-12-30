@@ -307,6 +307,8 @@ fn by_tool_leaves_denied_and_unfinished_calls_out_of_the_times() {
             p50_ms: minutes(2),
             p95_ms: minutes(10),
             exactly_timed_calls: 1,
+            exact_p50_ms: Some(minutes(2)),
+            exact_p95_ms: Some(minutes(2)),
         }),
         results: Some(ResultSizes {
             total_bytes: 600,
@@ -323,6 +325,8 @@ fn by_tool_leaves_denied_and_unfinished_calls_out_of_the_times() {
             p50_ms: 0,
             p95_ms: minutes(2),
             exactly_timed_calls: 0,
+            exact_p50_ms: None,
+            exact_p95_ms: None,
         }),
         results: Some(ResultSizes {
             total_bytes: 0,
@@ -351,12 +355,35 @@ fn by_tool_leaves_denied_and_unfinished_calls_out_of_the_times() {
                 p50_ms: minutes(2),
                 p95_ms: minutes(10),
                 exactly_timed_calls: 1,
+                exact_p50_ms: Some(minutes(2)),
+                exact_p95_ms: Some(minutes(2)),
             }),
             results: Some(ResultSizes {
                 total_bytes: 600,
                 largest_bytes: 500,
             }),
         }
+    );
+}
+
+#[test]
+fn exactly_timed_calls_have_percentiles_of_their_own() {
+    let mut batch = tools();
+    batch.tool_starts = vec![
+        exact_start("shell-1", "2026-10-25T10:00Z"),
+        exact_start("shell-3", "2026-10-25T10:20Z"),
+        exact_start("shell-denied", "2026-10-25T11:00Z"),
+    ];
+    let (_fixture, replica) = copy_of([batch]);
+
+    let time = tool_report(&replica, sunday()).rows[0].totals.time.unwrap();
+
+    assert_eq!((time.p50_ms, time.p95_ms), (minutes(3), minutes(10)));
+    // Those of 10 minutes and 1. The denied call never ran.
+    assert_eq!(time.exactly_timed_calls, 2);
+    assert_eq!(
+        (time.exact_p50_ms, time.exact_p95_ms),
+        (Some(minutes(1)), Some(minutes(10)))
     );
 }
 

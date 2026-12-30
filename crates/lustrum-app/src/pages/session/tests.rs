@@ -918,6 +918,8 @@ async fn a_tool_says_what_was_denied_and_marks_times_only_if_a_call_wasnt_timed_
                 p50_ms: 2_000,
                 p95_ms: 3_000,
                 exactly_timed_calls,
+                exact_p50_ms: None,
+                exact_p95_ms: None,
             }),
             results: Some(ResultSizes {
                 total_bytes: 2_000,

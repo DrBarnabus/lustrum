@@ -236,11 +236,13 @@ fn tool_blocks(totals: &ToolTotals, rows: &List<json::ToolRow>, blocks: &mut Vec
     if has_unfinished {
         columns.push(Column::number("unfinished"));
     }
-    columns.extend(["p50", "p95", "time", "results", "largest"].map(Column::number));
+    columns.extend(["p50", "p95", "exact calls", "exact p50", "exact p95"].map(Column::number));
+    columns.extend(["time", "results", "largest"].map(Column::number));
     let row_of = |tone, name: &str, totals: &ToolTotals| {
         let mark = if totals.may_include_waiting { "*" } else { "" };
         let time =
             |time: Option<u64>| time.map_or_else(|| "-".to_owned(), |time| format!("{}{mark}", format::duration(time)));
+        let exact = |time: Option<u64>| time.map_or_else(|| "-".to_owned(), format::duration);
         let size = |bytes: Option<u64>| bytes.map_or_else(|| "-".to_owned(), format::size);
         let mut cells = vec![
             name.to_owned(),
@@ -255,6 +257,11 @@ fn tool_blocks(totals: &ToolTotals, rows: &List<json::ToolRow>, blocks: &mut Vec
         cells.extend([
             time(totals.p50_ms),
             time(totals.p95_ms),
+            totals
+                .exactly_timed_calls
+                .map_or_else(|| "-".to_owned(), format::exact_count),
+            exact(totals.exact_p50_ms),
+            exact(totals.exact_p95_ms),
             time(totals.total_ms),
             size(totals.result_bytes),
             size(totals.largest_result_bytes),
@@ -414,7 +421,7 @@ mod tests {
         };
         let cells = |unfinished: &[&str]| {
             let cells = ["total", "3", "1", "33.3%", "0"].iter();
-            let cells = cells.chain(unfinished).chain(&["-"; 5]);
+            let cells = cells.chain(unfinished).chain(&["-"; 8]);
             cells.map(|&cell| cell.to_owned()).collect::<Vec<_>>()
         };
 
@@ -427,9 +434,11 @@ mod tests {
             row(unfinished),
             (
                 true,
-                ["total", "3", "1", "100.0%", "0", "2", "-", "-", "-", "-", "-"]
-                    .map(str::to_owned)
-                    .to_vec()
+                [
+                    "total", "3", "1", "100.0%", "0", "2", "-", "-", "-", "-", "-", "-", "-", "-"
+                ]
+                .map(str::to_owned)
+                .to_vec()
             )
         );
     }

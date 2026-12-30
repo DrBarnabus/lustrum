@@ -210,7 +210,7 @@ by model
 a session and its time can count in several rows, so these can add up to more than the total
 ```
 
-Cost is what the same calls would cost through the API, which isn't what a subscription charges. Tokens without a known price are shown apart. By tool, there is no cost, because one message can call several tools. It shows calls, failures, denied calls, times and result sizes, and marks a time with `*` if it may include waiting for permission or for earlier calls.
+Cost is what the same calls would cost through the API, which isn't what a subscription charges. Tokens without a known price are shown apart. By tool, there is no cost, because one message can call several tools. It shows calls, failures, denied calls, times and result sizes, and marks a time with `*` if it may include waiting for permission or for earlier calls. Beside those are the number of exactly timed calls, and the p50 and p95 of those calls alone, whose times include no waiting for permission or for earlier calls. A tool that asks you something still waits for your answer.
 
 | Option | Counts only |
 |---|---|

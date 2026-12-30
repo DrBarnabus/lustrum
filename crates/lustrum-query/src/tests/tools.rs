@@ -121,12 +121,23 @@ pub fn detail_of_descriptor(replica: &Replica, filter: Filter, tool: &str, descr
         .unwrap()
 }
 
-fn time(total: i64, p50: i64, p95: i64, exactly_timed_calls: u64) -> Option<ToolTime> {
+fn time(total: i64, p50: i64, p95: i64) -> Option<ToolTime> {
     Some(ToolTime {
         total_ms: minutes(total),
         p50_ms: minutes(p50),
         p95_ms: minutes(p95),
-        exactly_timed_calls,
+        exactly_timed_calls: 0,
+        exact_p50_ms: None,
+        exact_p95_ms: None,
+    })
+}
+
+fn timed_exactly_once(time: Option<ToolTime>, exact: i64) -> Option<ToolTime> {
+    time.map(|time| ToolTime {
+        exactly_timed_calls: 1,
+        exact_p50_ms: Some(minutes(exact)),
+        exact_p95_ms: Some(minutes(exact)),
+        ..time
     })
 }
 
@@ -194,7 +205,7 @@ fn a_selected_tool_is_divided_by_descriptor() {
                 failed: 1,
                 denied: 0,
                 // 2, 3 and 4
-                time: time(9, 3, 4, 1),
+                time: timed_exactly_once(time(9, 3, 4), 4),
                 results: bytes(150, 100),
             },
         ),
@@ -203,7 +214,7 @@ fn a_selected_tool_is_divided_by_descriptor() {
             Some("git status"),
             ToolTotals {
                 succeeded: 1,
-                time: time(9, 9, 9, 0),
+                time: time(9, 9, 9),
                 ..once
             },
         ),
@@ -211,7 +222,7 @@ fn a_selected_tool_is_divided_by_descriptor() {
             None,
             ToolTotals {
                 succeeded: 1,
-                time: time(1, 1, 1, 0),
+                time: time(1, 1, 1),
                 results: bytes(7, 7),
                 ..once
             },
@@ -231,7 +242,7 @@ fn a_selected_tool_is_divided_by_descriptor() {
             failed: 1,
             denied: 1,
             // 1, 2, 3, 4 and 9
-            time: time(19, 3, 9, 1),
+            time: timed_exactly_once(time(19, 3, 9), 4),
             results: bytes(157, 100),
         }
     );
@@ -254,7 +265,7 @@ fn a_selected_descriptor_has_a_trend_and_slowest_calls_of_its_own() {
         failed: 1,
         denied: 0,
         // 2 and 4
-        time: time(6, 2, 4, 1),
+        time: timed_exactly_once(time(6, 2, 4), 4),
         results: bytes(150, 100),
     };
     let monday = ToolTotals {
@@ -262,7 +273,7 @@ fn a_selected_descriptor_has_a_trend_and_slowest_calls_of_its_own() {
         succeeded: 1,
         failed: 0,
         denied: 0,
-        time: time(3, 3, 3, 0),
+        time: time(3, 3, 3),
         results: None,
     };
     let trend: Vec<_> = build.over_time.buckets.iter().map(|bucket| bucket.totals).collect();
@@ -304,7 +315,7 @@ fn a_selected_tool_has_a_trend_with_the_days_without_calls() {
         failed: 1,
         denied: 1,
         // 2, 4 and 9
-        time: time(15, 4, 9, 1),
+        time: timed_exactly_once(time(15, 4, 9), 4),
         results: bytes(150, 100),
     };
     let monday = ToolTotals {
@@ -312,7 +323,7 @@ fn a_selected_tool_has_a_trend_with_the_days_without_calls() {
         succeeded: 2,
         failed: 0,
         denied: 0,
-        time: time(4, 1, 3, 0),
+        time: time(4, 1, 3),
         results: bytes(7, 7),
     };
     assert_eq!(trend.bucket_size, BucketSize::Day);
@@ -375,7 +386,7 @@ fn a_slow_call_says_which_one_it_is() {
 fn a_tool_that_waits_for_a_person_has_no_slowest_calls() {
     let (_fixture, replica) = copy_of(calls());
     let detail = detail(&replica, weekend(), "Ask");
-    assert_eq!(detail.by_descriptor[0].totals.time, time(50, 50, 50, 0));
+    assert_eq!(detail.by_descriptor[0].totals.time, time(50, 50, 50));
     assert_eq!(detail.slowest, []);
 }
 
@@ -481,7 +492,7 @@ fn only_the_most_called_descriptors_and_the_slowest_calls_have_a_row() {
     let without_a_row = descriptor(many - 2);
     assert!(!descriptors.contains(&without_a_row));
     let detail = detail_of_descriptor(&replica, sunday(), "Shell", &without_a_row);
-    assert_eq!((detail.totals.calls, detail.totals.time), (1, time(1, 1, 1, 0)));
+    assert_eq!((detail.totals.calls, detail.totals.time), (1, time(1, 1, 1)));
 }
 
 #[test]

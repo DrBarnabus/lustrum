@@ -602,6 +602,8 @@ fn tool_row(name: &str, kind: ToolKind, calls: u64, failed: u64, milliseconds: [
                 p50_ms,
                 p95_ms,
                 exactly_timed_calls: calls,
+                exact_p50_ms: Some(p50_ms),
+                exact_p95_ms: Some(p95_ms),
             }),
             results: Some(ResultSizes {
                 total_bytes: bytes,

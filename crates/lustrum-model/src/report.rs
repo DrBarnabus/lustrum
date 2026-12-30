@@ -85,7 +85,7 @@ impl ToolTotals {
     pub fn of<'a>(calls: impl IntoIterator<Item = &'a ToolCallDetail>) -> Self {
         let mut totals = Self::ZERO;
         let mut times = Vec::new();
-        let mut exactly_timed_calls = 0;
+        let mut exact_times = Vec::new();
         for call in calls {
             totals.calls += 1;
             match call.outcome {
@@ -98,7 +98,9 @@ impl ToolTotals {
                 continue;
             };
             times.push(elapsed_ms);
-            exactly_timed_calls += u64::from(call.has_exact_start);
+            if call.has_exact_start {
+                exact_times.push(elapsed_ms);
+            }
             if let Some(bytes) = call.result_bytes {
                 let results = totals.results.get_or_insert(ResultSizes {
                     total_bytes: 0,
@@ -109,13 +111,16 @@ impl ToolTotals {
             }
         }
         times.sort_unstable();
+        exact_times.sort_unstable();
         totals.time = percentile(&times, 50)
             .zip(percentile(&times, 95))
             .map(|(p50_ms, p95_ms)| ToolTime {
                 total_ms: times.iter().fold(0, |total, time| total.saturating_add(*time)),
                 p50_ms,
                 p95_ms,
-                exactly_timed_calls,
+                exactly_timed_calls: exact_times.len() as u64,
+                exact_p50_ms: percentile(&exact_times, 50),
+                exact_p95_ms: percentile(&exact_times, 95),
             });
         totals
     }
@@ -149,6 +154,9 @@ pub struct ToolTime {
     /// How many of the calls have an exact start. The time of any other may include waiting for permission or for
     /// earlier calls.
     pub exactly_timed_calls: u64,
+    /// Of the calls with an exact start alone, or `None` if there is none, as is `exact_p95_ms`.
+    pub exact_p50_ms: Option<u64>,
+    pub exact_p95_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +180,39 @@ mod tests {
             );
         }
         assert_eq!(percentile(&[], 50), None);
+    }
+
+    #[test]
+    fn exactly_timed_calls_have_percentiles_of_their_own() {
+        let call = |seconds: i64, has_exact_start| ToolCallDetail {
+            id: String::new(),
+            tool: "Shell".to_owned(),
+            descriptor: None,
+            started_at: 0,
+            has_exact_start,
+            ended_at: Some(seconds * 1000),
+            outcome: Some(Outcome::Succeeded),
+            input_bytes: None,
+            result_bytes: None,
+        };
+        let calls = [
+            call(9, false),
+            call(1, true),
+            call(8, false),
+            call(3, true),
+            call(2, true),
+        ];
+        let time = ToolTotals::of(&calls).time.unwrap();
+
+        assert_eq!((time.p50_ms, time.p95_ms), (3_000, 9_000));
+        assert_eq!(time.exactly_timed_calls, 3);
+        assert_eq!((time.exact_p50_ms, time.exact_p95_ms), (Some(2_000), Some(3_000)));
+
+        let time = ToolTotals::of(&calls[..1]).time.unwrap();
+        assert_eq!(
+            (time.exactly_timed_calls, time.exact_p50_ms, time.exact_p95_ms),
+            (0, None, None)
+        );
     }
 
     #[test]

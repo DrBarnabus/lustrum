@@ -529,6 +529,8 @@ fn expected_tools() -> [ToolRow; 2] {
                     p50_ms: minutes(1),
                     p95_ms: minutes(14),
                     exactly_timed_calls: 2,
+                    exact_p50_ms: Some(minutes(1)),
+                    exact_p95_ms: Some(minutes(14)),
                 }),
                 results: Some(ResultSizes {
                     total_bytes: 5_300,
@@ -547,6 +549,8 @@ fn expected_tools() -> [ToolRow; 2] {
                     p50_ms: minutes(3),
                     p95_ms: minutes(6),
                     exactly_timed_calls: 0,
+                    exact_p50_ms: None,
+                    exact_p95_ms: None,
                 }),
                 ..ToolTotals::ZERO
             },

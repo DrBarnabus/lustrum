@@ -23,6 +23,8 @@ const TOTALS: &str = "count(*) AS calls,
     count(*) FILTER (WHERE outcome = 'denied'),
     sum(elapsed_ms), quantile_disc(elapsed_ms, 0.5), quantile_disc(elapsed_ms, 0.95),
     count(elapsed_ms) FILTER (WHERE has_exact_start),
+    quantile_disc(elapsed_ms, 0.5) FILTER (WHERE has_exact_start),
+    quantile_disc(elapsed_ms, 0.95) FILTER (WHERE has_exact_start),
     sum(result_bytes) FILTER (WHERE has_run), max(result_bytes) FILTER (WHERE has_run)";
 
 rows! {
@@ -163,13 +165,15 @@ fn totals(row: &Row<'_>, first: usize) -> duckdb::Result<ToolTotals> {
             p50_ms: row.get(first + 5)?,
             p95_ms: row.get(first + 6)?,
             exactly_timed_calls: row.get(first + 7)?,
+            exact_p50_ms: row.get(first + 8)?,
+            exact_p95_ms: row.get(first + 9)?,
         }),
         None => None,
     };
-    let results = match row.get(first + 8)? {
+    let results = match row.get(first + 10)? {
         Some(total_bytes) => Some(ResultSizes {
             total_bytes,
-            largest_bytes: row.get(first + 9)?,
+            largest_bytes: row.get(first + 11)?,
         }),
         None => None,
     };

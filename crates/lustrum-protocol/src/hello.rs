@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// From the first release on, it goes up with every change to the examples in `examples.jsonl`.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// The first message in both directions.
 ///
