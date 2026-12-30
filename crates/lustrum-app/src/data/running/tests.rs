@@ -65,6 +65,11 @@ fn is_dimmed(data: &Data, cx: &TestAppContext) -> bool {
     data.running.read_with(cx, |running, _| running.is_dimmed())
 }
 
+fn is_recent(data: &Data, cx: &TestAppContext) -> bool {
+    data.running
+        .read_with(cx, |running, _| running.recent_picture().is_some())
+}
+
 fn show_window(data: &Data, is_visible: bool, cx: &mut TestAppContext) {
     data.shown
         .update(cx, |shown, cx| shown.set_window_visible(is_visible, cx));
@@ -150,6 +155,7 @@ fn a_picture_from_before_is_dimmed_if_no_other_comes(cx: &mut TestAppContext) {
     assert!(!is_dimmed(&data, cx));
     pass(Duration::from_millis(1), cx);
     assert!(is_dimmed(&data, cx));
+    assert!(!is_recent(&data, cx));
     assert_eq!(running(&data, cx).unwrap(), ["pear"]);
 
     show_window(&data, false, cx);
@@ -174,6 +180,25 @@ fn sessions_are_followed_again_if_only_that_ends(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_picture_is_dimmed_no_later_if_following_ends_once_more(cx: &mut TestAppContext) {
+    let service = StandIn::default();
+    let data = connect(&service, cx);
+    let _line = follow(&data, cx);
+    service.tell_live(&runs("pear"));
+    cx.run_until_parked();
+
+    service.fall_silent();
+    service.end_live();
+    pass(Duration::from_millis(100), cx);
+    assert_eq!(service.followers_of_live(), 1);
+    service.end_live();
+    pass(Duration::from_millis(99), cx);
+    assert!(!is_dimmed(&data, cx));
+    pass(Duration::from_millis(1), cx);
+    assert!(is_dimmed(&data, cx));
+}
+
+#[gpui_kit::test]
 fn without_the_service_the_last_picture_stays_and_its_time_stands_still(cx: &mut TestAppContext) {
     let service = StandIn::default();
     let clock = SetClock::at(NOON);
@@ -188,13 +213,20 @@ fn without_the_service_the_last_picture_stays_and_its_time_stands_still(cx: &mut
     cx.run_until_parked();
 
     let now = |cx: &TestAppContext| data.running.read_with(cx, |running, _| running.now());
+    let is_followed = |cx: &TestAppContext| data.running.read_with(cx, |running, _| running.is_followed());
     let noon = now(cx);
     clock.advance(Duration::from_secs(1));
     assert_eq!(now(cx), noon + 1000);
+    assert!(is_followed(cx) && is_recent(&data, cx));
 
     service.go_away();
     cx.run_until_parked();
+    assert!(!is_followed(cx) && !is_recent(&data, cx));
     clock.advance(Duration::from_mins(1));
+    for is_visible in [false, true] {
+        show_window(&data, is_visible, cx);
+        assert_eq!(now(cx), noon + 1000, "nothing newer has come");
+    }
     pass(Duration::from_millis(200), cx);
     assert_eq!(running(&data, cx).unwrap(), ["pear"]);
     assert!(is_dimmed(&data, cx));
@@ -206,6 +238,7 @@ fn without_the_service_the_last_picture_stays_and_its_time_stands_still(cx: &mut
     assert_eq!(service.followers_of_live(), 1);
     assert_eq!(running(&data, cx).unwrap(), NOBODY);
     assert!(!is_dimmed(&data, cx));
+    assert!(is_followed(cx) && is_recent(&data, cx));
     assert_eq!(now(cx), noon + 61_000);
 }
 
