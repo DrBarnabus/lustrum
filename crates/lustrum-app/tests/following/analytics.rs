@@ -6,7 +6,7 @@ use std::{
 };
 
 use futures_lite::{StreamExt, stream};
-use jiff::ZonedDateTime;
+use jiff::{ZonedDateTime, tz::TimeZone};
 use lustrum_app::data::{Answering, Link, Surroundings, Told};
 use lustrum_model::{
     Batch, Filter, FirstOf, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, Overview, OverviewRequest, Price,
@@ -80,14 +80,22 @@ impl Analytics {
     }
 
     pub fn surroundings(&self) -> Surroundings {
+        self.surroundings_in("Europe/London")
+    }
+
+    /// The same present moment, on the clock of another zone.
+    pub fn surroundings_in(&self, zone: &str) -> Surroundings {
         let analytics = self.clone();
+        let noon = NOON.parse::<ZonedDateTime>().unwrap();
+        let noon = noon.with_time_zone(TimeZone::get(zone).unwrap());
+        let instant = noon.timestamp();
         Surroundings {
             connector: Arc::new(move || {
                 let link: Arc<dyn Link> = Arc::new(analytics.clone());
                 Box::pin(future::ready(Ok(link)))
             }),
-            clock: Arc::new(|| NOON.parse().unwrap()),
-            instant: Arc::new(|| NOON.parse().unwrap()),
+            clock: Arc::new(move || noon.clone()),
+            instant: Arc::new(move || instant),
             state_folder: Arc::new(|| None),
         }
     }

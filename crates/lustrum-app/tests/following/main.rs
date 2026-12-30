@@ -1,4 +1,5 @@
-//! Any number on the Overview can be followed to a tool call behind it, by mouse and by keyboard alone.
+//! Any number or mark of the Overview, Tools, Efficiency and Live can be followed to what is behind it, by mouse and by
+//! keyboard alone.
 //!
 //! The analytics are the real ones. What has to be behind each number is a condition on the made-up history, so that a
 //! filter which lets too much or too little through is noticed.
@@ -18,7 +19,9 @@ mod efficiency;
 #[path = "../../../lustrum-format/src/problems/healthy.rs"]
 mod healthy;
 mod history;
+mod live;
 mod records;
+mod service;
 mod tools;
 mod walk;
 
@@ -124,6 +127,16 @@ async fn efficiency_by_mouse(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn efficiency_by_keyboard(cx: &mut TestAppContext) {
     efficiency::follow(Hand::Keyboard, cx).await;
+}
+
+#[gpui_kit::test]
+async fn live_by_mouse(cx: &mut TestAppContext) {
+    live::follow(Hand::Mouse, cx).await;
+}
+
+#[gpui_kit::test]
+async fn live_by_keyboard(cx: &mut TestAppContext) {
+    live::follow(Hand::Keyboard, cx).await;
 }
 
 /// Notices a new headline number, a new table or chart, and a new field of the answer. It doesn't notice a new number in

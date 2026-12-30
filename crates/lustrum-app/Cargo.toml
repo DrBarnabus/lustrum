@@ -33,6 +33,7 @@ lustrum-version.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["driver", "test-support"] }
+lustrum-daemon.workspace = true
 lustrum-query.workspace = true
 lustrum-store.workspace = true
 proptest = { workspace = true, features = ["std"] }

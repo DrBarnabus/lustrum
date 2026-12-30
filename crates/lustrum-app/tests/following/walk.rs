@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui_kit::{Pixels, TestAppContext, point, px};
+use gpui_kit::{TestAppContext, point, px};
 use lustrum_app::data::Chosen;
 use lustrum_format::{count, counted, duration, exact_count, money, percentage};
 use lustrum_model::{DateRange, Filter, SessionPage, StackBy};
@@ -13,9 +13,6 @@ use crate::{
     cases::{BUSY, COST, Case, End, From, Number, WAITING},
     history::{Said, history},
 };
-
-/// Of the ring around a mark.
-const BELOW_MARK: Pixels = px(4.);
 
 pub struct Walk {
     pub app: App,
@@ -81,7 +78,7 @@ impl Walk {
         let history = history();
         let analytics = Analytics::over(&history, WAITING, BUSY);
         Self {
-            app: App::open(&analytics, hand, cx).await,
+            app: App::open(analytics.surroundings(), hand, cx).await,
             analytics,
             history,
             stack_by: StackBy::Model,
@@ -167,18 +164,12 @@ impl Walk {
     /// The names and places of marks are only told while the keyboard is on them, so the mouse needs it to find them.
     fn follow_mark(&mut self, from: From, chart: &str, key: &str, start: &str) -> String {
         let mark = self.app.go_to_mark(chart, key, start);
-        match self.app.hand {
-            Hand::Keyboard => self.app.enter(),
-            Hand::Mouse => {
-                let ring = mark.bounds();
-                let y = match from {
-                    // Its parts are in front of it.
-                    From::Mark(COST, ..) => ring.top() - px(1.),
-                    // The lowest are thinner than their rings, but always end where their rings do.
-                    _ => ring.bottom() - BELOW_MARK - px(1.),
-                };
-                self.app.click_at(point(ring.center().x, y));
-            }
+        // Its parts are in front of it.
+        if matches!((self.app.hand, from), (Hand::Mouse, From::Mark(COST, ..))) {
+            let ring = mark.bounds();
+            self.app.click_at(point(ring.center().x, ring.top() - px(1.)));
+        } else {
+            self.app.activate_mark(&mark, true);
         }
         name(&mark)
     }

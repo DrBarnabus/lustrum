@@ -235,26 +235,33 @@ pub fn source() -> Source {
     }
 }
 
-pub fn prices(history: &[Said]) -> Vec<Price> {
-    let mut models: Vec<_> = history.iter().filter(|said| said.has_price()).collect();
-    models.sort_by_key(|said| &said.model);
-    models.dedup_by_key(|said| &said.model);
-    let price = |said: &Said| Price {
-        model: said.model.clone().unwrap(),
+pub fn price(model: &str, rates: TokenRates) -> Price {
+    Price {
+        model: model.to_owned(),
         starts_at: 0,
-        rates: TokenRates {
-            input: CENT * MILLION,
-            output: 0,
-            cache_read: Some(0),
-            cache_write_5m: None,
-            cache_write_1h: None,
-        },
+        rates,
         long_context: None,
         web_search_nanodollars: None,
         speed_multipliers: Default::default(),
         inference_region_multipliers: Default::default(),
+    }
+}
+
+pub fn prices(history: &[Said]) -> Vec<Price> {
+    let mut models: Vec<_> = history.iter().filter(|said| said.has_price()).collect();
+    models.sort_by_key(|said| &said.model);
+    models.dedup_by_key(|said| &said.model);
+    let rates = TokenRates {
+        input: CENT * MILLION,
+        output: 0,
+        cache_read: Some(0),
+        cache_write_5m: None,
+        cache_write_1h: None,
     };
-    models.into_iter().map(price).collect()
+    models
+        .into_iter()
+        .map(|said| price(said.model.as_deref().unwrap(), rates))
+        .collect()
 }
 
 /// What a collector makes of the transcripts of each session.
@@ -265,32 +272,100 @@ pub fn batches(history: &[Said]) -> Vec<Batch> {
         .collect()
 }
 
+/// Of a session of its own, with one turn that began with it.
+pub fn batch_of(session: &str, project: Option<Project>, messages: u64, [first, last]: [i64; 2]) -> Batch {
+    Batch {
+        source: SOURCE.to_owned(),
+        item: session.to_owned(),
+        parser_version: 1,
+        checkpoint: vec![1],
+        sessions: vec![Session {
+            id: session.to_owned(),
+            holds_main_thread: true,
+            last_position: messages,
+            first_event_at: Some(first),
+            last_event_at: Some(last),
+            project,
+            guessed_project: None,
+            start_directory: None,
+            entrypoint: Some("cli".to_owned()),
+            title: Some(session.to_owned()),
+            client_version: Some("2.1.354".to_owned()),
+        }],
+        turns: vec![Turn {
+            thread: ThreadKey {
+                session: session.to_owned(),
+                thread: ThreadId::Main,
+            },
+            id: turn_of(session),
+            started_at: Some(first),
+            started_by: None,
+        }],
+        ..Batch::default()
+    }
+}
+
+fn turn_of(session: &str) -> String {
+    format!("{session}-turn")
+}
+
+pub fn location(directory: String, branch: Option<String>) -> Location {
+    Location {
+        host: None,
+        directory,
+        branch,
+        worktree: None,
+        guessed_worktree: None,
+    }
+}
+
+/// A message of a session, with its one model call and the tool calls that it made.
+pub fn message_of(
+    thread: ThreadKey,
+    position: u64,
+    at: i64,
+    location: Location,
+    model: Option<String>,
+    tokens: Tokens,
+    tool_calls: Vec<ToolCall>,
+) -> Message {
+    Message {
+        id: format!("{}-{position}", thread.session),
+        positions: Positions {
+            first: position,
+            last: position,
+        },
+        occurred_at: at,
+        ended_at: at + 10 * SECOND,
+        turn: (thread.thread == ThreadId::Main).then(|| turn_of(&thread.session)),
+        thread,
+        location: Some(location),
+        stop_reason: None,
+        skill: None,
+        effort: None,
+        context_tokens: Some(tokens.input + tokens.cache_read + tokens.cache_write_5m),
+        model_calls: vec![ModelCall {
+            kind: ModelCallKind::Message,
+            model,
+            speed: None,
+            inference_region: None,
+            web_searches: 0,
+            tokens,
+        }],
+        tool_calls,
+    }
+}
+
 fn batch(said: &[Said]) -> Batch {
     let first = &said[0];
-    let turn = format!("{}-turn", first.session);
     let subagents = said.iter().filter(|said| said.subagent.is_some());
     let last_event_at = said
         .iter()
         .map(|said| said.call.as_ref().map_or(said.at, |call| call.ended_at));
     let calls = said.iter().filter_map(|said| said.call.as_ref());
+    let span = [first.at, last_event_at.max().unwrap()];
+    let project = first.project.as_deref().map(project);
     Batch {
-        source: SOURCE.to_owned(),
-        item: first.session.clone(),
-        parser_version: 1,
-        checkpoint: vec![1],
-        sessions: vec![Session {
-            id: first.session.clone(),
-            holds_main_thread: true,
-            last_position: said.len() as u64,
-            first_event_at: Some(first.at),
-            last_event_at: last_event_at.max(),
-            project: first.project.as_deref().map(project),
-            guessed_project: None,
-            start_directory: None,
-            entrypoint: Some("cli".to_owned()),
-            title: Some(first.session.clone()),
-            client_version: Some("2.1.354".to_owned()),
-        }],
         threads: subagents
             .map(|said| Thread {
                 key: said.thread(),
@@ -302,20 +377,7 @@ fn batch(said: &[Said]) -> Batch {
                 spawning_tool_call: None,
             })
             .collect(),
-        turns: vec![Turn {
-            thread: ThreadKey {
-                session: first.session.clone(),
-                thread: ThreadId::Main,
-            },
-            id: turn.clone(),
-            started_at: Some(first.at),
-            started_by: None,
-        }],
-        messages: said
-            .iter()
-            .zip(0..)
-            .map(|(said, at)| message(said, at, &turn))
-            .collect(),
+        messages: said.iter().zip(0..).map(|(said, at)| message(said, at)).collect(),
         tool_starts: calls
             .clone()
             .map(|call| ToolStart {
@@ -331,50 +393,31 @@ fn batch(said: &[Said]) -> Batch {
                 result_bytes: Some(2_000),
             })
             .collect(),
-        ..Batch::default()
+        ..batch_of(&first.session, project, said.len() as u64, span)
     }
 }
 
-fn message(said: &Said, position: u64, turn: &str) -> Message {
+fn message(said: &Said, position: u64) -> Message {
     let directory = said
         .project
         .as_deref()
         .map_or("/tmp".to_owned(), |name| project(name).root_path);
-    Message {
-        id: format!("{}-{position}", said.session),
-        thread: said.thread(),
-        positions: Positions {
-            first: position,
-            last: position,
-        },
-        occurred_at: said.at,
-        ended_at: said.at + 10 * SECOND,
-        turn: said.subagent.is_none().then(|| turn.to_owned()),
-        location: Some(Location {
-            host: None,
-            directory,
-            branch: said.branch.clone(),
-            worktree: None,
-            guessed_worktree: None,
-        }),
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: Some(said.tokens()),
-        model_calls: vec![ModelCall {
-            kind: ModelCallKind::Message,
-            model: said.model.clone(),
-            speed: None,
-            inference_region: None,
-            web_searches: 0,
-            tokens: Tokens {
-                input: said.input,
-                cache_read: said.cache_read,
-                ..Tokens::default()
-            },
-        }],
-        tool_calls: said.call.iter().map(|call| tool_call(call, position)).collect(),
-    }
+    let tokens = Tokens {
+        input: said.input,
+        cache_read: said.cache_read,
+        ..Tokens::default()
+    };
+    let calls = said.call.iter().map(|call| tool_call(call, position)).collect();
+    let (branch, model) = (said.branch.clone(), said.model.clone());
+    message_of(
+        said.thread(),
+        position,
+        said.at,
+        location(directory, branch),
+        model,
+        tokens,
+        calls,
+    )
 }
 
 fn tool_call(call: &Call, position: u64) -> ToolCall {

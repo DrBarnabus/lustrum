@@ -8,10 +8,12 @@ use gpui_kit::TestAppContext;
 
 use crate::{
     analytics::Analytics,
-    app::{App, Hand},
+    app::{App, Hand, has_part},
     records::{self, Call, Made, Msg, SECOND, call, said},
 };
 
+/// Not UTC, so that a day of the page and one of the records differ.
+const ZONE: &str = "Europe/Berlin";
 const DAYS: [(&str, &str); 3] = [
     ("2026-12-22", "Tuesday 22 December"),
     ("2026-12-23", "Wednesday 23 December"),
@@ -38,7 +40,7 @@ fn made() -> Vec<Made> {
         Made::new(
             "build",
             vec![
-                said("2026-12-22T09:00Z").calling(bash("cargo", 30, 4_000)),
+                said("2026-12-22T09:00Z").calling(bash("cargo", 120, 4_000)),
                 said("2026-12-22T09:05Z").calling(bash("cargo", 90, 6_000).outcome(failed).exact()),
                 said("2026-12-22T09:10Z").calling(bash("git", 5, 100)),
                 said("2026-12-22T09:15Z").calling(read(pear, 2, 1_000)),
@@ -47,10 +49,12 @@ fn made() -> Vec<Made> {
         Made::new(
             "tidy",
             vec![
-                said("2026-12-23T09:00Z").calling(bash("cargo", 50, 8_000).exact()),
+                said("2026-12-22T22:59:55Z").calling(bash("cargo", 50, 8_000).exact()),
                 said("2026-12-23T09:05Z").calling(bash("git", 1, 0).denied()),
-                said("2026-12-23T09:10Z").by("reviewer").calling(read(apple, 4, 3_000)),
-                said("2026-12-23T09:15Z").calling(call("Agent", ToolKind::Subagent, "reviewer", 70, 5_000)),
+                said("2026-12-23T09:10Z").calling(call("Agent", ToolKind::Subagent, "reviewer", 70, 5_000)),
+                said("2026-12-23T09:10:20Z")
+                    .by("reviewer")
+                    .calling(read(apple, 4, 3_000)),
                 said("2026-12-23T09:20Z").calling(mcp(40, 900)),
             ],
         ),
@@ -71,6 +75,7 @@ fn made() -> Vec<Made> {
 #[derive(Clone)]
 struct Of {
     session: &'static str,
+    session_began: i64,
     msg: Msg,
     call: Call,
 }
@@ -82,7 +87,9 @@ impl Of {
 
     fn clock(&self, at: i64, pattern: &str) -> String {
         let at = jiff::Timestamp::from_millisecond(at).unwrap();
-        at.to_zoned_datetime(TimeZone::UTC).strftime(pattern).to_string()
+        at.to_zoned_datetime(TimeZone::get(ZONE).unwrap())
+            .strftime(pattern)
+            .to_string()
     }
 
     fn milliseconds(&self) -> u64 {
@@ -93,8 +100,10 @@ impl Of {
         self.call.ended.map(|ended| ended.outcome)
     }
 
+    /// Of its result. A call that never ran has none, though the refusal of a denied one has a size.
     fn bytes(&self) -> u64 {
-        self.call.ended.and_then(|ended| ended.bytes).unwrap_or(0)
+        let ended = self.call.ended.filter(|_| self.has_run());
+        ended.and_then(|ended| ended.bytes).unwrap_or(0)
     }
 
     fn has_run(&self) -> bool {
@@ -161,13 +170,13 @@ const TOOLS: [Row; 5] = [
     Row {
         tool: "Bash",
         title: "Bash",
-        row: "Bash. Calls: 7. Failure rate: 33.3%. p50: 20.0s. p95: 1m 30s. Total time: 3m 25s. Results: 19 KB",
+        row: "Bash. Calls: 7. Failure rate: 33.3%. p50: 20.0s. p95: 2m 0s. Total time: 4m 55s. Results: 19 KB",
         totals: "7 calls, 2 failed, 1 denied",
         exact: "Of 2 calls that were timed exactly: p50 50.0s, p95 1m 30s",
         descriptors: &[
             (
                 "cargo",
-                "cargo. Calls: 4. Failure rate: 50.0%. p50: 30.0s. p95: 1m 30s. Total time: 3m 10s",
+                "cargo. Calls: 4. Failure rate: 50.0%. p50: 50.0s. p95: 2m 0s. Total time: 4m 40s",
                 "4 calls, 2 failed",
             ),
             (
@@ -232,6 +241,18 @@ const TOOLS: [Row; 5] = [
     },
 ];
 
+/// What the numbers of the page are read from.
+const NUMBERS: [&str; 8] = [
+    "by-tool",
+    "descriptors",
+    "totals",
+    "exact-times",
+    "calls",
+    "listed-calls",
+    "calls-over-time",
+    "trend-of",
+];
+
 struct Visit {
     app: App,
     made: Vec<Made>,
@@ -241,7 +262,7 @@ impl Visit {
     async fn begin(hand: Hand, cx: &mut TestAppContext) -> Self {
         let made = made();
         let analytics = Analytics::of(&records::prices(), records::batches(&made), Vec::new());
-        let mut app = App::open(&analytics, hand, cx).await;
+        let mut app = App::open(analytics.surroundings_in(ZONE), hand, cx).await;
         app.make_room();
         app.go_to("Tools");
         Self { app, made }
@@ -253,6 +274,7 @@ impl Visit {
                 let call = msg.call.clone()?;
                 Some(Of {
                     session: made.session,
+                    session_began: made.span()[0],
                     msg: msg.clone(),
                     call,
                 })
@@ -265,26 +287,38 @@ impl Visit {
         self.app.step = format!("Tools, {number}, {step}");
     }
 
-    /// The rows of the list, which have to be those calls, in that order. Returns their names.
-    fn check_list(&mut self, list: List, calls: &[Of]) -> Vec<String> {
+    /// The rows of the list, which have to be those calls, in that order. A list of a whole tool also says what each was
+    /// called with.
+    #[track_caller]
+    fn check_list(&mut self, list: List, calls: &[Of], is_of_whole_tool: bool) {
         self.app.switch_to("which-calls", list.name());
         let wanted = list.of(calls);
         let rows = self.app.names_in("calls", |name| name.contains(". Session: "));
         assert_eq!(rows.len(), wanted.len(), "{}: {rows:#?}", list.name());
         for (row, one) in rows.iter().zip(&wanted) {
             assert!(row.starts_with(&one.row()), "{row} isn't {}", one.row());
-            assert!(row.contains(&format!(". Session: {}", one.session)), "{row}");
+            assert!(has_part(row, &format!("Session: {}", one.session)), "{row}");
+            let thread = one.msg.subagent.unwrap_or("Main thread");
+            assert!(has_part(row, thread), "{thread} isn't in {row}");
+            if let Some(descriptor) = one.call.descriptor.filter(|_| is_of_whole_tool) {
+                let short = format!(": {}", descriptor.rsplit('/').next().unwrap());
+                assert!(
+                    row.split(". ").any(|part| part.ends_with(&short)),
+                    "{short} isn't in {row}"
+                );
+            }
             let part = match list {
                 List::Slowest | List::Failed => {
                     let mark = if one.call.exact { "" } else { "*" };
-                    format!(". Time: {}{mark}", duration(one.milliseconds()))
+                    format!("Time: {}{mark}", duration(one.milliseconds()))
                 }
-                List::Largest => format!(". Result: {}", size(one.bytes())),
-                List::Denied => String::new(),
+                List::Largest => format!("Result: {}", size(one.bytes())),
+                List::Denied => continue,
             };
-            assert!(row.contains(&part), "{part} isn't in {row}");
+            assert!(has_part(row, &part), "{part} isn't in {row}");
         }
-        rows
+        let counted = (!rows.is_empty()).then(|| counted(rows.len() as u64, "call"));
+        assert_eq!(self.app.says_if_there("listed-calls"), counted, "{}", list.name());
     }
 
     /// From a row of the list to the call in its session, and back to the row.
@@ -296,20 +330,27 @@ impl Visit {
         assert_eq!(self.app.says("title"), one.session, "{row}");
         let selected = self.app.says("selected");
         let title = match one.call.descriptor {
-            Some(descriptor) => format!("{}, {descriptor}. ", one.call.tool),
+            Some(descriptor) => format!("{}, {}. ", one.call.tool, descriptor),
             None => format!("{}. ", one.call.tool),
         };
         assert!(selected.starts_with(&title), "{title} isn't in {selected}");
         let thread = one.msg.subagent.unwrap_or("Main thread");
-        let started = one.clock(one.started(), "%H:%M:%S");
+        let day = |at| one.clock(at, "%F");
+        let pattern = if day(one.started()) == day(one.session_began) {
+            "%H:%M:%S"
+        } else {
+            "%-d %b %H:%M:%S"
+        };
+        let started = one.clock(one.started(), pattern);
         let took = match one.outcome() {
             Some(Outcome::Denied) => "Never ran".to_owned(),
             _ if one.call.exact => duration(one.milliseconds()),
             _ => format!("{}, may include waiting", duration(one.milliseconds())),
         };
+        let exact = if one.call.exact { ", exact" } else { "" };
         let mut parts = vec![
-            format!("Thread: {thread}. "),
-            format!("Started: {started}"),
+            format!("Thread: {thread}"),
+            format!("Started: {started}{exact}"),
             format!("Took: {took}"),
         ];
         match one.outcome() {
@@ -318,21 +359,26 @@ impl Visit {
             _ => parts.push(format!("Result: {}", size(one.bytes()))),
         }
         for part in parts {
-            assert!(selected.contains(&part), "{part} isn't in {selected}");
+            assert!(has_part(&selected, &part), "{part} isn't in {selected}");
         }
         self.app.leave_session();
         assert_eq!(self.app.page(), "Tools", "{row}");
         assert_eq!(self.app.focused_name(), row, "the way back");
     }
 
-    /// Every list of those calls, and the way from the first of each to its session. Returns what the lists add up to.
+    /// Every list of those calls, and the way to their sessions from every row of the slowest and from the first and last
+    /// of the others. Returns what the lists add up to.
+    #[track_caller]
     fn check_lists(&mut self, number: &str, calls: &[Of]) -> Vec<Vec<Of>> {
         let lists = LISTS.map(|list| {
             self.step(number, list.name());
-            self.check_list(list, calls);
+            self.check_list(list, calls, true);
             let listed = list.of(calls);
-            if let Some(first) = listed.first() {
-                self.follow_call(first);
+            let last = listed.len().saturating_sub(1);
+            for (row, one) in listed.iter().enumerate() {
+                if list == List::Slowest || row == 0 || row == last {
+                    self.follow_call(one);
+                }
             }
             listed
         });
@@ -340,6 +386,7 @@ impl Visit {
     }
 
     /// The numbers of the row are what its lists add up to.
+    #[track_caller]
     fn check_sums(row: &str, calls: &[Of], lists: &[Vec<Of>]) {
         let [slowest, failed, denied, largest] = lists else {
             panic!("there are four lists");
@@ -350,19 +397,21 @@ impl Visit {
         let bytes = largest.iter().map(Of::bytes).sum();
         let rate = failed.len() as f64 / slowest.len() as f64;
         for part in [
-            format!(". Calls: {all}. "),
-            format!(". Failure rate: {}. ", percentage(Some(rate))),
-            format!(". Total time: {}", duration(time)),
-            format!(". Results: {}", size(bytes)),
+            format!("Calls: {all}"),
+            format!("Failure rate: {}", percentage(Some(rate))),
+            format!("Total time: {}", duration(time)),
+            format!("Results: {}", size(bytes)),
         ] {
-            assert!(row.contains(&part), "the lists don't add up to {part} in {row}");
+            assert!(has_part(row, &part), "the lists don't add up to {part} in {row}");
         }
     }
 
+    #[track_caller]
     fn table(&mut self) -> Vec<String> {
         self.app.names_in("by-tool", |name| name.contains(". Calls: "))
     }
 
+    #[track_caller]
     fn tool(&mut self, wanted: &Row) {
         self.step(wanted.title, "the row in the table");
         self.app.follow_row("by-tool", &format!("{}. ", wanted.title));
@@ -370,6 +419,7 @@ impl Visit {
         assert_eq!(self.app.says("exact-times"), wanted.exact);
         let calls = self.calls(wanted.tool);
         assert_eq!(wanted.totals.split(' ').next(), Some(calls.len().to_string().as_str()));
+        self.app.assert_numbers_are_read(&NUMBERS);
         let lists = self.check_lists(wanted.title, &calls);
         Self::check_sums(wanted.row, &calls, &lists);
 
@@ -381,6 +431,7 @@ impl Visit {
         }
     }
 
+    #[track_caller]
     fn descriptor(&mut self, tool: &Row, descriptor: &str, row: &str, totals: &str) {
         let number = format!("{} of {descriptor}", tool.title);
         self.step(&number, "the row of the descriptor");
@@ -400,11 +451,22 @@ impl Visit {
             .filter(|one| one.call.descriptor == Some(descriptor))
             .collect();
         assert!(totals.starts_with(&calls.len().to_string()), "{totals}");
-        let slowest = List::Slowest.of(&calls);
-        self.check_list(List::Slowest, &calls);
-        let time = slowest.iter().map(Of::milliseconds).sum();
+        for list in LISTS {
+            self.step(&number, list.name());
+            self.check_list(list, &calls, false);
+        }
+        let time = List::Slowest.of(&calls).iter().map(Of::milliseconds).sum();
         assert!(row.ends_with(&format!("Total time: {}", duration(time))), "{row}");
-        self.follow_call(&slowest[0]);
+        // Only these two share their tool with another, whose calls would be in the trend of the whole.
+        let mark = match descriptor {
+            "cargo" => Some("Tuesday 22 December, 2 calls, 1 failed"),
+            "git" => Some("Tuesday 29 December so far, 1 call"),
+            _ => None,
+        };
+        if let Some(mark) = mark {
+            self.step(&number, "a day of its trend");
+            self.app.go_to_mark_named("calls-over-time", "left", mark);
+        }
         self.step(&number, "the name of the tool leads back");
         self.app.activate("tool-name");
         assert_eq!(self.app.says("totals"), tool.totals);
@@ -425,7 +487,7 @@ impl Visit {
                 "p95-over-time",
                 "p95 time",
                 [
-                    "95% of 3 calls took at most 1m 30s",
+                    "95% of 3 calls took at most 2m 0s",
                     "1 call took 50.0s",
                     "95% of 2 calls took at most 20.0s",
                 ],
@@ -437,19 +499,21 @@ impl Visit {
             self.app.switch_to("trend-of", which);
             for ((date, day), words) in DAYS.into_iter().zip(words) {
                 self.step(&format!("Bash, {day}"), chart);
-                let mark = self.app.go_to_mark(chart, "left", &format!("{day}, {words}"));
+                let mark = self.app.go_to_mark_named(chart, "left", &format!("{day}, {words}"));
                 self.app.activate_mark(&mark, chart == "calls-over-time");
                 assert_eq!(self.app.page(), "Tools");
                 let calls = self.calls("Bash");
                 let calls: Vec<_> = calls
                     .into_iter()
-                    .filter(|one| one.clock(one.msg.at, "%F") == date)
+                    .filter(|one| one.clock(one.started(), "%F") == date)
                     .collect();
                 all += calls.len();
                 let totals = self.app.says("totals");
                 assert!(totals.starts_with(&counted(calls.len() as u64, "call")), "{totals}");
-                self.check_list(List::Slowest, &calls);
-                self.follow_call(&List::Slowest.of(&calls)[0]);
+                self.check_list(List::Slowest, &calls, true);
+                if chart == "calls-over-time" {
+                    self.follow_call(&List::Slowest.of(&calls)[0]);
+                }
                 self.app.change_filter(|chosen| *chosen = Default::default());
                 assert_eq!(self.app.says("totals"), bash.totals);
             }
@@ -464,6 +528,7 @@ pub async fn follow(hand: Hand, cx: &mut TestAppContext) {
     visit.step("the table", "its rows");
     let expected: Vec<_> = TOOLS.iter().map(|tool| tool.row).collect();
     assert_eq!(visit.table(), expected);
+    visit.app.assert_numbers_are_read(&NUMBERS);
     for tool in &TOOLS {
         visit.tool(tool);
     }

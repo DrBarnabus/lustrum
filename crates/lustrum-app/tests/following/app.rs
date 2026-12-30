@@ -1,15 +1,15 @@
 //! The app in a window that nobody sees, used as a person would, by mouse or by keyboard.
 
+use std::time::Duration;
+
 use gpui_kit::{
     ElementId, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
     test::{ElementSnapshot, TestQueryExt, TestWindowExt},
 };
 use lustrum_app::{
-    data::{Chosen, Data},
+    data::{Chosen, Data, Surroundings},
     init, window,
 };
-
-use crate::analytics::Analytics;
 
 /// Of the ring around a mark.
 const BELOW_MARK: Pixels = px(4.);
@@ -32,9 +32,9 @@ pub struct App {
 }
 
 impl App {
-    pub async fn open(analytics: &Analytics, hand: Hand, cx: &mut TestAppContext) -> Self {
+    pub async fn open(surroundings: Surroundings, hand: Hand, cx: &mut TestAppContext) -> Self {
         cx.update(init);
-        let data = cx.update(|cx| Data::new(analytics.surroundings(), cx));
+        let data = cx.update(|cx| Data::new(surroundings, cx));
         let opening = cx.update(|cx| window::open(window::options(cx), data.clone(), || {}, cx));
         let (window, _) = opening.await.unwrap();
         let mut app = Self {
@@ -54,6 +54,11 @@ impl App {
         self.cx.run_until_parked();
     }
 
+    pub fn make_window_low(&mut self) {
+        self.cx.simulate_resize(size(px(1920.), px(450.)));
+        self.cx.run_until_parked();
+    }
+
     /// Finds a page by its name with `Ctrl+K`, and opens it.
     #[track_caller]
     pub fn go_to(&mut self, page: &str) {
@@ -69,6 +74,19 @@ impl App {
             Hand::Keyboard => self.enter(),
         }
         assert_eq!(self.page(), page);
+    }
+
+    /// Lets this much time go by for the app.
+    pub fn pass(&mut self, time: Duration) {
+        self.cx.executor().advance_clock(time);
+        self.cx.run_until_parked();
+    }
+
+    /// The first of all elements whose name begins like this.
+    #[track_caller]
+    pub fn labelled(&mut self, start: &str) -> String {
+        let found = self.elements().iter().map(name).find(|name| name.starts_with(start));
+        found.unwrap_or_else(|| panic!("nothing begins with {start}"))
     }
 
     pub fn change_filter(&mut self, change: impl FnOnce(&mut Chosen)) {
@@ -103,6 +121,7 @@ impl App {
     }
 
     /// Those in what has this ID.
+    #[track_caller]
     pub fn elements_in(&mut self, id: &str) -> Vec<ElementSnapshot> {
         let id = ElementId::from(id.to_owned());
         let is_in = |element: &ElementSnapshot| element.path().split_last().is_some_and(|(_, path)| path.contains(&id));
@@ -131,6 +150,7 @@ impl App {
     }
 
     /// Those in what has this ID that are wanted, from the top.
+    #[track_caller]
     pub fn names_in(&mut self, id: &str, is_wanted: impl Fn(&str) -> bool) -> Vec<String> {
         let mut found: Vec<_> = self.elements_in(id);
         found.retain(|element| is_wanted(&name(element)));
@@ -138,9 +158,41 @@ impl App {
         found.iter().map(name).collect()
     }
 
+    /// Nothing while what has this ID isn't there.
+    #[track_caller]
+    pub fn says_if_there(&mut self, id: &str) -> Option<String> {
+        let id = ElementId::from(id.to_owned());
+        let found = self
+            .elements()
+            .into_iter()
+            .find(|element| element.path().last() == Some(&id));
+        found.as_ref().map(name)
+    }
+
     #[track_caller]
     pub fn says(&mut self, id: &str) -> String {
-        name(&self.find(id))
+        let said = self.says_if_there(id);
+        said.unwrap_or_else(|| panic!("nothing has the ID {id}"))
+    }
+
+    /// Every element of the page whose name has a digit in it is in what has one of these IDs, which are read.
+    #[track_caller]
+    pub fn assert_numbers_are_read(&mut self, read: &[&str]) {
+        let filter_bar = ElementId::from("filter-bar");
+        let read: Vec<_> = read.iter().map(|id| ElementId::from((*id).to_owned())).collect();
+        let numbers = self.elements_in("page").into_iter().filter(|element| {
+            name(element).contains(|letter: char| letter.is_ascii_digit()) && !element.path().contains(&filter_bar)
+        });
+        let (followed, forgotten): (Vec<_>, Vec<_>) =
+            numbers.partition(|element| read.iter().any(|id| element.path().contains(id)));
+        assert!(!followed.is_empty(), "{}: the page has no number", self.step);
+        let forgotten: Vec<_> = forgotten.iter().map(name).collect();
+        assert_eq!(
+            forgotten,
+            Vec::<String>::new(),
+            "{}: numbers that nothing reads",
+            self.step
+        );
     }
 
     pub fn focused_name(&mut self) -> String {
@@ -158,7 +210,7 @@ impl App {
 
     /// Into what has this ID.
     #[track_caller]
-    fn tab_into(&mut self, id: &str) {
+    pub fn tab_into(&mut self, id: &str) {
         let wanted = ElementId::from(id.to_owned());
         let mut reached = Vec::new();
         for _ in 0..40 {
@@ -199,7 +251,8 @@ impl App {
     }
 
     /// Of a chart, to which the names of its marks are only told while it has the focus.
-    fn mark(&mut self, chart: &str) -> ElementSnapshot {
+    #[track_caller]
+    pub fn mark(&mut self, chart: &str) -> ElementSnapshot {
         self.elements_in(chart).remove(0)
     }
 
@@ -227,6 +280,12 @@ impl App {
         self.press("end");
         self.press_until_that(key, |app| name(&app.mark(chart)), is_wanted, wanted);
         self.mark(chart)
+    }
+
+    /// Goes to the mark of exactly this name.
+    #[track_caller]
+    pub fn go_to_mark_named(&mut self, chart: &str, key: &str, wanted: &str) -> ElementSnapshot {
+        self.go_to_mark_that(chart, key, |name| name == wanted, wanted)
     }
 
     /// Selects a call in the lane of the main thread, or in the first of a subagent.
@@ -370,6 +429,7 @@ impl App {
     }
 
     /// The name of what has the focus, or of the selected row where all rows have the focus together.
+    #[track_caller]
     pub fn current_in(&mut self, group: &str) -> String {
         let id = ElementId::from(group.to_owned());
         let focused = self.focused().filter(|focused| focused.path().last() != Some(&id));
@@ -378,6 +438,7 @@ impl App {
         focused.or_else(selected).as_ref().map(name).unwrap_or_default()
     }
 
+    #[track_caller]
     pub fn page(&mut self) -> String {
         name(&self.find("page"))
     }
@@ -400,6 +461,11 @@ impl Drop for App {
             }
         }
     }
+}
+
+/// Whether one of the sentences of a name is exactly this.
+pub fn has_part(name: &str, part: &str) -> bool {
+    name.split(". ").any(|sentence| sentence.trim_end_matches('.') == part)
 }
 
 pub fn name(element: &ElementSnapshot) -> String {

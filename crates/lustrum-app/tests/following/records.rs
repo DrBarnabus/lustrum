@@ -1,11 +1,11 @@
 //! Made-up sessions for the pages that need more than the history of the Overview can hold, record by record.
 
 use lustrum_model::{
-    Batch, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, Session, Thread,
-    ThreadId, ThreadKey, Timestamp, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn,
+    Batch, Compaction, Message, Outcome, Price, Thread, ThreadId, ThreadKey, Timestamp, TokenRates, Tokens, Tool,
+    ToolCall, ToolKind, ToolResult, ToolStart,
 };
 
-use crate::history::{project, source};
+use crate::history::{batch_of, location, message_of, price, project};
 
 pub const PRICED: &str = "model-2";
 pub const UNPRICED: &str = "model-new";
@@ -24,6 +24,8 @@ pub struct Msg {
     pub model: &'static str,
     pub input: u64,
     pub cache_read: u64,
+    /// For five minutes.
+    pub cache_write: u64,
     pub call: Option<Call>,
 }
 
@@ -66,6 +68,7 @@ pub fn said(time: &str) -> Msg {
         model: PRICED,
         input: 100,
         cache_read: 900,
+        cache_write: 0,
         call: None,
     }
 }
@@ -73,6 +76,11 @@ pub fn said(time: &str) -> Msg {
 impl Msg {
     pub fn tokens(mut self, input: u64, cache_read: u64) -> Self {
         (self.input, self.cache_read) = (input, cache_read);
+        self
+    }
+
+    pub fn writing(mut self, tokens: u64) -> Self {
+        self.cache_write = tokens;
         self
     }
 
@@ -115,11 +123,11 @@ impl Call {
         self
     }
 
-    /// A denied call never ran, so it has no result to speak of.
+    /// A denied call never ran. The size that is stored is that of the refusal.
     pub fn denied(mut self) -> Self {
         if let Some(ended) = &mut self.ended {
             ended.outcome = Outcome::Denied;
-            ended.bytes = None;
+            ended.bytes = Some(2_000);
         }
         self
     }
@@ -159,7 +167,6 @@ impl Made {
     }
 
     fn batch(&self) -> Batch {
-        let turn = format!("{}-turn", self.session);
         let calls = || {
             self.messages.iter().zip(0..).filter_map(|(msg, position)| {
                 let call = msg.call.as_ref()?;
@@ -170,25 +177,7 @@ impl Made {
         let mut subagents: Vec<_> = subagents.collect();
         subagents.sort_unstable();
         subagents.dedup();
-        let [start, end] = self.span();
         Batch {
-            source: source().name,
-            item: self.session.to_owned(),
-            parser_version: 1,
-            checkpoint: vec![1],
-            sessions: vec![Session {
-                id: self.session.to_owned(),
-                holds_main_thread: true,
-                last_position: self.messages.len() as u64,
-                first_event_at: Some(start),
-                last_event_at: Some(end),
-                project: Some(project("orchard")),
-                guessed_project: None,
-                start_directory: None,
-                entrypoint: Some("cli".to_owned()),
-                title: Some(self.session.to_owned()),
-                client_version: Some("2.1.354".to_owned()),
-            }],
             threads: subagents
                 .into_iter()
                 .map(|kind| Thread {
@@ -198,20 +187,16 @@ impl Made {
                     effort: None,
                     depth: Some(1),
                     parent: Some(ThreadId::Main),
-                    spawning_tool_call: None,
+                    spawning_tool_call: calls()
+                        .find(|(_, call, _)| call.kind == ToolKind::Subagent && call.descriptor == Some(kind))
+                        .map(|(_, _, id)| id),
                 })
                 .collect(),
-            turns: vec![Turn {
-                thread: self.thread(None),
-                id: turn.clone(),
-                started_at: Some(start),
-                started_by: None,
-            }],
             messages: self
                 .messages
                 .iter()
                 .zip(0..)
-                .map(|(msg, position)| self.message(msg, position, &turn))
+                .map(|(msg, position)| self.message(msg, position))
                 .collect(),
             tool_starts: calls()
                 .filter(|(_, call, _)| call.exact)
@@ -241,11 +226,16 @@ impl Made {
                     duration_ms: None,
                 })
                 .collect(),
-            ..Batch::default()
+            ..batch_of(
+                self.session,
+                Some(project("orchard")),
+                self.messages.len() as u64,
+                self.span(),
+            )
         }
     }
 
-    fn message(&self, msg: &Msg, position: u64, turn: &str) -> Message {
+    fn message(&self, msg: &Msg, position: u64) -> Message {
         let tool_call = msg.call.as_ref().map(|call| ToolCall {
             id: call_id(self.session, position),
             position,
@@ -258,41 +248,21 @@ impl Made {
             descriptor: call.descriptor.map(str::to_owned),
             input_bytes: Some(80),
         });
-        Message {
-            id: format!("{}-{position}", self.session),
-            thread: self.thread(msg.subagent),
-            positions: Positions {
-                first: position,
-                last: position,
-            },
-            occurred_at: msg.at,
-            ended_at: msg.at + 10 * SECOND,
-            turn: msg.subagent.is_none().then(|| turn.to_owned()),
-            location: Some(Location {
-                host: None,
-                directory: project("orchard").root_path,
-                branch: Some("main".to_owned()),
-                worktree: None,
-                guessed_worktree: None,
-            }),
-            stop_reason: None,
-            skill: None,
-            effort: None,
-            context_tokens: Some(msg.input + msg.cache_read),
-            model_calls: vec![ModelCall {
-                kind: ModelCallKind::Message,
-                model: Some(msg.model.to_owned()),
-                speed: None,
-                inference_region: None,
-                web_searches: 0,
-                tokens: Tokens {
-                    input: msg.input,
-                    cache_read: msg.cache_read,
-                    ..Tokens::default()
-                },
-            }],
-            tool_calls: tool_call.into_iter().collect(),
-        }
+        let tokens = Tokens {
+            input: msg.input,
+            cache_read: msg.cache_read,
+            cache_write_5m: msg.cache_write,
+            ..Tokens::default()
+        };
+        message_of(
+            self.thread(msg.subagent),
+            position,
+            msg.at,
+            location(project("orchard").root_path, Some("main".to_owned())),
+            Some(msg.model.to_owned()),
+            tokens,
+            tool_call.into_iter().collect(),
+        )
     }
 }
 
@@ -310,19 +280,12 @@ pub fn batches(made: &[Made]) -> Vec<Batch> {
 
 /// A dollar for a million tokens of input, and a tenth of that for one that was read from the cache.
 pub fn prices() -> Vec<Price> {
-    vec![Price {
-        model: PRICED.to_owned(),
-        starts_at: 0,
-        rates: TokenRates {
-            input: 1_000_000_000,
-            output: 0,
-            cache_read: Some(100_000_000),
-            cache_write_5m: None,
-            cache_write_1h: None,
-        },
-        long_context: None,
-        web_search_nanodollars: None,
-        speed_multipliers: Default::default(),
-        inference_region_multipliers: Default::default(),
-    }]
+    let rates = TokenRates {
+        input: 1_000_000_000,
+        output: 0,
+        cache_read: Some(100_000_000),
+        cache_write_5m: Some(1_250_000_000),
+        cache_write_1h: None,
+    };
+    vec![price(PRICED, rates)]
 }
