@@ -146,6 +146,17 @@ fn move_out_of(closed: &[Option<&FocusHandle>], step: fn(&mut Window, &mut App),
     }
 }
 
+/// Of whatever lies over a page.
+pub(super) fn shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: rgba(0x16181d29).into(),
+        offset: point(px(0.), px(6.)),
+        blur_radius: px(20.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
 pub fn floating(cx: &App) -> gpui_kit::Div {
     let colours = cx.colours();
     div()
@@ -154,13 +165,7 @@ pub fn floating(cx: &App) -> gpui_kit::Div {
         .border_1()
         .border_color(colours.hairline)
         .rounded(px(8.))
-        .shadow(vec![BoxShadow {
-            color: rgba(0x16181d29).into(),
-            offset: point(px(0.), px(6.)),
-            blur_radius: px(20.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(shadow())
         .text_color(colours.text)
         .body()
 }

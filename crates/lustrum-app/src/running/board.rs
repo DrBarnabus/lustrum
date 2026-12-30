@@ -41,10 +41,13 @@ impl State {
 pub struct Running {
     pub session: SessionKey,
     pub state: State,
+    /// The state that decides its place, which follows the other one up to five seconds later.
+    pub group: State,
     pub title: Option<String>,
     pub project: Option<Project>,
     pub call: Option<Call>,
     pub subagents: u64,
+    pub model: Option<String>,
     pub context_tokens: Option<u64>,
     pub cost: Option<Cost>,
 }
@@ -88,23 +91,22 @@ impl Board {
             }
             let call = main_call(session).filter(|_| has_calls);
             let call = call.and_then(|call| {
-                let seconds = now.div_euclid(SECOND) - call.started_at.div_euclid(SECOND);
                 let until_named = call.started_at.saturating_add(NAMED_AFTER).saturating_sub(now);
                 let is_named = until_named <= 0;
                 if !is_named {
                     look_after(until_named);
                 } else if state != State::Waiting {
                     // All durations change at once, when a second of the clock is over.
-                    look_after(SECOND - now.rem_euclid(SECOND));
+                    look_after(until_next_second(now));
                 }
                 is_named.then(|| Call {
                     name: short_name(call).into_owned(),
-                    seconds: (state != State::Waiting).then_some(seconds.unsigned_abs()),
+                    seconds: (state != State::Waiting).then(|| seconds_since(call.started_at, now)),
                 })
             });
             // Whatever began at an unknown time comes last.
             let order = (place.state, session.started_at.is_none(), session.started_at);
-            sessions.push((order, shown(session, state, call)));
+            sessions.push((order, shown(session, state, place.state, call)));
         }
         sessions.sort_by(|(one, first), (other, second)| (one, &first.session).cmp(&(other, &second.session)));
         let sessions = sessions.into_iter().map(|(_, session)| session).collect();
@@ -143,14 +145,27 @@ fn main_call(session: &LiveSession) -> Option<&ToolCallDetail> {
     main.open_call.as_ref()
 }
 
-fn shown(session: &LiveSession, state: State, call: Option<Call>) -> Running {
+/// All durations change at once, when a second of the clock is over. A clock that runs behind counts none.
+pub fn seconds_since(started_at: Timestamp, now: Timestamp) -> u64 {
+    let seconds = now.div_euclid(SECOND) - started_at.div_euclid(SECOND);
+    u64::try_from(seconds).unwrap_or(0)
+}
+
+/// In milliseconds.
+pub fn until_next_second(now: Timestamp) -> Timestamp {
+    SECOND - now.rem_euclid(SECOND)
+}
+
+fn shown(session: &LiveSession, state: State, group: State, call: Option<Call>) -> Running {
     Running {
         session: session.session.clone(),
         state,
+        group,
         title: session.title.clone(),
         project: session.project.clone(),
         call,
         subagents: session.active_subagents,
+        model: session.model.clone(),
         context_tokens: session.context_tokens,
         cost: session.cost,
     }
@@ -267,6 +282,7 @@ mod tests {
         let (sessions, next) = board.look(&with(Idle), START, true);
         assert_eq!((ids(&sessions), next), (vec!["a", "b"], ms(5000)));
         assert_eq!(sessions[0].state, State::Idle, "the state itself is said at once");
+        assert_eq!(sessions[0].group, State::Busy);
         let (sessions, next) = board.look(&with(Idle), START + 4000, true);
         assert_eq!((ids(&sessions), next), (vec!["a", "b"], ms(1000)));
 
@@ -275,6 +291,7 @@ mod tests {
         assert_eq!((ids(&sessions), next), (vec!["a", "b"], ms(5000)));
         let (sessions, next) = board.look(&with(Background), START + 9500, true);
         assert_eq!((ids(&sessions), next), (vec!["b", "a"], None));
+        assert_eq!(sessions[1].group, State::Background);
     }
 
     #[test]

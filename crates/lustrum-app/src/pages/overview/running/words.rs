@@ -203,10 +203,12 @@ mod tests {
                 id: title.to_owned(),
             },
             state,
+            group: state,
             title: Some(title.to_owned()),
             project: None,
             call: None,
             subagents,
+            model: None,
             context_tokens: None,
             cost: None,
         }

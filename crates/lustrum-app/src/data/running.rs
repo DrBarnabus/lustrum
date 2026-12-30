@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::rc::Rc;
+
 use futures_lite::StreamExt;
 use gpui_kit::{Context, Entity, EntityId, Subscription, Task};
 use lustrum_model::{LivePicture, LiveUpdate, Timestamp};
@@ -18,7 +20,7 @@ pub struct RunningSessions {
     connection: Entity<Connection>,
     shown: Entity<Shown>,
     instant: Instants,
-    picture: Option<LivePicture>,
+    picture: Option<Rc<LivePicture>>,
     /// Until when the picture is known to have been right, unless it still is.
     right_until: Option<Timestamp>,
     is_lost: bool,
@@ -74,12 +76,12 @@ impl RunningSessions {
     }
 
     /// `None` until it is known. After that, the last one stays, however long nothing newer comes.
-    pub fn picture(&self) -> Option<&LivePicture> {
+    pub fn picture(&self) -> Option<&Rc<LivePicture>> {
         self.picture.as_ref()
     }
 
     /// The picture, unless it is too old to say who is running now.
-    pub fn recent_picture(&self) -> Option<&LivePicture> {
+    pub fn recent_picture(&self) -> Option<&Rc<LivePicture>> {
         self.picture().filter(|_| !self.is_lost && !self.is_dimmed)
     }
 
@@ -88,7 +90,8 @@ impl RunningSessions {
         self.right_until.is_none()
     }
 
-    /// Whether nothing newer has come for so long that the picture has to look like an old one.
+    /// Whether nothing newer has come for so long that the picture has to look like an old one, or that nothing is known
+    /// has to be said.
     pub fn is_dimmed(&self) -> bool {
         self.is_dimmed
     }
@@ -167,7 +170,7 @@ impl RunningSessions {
         self.is_lost = false;
         self.is_dimmed = false;
         self.right_until = None;
-        let picture = self.picture.get_or_insert_default();
+        let picture = Rc::make_mut(self.picture.get_or_insert_default());
         if is_first {
             *picture = LivePicture::default();
             self.subscriptions_begun += 1;
@@ -188,7 +191,7 @@ impl RunningSessions {
     }
 
     fn dim_after_a_moment(&mut self, cx: &mut Context<Self>) {
-        if self.picture.is_none() || self.is_dimmed || self.dimming.is_some() {
+        if self.is_dimmed || self.dimming.is_some() {
             return;
         }
         let moment = cx.background_executor().timer(MOMENT);

@@ -3,7 +3,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Window, base, prelude::FluentBuilder, px, transparent_black,
 };
 
-use super::{ActiveColours, HoverText, Icon, TextStyles, focus_ring_around, size};
+use super::{ActiveColours, HoverText, Icon, TextStyles, drop_down::shadow, focus_ring_around_rounded, size};
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -21,6 +21,7 @@ pub struct Button {
     is_quiet: bool,
     is_prominent: bool,
     is_faint: bool,
+    is_floating: bool,
     focus: Option<FocusHandle>,
     is_disabled: bool,
     on_click: OnClick,
@@ -45,6 +46,7 @@ impl Button {
             is_quiet: false,
             is_prominent: false,
             is_faint: false,
+            is_floating: false,
             focus: None,
             is_disabled: false,
             on_click: Box::new(on_click),
@@ -96,6 +98,12 @@ impl Button {
         self
     }
 
+    /// Lies over what it belongs to.
+    pub fn floating(mut self) -> Self {
+        self.is_floating = true;
+        self
+    }
+
     /// Without a border or a fill of its own.
     pub fn quiet(mut self) -> Self {
         self.is_quiet = true;
@@ -139,10 +147,15 @@ impl RenderOnce for Button {
         let name = name.unwrap_or_else(|| self.label.clone());
         let border = if self.is_quiet {
             transparent_black()
-        } else if self.is_prominent {
+        } else if self.is_prominent || self.is_floating {
             colours.strong_line
         } else {
             colours.hairline
+        };
+        let radius = if self.is_floating {
+            size::CONTROL_HEIGHT / 2.
+        } else {
+            size::CONTROL_RADIUS
         };
         let on_click = self.on_click;
         base::Button::new(self.id)
@@ -169,7 +182,10 @@ impl RenderOnce for Button {
             .when(!self.is_quiet, |button| button.bg(colours.page))
             .border_1()
             .border_color(border)
-            .rounded(size::CONTROL_RADIUS)
+            .rounded(radius)
+            .when(self.is_floating, |button| {
+                button.bg(colours.pop_up).label().shadow(shadow())
+            })
             .hover(|style| style.bg(colours.hover))
             .active(|style| style.bg(colours.track))
             .when_some(self.icon, |button, icon| {
@@ -179,7 +195,7 @@ impl RenderOnce for Button {
             .when_some(self.trailing_icon, |button, icon| {
                 button.child(icon.with_size(px(12.)).text_color(colours.quiet_text))
             })
-            .children(focus_ring_around(&focus, window, cx))
+            .children(focus_ring_around_rounded(&focus, radius, window, cx))
             .map(|button| match (self.shortcut_of, self.name) {
                 (Some(action), _) => match self.shortcut_context {
                     Some(context) => button.hover_text_with_shortcut_within(name, action, context),

@@ -1,6 +1,7 @@
 //! What pages are built from. They use GPUI Kit's components only through this module, so that each can be replaced here
 //! without touching a page.
 
+mod announcement;
 mod button;
 mod calendar;
 mod chip;
@@ -8,6 +9,7 @@ mod colours;
 pub mod drawing;
 mod drop_down;
 mod focus_ring;
+mod following_rows;
 pub mod hover;
 mod hover_text;
 mod icon;
@@ -19,6 +21,7 @@ mod navigation_list;
 mod order_words;
 mod pick_list;
 mod pop_up;
+mod press;
 mod roving;
 mod said;
 mod scroll_area;
@@ -36,6 +39,7 @@ mod virtual_rows;
 #[cfg(windows)]
 mod window_buttons;
 
+pub use announcement::announcement;
 pub use button::Button;
 pub use calendar::{Calendar, DatesPicked};
 pub use chip::Chip;
@@ -43,7 +47,8 @@ pub use colours::{ActiveColours, Colours};
 #[cfg(test)]
 pub use colours::{DARK, LIGHT};
 pub use drop_down::{Dismissal, DropDown, floating};
-pub use focus_ring::{FocusRingInside, focus_ring_around};
+pub use focus_ring::{FocusRingInside, focus_ring_around, focus_ring_around_rounded};
+pub use following_rows::{FollowScroll, following_rows};
 /// Embeds a view that is only drawn again when it has changed. A screen reader needs it drawn every time.
 pub use gpui_kit::base::cached_unless_a11y as cached;
 pub use hover_text::{HoverText, hover_details};
@@ -55,6 +60,7 @@ pub use navigation_list::{NavigationItem, NavigationList};
 pub use order_words::OrderWords;
 pub use pick_list::{ListItem, ListKind, PickEvent, PickList};
 pub use pop_up::PopUp;
+pub use press::Press;
 pub use roving::Roving;
 pub use said::said;
 pub use scroll_area::{ScrollDown, ScrollUp, bind_scroll_keys, scroll_area, with_scroll_keys};

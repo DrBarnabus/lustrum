@@ -5,9 +5,9 @@ mod passing;
 mod sign;
 mod words;
 
-pub use board::{Board, Running, State};
+pub use board::{Board, Running, State, seconds_since, until_next_second};
 #[cfg(test)]
 pub use board::{Call, testing};
-pub use passing::count;
+pub use passing::{count, passes};
 pub use sign::{SIGN, id_of, sign};
-pub use words::{call, state, title};
+pub use words::{call, counting, state, title};

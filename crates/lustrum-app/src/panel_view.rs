@@ -49,7 +49,7 @@ pub fn panel_view<Q: Question, E: IntoElement>(
     view.id(("panel", panel.entity_id())).size_full().into_any_element()
 }
 
-fn loading(cx: &App) -> impl IntoElement {
+pub fn loading(cx: &App) -> impl IntoElement + use<> {
     div()
         .flex()
         .size_full()

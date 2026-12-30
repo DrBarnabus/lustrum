@@ -33,7 +33,11 @@ impl Roving {
     /// The focus of a row, which the Tab key goes to if it is the current one.
     pub fn stop(&self, row: &ElementId) -> Option<FocusHandle> {
         let handle = self.handles.get(row)?;
-        Some(handle.clone().tab_stop(self.current.as_ref() == Some(row)))
+        Some(handle.clone().tab_stop(self.is_current(row)))
+    }
+
+    pub fn is_current(&self, row: &ElementId) -> bool {
+        self.current.as_ref() == Some(row)
     }
 
     pub fn current(&self) -> Option<FocusHandle> {
