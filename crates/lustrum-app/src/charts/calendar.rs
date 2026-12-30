@@ -516,6 +516,7 @@ mod tests {
         assert_eq!(long.spans[0].title(), "1970");
         assert_eq!(long.spans[56].title(), "1 Jan to 29 Dec 2026");
         assert_eq!(labels(&long, 12.0)[..3], ["1970", "1975", "1980"]);
+        assert_eq!(labels(&long, 3.0), ["1980", "2000", "2020"]);
     }
 
     #[test]
@@ -541,6 +542,28 @@ mod tests {
             ]
         );
         assert_eq!(labels(&hours, 5.0), ["28 Dec", "12:00", "29 Dec", "12:00"]);
+    }
+
+    #[test]
+    fn every_midnight_has_its_date_between_the_hours() {
+        let mut first = date(2026, 1, 1);
+        while first.year() == 2026 {
+            let last = first.tomorrow().unwrap();
+            let hours = calendar(BucketSize::Hour, first, last, (last, 16), "UTC");
+            let day = |date: Date| date.strftime("%-d %b").to_string();
+            assert_eq!(
+                labels(&hours, 5.0),
+                [day(first), "12:00".to_owned(), day(last), "12:00".to_owned()]
+            );
+            first = last;
+        }
+    }
+
+    #[test]
+    fn months_are_counted_from_january_in_every_year() {
+        let last = date(2028, 12, 29);
+        let months = calendar(BucketSize::Month, date(2027, 1, 1), last, (last, 16), "UTC");
+        assert_eq!(labels(&months, 11.0), ["2027", "Jul", "2028", "Jul"]);
     }
 
     #[test]
