@@ -461,6 +461,24 @@ fn each_form_of_domain_says_whether_it_names_this_machine() {
     assert_eq!(unnamed.is_from(&windows), None);
 }
 
+/// As Claude Code 2.1.358 writes it on Linux, where `procStart` is the start in ticks after the boot, as in
+/// `/proc/<pid>/stat`.
+fn linux_record() -> String {
+    format!(
+        r#"{{"pid":4711,"sessionId":"{SESSION}","cwd":"/home/sam/{MARKER}","startedAt":1798243200000,"procStart":"1843276","version":"9.1.4","peerProtocol":1,"peerFeatures":["{CONTENT}","{CONTENT}","{CONTENT}"],"kind":"interactive","entrypoint":"sdk-cli","pidDomain":"linux:{NAMESPACE}","asksForConvertedSkills":null,"messagingSocketPath":"/run/user/1000/{MARKER}/4711.sock","name":"{CONTENT}","nameSource":"derived","nameSince":1798243200500,"status":"idle","updatedAt":1798243201000,"statusUpdatedAt":1798243201000}}"#
+    )
+}
+
+#[test]
+fn a_file_as_claude_code_writes_it_on_linux_is_understood() {
+    let file = SessionFile::parse(linux_record().as_bytes()).unwrap();
+
+    assert_eq!((file.id.as_str(), file.state), (SESSION, Some(LiveState::Idle)));
+    assert_eq!(file.started_at, Some(1_798_243_200_000));
+    assert_eq!(file.is_from(&machine("linux", Some(NAMESPACE))), Some(true));
+    assert!(!format!("{file:?}").contains(MARKER));
+}
+
 #[test]
 fn a_file_is_from_here_if_it_names_this_machine_or_none_on_a_disk_of_its_own() {
     let home = Home::new();
