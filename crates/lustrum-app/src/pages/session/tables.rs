@@ -237,8 +237,8 @@ pub fn finding_list(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionP
             });
             Link::new(
                 SharedString::from(findings::identity(finding)),
-                words.title,
-                words.detail,
+                words.title.clone(),
+                words.detail_with_avoidable(),
                 match words.path {
                     Some(path) => format!("{path}. {}", rule.description()),
                     None => rule.description().to_owned(),

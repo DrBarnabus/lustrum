@@ -51,12 +51,14 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
         let session_count = if is_given("many") { 20_000 } else { 15 };
         let is_wide_wanted = is_given("wide");
         let is_empty = is_given("empty");
+        let has_findings = !is_given("without-findings");
         let running = running::update(is_given, NOW);
         let session = session.map(Arc::new);
         Arc::new(move || {
             let service = Arc::new(MadeUp {
                 status: status.clone(),
                 is_empty,
+                has_findings,
                 running: running.clone(),
                 session_count,
                 is_wide: is_wide_wanted,
@@ -80,6 +82,7 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
 struct MadeUp {
     status: ServiceStatus,
     is_empty: bool,
+    has_findings: bool,
     running: LiveUpdate,
     session_count: usize,
     is_wide: bool,
@@ -112,7 +115,13 @@ impl Link for MadeUp {
                 _,
             ) => Answer::Report(Report::Tools(tools::report(&filter, self.is_empty))),
             (Request::Tool(request), _) => Answer::Tool(Box::new(tools::tool(&request))),
-            (Request::Efficiency(_), Some(session)) => Answer::Efficiency(efficiency::efficiency(session)),
+            (Request::Efficiency(_), Some(session)) => Answer::Efficiency(if self.is_empty {
+                efficiency::nothing()
+            } else if self.has_findings {
+                efficiency::efficiency(session)
+            } else {
+                efficiency::without_findings()
+            }),
             (Request::Projects, _) => Answer::Projects(PROJECTS.map(project).to_vec()),
             (Request::FilterOptions, _) => Answer::FilterOptions(options()),
             (Request::FindSessions(request), _) => Answer::FoundSessions(sessions(&request.text)),

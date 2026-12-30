@@ -11,6 +11,8 @@ use crate::{
     ui::{Button, Icon, Message},
 };
 
+pub const STILL_IMPORTED: &str = "Your history is still being imported.";
+
 /// What an empty answer rules out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lacking {
@@ -76,6 +78,14 @@ fn nothing_recorded() -> [String; 2] {
     .map(str::to_owned)
 }
 
+/// Whether there can still be more than any answer has.
+pub fn is_history_importing(data: &Data, cx: &App) -> bool {
+    match data.status.read(cx).content(cx) {
+        Content::Value { value, .. } => import_words(value).is_some(),
+        Content::Nothing { .. } | Content::Failed(_) => false,
+    }
+}
+
 /// Takes the place of what a page shows if the filter lets nothing through. It says what holds, and offers to drop it.
 ///
 /// `asked` is the filter that the empty answer was given to, which the one that holds by now need not be.
@@ -99,15 +109,12 @@ pub fn nothing_passes(data: &Data, asked: &Filter, lacking: Lacking, has_history
             (!values.is_empty()).then(|| format!("{}: {}", condition.label(), values_in_words(&values)))
         })
         .collect();
-    let is_importing = match data.status.read(cx).content(cx) {
-        Content::Value { value, .. } => import_words(value).is_some(),
-        Content::Nothing { .. } | Content::Failed(_) => false,
-    };
+    let is_importing = is_history_importing(data, cx);
     let range = range_words(asked.dates);
     let is_one_day = asked.dates.first.is_some() && asked.dates.first == asked.dates.last;
     let is_narrowed = !conditions.is_empty();
     let [title, text] = if is_importing && (!is_narrowed || !has_history) {
-        ["Nothing has arrived yet", "Your history is still being imported."].map(str::to_owned)
+        ["Nothing has arrived yet", STILL_IMPORTED].map(str::to_owned)
     } else if !has_history {
         nothing_recorded()
     } else if is_narrowed {

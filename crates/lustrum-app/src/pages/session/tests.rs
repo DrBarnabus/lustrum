@@ -631,7 +631,7 @@ fn every_rule_is_said_in_words() {
             ..detail.findings.first[0].clone()
         };
         let words = findings::words(&finding, &detail, &TimeZone::UTC);
-        format!("{}. {}", words.title, words.detail)
+        format!("{}. {}", words.title, words.detail_with_avoidable())
     };
     let bash = || "Bash".to_owned();
     for (evidence, words) in [
@@ -1291,7 +1291,7 @@ fn a_finding_has_its_day_only_in_a_session_of_several() {
             last_at,
             ..first.clone()
         };
-        findings::words(&finding, detail, &TimeZone::UTC).detail
+        findings::words(&finding, detail, &TimeZone::UTC).detail_with_avoidable()
     };
     assert!(said(&detail, at).starts_with("Main thread, 14:38. "));
 
@@ -1538,12 +1538,21 @@ async fn a_detached_checkout_is_named_so_on_its_session(cx: &mut TestAppContext)
 #[gpui_kit::test]
 async fn two_findings_about_the_same_first_call_are_both_listed(cx: &mut TestAppContext) {
     let mut detail = afternoon_page();
-    let again = detail.findings.first[1].clone();
-    detail.findings.first.push(again);
-    detail.findings.total += 1;
+    let slow = |descriptor: &str| Finding {
+        evidence: Evidence::SlowTool {
+            tool: "Bash".to_owned(),
+            descriptor: Some(descriptor.to_owned()),
+            calls: 3,
+            longest_ms: 160_000,
+            total_ms: 400_000,
+        },
+        ..detail.findings.first[1].clone()
+    };
+    detail.findings.first = ["cargo test", "cargo build"].map(slow).to_vec();
+    detail.findings.total = 2;
     let mut app = App::open(detail, cx).await;
-    let listed = app.names_of(Role::Button);
-    assert_eq!(listed.iter().filter(|name| name.starts_with(FAILURES)).count(), 2);
+    app.element("3 calls of cargo test took over 2 minutes");
+    app.element("3 calls of cargo build took over 2 minutes");
 }
 
 #[gpui_kit::test]

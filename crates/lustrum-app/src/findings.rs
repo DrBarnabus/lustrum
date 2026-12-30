@@ -4,7 +4,8 @@ use lustrum_model::{Evidence, Finding, LONGEST_CALL_MS, SessionDetail, ThreadId,
 
 use crate::timeline::{clock, thread_name};
 
-const DAY: &str = "%-d %b";
+pub const DAY: &str = "%-d %b";
+pub const DAY_AND_YEAR: &str = "%-d %b %Y";
 
 /// What the words have to know of the session that a finding is about.
 pub trait AboutSession {
@@ -58,9 +59,26 @@ pub fn identity(finding: &Finding) -> String {
 
 pub struct Words {
     pub title: String,
+    /// The thread that it is about, unless it is about the session as a whole.
+    pub place: Option<String>,
     pub detail: String,
+    /// If the detail leaves it out, because the finding is about the session as a whole.
+    pub when: Option<String>,
+    /// What could have been saved, for a rule that can tell.
+    pub avoidable: Option<String>,
     /// The whole of what the title shortens to a file name.
     pub path: Option<String>,
+}
+
+impl Words {
+    pub fn detail_with_avoidable(&self) -> String {
+        let place = self.place.as_ref().map(|place| format!("{place}, "));
+        let avoidable = self.avoidable.as_ref().map(|avoidable| format!(". {avoidable}"));
+        [place.as_deref(), Some(&self.detail), avoidable.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
 }
 
 pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> Words {
@@ -69,12 +87,8 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
         let name = session.name_of(thread);
         name.unwrap_or_else(|| "Subagent".to_owned())
     });
-    let here = match &place {
-        Some(place) => format!("{place}, {when}"),
-        None => when,
-    };
     let mut path = None;
-    let (title, mut detail) = match &finding.evidence {
+    let (title, detail) = match &finding.evidence {
         Evidence::RepeatedFailure {
             tool,
             descriptor,
@@ -89,14 +103,17 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
                 }
                 None => format!("{} failed {times} times", unnamed(session, tool, descriptor.as_deref())),
             };
-            (title, here)
+            (title, when.clone())
         }
         Evidence::OversizedResult {
             tool,
             results: 1,
             largest_bytes,
             ..
-        } => (format!("{tool} returned a result of {}", size(*largest_bytes)), here),
+        } => (
+            format!("{tool} returned a result of {}", size(*largest_bytes)),
+            when.clone(),
+        ),
         Evidence::OversizedResult {
             tool,
             results,
@@ -108,7 +125,7 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
                 exact_count(*results),
                 size(*total_bytes)
             ),
-            format!("{here}, the largest {}", size(*largest_bytes)),
+            format!("{when}, the largest {}", size(*largest_bytes)),
         ),
         Evidence::RepeatedRead {
             path: read,
@@ -116,7 +133,7 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
             result_bytes,
         } => (
             format!("{} was read {} times", file_name(read), exact_count(*reads)),
-            format!("{here}, {} each", size(*result_bytes)),
+            format!("{when}, {} each", size(*result_bytes)),
         ),
         Evidence::LowCacheHit {
             messages,
@@ -126,7 +143,7 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
         } => {
             let before = after_lifetime(*messages, *after_5m_lifetime, *after_1h_lifetime);
             let messages = number(*messages, "message");
-            (format!("Low cache hit rate in {messages}{before}"), here)
+            (format!("Low cache hit rate in {messages}{before}"), when.clone())
         }
         Evidence::ContextPressure {
             compactions,
@@ -165,21 +182,14 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
             );
             let longest = duration(*longest_ms);
             let detail = if *calls == 1 {
-                format!("{here}, {longest}")
+                format!("{when}, {longest}")
             } else {
-                format!("{here}, the longest {longest}")
+                format!("{when}, the longest {longest}")
             };
             (title, detail)
         }
     };
-    let cost = match (finding.avoidable_nanodollars, &finding.evidence) {
-        (Some(cost), _) => Some(format!("At most {} avoidable", money(cost))),
-        (None, Evidence::LowCacheHit { .. }) => Some("What could have been saved isn't known".to_owned()),
-        (None, _) => None,
-    };
-    if let Some(cost) = cost {
-        detail = format!("{detail}. {cost}");
-    }
+    let is_of_whole_session = matches!(finding.evidence, Evidence::ContextPressure { .. });
     if let Evidence::RepeatedRead { path: read, .. } = &finding.evidence {
         path = Some(read.clone());
     }
@@ -187,7 +197,18 @@ pub fn words(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> 
     Words {
         title: line(title),
         detail: line(detail),
+        when: is_of_whole_session.then_some(when),
+        place: place.filter(|_| !is_of_whole_session).map(line),
+        avoidable: avoidable(finding),
         path: path.map(line),
+    }
+}
+
+fn avoidable(finding: &Finding) -> Option<String> {
+    match finding.avoidable_nanodollars {
+        Some(cost) => Some(format!("At most {} avoidable", money(cost))),
+        None if finding.evidence.rule().has_cost() => Some("What could have been saved isn't known".to_owned()),
+        None => None,
     }
 }
 
@@ -314,20 +335,22 @@ mod tests {
                 ..finding(evidence)
             };
             let words = words(&finding, &OfMany, &TimeZone::UTC);
-            [words.title, words.detail]
+            [words.title, words.place.unwrap(), words.detail]
         };
         assert_eq!(
             said("PowerShell", ThreadId::Main),
             [
                 "cargo test failed 3 times in a row",
-                "Main thread, 22 Dec, 14:00 to 14:01"
+                "Main thread",
+                "22 Dec, 14:00 to 14:01"
             ]
         );
         assert_eq!(
             said("Unheard", ThreadId::Subagent("gone".to_owned())),
             [
                 "Unheard of cargo test failed 3 times in a row",
-                "Subagent, 22 Dec, 14:00 to 14:01"
+                "Subagent",
+                "22 Dec, 14:00 to 14:01"
             ]
         );
     }
@@ -382,6 +405,18 @@ mod tests {
             };
             assert_eq!(words(&finding(evidence), &OfMany, &TimeZone::UTC).title, title);
         }
+    }
+
+    #[test]
+    fn a_finding_about_a_whole_session_says_its_time_apart() {
+        let evidence = Evidence::ContextPressure {
+            compactions: 2,
+            in_subagents: 0,
+            largest_tokens_before: Some(168_000),
+        };
+        let words = words(&finding(evidence), &OfMany, &TimeZone::UTC);
+        assert_eq!(words.detail, "The largest context before one was 168K");
+        assert_eq!(words.when.as_deref(), Some("22 Dec, 14:00 to 14:01"));
     }
 
     #[test]

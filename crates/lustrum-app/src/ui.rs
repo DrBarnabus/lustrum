@@ -49,7 +49,7 @@ pub use gpui_kit::base::cached_unless_a11y as cached;
 pub use hover_text::{HoverText, hover_details};
 pub use icon::Icon;
 pub use kept_place::{KeptPlace, ListRows, RowBounds};
-pub use link_list::{Link, LinkList};
+pub use link_list::{Amount, Link, LinkList};
 pub use message::Message;
 pub use navigation_list::{NavigationItem, NavigationList};
 pub use order_words::OrderWords;
