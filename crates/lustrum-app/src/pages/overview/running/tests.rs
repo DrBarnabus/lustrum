@@ -211,18 +211,26 @@ async fn the_line_says_who_runs_and_names_who_waits(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn nothing_is_said_before_it_is_known_and_after_the_service_has_gone(cx: &mut TestAppContext) {
+async fn what_was_known_stays_after_the_service_has_gone(cx: &mut TestAppContext) {
     let app = &mut App::open(three(), cx).await;
-    assert!(app.app.has_button("Show all"));
+    let line = app.line();
     app.app.service.go_away();
     app.pass(1000);
-    assert!(!app.app.has_button("Show all"));
-    let is_there = app.app.cx.update(|window, _| {
-        let groups = window.find_all_by_role(Role::Group);
-        let mut names = groups.iter().filter_map(|group| group.label());
-        names.any(|name| name.starts_with("Running now"))
-    });
-    assert!(!is_there);
+    assert_eq!(app.line(), line);
+
+    app.looks_at_clock.store(0, Ordering::Relaxed);
+    app.pass(10_000);
+    assert_eq!(app.looks_at_clock.load(Ordering::Relaxed), 0);
+}
+
+#[gpui_kit::test]
+async fn nothing_is_said_before_it_is_known(cx: &mut TestAppContext) {
+    let app = &mut App::open(three(), cx).await;
+    let service = StandIn::default();
+    service.go_away();
+    let other = &mut TestApp::open_after_init(service, cx).await;
+    other.pass(Duration::from_secs(1));
+    assert!(app.app.has_button("Show all") && !other.has_button("Show all"));
 }
 
 #[gpui_kit::test]

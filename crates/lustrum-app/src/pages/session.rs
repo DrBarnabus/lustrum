@@ -227,7 +227,7 @@ impl SessionPage {
             return;
         };
         // Without a picture of what runs, what was last known stands.
-        let known = self.data.running.read(cx).picture().map(|picture| {
+        let known = self.data.running.read(cx).recent_picture().map(|picture| {
             let session = picture.sessions.get(&self.session);
             let is_at_work = session.is_some_and(|session| is_at_work(session.summary.state));
             (session.is_some(), is_at_work)
@@ -249,7 +249,7 @@ impl SessionPage {
 
     fn keep_time(&mut self, cx: &mut Context<Self>) {
         let is_at_work = self.shown.as_ref().is_some_and(|shown| shown.now.is_some());
-        let is_known = self.data.running.read(cx).picture().is_some();
+        let is_known = self.data.running.read(cx).recent_picture().is_some();
         if !is_at_work || !is_known || !self.data.shown.read(cx).shows(Place::Session, cx) {
             self.tick = None;
         } else if self.tick.is_none() {

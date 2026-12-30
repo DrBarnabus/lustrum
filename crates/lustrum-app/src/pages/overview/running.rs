@@ -17,6 +17,7 @@ use lustrum_model::SessionKey;
 use crate::{
     data::{Data, Place},
     navigation::Page,
+    panel_view::DIMMED,
     running::{self, Board, Running, State},
     ui::{ActiveColours, Button, FocusRingInside, HoverText, Icon, Roving, TextStyles, size, width_of_body},
 };
@@ -50,6 +51,7 @@ pub struct RunningLine {
     board: Board,
     /// `None` until it is known who is running.
     sessions: Option<Vec<Running>>,
+    is_dimmed: bool,
     is_open: bool,
     /// Whether the list has just been opened and still has to get the focus.
     is_focus_wanted: bool,
@@ -75,6 +77,7 @@ impl RunningLine {
             data,
             board: Board::default(),
             sessions: None,
+            is_dimmed: false,
             is_open: false,
             is_focus_wanted: false,
             focus: cx.focus_handle(),
@@ -93,11 +96,13 @@ impl RunningLine {
             self.is_open = false;
             return;
         }
-        let sessions = match self.data.running.read(cx).picture() {
+        let running = self.data.running.read(cx);
+        let (is_followed, is_dimmed) = (running.is_followed(), running.is_dimmed());
+        let sessions = match running.picture() {
             Some(picture) => {
                 let has_calls = self.is_open || picture.sessions.len() == 1;
-                let (sessions, next) = self.board.look(picture, self.data.now(), has_calls);
-                if let Some(next) = next {
+                let (sessions, next) = self.board.look(picture, running.now(), has_calls);
+                if let Some(next) = next.filter(|_| is_followed) {
                     let timer = cx.background_executor().timer(next);
                     self._next_look = cx.spawn(async move |line, cx| {
                         timer.await;
@@ -111,6 +116,10 @@ impl RunningLine {
                 None
             }
         };
+        if self.is_dimmed != is_dimmed {
+            self.is_dimmed = is_dimmed;
+            cx.notify();
+        }
         if self.sessions != sessions {
             self.is_open &= sessions.as_ref().is_some_and(|sessions| !sessions.is_empty());
             self.sessions = sessions;
@@ -263,6 +272,7 @@ impl RunningLine {
             .test_support()
             .role(Role::Group)
             .aria_label(spoken)
+            .when(self.is_dimmed, |line| line.opacity(DIMMED))
             .relative()
             .flex()
             .items_center()

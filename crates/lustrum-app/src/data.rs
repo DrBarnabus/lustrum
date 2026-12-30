@@ -93,7 +93,8 @@ impl Data {
         let connection = cx.new(|cx| Connection::new(surroundings.connector, early, shown.clone(), cx));
         let clock = surroundings.clock;
         let filter = cx.new(|cx| SharedFilter::new(clock, state_folder.clone(), cx));
-        let running = cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), cx));
+        let running =
+            cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), surroundings.instant.clone(), cx));
         let status = cx.new(|cx| Panel::new(Place::Everywhere, &connection, &filter, &shown, |_| AskStatus, cx));
         let project_names = cx.new(|_| Vec::new());
         cx.on_app_quit({

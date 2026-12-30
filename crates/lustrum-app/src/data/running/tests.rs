@@ -6,8 +6,8 @@ use lustrum_model::{FirstOf, LiveSession, LiveSessionUpdate, LiveUpdate, Session
 use super::*;
 use crate::{
     data::{
-        Data,
-        stand_in::{StandIn, pass},
+        Data, Surroundings,
+        stand_in::{NOON, SetClock, StandIn, pass},
     },
     navigation::Page,
 };
@@ -59,6 +59,10 @@ fn running(data: &Data, cx: &TestAppContext) -> Option<Vec<String>> {
         let picture = running.picture()?;
         Some(picture.sessions.keys().map(|key| key.id.clone()).collect())
     })
+}
+
+fn is_dimmed(data: &Data, cx: &TestAppContext) -> bool {
+    data.running.read_with(cx, |running, _| running.is_dimmed())
 }
 
 fn show_window(data: &Data, is_visible: bool, cx: &mut TestAppContext) {
@@ -132,7 +136,7 @@ fn the_picture_is_put_together_and_begun_anew_with_every_subscription(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn a_picture_from_before_is_forgotten_if_no_other_comes(cx: &mut TestAppContext) {
+fn a_picture_from_before_is_dimmed_if_no_other_comes(cx: &mut TestAppContext) {
     let service = StandIn::default();
     let data = connect(&service, cx);
     let _line = follow(&data, cx);
@@ -143,9 +147,13 @@ fn a_picture_from_before_is_forgotten_if_no_other_comes(cx: &mut TestAppContext)
     service.fall_silent();
     show_window(&data, true, cx);
     pass(Duration::from_millis(199), cx);
-    assert_eq!(running(&data, cx).unwrap(), ["pear"]);
+    assert!(!is_dimmed(&data, cx));
     pass(Duration::from_millis(1), cx);
-    assert_eq!(running(&data, cx), None);
+    assert!(is_dimmed(&data, cx));
+    assert_eq!(running(&data, cx).unwrap(), ["pear"]);
+
+    show_window(&data, false, cx);
+    assert!(!is_dimmed(&data, cx), "nobody waits for it now");
 }
 
 #[gpui_kit::test]
@@ -166,18 +174,52 @@ fn sessions_are_followed_again_if_only_that_ends(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn nothing_is_known_to_run_without_the_service(cx: &mut TestAppContext) {
+fn without_the_service_the_last_picture_stays_and_its_time_stands_still(cx: &mut TestAppContext) {
+    let service = StandIn::default();
+    let clock = SetClock::at(NOON);
+    let surroundings = Surroundings {
+        instant: clock.instant(),
+        ..service.surroundings()
+    };
+    let data = cx.update(|cx| Data::new(surroundings, cx));
+    cx.run_until_parked();
+    let _line = follow(&data, cx);
+    service.tell_live(&runs("pear"));
+    cx.run_until_parked();
+
+    let now = |cx: &TestAppContext| data.running.read_with(cx, |running, _| running.now());
+    let noon = now(cx);
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(now(cx), noon + 1000);
+
+    service.go_away();
+    cx.run_until_parked();
+    clock.advance(Duration::from_mins(1));
+    pass(Duration::from_millis(200), cx);
+    assert_eq!(running(&data, cx).unwrap(), ["pear"]);
+    assert!(is_dimmed(&data, cx));
+    assert_eq!(now(cx), noon + 1000);
+
+    service.come_back();
+    service.tell_live(&ends("pear"));
+    pass(Duration::from_secs(5), cx);
+    assert_eq!(service.followers_of_live(), 1);
+    assert_eq!(running(&data, cx).unwrap(), NOBODY);
+    assert!(!is_dimmed(&data, cx));
+    assert_eq!(now(cx), noon + 61_000);
+}
+
+#[gpui_kit::test]
+fn a_connection_that_is_soon_back_dims_nothing(cx: &mut TestAppContext) {
     let service = StandIn::default();
     let data = connect(&service, cx);
     let _line = follow(&data, cx);
     service.tell_live(&runs("pear"));
     cx.run_until_parked();
 
-    service.go_away();
-    cx.run_until_parked();
-    assert_eq!(running(&data, cx), None);
-
-    service.come_back();
+    service.restart();
     pass(Duration::from_millis(100), cx);
     assert_eq!(service.followers_of_live(), 1);
+    pass(Duration::from_millis(200), cx);
+    assert!(!is_dimmed(&data, cx));
 }

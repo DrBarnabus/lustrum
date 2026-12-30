@@ -197,7 +197,7 @@ impl GoTo {
     fn session_item(&self, found: &FoundSession, cx: &App) -> ListItem {
         let filter = self.data.filter.read(cx);
         let zone = filter.time_zone().cloned().unwrap_or(TimeZone::UTC);
-        let running = self.data.running.read(cx).picture();
+        let running = self.data.running.read(cx).recent_picture();
         let is_running = running.is_some_and(|picture| picture.sessions.contains_key(&found.session));
         let at = found.ended_at.or(found.started_at);
         let at = at.and_then(|at| Timestamp::from_millisecond(at).ok());
