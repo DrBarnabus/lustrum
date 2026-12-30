@@ -78,6 +78,21 @@ fn only_the_id_of_the_session_is_needed() {
 }
 
 #[test]
+fn what_follows_the_json_is_ignored() {
+    let json = open("linux:orchard", "busy").json();
+    let whole = SessionFile::parse(json.as_bytes()).unwrap();
+
+    for after in ["\n", "}", "\0\0\0", r#"ption":"cli"}"#, &json, &json[..100]] {
+        let followed = format!("{json}{after}");
+        assert_eq!(SessionFile::parse(followed.as_bytes()).as_ref(), Ok(&whole), "{after}");
+    }
+    let half = &json[..100];
+    for cut_off in [half.to_owned(), format!("{half}\0\0"), format!("{half}{json}")] {
+        assert!(SessionFile::parse(cut_off.as_bytes()).is_err(), "{cut_off}");
+    }
+}
+
+#[test]
 fn only_a_file_that_is_named_after_a_process_is_read() {
     assert_eq!(process_of("4711.json"), Some(4711));
     for name in [

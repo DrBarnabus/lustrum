@@ -87,7 +87,8 @@ struct SessionFile {
 
 impl SessionFile {
     fn parse(json: &[u8]) -> Result<Self, RecordError> {
-        let Object(fields): Object<Fields<'_>> = serde_json::from_slice(json)?;
+        let mut json = serde_json::Deserializer::from_slice(json);
+        let Object(fields) = Object::<Fields<'_>>::deserialize(&mut json)?;
         let id = fields.session_id.ok_or(RecordError::MissingValue)?;
         let is_plausible = |character: char| character.is_ascii_alphanumeric() || "-_.".contains(character);
         if id.len() > LONGEST_ID || !id.chars().all(is_plausible) {
