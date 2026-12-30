@@ -5,8 +5,8 @@ use gpui_kit::{
     test::{TestQueryExt, TestWindowExt},
 };
 use lustrum_model::{
-    FilterOptions, Group, Hour, Project, ProjectKey, Remaining, Report, ReportRequest, ThreadKind, Totals, UsageReport,
-    UsageRow, Weekday, WorktreeOption,
+    FilterOptions, Group, Hour, LiveSessionUpdate, LiveUpdate, Project, ProjectKey, Remaining, Report, ReportRequest,
+    ThreadKind, Totals, UsageReport, UsageRow, Weekday, WorktreeOption,
 };
 use lustrum_protocol::{Answer, Request, RequestError};
 
@@ -16,6 +16,7 @@ use crate::{
         Chosen, Surroundings,
         stand_in::{SetClock, StandIn, as_of, healthy, in_folder},
     },
+    running::testing::session,
     test_app::App,
 };
 
@@ -987,5 +988,67 @@ impl Render for NothingRecorded {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = self.0.filter.read(cx).filter().cloned();
         div().children(filter.map(|filter| nothing_passes(&self.0, &filter, Lacking::Sessions, false, cx)))
+    }
+}
+
+#[gpui_kit::test]
+async fn the_page_of_what_runs_now_shows_and_clears_only_what_it_uses(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.with_names();
+    app.change(|chosen| {
+        chosen.projects = vec![key("/work/tidewater")];
+        chosen.models = vec![Some("claude-opus-5-6".to_owned())];
+        chosen.dates = Dates::LastDays(7);
+    });
+    app.service.tell_live(&LiveUpdate {
+        sessions: ["a", "b"].map(runs).to_vec(),
+        ended: Vec::new(),
+    });
+    app.draw();
+    app.navigation()
+        .update(&mut app.cx, |navigation, cx| navigation.open_page(Page::Live, cx));
+    app.draw();
+
+    let of_bar = |app: &mut App| {
+        let mut buttons = app.names_of(Role::Button, |button| button.path().contains(&"filter-bar".into()));
+        buttons.sort_unstable();
+        buttons
+    };
+    assert_eq!(
+        of_bar(&mut app),
+        [
+            "Add filter",
+            "Clear all",
+            "Project: tidewater, 1 chosen",
+            "Remove the project filter"
+        ]
+    );
+    let summary = |app: &mut App| {
+        app.cx
+            .update(|window, _| window.find("filter-summary").label().unwrap().to_owned())
+    };
+    assert_eq!(summary(&mut app), "0 of 2 running");
+
+    app.press_with_main_modifier("f");
+    assert_eq!(app.focused().as_deref(), Some("Add filter"));
+    app.press("enter");
+    assert_eq!(app.names_of(Role::MenuItem, |_| true), ["Project"]);
+    app.press("escape");
+
+    app.click("Clear all");
+    assert_eq!(summary(&mut app), "2 running");
+    assert_eq!(app.chosen().projects, []);
+    assert_eq!(app.chosen().models, [Some("claude-opus-5-6".to_owned())]);
+    assert_eq!(app.chosen().dates, Dates::LastDays(7));
+
+    app.press_with_main_modifier("1");
+    assert!(app.has_button("Model: claude-opus-5-6, 1 chosen"));
+}
+
+fn runs(id: &str) -> LiveSessionUpdate {
+    LiveSessionUpdate {
+        summary: session(id, None, 0),
+        events: Vec::new(),
+        replaces_events: true,
     }
 }

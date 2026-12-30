@@ -26,8 +26,10 @@ pub use conditions::{Condition, Named, Names, Value, name_of};
 pub use way_out::{Lacking, STILL_IMPORTED, is_history_importing, nothing_passes};
 
 use crate::{
-    data::{AskFilterOptions, AskProjects, Content, Data, Dates, KeptReport, Panel, Place, Question},
-    navigation::{FocusFilter, KEY_CONTEXT},
+    data::{AskFilterOptions, AskProjects, Chosen, Content, Data, Dates, KeptReport, Panel, Place, Question},
+    navigation::{FocusFilter, KEY_CONTEXT, Page},
+    panel_view::DIMMED,
+    running,
     status_item::is_importing,
     ui::{
         ActiveColours, Button, Calendar, Chip, DatesPicked, Dismissal, DropDown, Icon, ListItem, ListKind, PickEvent,
@@ -58,6 +60,8 @@ pub struct FilterBar {
     dates_focus: FocusHandle,
     add_focus: FocusHandle,
     chip_focus: BTreeMap<Condition, FocusHandle>,
+    /// How many sessions are running, on the page that is about them.
+    running: Option<Count>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -105,6 +109,11 @@ impl FilterBar {
             cx.observe(&options, |bar, _, cx| bar.fill(cx)),
             cx.observe(&data.filter, |bar, _, cx| bar.fill(cx)),
             cx.observe(&data.status, |_, _, cx| cx.notify()),
+            cx.observe(&data.running, |bar, _, cx| {
+                if bar.running != bar.count_running(cx) {
+                    cx.notify();
+                }
+            }),
             cx.on_focus_out(&scope, window, |bar, _, window, cx| bar.close_if_left(window, cx)),
         ];
         let controls = [&dates_focus, &add_focus].into_iter().chain(chip_focus.values());
@@ -119,6 +128,7 @@ impl FilterBar {
             dates_focus,
             add_focus,
             chip_focus,
+            running: None,
             _subscriptions: subscriptions,
         }
     }
@@ -129,7 +139,25 @@ impl FilterBar {
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(Dismissal::ClickOutside, window, cx);
-        self.dates_focus.focus(window, cx);
+        let first = if self.has_dates(cx) {
+            &self.dates_focus
+        } else {
+            &self.add_focus
+        };
+        first.focus(window, cx);
+    }
+
+    fn page(&self, cx: &App) -> Page {
+        self.data.navigation.read(cx).page()
+    }
+
+    fn conditions(&self, cx: &App) -> &'static [Condition] {
+        Condition::of(self.page(cx))
+    }
+
+    /// What runs now has no dates.
+    fn has_dates(&self, cx: &App) -> bool {
+        self.page(cx) != Page::Live
     }
 
     pub fn close(&mut self, how: Dismissal, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,7 +313,9 @@ impl FilterBar {
             Condition::Worktree,
             Condition::Source,
         ];
-        let is_offered = |condition: &Condition| *condition != Condition::Source || has_sources;
+        let used = self.conditions(cx);
+        let is_offered =
+            |condition: &Condition| used.contains(condition) && (*condition != Condition::Source || has_sources);
         offered.into_iter().filter(is_offered).collect()
     }
 
@@ -455,8 +485,10 @@ impl FilterBar {
 
     fn remove(&mut self, condition: Condition, window: &mut Window, cx: &mut Context<Self>) {
         self.close(Dismissal::ClickOutside, window, cx);
-        let next = Condition::ALL
-            .into_iter()
+        let next = self
+            .conditions(cx)
+            .iter()
+            .copied()
             .filter(|other| *other > condition)
             .find(|other| self.has_values(*other, cx));
         let focus = next.map_or(&self.add_focus, |next| self.chip_focus(next));
@@ -466,12 +498,14 @@ impl FilterBar {
         });
     }
 
-    /// Leaves the dates as they are.
+    /// Leaves the dates as they are, and whatever the page doesn't show.
     fn clear_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(Dismissal::ClickOutside, window, cx);
         self.add_focus.focus(window, cx);
+        let shown = self.conditions(cx);
         self.data.filter.update(cx, |filter, cx| {
-            filter.change(Condition::clear_all, cx);
+            let clear = |chosen: &mut Chosen| shown.iter().for_each(|condition| condition.clear(chosen));
+            filter.change(clear, cx);
         });
     }
 
@@ -630,9 +664,19 @@ impl FilterBar {
     }
 
     fn has_conditions(&self, cx: &App) -> bool {
-        Condition::ALL
-            .into_iter()
-            .any(|condition| self.has_values(condition, cx))
+        let mut shown = self.conditions(cx).iter();
+        shown.any(|condition| self.has_values(*condition, cx))
+    }
+
+    fn count_running(&self, cx: &App) -> Option<Count> {
+        if self.page(cx) != Page::Live {
+            return None;
+        }
+        let running = self.data.running.read(cx);
+        Some(Count {
+            words: running::count(self.data.filter.read(cx).chosen(), running.picture()?),
+            is_dimmed: running.is_dimmed(),
+        })
     }
 
     fn importing_words(&self, cx: &App) -> Option<String> {
@@ -651,13 +695,17 @@ impl FilterBar {
         (!is_in_button && is_displaced).then_some(range)
     }
 
-    /// What is being imported, or else the range of the dates, unless something else stands in its place.
+    /// How many sessions are running, or on other pages what is being imported, or else the range of the dates, unless
+    /// something else stands in its place.
     fn summary(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let colours = cx.colours();
-        let importing = self.importing_words(cx);
+        let is_about_now = !self.has_dates(cx);
+        let importing = self.importing_words(cx).filter(|_| !is_about_now);
         let is_importing = importing.is_some();
+        let is_dimmed = is_about_now && self.running.as_ref().is_some_and(|running| running.is_dimmed);
         let text = match importing {
             Some(words) => words,
+            None if is_about_now => self.running.as_ref()?.words.clone(),
             None if self.has_conditions(cx) => return None,
             None if matches!(self.data.filter.read(cx).chosen().dates, Dates::Between { .. }) => return None,
             None => range_words(self.data.filter.read(cx).filter()?.dates),
@@ -677,6 +725,7 @@ impl FilterBar {
                 .h(sizes::CONTROL_HEIGHT)
                 .text_color(colours.quiet_text)
                 .when(!is_importing, TextStyles::label)
+                .when(is_dimmed, |summary| summary.opacity(DIMMED))
                 .children(icon)
                 .child(div().truncate().child(text)),
         )
@@ -687,10 +736,12 @@ impl Render for FilterBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let arrived = self.arrived(cx);
         let names = arrived.names();
-        let chips: Vec<_> = Condition::ALL
-            .into_iter()
-            .filter_map(|condition| self.chip(condition, &names, cx))
+        let chips: Vec<_> = self
+            .conditions(cx)
+            .iter()
+            .filter_map(|condition| self.chip(*condition, &names, cx))
             .collect();
+        self.running = self.count_running(cx);
         let clear_all = self.clear_all_button(cx);
         let summary = self.summary(cx);
         let clear_all = clear_all.map(|button| div().when(summary.is_none(), |end| end.ml_auto()).child(button));
@@ -709,12 +760,19 @@ impl Render for FilterBar {
             .px(sizes::PAGE_PADDING)
             .border_b_1()
             .border_color(cx.colours().hairline)
-            .child(self.dates_button(cx))
+            .children(self.has_dates(cx).then(|| self.dates_button(cx)))
             .children(chips)
             .child(self.add_button(cx))
             .children(summary)
             .children(clear_all)
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Count {
+    words: String,
+    /// It is from before the service was out of reach.
+    is_dimmed: bool,
 }
 
 struct Arrived {
@@ -774,7 +832,7 @@ fn dearest_branches(report: &Report) -> Vec<Option<String>> {
     branches.into_iter().map(|(branch, _)| branch.clone()).collect()
 }
 
-fn toggle_in(chosen: &mut crate::data::Chosen, value: Value) {
+fn toggle_in(chosen: &mut Chosen, value: Value) {
     fn flip<T: PartialEq>(values: &mut Vec<T>, value: T) {
         match values.iter().position(|other| *other == value) {
             Some(place) => {
@@ -795,7 +853,7 @@ fn toggle_in(chosen: &mut crate::data::Chosen, value: Value) {
     }
 }
 
-fn values_in_words(labels: &[String]) -> String {
+pub fn values_in_words(labels: &[String]) -> String {
     match labels {
         [] => String::new(),
         [only] => only.clone(),

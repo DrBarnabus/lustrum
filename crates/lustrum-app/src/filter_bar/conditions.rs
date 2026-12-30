@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use lustrum_format::{branch_name, one_line};
 use lustrum_model::{FilterOptions, Project, ProjectKey, ThreadKind, Weekday};
 
-use crate::data::Chosen;
+use crate::{data::Chosen, navigation::Page};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Condition {
@@ -75,6 +75,14 @@ impl Condition {
         Self::Hour,
         Self::SubagentType,
     ];
+
+    /// Those that a page has a use for. The others stay chosen for the other pages.
+    pub fn of(page: Page) -> &'static [Self] {
+        match page {
+            Page::Live => &[Self::Project, Self::Source],
+            Page::Overview | Page::Sessions | Page::Tools | Page::Efficiency => &Self::ALL,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
