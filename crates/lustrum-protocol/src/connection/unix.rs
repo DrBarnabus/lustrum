@@ -109,7 +109,10 @@ pub fn interrupt(stream: &Stream) {
     let _ = stream.inner().shutdown(Shutdown::Write);
 }
 
-pub fn prepare_to_drop(_stream: &Stream) {}
+/// On macOS, a process that starts just as a client is accepted can inherit the socket, and would keep it open.
+pub fn prepare_to_drop(stream: &Stream) {
+    interrupt(stream);
+}
 
 #[cfg(test)]
 mod tests {
@@ -172,6 +175,22 @@ mod tests {
 
             writing.join().unwrap().unwrap_err();
         });
+    }
+
+    #[test]
+    fn dropping_ends_a_connection_that_another_process_has_inherited() {
+        let folder = state_folder();
+        let (client, service) = connected(folder.path());
+        let super::Stream::UdSocket(socket) = &service.inner;
+        let _inherited = socket.inner().try_clone().unwrap();
+        (&service).write_all(b"a").unwrap();
+
+        drop(service);
+
+        let mut socket = &client.inner;
+        let mut buffer = [0; 2];
+        assert_eq!(socket.read(&mut buffer).unwrap(), 1);
+        assert_eq!(socket.read(&mut buffer).unwrap(), 0);
     }
 
     #[test]
