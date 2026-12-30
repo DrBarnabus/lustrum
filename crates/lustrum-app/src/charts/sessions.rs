@@ -214,6 +214,7 @@ mod tests {
         },
         *,
     };
+    use crate::ui::{LIGHT, drawing::Shape};
 
     const LAST: Date = Date::constant(2026, 12, 29);
 
@@ -289,6 +290,64 @@ mod tests {
         assert_eq!(figure.peaks.len(), 53);
         assert_eq!((figure.peaks[51], figure.peaks[52]), (1, 9));
         assert_eq!(figure.details(52).title, "28 to 29 Dec 2026, so far");
+        let week = Slice {
+            dates: Some(Period {
+                first: Date::constant(2026, 12, 28),
+                last: LAST,
+            }),
+            ..Slice::default()
+        };
+        assert_eq!(figure.slice(52), week);
+    }
+
+    #[test]
+    fn a_bar_of_an_hour_leads_to_that_hour_of_its_day() {
+        let peaks = (0..24).map(|hour| SessionPeak {
+            starts_at: at(LAST, hour),
+            sessions: 1,
+        });
+        let period = Period {
+            first: LAST,
+            last: LAST,
+        };
+        let overview = Overview {
+            period: Some(period),
+            concurrent_sessions: ConcurrentSessions {
+                bucket_size: BucketSize::Hour,
+                peaks: peaks.collect(),
+            },
+            ..overview()
+        };
+        let figure = SessionsAtOnce::new(&request(at(LAST, 16)), &overview).unwrap();
+        let hour = Slice {
+            dates: Some(period),
+            hours: vec![9.try_into().unwrap()],
+            ..Slice::default()
+        };
+        assert_eq!(figure.slice(9), hour);
+    }
+
+    #[test]
+    fn only_bars_with_sessions_are_drawn_and_their_tops_are_round() {
+        let radii = |figure: SessionsAtOnce, width| {
+            let shapes = figure.picture(&canvas(width, 1.0)).shapes.into_iter();
+            let bars = shapes.filter_map(|shape| match shape {
+                Shape::Box { colour, corners, .. } if colour == LIGHT.slate => {
+                    Some((corners.top_left, corners.top_right, corners.bottom_left))
+                }
+                _ => None,
+            });
+            bars.collect::<Vec<_>>()
+        };
+        assert_eq!(radii(days(&[2, 0, 1]), 496.0), [(3.0, 3.0, 0.0); 2]);
+        assert_eq!(radii(days(&[1; 90]), 560.0), [(1.0, 1.0, 0.0); 90]);
+    }
+
+    #[test]
+    fn a_bar_keeps_its_id_when_only_its_number_changes() {
+        let (before, after) = (days(&[1, 2]), days(&[3, 4]));
+        assert_eq!(before.id(0), after.id(0));
+        assert_ne!(before.id(0), before.id(1));
     }
 
     #[test]
@@ -302,7 +361,7 @@ mod tests {
 
         #[test]
         fn every_bar_with_sessions_can_be_seen(
-            peaks in prop::collection::vec(0_u64..100_000, 1..2000), width in 180.0_f32..1500.0, scale_factor in 1.0_f32..3.0
+            peaks in prop::collection::vec(prop_oneof![Just(0_u64), 0_u64..100_000], 1..2000), width in 180.0_f32..1500.0, scale_factor in 1.0_f32..3.0
         ) {
             let figure = days(&peaks);
             prop_assert_eq!(figure.peaks.iter().max(), peaks.iter().max());
