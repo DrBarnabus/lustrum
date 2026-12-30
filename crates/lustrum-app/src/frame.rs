@@ -112,6 +112,12 @@ impl Frame {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn scroll_overview_by(&mut self, scroll: ScrollHandle, cx: &mut Context<Self>) {
+        self.overview.scroll = scroll;
+        cx.notify();
+    }
+
     fn follow_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (session, opening) = self.data.navigation.update(cx, |navigation, _| {
             (navigation.session().cloned(), navigation.take_opening())

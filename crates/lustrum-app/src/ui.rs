@@ -29,6 +29,8 @@ mod text;
 mod theme;
 mod title_bar;
 mod top_bar;
+#[cfg_attr(not(test), expect(dead_code, reason = "no page has two panes yet"))]
+mod two_panes;
 mod virtual_rows;
 #[cfg(windows)]
 mod window_buttons;
