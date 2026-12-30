@@ -1,5 +1,5 @@
-//! Measures the Overview with made-up numbers and nine running sessions, in a window that never shows. It takes about half
-//! a minute.
+//! Measures the Overview with made-up numbers and nine running sessions, in a window that never shows. It takes some
+//! seconds.
 //!
 //! ```sh
 //! cargo run --release -p lustrum-app --example overview_speed
@@ -34,7 +34,6 @@ use lustrum_model::ProjectKey;
 
 const FRAMES: usize = 600;
 const ANSWERS: usize = 200;
-const SECONDS: usize = 15;
 const FRAME_AT_60: Duration = Duration::from_micros(16_667);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 const CHARTS: [&str; 3] = ["cost-over-time", "activity-by-hour", "sessions-at-once"];
@@ -146,7 +145,6 @@ async fn measure(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
     }
 
     answers(window, data, cx).await;
-    ticks(window, cx).await;
 }
 
 /// Goes back and forth between all projects and one, which has its branches.
@@ -181,24 +179,6 @@ async fn answers(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
     }
     print("the frame with a new answer", frames);
     print("from a filter to its page", all);
-}
-
-async fn ticks(window: AnyWindowHandle, cx: &mut AsyncApp) {
-    update(window, cx, |window, cx| {
-        let button = window.within("running").find_by_label("Show all").bounds().center();
-        window.drag(button, button, cx);
-        draw(window, cx);
-        draw(window, cx);
-        if !has_table("All running sessions", window) {
-            fail(&"the list didn't open");
-        }
-    });
-    let mut frames = Vec::new();
-    for _ in 0..SECONDS {
-        pause(Duration::from_secs(1), cx).await;
-        frames.push(update(window, cx, draw));
-    }
-    print("a second later, with the list", frames);
 }
 
 fn print(name: &str, mut frames: Vec<Duration>) {

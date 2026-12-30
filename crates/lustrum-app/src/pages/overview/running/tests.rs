@@ -7,10 +7,10 @@ use std::{
 };
 
 use gpui_kit::{
-    Role, TestAppContext, point, px, size,
+    Role, TestAppContext, px, size,
     test::{TestQueryExt, TestWindowExt},
 };
-use lustrum_model::{Cost, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, SessionKey, Timestamp};
+use lustrum_model::{LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, SessionKey, Timestamp};
 
 use crate::{
     data::{
@@ -20,7 +20,7 @@ use crate::{
     running::testing::{in_call, session},
     test_app::App as TestApp,
 };
-use LiveState::{Background, Busy, Idle, Waiting};
+use LiveState::{Background, Busy, Waiting};
 
 const AT_NOON: Timestamp = 1_798_545_600_000;
 
@@ -97,21 +97,6 @@ impl App {
         self.app
             .cx
             .update(|window, _| window.find("running").label().unwrap().to_owned())
-    }
-
-    fn rows(&mut self) -> Vec<String> {
-        let rows = self
-            .app
-            .names_of(Role::Row, |row| row.path().contains(&"running-rows".into()));
-        let titles = rows.iter().map(|name| name.split('.').next().unwrap().to_owned());
-        titles.collect()
-    }
-
-    fn is_list_open(&mut self) -> bool {
-        !self
-            .app
-            .names_of(Role::Table, |table| table.label() == Some("All running sessions"))
-            .is_empty()
     }
 
     /// Those of the line, from left to right.
@@ -234,7 +219,7 @@ async fn nothing_is_said_before_it_is_known(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn never_more_than_three_are_named_and_the_rest_opens_the_list(cx: &mut TestAppContext) {
+async fn never_more_than_three_are_named_and_the_rest_is_on_the_live_page(cx: &mut TestAppContext) {
     let sessions = (1..=5).map(|number| session(&number.to_string(), Some(Waiting), number));
     let app = &mut App::open(sessions.collect(), cx).await;
     app.resize(2560.);
@@ -243,7 +228,22 @@ async fn never_more_than_three_are_named_and_the_rest_opens_the_list(cx: &mut Te
         ["Session 1", "Session 2", "Session 3", "and 2 more", "Show all"]
     );
     app.click("and 2 more");
-    assert_eq!(app.rows().len(), 5);
+    assert_eq!(app.app.shown_page(), "Live");
+}
+
+#[gpui_kit::test]
+async fn show_all_leads_to_the_live_page(cx: &mut TestAppContext) {
+    let app = &mut App::open(three(), cx).await;
+    app.tab_to("Session a");
+    app.press("right");
+    assert_eq!(app.app.focused().as_deref(), Some("Show all"));
+    app.press("enter");
+    assert_eq!(app.app.shown_page(), "Live");
+
+    app.app.press_with_main_modifier("1");
+    app.settle();
+    app.click("Show all");
+    assert_eq!(app.app.shown_page(), "Live");
 }
 
 #[gpui_kit::test]
@@ -311,87 +311,6 @@ async fn a_click_on_a_name_opens_the_session_and_the_focus_comes_back(cx: &mut T
 }
 
 #[gpui_kit::test]
-async fn the_list_has_everybody_in_order_and_is_used_by_keyboard(cx: &mut TestAppContext) {
-    let app = &mut App::open(three(), cx).await;
-    app.tab_to("Session a");
-    app.press("right");
-    assert_eq!(app.app.focused().as_deref(), Some("Show all"));
-    app.press("enter");
-    assert_eq!(app.rows(), ["Session a", "Session b", "Session c"]);
-    assert!(
-        app.app
-            .focused()
-            .unwrap()
-            .starts_with("Session a. State: Waits for you")
-    );
-
-    app.press("escape");
-    assert!(!app.is_list_open());
-    assert_eq!(app.app.focused().as_deref(), Some("Show all"));
-
-    app.press("enter");
-    app.press("down");
-    app.press("enter");
-    assert_eq!(app.open_session(), Some(key("b")));
-    app.press("escape");
-    assert!(!app.is_list_open());
-    assert_eq!(app.app.focused().as_deref(), Some("Show all"));
-}
-
-#[gpui_kit::test]
-async fn a_click_beside_the_list_and_leaving_it_by_tab_close_it(cx: &mut TestAppContext) {
-    let app = &mut App::open(three(), cx).await;
-    app.click("Show all");
-    assert!(app.is_list_open());
-    app.click("Hide");
-    assert!(!app.is_list_open());
-
-    app.click("Show all");
-    let beside = point(px(300.), px(100.));
-    app.app.cx.update(|window, cx| window.drag(beside, beside, cx));
-    app.settle();
-    assert!(!app.is_list_open());
-
-    app.click("Show all");
-    app.press("tab");
-    app.settle();
-    assert!(!app.is_list_open());
-}
-
-#[gpui_kit::test]
-async fn a_row_keeps_the_focus_while_the_order_changes(cx: &mut TestAppContext) {
-    let app = &mut App::open(three(), cx).await;
-    app.click("Show all");
-    app.press("down");
-    app.press("down");
-    let focused = |app: &mut App| app.app.focused().unwrap().split('.').next().unwrap().to_owned();
-    assert_eq!(focused(app), "Session c");
-
-    app.tell(vec![session("c", Some(Waiting), 0)]);
-    assert_eq!(app.rows(), ["Session c", "Session a", "Session b"]);
-    assert_eq!(focused(app), "Session c");
-
-    app.end("c");
-    assert_eq!(focused(app), "Session a");
-    app.end("a");
-    app.end("b");
-    assert!(!app.is_list_open());
-    assert_eq!(app.line(), "Running now: Nothing is running");
-}
-
-#[gpui_kit::test]
-async fn a_session_moves_down_only_after_five_seconds(cx: &mut TestAppContext) {
-    let app = &mut App::open(three(), cx).await;
-    app.click("Show all");
-    app.tell(vec![session("a", Some(Idle), 1)]);
-    assert_eq!(app.rows(), ["Session a", "Session b", "Session c"]);
-    app.pass(4900);
-    assert_eq!(app.rows(), ["Session a", "Session b", "Session c"]);
-    app.pass(100);
-    assert_eq!(app.rows(), ["Session b", "Session c", "Session a"]);
-}
-
-#[gpui_kit::test]
 async fn a_call_is_named_after_three_seconds_and_goes_with_its_end(cx: &mut TestAppContext) {
     let app = &mut App::open(vec![session("a", Some(Busy), 1)], cx).await;
     let calling = |started_at| LiveSession {
@@ -431,84 +350,4 @@ async fn nobody_looks_at_the_clock_while_the_page_is_hidden(cx: &mut TestAppCont
     app.settle();
     assert_eq!(app.line(), "Running now: 1 running: Session a, busy, cargo test");
     assert!(looks_in_ten_seconds(app) >= 10);
-}
-
-#[gpui_kit::test]
-async fn keys_that_the_list_has_no_use_for_leave_the_focus_in_it(cx: &mut TestAppContext) {
-    let app = &mut App::open(three(), cx).await;
-    app.click("Show all");
-    app.press("down");
-    for key in ["left", "right"] {
-        app.press(key);
-        assert!(app.app.focused().unwrap().starts_with("Session b. "), "{key}");
-    }
-    app.press("enter");
-    assert_eq!(app.open_session(), Some(key("b")));
-}
-
-#[gpui_kit::test]
-async fn page_down_and_page_up_move_through_a_long_list(cx: &mut TestAppContext) {
-    let sessions = (1..=60).map(|number| session(&number.to_string(), Some(Idle), number));
-    let app = &mut App::open(sessions.collect(), cx).await;
-    app.resize(1360.);
-    app.click("Show all");
-    let number = |app: &mut App| {
-        let name = app.app.focused().unwrap();
-        let title = name.split('.').next().unwrap().to_owned();
-        title.trim_start_matches("Session ").parse::<usize>().unwrap()
-    };
-    assert_eq!(number(app), 1);
-    app.press("pagedown");
-    let second = number(app);
-    assert!((10..30).contains(&second), "{second}");
-    app.press("pagedown");
-    assert_eq!(number(app), 2 * second - 1);
-    let (row, list) = app.app.cx.update(|window, _| {
-        let rows = window.find_all_by_role(Role::Row);
-        let row = rows.iter().find(|row| row.focused() == Some(true)).unwrap().bounds();
-        (row, window.find("running-list").bounds())
-    });
-    assert!(
-        list.top() < row.top() && row.bottom() < list.bottom(),
-        "{row:?} in {list:?}"
-    );
-
-    app.press("pageup");
-    assert_eq!(number(app), second);
-    app.press("end");
-    app.press("pagedown");
-    assert_eq!(number(app), 60);
-}
-
-#[gpui_kit::test]
-async fn numbers_that_change_all_the_time_are_in_cells_and_not_in_the_name_of_a_row(cx: &mut TestAppContext) {
-    let of = |context_tokens, descriptor, dollars: u64| LiveSession {
-        context_tokens: Some(context_tokens),
-        cost: Some(Cost {
-            nanodollars: Some(dollars * 1_000_000_000),
-            unpriced_tokens: 0,
-        }),
-        at_work: in_call(Some(descriptor), AT_NOON - 72_000),
-        ..session("a", Some(Busy), 1)
-    };
-    let app = &mut App::open(vec![of(39_000, "cargo test", 2), session("b", Some(Idle), 2)], cx).await;
-    app.resize(1360.);
-    app.click("Show all");
-    let cells = |app: &mut App| app.app.names_of(Role::Cell, |_| true);
-    assert_eq!(
-        app.app.focused().as_deref(),
-        Some("Session a. State: Busy. Subagents: 0")
-    );
-    for text in ["cargo test", "39K", "$2.00"] {
-        assert!(cells(app).contains(&text.to_owned()), "{text}");
-    }
-
-    app.tell(vec![of(41_000, "cargo build", 3)]);
-    assert_eq!(
-        app.app.focused().as_deref(),
-        Some("Session a. State: Busy. Subagents: 0")
-    );
-    for text in ["cargo build", "41K", "$3.00"] {
-        assert!(cells(app).contains(&text.to_owned()), "{text}");
-    }
 }

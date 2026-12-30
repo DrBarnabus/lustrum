@@ -98,7 +98,7 @@ impl Walk {
         self.go_to_overview(case);
         let shown = self.follow_from(case.from);
         let behind = self.those(case.belongs);
-        let is_running = matches!(case.from, From::Running(_) | From::ListOfRunning(_));
+        let is_running = matches!(case.from, From::Running(_) | From::Card(_));
         if !is_running {
             if let From::Row(..) = case.from {
                 assert_eq!(self.app.page(), "Overview", "{shown}");
@@ -152,9 +152,12 @@ impl Walk {
             From::Legend(start) => ("cost-legend", start, "right"),
             From::Row(table, start) => (table, start, "down"),
             From::Running(start) => ("running", start, "right"),
-            From::ListOfRunning(start) => {
+            From::Card(start) => {
                 self.app.follow("running", "Show all", "right");
-                ("running-list", start, "down")
+                assert_eq!(self.app.page(), "Live");
+                let card = self.app.follow("board", start, "right");
+                self.app.follow("chosen", "Open session", "right");
+                return card;
             }
             From::Mark(chart, key, start) => return self.follow_mark(from, chart, key, start),
             From::PartOfBar(start) => return self.follow_mark(from, COST, "up", start),

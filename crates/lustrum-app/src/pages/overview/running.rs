@@ -1,16 +1,13 @@
-//! The line at the foot of the page with the sessions that are running, and the list of all of them above it.
+//! The line at the foot of the page with the sessions that are running.
 
-mod list;
 #[cfg(test)]
 mod tests;
 mod words;
 
-use std::{cell::Cell, rc::Rc};
-
 use gpui_kit::{
-    App, AppContext, Axis, Bounds, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, TestSupportExt, Window, actions, canvas, container_query, div, prelude::FluentBuilder, px,
+    App, AppContext, Axis, Context, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
+    container_query, div, prelude::FluentBuilder, px,
 };
 use lustrum_model::SessionKey;
 
@@ -19,14 +16,11 @@ use crate::{
     navigation::Page,
     panel_view::DIMMED,
     running::{self, Board, Running, SIGN, State, id_of, sign},
-    ui::{ActiveColours, Button, FocusRingInside, HoverText, Icon, Roving, TextStyles, size, width_of_body},
+    ui::{ActiveColours, Button, FocusRingInside, HoverText, Roving, TextStyles, size, width_of_body},
 };
 use words::{Line, MOST_NAMES, Many, Widths};
 
-actions!(lustrum, [CloseRunningList]);
-
 const PLACE: Place = Place::Page(Page::Overview);
-const LIST_CONTEXT: &str = "RunningList";
 const HEIGHT: Pixels = px(40.);
 const LEFT: Pixels = size::PAGE_PADDING;
 const RIGHT: Pixels = px(14.);
@@ -37,13 +31,8 @@ const EDGE: Pixels = px(4.);
 /// What the measured text and the drawn one can differ by.
 const SLACK: f32 = 4.;
 const SHOW_ALL: &str = "Show all";
-const HIDE: &str = "Hide";
 /// What of a button isn't its text.
-const AROUND_BUTTON: f32 = 34.;
-
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", CloseRunningList, Some(LIST_CONTEXT))]);
-}
+const AROUND_BUTTON: f32 = 16.;
 
 pub struct RunningLine {
     data: Data,
@@ -51,14 +40,8 @@ pub struct RunningLine {
     /// `None` until it is known who is running.
     sessions: Option<Vec<Running>>,
     is_dimmed: bool,
-    is_open: bool,
-    /// Whether the list has just been opened and still has to get the focus.
-    is_focus_wanted: bool,
-    focus: FocusHandle,
     /// The names and the button. The focus comes back to them from a session.
     stops: Entity<Roving>,
-    scroll: ScrollHandle,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
     _next_look: Task<()>,
     _subscriptions: [Subscription; 2],
 }
@@ -77,12 +60,7 @@ impl RunningLine {
             board: Board::default(),
             sessions: None,
             is_dimmed: false,
-            is_open: false,
-            is_focus_wanted: false,
-            focus: cx.focus_handle(),
             stops: cx.new(|_| Roving::default()),
-            scroll: ScrollHandle::new(),
-            bounds: Rc::default(),
             _next_look: Task::ready(()),
             _subscriptions: subscriptions,
         }
@@ -92,14 +70,13 @@ impl RunningLine {
     fn look(&mut self, cx: &mut Context<Self>) {
         self._next_look = Task::ready(());
         if !self.data.shown.read(cx).shows(PLACE, cx) {
-            self.is_open = false;
             return;
         }
         let running = self.data.running.read(cx);
         let (is_followed, is_dimmed) = (running.is_followed(), running.is_dimmed());
         let sessions = match running.picture() {
             Some(picture) => {
-                let has_calls = self.is_open || picture.sessions.len() == 1;
+                let has_calls = picture.sessions.len() == 1;
                 let (sessions, next) = self.board.look(picture, running.now(), has_calls);
                 if let Some(next) = next.filter(|_| is_followed) {
                     let timer = cx.background_executor().timer(next);
@@ -120,47 +97,22 @@ impl RunningLine {
             cx.notify();
         }
         if self.sessions != sessions {
-            self.is_open &= sessions.as_ref().is_some_and(|sessions| !sessions.is_empty());
             self.sessions = sessions;
             cx.notify();
         }
     }
 
-    fn open_list(&mut self, cx: &mut Context<Self>) {
-        self.is_open = true;
-        self.is_focus_wanted = true;
-        self.look(cx);
-        cx.notify();
-    }
-
-    fn close_list(&mut self, cx: &mut Context<Self>) {
-        self.is_open = false;
-        self.look(cx);
-        cx.notify();
-    }
-
-    fn leave_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(button) = self.stops.read(cx).stop(&SHOW_ALL.into()) {
-            button.focus(window, cx);
-        }
-        self.close_list(cx);
-    }
-
-    fn toggle_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_open {
-            self.leave_list(window, cx);
-        } else {
-            self.open_list(cx);
-        }
+    fn show_all(&self, cx: &mut Context<Self>) {
+        self.data
+            .navigation
+            .update(cx, |navigation, cx| navigation.open_page(Page::Live, cx));
     }
 
     /// The focus has to be somewhere that it can come back to from the session.
     fn open_session(&mut self, session: SessionKey, window: &mut Window, cx: &mut Context<Self>) {
-        let from = if self.is_open { SHOW_ALL.into() } else { id_of(&session) };
-        if let Some(stop) = self.stops.read(cx).stop(&from) {
+        if let Some(stop) = self.stops.read(cx).stop(&id_of(&session)) {
             stop.focus(window, cx);
         }
-        self.is_open = false;
         self.data
             .navigation
             .update(cx, |navigation, cx| navigation.open_session(session, cx));
@@ -173,7 +125,7 @@ impl RunningLine {
         let colours = cx.colours();
         let line = Line::new(sessions);
         let spoken = format!("Running now: {}", line.spoken());
-        let has_button = self.is_open || matches!(line, Line::Many(_));
+        let has_button = matches!(line, Line::Many(_));
         let named: Vec<_> = match &line {
             Line::Nothing => Vec::new(),
             Line::One { session, title, .. } => vec![(session.clone(), title.clone())],
@@ -231,19 +183,11 @@ impl RunningLine {
             let focus = stop(&id, cx);
             link(id, more, focus, cx)
                 .flex_none()
-                .on_click(cx.listener(|line, _, _, cx| line.open_list(cx)))
+                .on_click(cx.listener(|line, _, _, cx| line.show_all(cx)))
         });
         let button = has_button.then(|| {
-            let (label, icon) = if self.is_open {
-                (HIDE, Icon::ChevronDown)
-            } else {
-                (SHOW_ALL, Icon::ChevronUp)
-            };
-            let toggle = cx.listener(|line, _, window, cx| line.toggle_list(window, cx));
-            let button = Button::new(SHOW_ALL, label, toggle)
-                .trailing_icon(icon)
-                .expanded(self.is_open)
-                .quiet();
+            let show_all = cx.listener(|line, _, _, cx| line.show_all(cx));
+            let button = Button::new(SHOW_ALL, SHOW_ALL, show_all).quiet();
             match stop(&SHOW_ALL.into(), cx) {
                 Some(focus) => button.track_focus(&focus),
                 None => button,
@@ -326,7 +270,6 @@ impl RunningLine {
             })
             .child(div().flex_1())
             .children(button)
-            .children(self.is_open.then(|| self.list(room, window, cx)))
             .into_any_element()
     }
 }
@@ -393,28 +336,16 @@ fn link(
 }
 
 impl Render for RunningLine {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.is_open && window.last_input_was_keyboard() && !self.focus.contains_focused(window, cx) {
-            self.close_list(cx);
-        }
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colours = cx.colours();
-        let (line, bounds) = (cx.entity(), self.bounds.clone());
+        let line = cx.entity();
         div()
-            .track_focus(&self.focus)
-            .relative()
             .flex_none()
             .w_full()
             .h(HEIGHT)
             .border_t_1()
             .border_color(colours.hairline)
             .bg(colours.frame)
-            .when(self.is_open, |line| line.key_context(LIST_CONTEXT))
-            .on_action(cx.listener(|line, _: &CloseRunningList, window, cx| line.leave_list(window, cx)))
-            .child(
-                canvas(move |place, _, _| bounds.set(place), |_, (), _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
             .child(container_query(move |room, window, cx| {
                 line.update(cx, |line, cx| line.content(room.width, window, cx))
             }))

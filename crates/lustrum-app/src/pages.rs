@@ -14,7 +14,6 @@ mod tools;
 pub use efficiency::EfficiencyPage;
 pub use live::LivePage;
 pub use overview::OverviewPage;
-pub(crate) use overview::bind_keys;
 pub use session::SessionPage;
 pub use sessions::SessionsPage;
 pub use tools::ToolsPage;

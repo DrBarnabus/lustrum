@@ -43,8 +43,8 @@ pub enum From {
     PartOfBar(&'static str),
     /// The name of a session at the foot of the page.
     Running(&'static str),
-    /// The same in the list of all of them.
-    ListOfRunning(&'static str),
+    /// The card of a session on the page that "Show all" leads to, and from there the button beside it.
+    Card(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +78,7 @@ impl From {
             Self::Row(table, _) => is_in(table),
             Self::Mark(chart, ..) => is_in(chart),
             Self::PartOfBar(_) => is_in(COST),
-            Self::Running(_) | Self::ListOfRunning(_) => is_in("running"),
+            Self::Running(_) | Self::Card(_) => is_in("running"),
         }
     }
 }
@@ -311,6 +311,6 @@ pub fn edges() -> Vec<Case> {
 pub fn running() -> Vec<Case> {
     vec![
         Case::new(From::Running(WAITING), |said| said.session == WAITING),
-        Case::new(From::ListOfRunning(BUSY), |said| said.session == BUSY),
+        Case::new(From::Card(BUSY), |said| said.session == BUSY),
     ]
 }

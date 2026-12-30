@@ -188,13 +188,11 @@ impl App {
 
     /// The name of what has the focus, or of the selected row where all rows have the focus together.
     fn current_in(&mut self, group: &str) -> String {
+        let id = ElementId::from(group.to_owned());
+        let focused = self.focused().filter(|focused| focused.path().last() != Some(&id));
         let rows = self.elements_in(group);
-        let selected = rows.iter().find(|row| row.selected() == Some(true)).cloned();
-        selected
-            .or_else(|| self.focused())
-            .as_ref()
-            .map(name)
-            .unwrap_or_default()
+        let selected = || rows.into_iter().find(|row| row.selected() == Some(true));
+        focused.or_else(selected).as_ref().map(name).unwrap_or_default()
     }
 
     pub fn page(&mut self) -> String {

@@ -42,8 +42,6 @@ const TITLE_HEIGHT: Pixels = px(28.);
 const EDGE: Pixels = px(6.);
 const GAP_BETWEEN_NUMBERS: Pixels = px(2.);
 
-pub(crate) use running::bind_keys;
-
 pub struct OverviewPage {
     numbers: Entity<Numbers>,
     running: Entity<RunningLine>,

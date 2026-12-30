@@ -67,7 +67,7 @@ Start Lustrum from the Start menu, from `~/Applications` on macOS, or from the a
 
 | Page | |
 |---|---|
-| Overview | Cost, tokens, active time, sessions and cache hit rate against the period before, the cost over time, breakdowns by project, model and subagent type, when you work, how many sessions ran at once, and which run now. A click on a headline number or a part of a chart opens the sessions behind it, and one on a row of a breakdown narrows the filter to that row. |
+| Overview | Cost, tokens, active time, sessions and cache hit rate against the period before, the cost over time, breakdowns by project, model and subagent type, when you work, how many sessions ran at once, and which run now. A click on a headline number or a part of a chart opens the sessions behind it, and one on a row of a breakdown narrows the filter to that row. "Show all" beside the running sessions leads to Live. |
 | Live | A card for each running session, those that wait for you first, with what it is doing, its model, the size of its context and its cost so far. Beside them is what the chosen one does as it happens: turns, tool calls, subagents and compactions. A click on one of those leads to its place in the session's timeline. |
 | Sessions | Every session that the filter lets through, sorted by any column, with the most costly first |
 | Tools | Every tool with its calls, failure rate, times and result sizes, sorted by any column. The chosen one has its calls or its p95 time per day, the commands, files, skills, subagent types or hosts that it was called with, and its slowest, failed and denied calls and those with the largest results. A click on a day narrows the filter to that day, and one on a call opens it in its session. |
