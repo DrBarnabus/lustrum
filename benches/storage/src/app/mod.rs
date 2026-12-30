@@ -18,7 +18,7 @@ use clap::ValueEnum;
 use jiff::Timestamp as Moment;
 use lustrum_dataset::Spec;
 use lustrum_model::{CLAUDE_CODE, DateRange, Source, SourceMode, SourceState};
-use lustrum_protocol::{Client, ClientError, connection::ConnectError, stop_service};
+use lustrum_protocol::{Client, stop_service};
 use serde::de::DeserializeOwned;
 
 use crate::{
@@ -27,7 +27,7 @@ use crate::{
     error::Error,
     home::Home,
     interruption::Interruption,
-    lustrumd::{Running, configuration, in_home},
+    lustrumd::{Running, configuration, connect, in_home, state_folder, stop_service_left_in},
     machine,
     output::Timings,
     queries::Workers,
@@ -78,7 +78,7 @@ fn measure(
     interruption: &Interruption,
 ) -> Result<(), Error> {
     let folder = programs.files().join("app");
-    stop_service_left_in(&folder)?;
+    stop_service_left_in(&home_in(&folder))?;
     let scratch = Scratch::new(folder)?;
     eprintln!("Preparing the service");
     let bench = Bench::prepare(programs, scratch.path(), dataset, windows, spec, interruption)?;
@@ -117,25 +117,8 @@ fn measure(
     bench.stop(service)
 }
 
-/// By a run that was killed. It would hold on to the folder.
-fn stop_service_left_in(folder: &Path) -> Result<(), Error> {
-    match stop_service(&state_folder(&home_in(folder))?) {
-        Err(ClientError::Connect(ConnectError::NotRunning)) => Ok(()),
-        stopped => Ok(stopped?),
-    }
-}
-
 fn home_in(folder: &Path) -> PathBuf {
     folder.join("home")
-}
-
-fn state_folder(home: &Path) -> Result<PathBuf, Error> {
-    let home = lustrum_protocol::Home {
-        lustrum: Some(home.to_owned()),
-        user: None,
-    };
-    let folder = home.state_folder();
-    folder.map_err(|_| Error::Unexpected("the service has no state folder"))
 }
 
 /// Whoever sits at the computer has to agree.
@@ -211,14 +194,9 @@ impl<'a> Bench<'a> {
         Ok(bench)
     }
 
-    /// Fails if the service would collect anything but the empty source.
     fn start_service(&self) -> Result<Running, Error> {
         let service = Running::lustrumd(&self.programs.lustrumd(), &self.home)?;
-        let status = Client::connect(&self.state)?.status()?.wait()?.value;
-        let is_own = |path: &str| Path::new(path).starts_with(&self.home);
-        if status.sources.is_empty() || !status.sources.iter().all(|source| is_own(&source.path)) {
-            return Err(Error::Unexpected("the service has other sources than it was given"));
-        }
+        connect(&self.home)?;
         Ok(service)
     }
 

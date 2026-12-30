@@ -50,6 +50,11 @@ bench-import samples="5" folder="":
     cargo build --workspace --release --locked --quiet --bin lustrumd --bin storage-bench
     cargo run --release --locked --quiet --bin storage-bench -- first-import --samples {{ samples }} {{ if folder == "" { "" } else { "--folder " + quote(folder) } }}
 
+[doc("Measure how soon a client hears of what happens in ten busy sessions, and print the results as Markdown")]
+bench-running seconds="60" calls="2000":
+    cargo build --workspace --release --locked --quiet --bin lustrumd --bin storage-bench
+    cargo run --release --locked --quiet --bin storage-bench -- running-sessions --seconds {{ seconds }} --calls {{ calls }}
+
 [doc("Show what is new in LiteLLM's price list since the bundled prices were last compared with it")]
 prices:
     cargo run --release --locked --quiet --bin price-history

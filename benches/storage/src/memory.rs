@@ -40,8 +40,13 @@ fn look_at(system: &mut System, process: u32) -> Option<(Memory, Duration)> {
 
 /// What all threads of this process have used since it started.
 pub fn processor_time_so_far() -> Result<Duration, Error> {
+    processor_time_of(process::id())
+}
+
+/// The same for another process.
+pub fn processor_time_of(process: u32) -> Result<Duration, Error> {
     let (_, processor_time) =
-        look_at(&mut System::new()?, process::id()).ok_or(Error::Unexpected("this process can't be examined"))?;
+        look_at(&mut System::new()?, process).ok_or(Error::Unexpected("a process can't be examined"))?;
     Ok(processor_time)
 }
 

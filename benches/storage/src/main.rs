@@ -1,11 +1,14 @@
-//! Measures the storage from end to end on the standard dataset, the desktop app on the same, or the first import of a
-//! real Claude Code folder, and prints what it finds as Markdown.
+//! Measures the storage from end to end on the standard dataset, the desktop app on the same, the first import of a real
+//! Claude Code folder, or how soon a client hears of running sessions, and prints what it finds as Markdown.
 
 mod app;
 mod dataset;
 mod error;
 mod events;
 mod first_import;
+#[allow(dead_code)]
+#[path = "../../../crates/lustrum-collect/src/claude_code/tests/fixtures.rs"]
+mod fixtures;
 mod home;
 mod ids;
 mod import;
@@ -19,6 +22,7 @@ mod phases;
 mod profile;
 mod queries;
 mod requests;
+mod running;
 
 use std::{env, path::PathBuf, process::ExitCode};
 
@@ -70,6 +74,18 @@ enum Mode {
         #[arg(value_enum, default_value_t = Windows::Hidden)]
         windows: Windows,
     },
+    /// Measures how soon a client hears of what happens in ten busy sessions instead, which are made up, and prints
+    /// Markdown.
+    RunningSessions {
+        /// For how long the sessions go on, each with a new record a second.
+        #[arg(long, default_value_t = 60)]
+        seconds: u32,
+        /// How many tool calls each session has before that.
+        #[arg(long, default_value_t = 2_000)]
+        calls: u32,
+    },
+    #[command(name = running::HOLD_MODE, hide = true)]
+    HoldSession,
     #[command(name = profile::MODE, hide = true)]
     Profile { data_folder: PathBuf },
 }
@@ -87,6 +103,10 @@ fn main() -> ExitCode {
             Programs::find().and_then(|programs| first_import::run(&programs, folder.as_deref(), samples.max(1)))
         }
         Some(Mode::App { windows }) => app::run(windows, spec),
+        Some(Mode::RunningSessions { seconds, calls }) => {
+            Programs::find().and_then(|programs| running::run(&programs, seconds.max(2), calls))
+        }
+        Some(Mode::HoldSession) => running::hold_session(),
         None => run(spec, arguments.samples.max(1)),
     };
     let Err(error) = result else {

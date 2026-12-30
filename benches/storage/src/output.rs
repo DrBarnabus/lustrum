@@ -29,6 +29,10 @@ impl Timings {
         self.0.len()
     }
 
+    pub fn count_over(&self, limit: Duration) -> usize {
+        self.count() - self.0.partition_point(|time| *time <= limit)
+    }
+
     /// The smallest time that at least this share of the samples don't exceed.
     pub fn percentile(&self, percent: usize) -> Duration {
         let rank = (self.0.len() * percent).div_ceil(100);

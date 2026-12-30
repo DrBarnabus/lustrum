@@ -1,6 +1,6 @@
 use std::{
     io::{self, BufRead, BufReader},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, RecvTimeoutError},
     thread,
@@ -8,6 +8,7 @@ use std::{
 };
 
 use lustrum_model::Source;
+use lustrum_protocol::{Client, ClientError, connection::ConnectError, stop_service};
 
 use crate::error::Error;
 
@@ -17,6 +18,12 @@ const LONGEST_START: Duration = Duration::from_mins(2);
 pub struct Running(Child);
 
 impl Running {
+    /// Its input only ends with it.
+    pub fn until_its_input_ends(command: &mut Command) -> Result<Self, Error> {
+        let command = command.stdin(Stdio::piped()).stdout(Stdio::null());
+        Ok(Self(command.spawn()?))
+    }
+
     /// Returns once it is ready.
     pub fn lustrumd(program: &Path, home: &Path) -> Result<Self, Error> {
         Self::until_it_logs("ready", program, home)
@@ -84,4 +91,32 @@ pub fn in_home(program: &Path, home: &Path) -> Command {
 pub fn configuration(source: &Source) -> Result<String, Error> {
     let [name, path] = [&source.name, &source.path].map(serde_json::to_string);
     Ok(format!("[[source]]\nname = {}\npath = {}\n", name?, path?))
+}
+
+pub fn state_folder(home: &Path) -> Result<PathBuf, Error> {
+    let home = lustrum_protocol::Home {
+        lustrum: Some(home.to_owned()),
+        user: None,
+    };
+    let folder = home.state_folder();
+    folder.map_err(|_| Error::Unexpected("the service has no state folder"))
+}
+
+/// Fails if the service would collect anything that isn't in its home.
+pub fn connect(home: &Path) -> Result<Client, Error> {
+    let client = Client::connect(&state_folder(home)?)?;
+    let status = client.status()?.wait()?.value;
+    let is_own = |path: &str| Path::new(path).starts_with(home);
+    if status.sources.is_empty() || !status.sources.iter().all(|source| is_own(&source.path)) {
+        return Err(Error::Unexpected("the service has other sources than it was given"));
+    }
+    Ok(client)
+}
+
+/// By a run that was killed. It would hold on to the folder.
+pub fn stop_service_left_in(home: &Path) -> Result<(), Error> {
+    match stop_service(&state_folder(home)?) {
+        Err(ClientError::Connect(ConnectError::NotRunning)) => Ok(()),
+        stopped => Ok(stopped?),
+    }
 }

@@ -1,6 +1,3 @@
-#[allow(dead_code)]
-#[path = "../../../../crates/lustrum-collect/src/claude_code/tests/fixtures.rs"]
-mod fixtures;
 #[path = "../../../../crates/lustrum-collect/src/claude_code/collector/tests/unreadable.rs"]
 mod unreadable;
 
@@ -17,7 +14,7 @@ use std::{
 use tempfile::TempDir;
 
 use super::*;
-use fixtures::{AGENT, Main, SESSION, Subagent, agent_metadata, shell_input, text, tool_use};
+use crate::fixtures::{AGENT, Main, SESSION, Subagent, Writer, agent_metadata, shell_input, text, tool_use};
 use steps::Amount;
 use unreadable::Unreadable;
 
@@ -62,7 +59,7 @@ impl Folders {
         self.project.join(format!("{number}.jsonl"))
     }
 
-    fn write(&self, path: &Path, name: &str, writer: fixtures::Writer, hours: u64) {
+    fn write(&self, path: &Path, name: &str, writer: Writer, hours: u64) {
         let call = tool_use(&format!("toolu_{name}"), "Bash", &shell_input());
         let lines = [
             writer.prompt(1, &format!("p_{name}")),
