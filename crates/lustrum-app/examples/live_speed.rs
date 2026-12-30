@@ -1,20 +1,21 @@
-//! Measures the Live page with ten busy sessions, each with a new event about once a second, in a window that never shows.
-//! It takes about a minute.
+//! Measures the Live page with ten busy sessions, each with a new event about once a second, in a window that never shows,
+//! and prints a table in Markdown. With `--trial`, it does so only briefly.
 //!
 //! ```sh
 //! cargo run --release -p lustrum-app --example live_speed
 //! ```
 //!
 //! A frame is everything the UI thread does to draw it. What it does with an update before that is only in the time from
-//! an update to its frame, which a busy machine makes longer.
+//! an update to its frame, which a busy machine makes longer. Only frames with an update count, because those between
+//! them, for a duration that goes on, have less to draw.
 
+mod frames;
 mod made_up_charts;
 #[expect(dead_code, reason = "shared with the pictures, which use all of it")]
 mod made_up_service;
 
 use std::{
     cell::Cell,
-    fmt::Display,
     process,
     rc::Rc,
     sync::Arc,
@@ -22,6 +23,7 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender};
+use frames::{count, draw, fail, is_trial, pause, print, print_head, update};
 use futures_lite::future::yield_now;
 use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, InputEvent, ScrollDelta, ScrollEvent, Window, WindowOptions, assets::Assets, point,
@@ -42,9 +44,11 @@ use lustrum_protocol::{ClientError, Freshness, Request};
 const SESSIONS: usize = 10;
 /// As many as the service sends at most.
 const UPDATES_A_SECOND: usize = 4;
-const SECONDS: usize = 20;
+/// While the list follows its end.
+const SECONDS: usize = 60;
+const SECONDS_FURTHER_UP: usize = 20;
+const SECONDS_IN_A_TRIAL: usize = 2;
 const FRAMES: usize = 600;
-const FRAME_AT_60: Duration = Duration::from_micros(16_667);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 fn main() {
@@ -269,29 +273,6 @@ fn call(session: usize, number: i64, started_at: Timestamp, ended_at: Option<Tim
     }
 }
 
-fn fail(error: &dyn Display) -> ! {
-    eprintln!("could not measure: {error}");
-    process::exit(1);
-}
-
-fn update<T>(window: AnyWindowHandle, cx: &mut AsyncApp, update: impl FnOnce(&mut Window, &mut App) -> T) -> T {
-    match window.update(cx, |_, window, cx| update(window, cx)) {
-        Ok(value) => value,
-        Err(error) => fail(&error),
-    }
-}
-
-async fn pause(time: Duration, cx: &mut AsyncApp) {
-    cx.background_executor().timer(time).await;
-}
-
-/// Draws only what has changed.
-fn draw(window: &mut Window, cx: &mut App) -> Duration {
-    let started_at = Instant::now();
-    window.draw(cx).clear(cx);
-    started_at.elapsed()
-}
-
 fn scroll(by: f32, window: &mut Window, cx: &mut App) {
     let event = ScrollEvent {
         position: window.find("activity").bounds().center(),
@@ -302,18 +283,28 @@ fn scroll(by: f32, window: &mut Window, cx: &mut App) {
 }
 
 async fn measure(window: AnyWindowHandle, mut service: Service, cx: &mut AsyncApp) {
+    let [seconds, seconds_further_up] = if is_trial() {
+        [SECONDS_IN_A_TRIAL; 2]
+    } else {
+        [SECONDS, SECONDS_FURTHER_UP]
+    };
+    eprintln!("This takes about {} s", seconds + seconds_further_up + 10);
     service.begin().await;
     update(window, cx, |window, cx| {
         draw(window, cx);
         draw(window, cx);
-        println!("drawn at a scale of {}", window.scale_factor());
         if window.try_find("activity").is_none() {
             fail(&"the page has no activity");
         }
+        println!(
+            "Live with ten busy sessions. A stutter is judged by the rows from an update to its frame. Only \
+             they have the work of applying the update, before the frame is drawn.\n"
+        );
+        print_head(window);
     });
 
     let mut whole = Vec::new();
-    for _ in 0..FRAMES {
+    for _ in 0..count(FRAMES) {
         whole.push(update(window, cx, |window, cx| {
             window.refresh();
             draw(window, cx)
@@ -321,10 +312,10 @@ async fn measure(window: AnyWindowHandle, mut service: Service, cx: &mut AsyncAp
     }
     print("the whole page", whole);
 
-    follow(window, &mut service, "at the end", cx).await;
+    follow(window, &mut service, seconds, "at the end", cx).await;
 
     let mut scrolled = Vec::new();
-    for frame in 0..FRAMES {
+    for frame in 0..count(FRAMES) {
         let by = if frame % 200 < 100 { 40. } else { -40. };
         scrolled.push(update(window, cx, |window, cx| {
             let started_at = Instant::now();
@@ -339,13 +330,13 @@ async fn measure(window: AnyWindowHandle, mut service: Service, cx: &mut AsyncAp
         scroll(2000., window, cx);
         draw(window, cx);
     });
-    follow(window, &mut service, "further up", cx).await;
+    follow(window, &mut service, seconds_further_up, "further up", cx).await;
 }
 
-async fn follow(window: AnyWindowHandle, service: &mut Service, place: &str, cx: &mut AsyncApp) {
+async fn follow(window: AnyWindowHandle, service: &mut Service, seconds: usize, place: &str, cx: &mut AsyncApp) {
     let (mut frames, mut all) = (Vec::new(), Vec::new());
     let time = Duration::from_secs(1) / UPDATES_A_SECOND as u32;
-    for part in (0..UPDATES_A_SECOND).cycle().take(SECONDS * UPDATES_A_SECOND) {
+    for part in (0..UPDATES_A_SECOND).cycle().take(seconds * UPDATES_A_SECOND) {
         pause(time, cx).await;
         let told_at = Instant::now();
         service.go_on(part).await;
@@ -354,23 +345,4 @@ async fn follow(window: AnyWindowHandle, service: &mut Service, place: &str, cx:
     }
     print(&format!("an update, {place}"), frames);
     print(&format!("from an update to its frame, {place}"), all);
-}
-
-fn print(name: &str, mut frames: Vec<Duration>) {
-    frames.sort_unstable();
-    let (Some(median), Some(slow), Some(slowest)) = (
-        frames.get(frames.len() / 2),
-        frames.get(frames.len() * 99 / 100),
-        frames.last(),
-    ) else {
-        return;
-    };
-    let share = slowest.as_secs_f64() / FRAME_AT_60.as_secs_f64() * 100.;
-    let ms = |time: &Duration| time.as_secs_f64() * 1000.;
-    println!(
-        "{name:<40} {:.2} ms, 99th percentile {:.2} ms, slowest {:.2} ms ({share:.0}% of a frame at 60 a second)",
-        ms(median),
-        ms(slow),
-        ms(slowest)
-    );
 }

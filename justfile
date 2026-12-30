@@ -51,6 +51,12 @@ bench-busy windows="hidden" *options:
     cargo build --package lustrum-app --release --locked --quiet --example end_to_end
     cargo run --release --locked --quiet --bin storage-bench -- busy {{ quote(windows) }} {{ options }}
 
+[doc("Measure the frames of Live with ten busy sessions and of Efficiency with 1,000 compactions. `--trial` only tries it out")]
+bench-frames *options:
+    cargo build --package lustrum-app --release --locked --quiet --example live_speed --example efficiency_speed
+    cargo run --package lustrum-app --release --locked --quiet --example live_speed -- {{ options }}
+    cargo run --package lustrum-app --release --locked --quiet --example efficiency_speed -- {{ options }}
+
 [doc("Measure the first import of your Claude Code folder, or of another one, and print the results as Markdown")]
 bench-import samples="5" folder="":
     cargo build --workspace --release --locked --quiet --bin lustrumd --bin storage-bench

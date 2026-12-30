@@ -8,17 +8,18 @@
 //! A frame is everything the UI thread does for it. The made-up service answers at once, so how long a query takes isn't
 //! in any number.
 
+mod frames;
 mod made_up_charts;
 #[expect(dead_code, reason = "shared with the pictures, which use all of it")]
 mod made_up_service;
 
 use std::{
-    fmt::Display,
     process,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use frames::{count, draw, fail, pause, print, print_head, update};
 use futures_lite::future::yield_now;
 use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, InputEvent, MouseMoveEvent, Role, Window, WindowOptions,
@@ -34,7 +35,6 @@ use lustrum_model::ProjectKey;
 
 const FRAMES: usize = 600;
 const ANSWERS: usize = 200;
-const FRAME_AT_60: Duration = Duration::from_micros(16_667);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 const CHARTS: [&str; 3] = ["cost-over-time", "activity-by-hour", "sessions-at-once"];
 
@@ -75,29 +75,6 @@ fn surroundings() -> Surroundings {
     }
 }
 
-fn fail(error: &dyn Display) -> ! {
-    eprintln!("could not measure: {error}");
-    process::exit(1);
-}
-
-fn update<T>(window: AnyWindowHandle, cx: &mut AsyncApp, update: impl FnOnce(&mut Window, &mut App) -> T) -> T {
-    match window.update(cx, |_, window, cx| update(window, cx)) {
-        Ok(value) => value,
-        Err(error) => fail(&error),
-    }
-}
-
-async fn pause(time: Duration, cx: &mut AsyncApp) {
-    cx.background_executor().timer(time).await;
-}
-
-/// Draws only what has changed.
-fn draw(window: &mut Window, cx: &mut App) -> Duration {
-    let started_at = Instant::now();
-    window.draw(cx).clear(cx);
-    started_at.elapsed()
-}
-
 fn point_at(chart: &'static str, share: f32, window: &mut Window, cx: &mut App) {
     let bounds = window.find(chart).bounds();
     let event = MouseMoveEvent {
@@ -115,14 +92,14 @@ fn has_table(name: &str, window: &mut Window) -> bool {
 async fn measure(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
     update(window, cx, |window, cx| {
         draw(window, cx);
-        println!("drawn at a scale of {}", window.scale_factor());
         if !has_table("By project", window) {
             fail(&"the page has no numbers");
         }
+        print_head(window);
     });
 
     let mut whole = Vec::new();
-    for _ in 0..FRAMES {
+    for _ in 0..count(FRAMES) {
         whole.push(update(window, cx, |window, cx| {
             window.refresh();
             draw(window, cx)
@@ -132,7 +109,7 @@ async fn measure(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
 
     for chart in CHARTS {
         let mut frames = Vec::new();
-        for frame in 0..FRAMES {
+        for frame in 0..count(FRAMES) {
             let share = 0.05 + 0.9 * (frame % 97) as f32 / 97.;
             frames.push(update(window, cx, |window, cx| {
                 let started_at = Instant::now();
@@ -154,7 +131,7 @@ async fn answers(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
         host: None,
     };
     let (mut frames, mut all) = (Vec::new(), Vec::new());
-    for change in 0..ANSWERS {
+    for change in 0..count(ANSWERS) {
         let (projects, table) = if change % 2 == 0 {
             (vec![Some(project.clone())], "By branch")
         } else {
@@ -179,23 +156,4 @@ async fn answers(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
     }
     print("the frame with a new answer", frames);
     print("from a filter to its page", all);
-}
-
-fn print(name: &str, mut frames: Vec<Duration>) {
-    frames.sort_unstable();
-    let (Some(median), Some(slow), Some(slowest)) = (
-        frames.get(frames.len() / 2),
-        frames.get(frames.len() * 99 / 100),
-        frames.last(),
-    ) else {
-        return;
-    };
-    let share = slowest.as_secs_f64() / FRAME_AT_60.as_secs_f64() * 100.;
-    let ms = |time: &Duration| time.as_secs_f64() * 1000.;
-    println!(
-        "{name:<34} {:.2} ms, 99th percentile {:.2} ms, slowest {:.2} ms ({share:.0}% of a frame at 60 a second)",
-        ms(median),
-        ms(slow),
-        ms(slowest)
-    );
 }
