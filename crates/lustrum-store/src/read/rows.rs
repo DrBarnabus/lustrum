@@ -230,7 +230,9 @@ rows! {
         external_id: String = "compaction.external_id",
         session_id: i64 = "thread.session_id",
         occurred_at: Timestamp = "compaction.occurred_at",
+        triggered_by: Option<String> = "compaction.triggered_by",
         tokens_before: Option<i64> = "compaction.tokens_before",
+        tokens_after: Option<i64> = "compaction.tokens_after",
     }
 
     /// One model's part of a record. Only a session's newest record is its current total: the one with the latest

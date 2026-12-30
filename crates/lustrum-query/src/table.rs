@@ -102,7 +102,7 @@ copied_rows! {
         descriptor_id, started_at, has_exact_start, ended_at, outcome, result_bytes,
     }
     Compaction as "compaction" by (thread_id, external_id) => {
-        thread_id, external_id, session_id, occurred_at, tokens_before,
+        thread_id, external_id, session_id, occurred_at, triggered_by, tokens_before, tokens_after,
     }
     RecordedTotal as "recorded_total" by (session_id, source_item_id, source_position, model_id) => {
         session_id, source_item_id, source_position, model_id, latest_message_at, cost_nanodollars,

@@ -55,7 +55,7 @@ pub const FACTS: &[(&str, &str)] = &[
     ),
     (
         "compaction",
-        "SELECT thread_id, external_id, occurred_at, tokens_before,
+        "SELECT thread_id, external_id, occurred_at, triggered_by, tokens_before, tokens_after,
                 (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id
          FROM compaction",
     ),

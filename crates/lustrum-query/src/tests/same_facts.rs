@@ -189,14 +189,15 @@ fn any_turn_span() -> impl Strategy<Value = TurnSpan> {
 }
 
 fn any_compaction() -> impl Strategy<Value = Compaction> {
-    (thread_key(), text("compaction"), time(), option::of(0..3_u64)).prop_map(
-        |(thread, id, occurred_at, tokens_before)| Compaction {
+    let sizes = (option::of(0..3_u64), option::of(0..3_u64));
+    (thread_key(), text("compaction"), time(), known("trigger"), sizes).prop_map(
+        |(thread, id, occurred_at, triggered_by, (tokens_before, tokens_after))| Compaction {
             thread,
             id,
             occurred_at,
-            triggered_by: None,
+            triggered_by,
             tokens_before,
-            tokens_after: None,
+            tokens_after,
             duration_ms: None,
         },
     )

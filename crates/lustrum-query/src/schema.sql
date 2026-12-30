@@ -119,7 +119,9 @@ CREATE TABLE compaction (
     external_id VARCHAR NOT NULL,
     session_id BIGINT NOT NULL,
     occurred_at BIGINT NOT NULL,
-    tokens_before BIGINT
+    triggered_by VARCHAR,
+    tokens_before BIGINT,
+    tokens_after BIGINT
 );
 
 -- Every record is here. Only the rows of a session's newest record are its current total.
