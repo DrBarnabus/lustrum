@@ -1,4 +1,4 @@
-use std::{env::consts::OS, process};
+use std::{env::consts::OS, fs, process};
 
 use lustrum_model::Timestamp;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
@@ -68,14 +68,36 @@ fn start_of(process: &sysinfo::Process) -> Option<Timestamp> {
     (seconds > 0).then(|| seconds.saturating_mul(1000))
 }
 
-/// The name of this kind of system in Node.js, and that of this machine.
-pub fn this_machine() -> Option<(&'static str, String)> {
-    let system = match OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    };
-    Some((system, System::host_name().ok()?))
+/// What tells the processes of this machine from those of others.
+#[derive(Debug)]
+pub struct ThisMachine {
+    /// The name of this kind of system in Node.js.
+    pub system: &'static str,
+    pub host: Option<String>,
+    /// Only on Linux: the ID of the machine and the namespace of its processes, as `<id>:pid:[<number>]`.
+    pub pid_namespace: Option<String>,
+}
+
+impl ThisMachine {
+    pub fn read() -> Self {
+        let system = match OS {
+            "macos" => "darwin",
+            "windows" => "win32",
+            other => other,
+        };
+        Self {
+            system,
+            host: System::host_name().ok(),
+            pid_namespace: (OS == "linux").then(pid_namespace).flatten(),
+        }
+    }
+}
+
+fn pid_namespace() -> Option<String> {
+    let id = fs::read_to_string("/etc/machine-id").ok()?;
+    let id = Some(id.trim()).filter(|id| !id.is_empty())?;
+    let namespace = fs::read_link("/proc/self/ns/pid").ok()?;
+    Some(format!("{id}:{}", namespace.to_str()?))
 }
 
 #[cfg(test)]
@@ -152,9 +174,25 @@ mod tests {
         let output = Command::new(program).args(arguments).output().unwrap();
         let expected = String::from_utf8_lossy(&output.stdout);
 
-        let (system, host) = this_machine().unwrap();
+        let machine = ThisMachine::read();
 
-        assert_eq!(system, expected_system);
+        assert_eq!(machine.system, expected_system);
+        let host = machine.host.unwrap();
         assert!(host.eq_ignore_ascii_case(expected.trim()), "{host} {expected}");
+    }
+
+    #[test]
+    fn only_a_linux_machine_with_an_id_has_a_namespace_of_processes() {
+        let has_id = fs::read_to_string("/etc/machine-id").is_ok_and(|id| !id.trim().is_empty());
+
+        let namespace = ThisMachine::read().pid_namespace;
+
+        assert_eq!(namespace.is_some(), cfg!(target_os = "linux") && has_id);
+        if let Some(namespace) = namespace {
+            let (id, processes) = namespace.split_once(':').unwrap();
+            assert!(!id.is_empty());
+            let number = processes.strip_prefix("pid:[").and_then(|rest| rest.strip_suffix(']'));
+            assert!(number.unwrap().parse::<u64>().is_ok());
+        }
     }
 }

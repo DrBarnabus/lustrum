@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     UnreachableSource,
-    processes::{Process, Processes, Start, this_machine},
+    processes::{Process, Processes, Start, ThisMachine},
     volume::Volume,
 };
 
@@ -111,10 +111,22 @@ impl SessionFile {
         })
     }
 
-    fn is_from(&self, (system, host): &(&str, String)) -> Option<bool> {
-        let mut names = self.domain.as_deref()?.split(':');
-        let is_same = names.next() == Some(system) && names.next().is_some_and(|name| name.eq_ignore_ascii_case(host));
-        Some(is_same)
+    /// `None` if that can't be told from the domain.
+    fn is_from(&self, here: &ThisMachine) -> Option<bool> {
+        let domain = self.domain.as_deref()?;
+        let (system, rest) = domain.split_once(':').unwrap_or((domain, ""));
+        if system != here.system {
+            return Some(false);
+        }
+        if system == "darwin" {
+            return None;
+        }
+        if system == "linux" {
+            return Some(here.pid_namespace.as_deref() == Some(rest));
+        }
+        let name = rest.split(':').next().unwrap_or(rest);
+        let host = here.host.as_ref()?;
+        Some(name.eq_ignore_ascii_case(host))
     }
 }
 
@@ -150,7 +162,7 @@ impl Known {
 #[derive(Debug)]
 pub struct SessionFiles {
     disk: Disk,
-    machine: Option<(&'static str, String)>,
+    machine: ThisMachine,
     files: BTreeMap<u32, Known>,
     /// Whether the last attempt to read them succeeded, so that whatever is new has only just been written.
     is_up_to_date: bool,
@@ -161,7 +173,7 @@ impl SessionFiles {
     pub fn new(source: &Source) -> Self {
         Self {
             disk: Disk::new(&source.path),
-            machine: this_machine(),
+            machine: ThisMachine::read(),
             files: BTreeMap::new(),
             is_up_to_date: false,
             logged_states: BTreeSet::new(),
@@ -281,8 +293,7 @@ impl SessionFiles {
     fn settle(&mut self, is_remote: bool, now: Instant, find: impl Fn(u32) -> Process) {
         for (id, known) in self.files.iter_mut().filter(|(_, known)| known.needs_look(now)) {
             let Some(file) = &known.file else { continue };
-            let machine = self.machine.as_ref();
-            let is_from_here = machine.and_then(|machine| file.is_from(machine)).unwrap_or(!is_remote);
+            let is_from_here = file.is_from(&self.machine).unwrap_or(!is_remote);
             let written_at = known.stamp.modified_at;
             let from_file = SignOfLife::File {
                 written_at,
@@ -300,6 +311,8 @@ impl SessionFiles {
                     known.start = start.or(known.start);
                     Some(SignOfLife::Process)
                 }
+                // Linux works out a start from when it was booted, which moves when the clock is set.
+                Process::Running(_) if self.machine.system == "linux" && known.start.is_none() => Some(from_file),
                 _ => (!is_from_here).then_some(from_file),
             };
             known.sign_of_life = sign_of_life;

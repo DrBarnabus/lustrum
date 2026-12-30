@@ -10,13 +10,17 @@ const MINUTE: Timestamp = 60_000;
 const HERE: bool = true;
 const ELSEWHERE: bool = false;
 
-fn now() -> Timestamp {
-    jiff::Timestamp::now().as_millisecond()
+/// The `pidDomain` of the machine that `files_of` is on.
+const OURS: &str = "win32:orchard";
+
+fn files_of(home: &Home) -> SessionFiles {
+    let mut files = SessionFiles::new(&home.source());
+    files.machine = machine("win32", None);
+    files
 }
 
-fn domain_of_this_machine() -> String {
-    let (system, host) = this_machine().unwrap();
-    format!("{system}:{}", host.to_lowercase())
+fn now() -> Timestamp {
+    jiff::Timestamp::now().as_millisecond()
 }
 
 /// Of this very process, which began just before it.
@@ -127,7 +131,7 @@ fn the_id_of_a_session_is_short_and_plain() {
 #[test]
 fn an_unknown_state_is_remembered_once_and_only_if_it_looks_like_a_name() {
     let home = Home::new();
-    let mut files = SessionFiles::new(&home.source());
+    let mut files = files_of(&home);
     for (status, is_new) in [
         ("busy", false),
         ("made-up", true),
@@ -159,9 +163,8 @@ struct Followed {
 impl Followed {
     fn of(began_at: Option<Timestamp>, written_at: Timestamp, is_from_here: bool) -> Self {
         let home = Home::new();
-        let mut files = SessionFiles::new(&home.source());
-        let here = domain_of_this_machine();
-        let file = open(if is_from_here { &here } else { "plan9:orchard" }, "busy");
+        let mut files = files_of(&home);
+        let file = open(if is_from_here { "" } else { "plan9:orchard" }, "busy");
         home.write(&file.path(), file.json());
         files.read().unwrap();
         let known = files.files.get_mut(&file.process).unwrap();
@@ -272,10 +275,30 @@ fn a_process_stays_the_same_when_the_clock_is_changed() {
 }
 
 #[test]
+fn a_clock_that_was_set_forward_ends_no_session_on_linux() {
+    let hours_later = started(8 * 60 * MINUTE);
+    for (system, expected) in [("linux", written(1)), ("win32", None), ("darwin", None)] {
+        let mut followed = Followed::of(Some(1), 1, HERE);
+        followed.files.machine = machine(system, None);
+
+        assert_eq!(followed.look(hours_later), Some(expected), "{system}");
+    }
+}
+
+#[test]
+fn an_id_that_is_reused_after_its_process_was_seen_ends_the_session_on_linux() {
+    let start = |at| Process::Running(Some(Start { at, after_own_ms: at }));
+    let mut followed = Followed::of(Some(1), 1, HERE);
+    followed.files.machine = machine("linux", None);
+    assert_eq!(followed.look(start(1)), Some(RUNNING));
+
+    assert_eq!(followed.look(start(8 * 60 * MINUTE)), Some(None));
+}
+
+#[test]
 fn a_process_is_the_one_from_before_unless_its_session_began_at_another_time() {
     let home = Home::new();
-    let here = domain_of_this_machine();
-    let mut files = SessionFiles::new(&home.source());
+    let mut files = files_of(&home);
     let mut signs = |file: &OpenSession<'_>, at, after_own_ms| {
         home.write_again(&file.path(), &file.json());
         files.read().unwrap();
@@ -285,7 +308,7 @@ fn a_process_is_the_one_from_before_unless_its_session_began_at_another_time() {
         let known = files.files.values();
         known.map(|known| known.sign_of_life).collect::<Vec<_>>()
     };
-    let first = open(&here, "busy");
+    let first = open(OURS, "busy");
     assert_eq!(signs(&first, first.started_at, -500), [RUNNING]);
 
     let idle = OpenSession {
@@ -305,7 +328,7 @@ fn a_process_is_the_one_from_before_unless_its_session_began_at_another_time() {
 #[test]
 fn what_is_written_while_someone_looks_is_noticed_by_the_local_clock() {
     let home = Home::new();
-    let mut files = SessionFiles::new(&home.source());
+    let mut files = files_of(&home);
     let long_ago = |process| {
         let file = OpenSession {
             process,
@@ -335,7 +358,7 @@ fn what_is_written_while_someone_looks_is_noticed_by_the_local_clock() {
 #[test]
 fn a_look_that_failed_forgets_nothing_and_makes_nothing_new() {
     let home = Home::new();
-    let mut files = SessionFiles::new(&home.source());
+    let mut files = files_of(&home);
     let file = OpenSession {
         process: 1,
         ..open("plan9:orchard", "idle")
@@ -364,7 +387,7 @@ fn a_session_ends_with_its_file_and_not_when_that_cannot_be_looked_at() {
     };
     for (target, is_open) in [(file.path().as_str(), true), ("missing", false)] {
         let home = Home::new();
-        let mut files = SessionFiles::new(&home.source());
+        let mut files = files_of(&home);
         home.write(&file.path(), file.json());
         let before = look(&mut files, false);
         assert_eq!(before.len(), 1);
@@ -377,14 +400,74 @@ fn a_session_ends_with_its_file_and_not_when_that_cannot_be_looked_at() {
     }
 }
 
+const NAMESPACE: &str = "0f3c9a5e7b1d4c2a8e6f0b9d3a7c1e54:pid:[4026531836]";
+
+fn machine(system: &'static str, pid_namespace: Option<&str>) -> ThisMachine {
+    ThisMachine {
+        system,
+        host: Some("Orchard".to_owned()),
+        pid_namespace: pid_namespace.map(str::to_owned),
+    }
+}
+
+#[test]
+fn each_form_of_domain_says_whether_it_names_this_machine() {
+    let windows = machine("win32", None);
+    let linux = machine("linux", Some(NAMESPACE));
+    let unread = machine("linux", None);
+    let mac = machine("darwin", None);
+    let nameless = ThisMachine {
+        host: None,
+        ..machine("win32", None)
+    };
+    let ours = format!("linux:{NAMESPACE}");
+    let other_namespace = ours.replace("4026531836", "4026532201");
+    let other_id = ours.replace("0f3c", "1f3c");
+
+    for (domain, here, expected) in [
+        ("win32:orchard", &windows, Some(true)),
+        ("win32:ORCHARD", &windows, Some(true)),
+        ("win32:orchard:new", &windows, Some(true)),
+        ("win32:hedge", &windows, Some(false)),
+        ("win32", &windows, Some(false)),
+        ("win32:orchard", &nameless, None),
+        ("win32:orchard", &linux, Some(false)),
+        ("win32:orchard", &mac, Some(false)),
+        (&ours, &linux, Some(true)),
+        (&other_namespace, &linux, Some(false)),
+        (&other_id, &linux, Some(false)),
+        (&ours, &unread, Some(false)),
+        (&ours, &windows, Some(false)),
+        (&ours, &mac, Some(false)),
+        ("linux:orchard", &linux, Some(false)),
+        ("darwin", &mac, None),
+        ("darwin:orchard", &mac, None),
+        ("darwin:hedge:pid:[1]", &mac, None),
+        ("darwin", &windows, Some(false)),
+        ("darwin", &linux, Some(false)),
+        ("plan9:orchard", &windows, Some(false)),
+        ("", &windows, Some(false)),
+    ] {
+        let file = SessionFile {
+            domain: Some(domain.to_owned()),
+            ..parsed("idle")
+        };
+        assert_eq!(file.is_from(here), expected, "{domain} {here:?}");
+    }
+    let unnamed = SessionFile {
+        domain: None,
+        ..parsed("idle")
+    };
+    assert_eq!(unnamed.is_from(&windows), None);
+}
+
 #[test]
 fn a_file_is_from_here_if_it_names_this_machine_or_none_on_a_disk_of_its_own() {
     let home = Home::new();
-    let mut files = SessionFiles::new(&home.source());
-    let here = domain_of_this_machine();
-    let (system, host) = here.split_once(':').unwrap();
+    let mut files = files_of(&home);
     let process = ended_process();
-    let mut signs = |domain: &str, is_remote| {
+    let mut signs = |here: ThisMachine, domain: &str, is_remote| {
+        files.machine = here;
         let file = OpenSession {
             process,
             ..open(domain, "idle")
@@ -394,18 +477,18 @@ fn a_file_is_from_here_if_it_names_this_machine_or_none_on_a_disk_of_its_own() {
         running.into_iter().map(|session| session.sign_of_life).next()
     };
 
-    for (domain, is_remote, is_known_to_have_ended) in [
-        (here.as_str(), false, true),
-        (&format!("{system}:{}", host.to_uppercase()), false, true),
-        (&format!("plan9:{host}"), false, false),
-        (here.as_str(), true, true),
-        (&format!("{here}:4026531836"), false, true),
-        ("", false, true),
-        ("", true, false),
-        ("plan9:orchard", false, false),
-        (&format!("{here}-hedge"), false, false),
+    let ours = format!("linux:{NAMESPACE}");
+    for (system, domain, is_remote, is_known_to_have_ended) in [
+        ("win32", "win32:orchard", false, true),
+        ("win32", "win32:orchard", true, true),
+        ("win32", "win32:hedge", false, false),
+        ("win32", "", false, true),
+        ("win32", "", true, false),
+        ("linux", &ours, false, true),
+        ("darwin", "darwin", false, true),
+        ("darwin", "darwin", true, false),
     ] {
-        let sign = signs(domain, is_remote);
+        let sign = signs(machine(system, Some(NAMESPACE)), domain, is_remote);
         assert_eq!(sign.is_none(), is_known_to_have_ended, "{domain} {is_remote}");
         assert!(!matches!(sign, Some(SignOfLife::Process)), "{domain} {is_remote}");
     }
@@ -414,11 +497,10 @@ fn a_file_is_from_here_if_it_names_this_machine_or_none_on_a_disk_of_its_own() {
 #[test]
 fn a_process_can_change_its_session_and_a_session_have_several_processes() {
     let home = Home::new();
-    let here = domain_of_this_machine();
-    let mut files = SessionFiles::new(&home.source());
+    let mut files = files_of(&home);
     assert_eq!(look(&mut files, false), []);
 
-    let file = open(&here, "busy");
+    let file = open(OURS, "busy");
     home.write(&file.path(), file.json());
     let expected = RunningSession {
         id: SESSION.to_owned(),
@@ -451,17 +533,16 @@ fn a_process_can_change_its_session_and_a_session_have_several_processes() {
 #[test]
 fn a_process_is_only_looked_for_as_long_as_it_can_be_running() {
     let home = Home::new();
-    let here = domain_of_this_machine();
-    let mut files = SessionFiles::new(&home.source());
+    let mut files = files_of(&home);
     let leftover = OpenSession {
         process: ended_process(),
-        ..open(&here, "busy")
+        ..open(OURS, "busy")
     };
     let elsewhere = OpenSession {
         process: 1,
         ..open("plan9:orchard", "busy")
     };
-    for file in [open(&here, "busy"), leftover, elsewhere] {
+    for file in [open(OURS, "busy"), leftover, elsewhere] {
         home.write(&file.path(), file.json());
     }
 
@@ -482,9 +563,8 @@ fn a_process_is_only_looked_for_as_long_as_it_can_be_running() {
 #[test]
 fn a_file_that_is_being_written_says_what_it_said_before() {
     let home = Home::new();
-    let here = domain_of_this_machine();
-    let mut files = SessionFiles::new(&home.source());
-    let file = open(&here, "busy");
+    let mut files = files_of(&home);
+    let file = open(OURS, "busy");
     home.write(&file.path(), &file.json()[..100]);
     assert_eq!(look(&mut files, false), []);
 
@@ -503,9 +583,8 @@ fn a_file_that_is_being_written_says_what_it_said_before() {
 #[test]
 fn a_session_with_a_long_history_is_understood() {
     let home = Home::new();
-    let mut files = SessionFiles::new(&home.source());
-    let here = domain_of_this_machine();
-    let file = open(&here, "busy");
+    let mut files = files_of(&home);
+    let file = open(OURS, "busy");
     let former = format!(
         r#"{{"name":"{CONTENT}","until":{},"sessionId":"{SESSION}"}},"#,
         file.started_at
@@ -522,7 +601,7 @@ fn what_lies_beside_the_files_is_never_opened() {
     let home = Home::new();
     home.write("sessions/4711.key", CONTENT);
     home.write("sessions/peers.json", CONTENT);
-    let mut files = SessionFiles::new(&home.source());
+    let mut files = files_of(&home);
 
     assert!(files.read().unwrap().is_empty());
     assert!(files.files.is_empty());
@@ -531,7 +610,7 @@ fn what_lies_beside_the_files_is_never_opened() {
 #[test]
 fn a_source_that_is_gone_is_not_one_without_open_sessions() {
     let home = Home::new();
-    let mut files = SessionFiles::new(&home.source());
+    let mut files = files_of(&home);
     assert!(files.read().is_ok());
 
     home.remove("projects");

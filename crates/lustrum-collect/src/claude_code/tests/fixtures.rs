@@ -511,7 +511,7 @@ pub struct OpenSession<'a> {
     pub status: &'a str,
     /// In milliseconds since the Unix epoch.
     pub started_at: i64,
-    /// The system and name of the machine.
+    /// Its `pidDomain`, such as `win32:orchard`.
     pub domain: &'a str,
 }
 

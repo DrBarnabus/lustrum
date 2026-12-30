@@ -205,8 +205,55 @@ fn a_process_that_ends_without_tidying_up_is_noticed() {
     assert!(home.path(&file.path()).exists());
 }
 
+/// Of a Linux machine. Many containers have none.
+fn machine_id() -> Option<String> {
+    let id = std::fs::read_to_string("/etc/machine-id").ok()?;
+    Some(id.trim().to_owned()).filter(|id| !id.is_empty())
+}
+
+/// The `pidDomain` that Claude Code writes for a session of this machine.
+fn domain_of_this_machine() -> String {
+    if cfg!(target_os = "macos") {
+        "darwin".to_owned()
+    } else if cfg!(target_os = "linux") {
+        let id = machine_id().unwrap_or_default();
+        let namespace = std::fs::read_link("/proc/self/ns/pid").unwrap();
+        format!("linux:{}:{}", id, namespace.display())
+    } else {
+        format!("win32:{}", sysinfo::System::host_name().unwrap().to_lowercase())
+    }
+}
+
 #[test]
-fn a_file_from_before_its_process_was_replaced_by_another_is_no_open_session() {
+fn a_killed_session_of_this_machine_is_gone_at_the_next_look() {
+    let home = Home::new();
+    let mut agent = Agent::start();
+    let domain = domain_of_this_machine();
+    let file = OpenSession {
+        domain: &domain,
+        status: "idle",
+        ..here(&agent)
+    };
+    home.write(&file.path(), file.json());
+    let mut files = SessionFiles::new(&home.source());
+    let mut look = || {
+        files.read().unwrap();
+        files.running(false, Instant::now())
+    };
+    assert_eq!(look()[0].sign_of_life, SignOfLife::Process);
+
+    agent.kill();
+
+    // Without an ID, a Linux machine can't tell its own files from those of others.
+    if cfg!(target_os = "linux") && machine_id().is_none() {
+        assert!(matches!(look()[0].sign_of_life, SignOfLife::File { .. }));
+    } else {
+        assert_eq!(look(), []);
+    }
+}
+
+#[test]
+fn a_file_from_before_its_process_was_replaced_by_another_is_not_taken_for_that_process() {
     let home = Home::new();
     let agent = Agent::start();
     let long_ago = OpenSession {
@@ -215,11 +262,18 @@ fn a_file_from_before_its_process_was_replaced_by_another_is_no_open_session() {
     };
     open(&home, &long_ago);
     home.touch(&long_ago.path(), 1);
+    home.write(&elsewhere(1).path(), elsewhere(1).json());
     let followed = Followed::start(&home, SourceMode::Watch, watching());
 
-    home.write(&elsewhere(1).path(), elsewhere(1).json());
+    let running = followed.next();
 
-    assert_eq!(followed.next().len(), 1);
+    assert!(
+        running
+            .iter()
+            .all(|session| session.sign_of_life != SignOfLife::Process)
+    );
+    // On Linux, a clock that was set forward looks the same, so it isn't ended at once.
+    assert_eq!(running.len(), if cfg!(target_os = "linux") { 2 } else { 1 });
 }
 
 #[test]
