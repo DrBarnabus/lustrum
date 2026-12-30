@@ -103,7 +103,7 @@ fn tool_row(row: &ToolRow) -> Row {
     if is_waiting_counted {
         details.push(("*", MAY_INCLUDE_WAITING.to_owned()));
     }
-    let mut element = Row::new(SharedString::from(format!("tool {}", row.tool.name)), cells).details(shared(details));
+    let mut element = Row::new(SharedString::from(format!("tool {}", row.tool.name)), cells).details(details);
     if totals.denied > 0 {
         element = element.spoken(format!("Denied: {}", exact_count(totals.denied)));
     }
@@ -121,13 +121,6 @@ fn tool_name(tool: &Tool) -> String {
         Some(format!("{} · {server}", name.strip_prefix("__")?))
     });
     one_line(&within.unwrap_or_else(|| tool.name.clone())).into_owned()
-}
-
-fn shared(details: Vec<(&'static str, String)>) -> Vec<(SharedString, SharedString)> {
-    details
-        .into_iter()
-        .map(|(label, value)| (label.into(), value.into()))
-        .collect()
 }
 
 pub fn subagent_table(shown: &Shown, page: &SessionPage, cx: &mut Context<SessionPage>) -> impl IntoElement + use<> {
@@ -178,7 +171,7 @@ pub fn subagent_table(shown: &Shown, page: &SessionPage, cx: &mut Context<Sessio
         Row::new(id, cells)
             .square(colour(shown, agent.model.as_deref(), cx))
             .selected(is_selected)
-            .details(shared(details))
+            .details(details)
             .on_click(cx.listener(move |page, _, _, cx| {
                 page.show_in_timeline(Selection::Thread(thread.clone()), &timeline, cx);
             }))
@@ -209,7 +202,7 @@ pub fn subagent_table(shown: &Shown, page: &SessionPage, cx: &mut Context<Sessio
             ("Cost", exact_cost(combined)),
         ];
         details.extend(partial_share(share, combined, session));
-        Row::new("combined", cells).details(shared(details))
+        Row::new("combined", cells).details(details)
     });
     let table = Table::new("subagents", "Subagents", columns, &page.scroll)
         .rows(rows)
@@ -274,7 +267,7 @@ fn group_row(
         .open(is_open)
         .square(square)
         .selected(holds_selection && !is_open)
-        .details(shared(details))
+        .details(details)
         .on_click(cx.listener(move |page, _, _, cx| {
             if !page.open_types.remove(&subagent_type) {
                 page.open_types.insert(subagent_type.clone());

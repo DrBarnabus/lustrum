@@ -136,8 +136,12 @@ impl Row {
         self
     }
 
-    pub fn details(mut self, details: Vec<(SharedString, SharedString)>) -> Self {
-        self.details = details;
+    pub fn details(
+        mut self,
+        details: impl IntoIterator<Item = (impl Into<SharedString>, impl Into<SharedString>)>,
+    ) -> Self {
+        let details = details.into_iter();
+        self.details = details.map(|(label, value)| (label.into(), value.into())).collect();
         self
     }
 
