@@ -210,6 +210,16 @@ fn usage_without_a_price_is_neither_nothing_nor_a_cost() {
         place.unwrap().area.y.clone()
     };
     assert_eq!((area(0), area(1)), (172.0..180.0, 180.0..180.0));
+    for scale_factor in [1.0, 1.5, 2.0] {
+        let shapes = figure.picture(&self::canvas(1144.0, scale_factor)).shapes;
+        let width = shapes.iter().find_map(|shape| match shape {
+            Shape::Ring { width, .. } => Some(*width),
+            _ => None,
+        });
+        // One point, or the whole pixels nearest to it.
+        let width = width.unwrap();
+        assert!((width - 1.0).abs() < 0.34, "{width} at {scale_factor}");
+    }
 
     assert_eq!(
         figure.name(mark(0, None)),
@@ -295,6 +305,13 @@ fn a_slice_has_the_days_of_its_bar_and_the_model_of_its_part() {
         ..whole
     };
     assert_eq!(figure.slice(mark(0, Some(0))), part);
+
+    let weeks = days(&[("own-a", &[dollars(1.0); 365])]);
+    let week = Period {
+        first: Date::constant(2026, 12, 28),
+        last: Date::constant(2026, 12, 29),
+    };
+    assert_eq!(weeks.slice(mark(52, None)).dates, Some(week));
 }
 
 #[test]
@@ -398,6 +415,117 @@ fn a_hover_text_adds_up_what_it_has_no_room_for() {
         ["40 others"]
     );
     assert_eq!(slices(&figure, 0).len(), 40);
+}
+
+#[test]
+fn a_hover_text_lists_twelve_lines_and_no_more() {
+    let names: Vec<_> = (0..20).map(|number| format!("grey-{number:02}")).collect();
+    let costs = [dollars(2.0)];
+    let rows: Vec<_> = names
+        .iter()
+        .take(MOST_LISTED)
+        .map(|name| (name.as_str(), &costs[..]))
+        .collect();
+    let parts = days(&rows).details(mark(0, None)).parts;
+    assert_eq!(parts.len(), MOST_LISTED);
+    assert!(parts.iter().all(|part| part.name.starts_with("grey-")));
+
+    // Those without a price aren't among the others, so they are listed beside them.
+    let unpriced = [UNPRICED];
+    let mut rows: Vec<_> = names.iter().map(|name| (name.as_str(), &unpriced[..])).collect();
+    rows.extend([("priced-1", &costs[..]), ("priced-2", &costs[..])]);
+    let parts = days(&rows).details(mark(0, Some(0))).parts;
+    assert_eq!(parts.len(), MOST_LISTED);
+    assert_eq!(parts.last().map(|part| part.name.as_str()), Some("10 more"));
+}
+
+#[test]
+fn an_hour_still_to_come_says_so() {
+    let today = NOW - NOW % DAY;
+    let cost = |hour: i64| if hour <= 16 { dollars(1.0) } else { Cost::ZERO };
+    let series = CostSeries {
+        bucket_size: BucketSize::Hour,
+        buckets: (0..24)
+            .map(|hour| CostBucket {
+                starts_at: today + hour * DAY / 24,
+                cost: cost(hour),
+            })
+            .collect(),
+        stacks: vec![CostStack {
+            group: model("own-a"),
+            costs: (0..24).map(cost).collect(),
+        }],
+    };
+    let day = Date::constant(2026, 12, 29);
+    let overview = Overview {
+        period: Some(Period { first: day, last: day }),
+        cost_over_time: series,
+        ..overview()
+    };
+    let figure = CostOverTime::new(&request(NOW), &overview, &ColourPlaces::default()).unwrap();
+    let to_come = figure.details(mark(17, None));
+    assert_eq!(
+        to_come,
+        Details {
+            title: "Tue 29 Dec 2026, 17:00 to 18:00".to_owned(),
+            note: Some("Still to come".to_owned()),
+            ..Details::default()
+        }
+    );
+    assert_eq!(
+        figure.name(mark(17, None)),
+        "Tuesday 29 December, 17:00 to 18:00, still to come"
+    );
+}
+
+#[test]
+fn only_the_top_of_a_bar_is_round_and_less_so_if_it_is_low_or_narrow() {
+    let radii = |figure: CostOverTime, width| {
+        let shapes = figure.picture(&canvas(width, 1.0)).shapes.into_iter();
+        let parts = shapes.filter_map(|shape| match shape {
+            Shape::Box { colour, corners, .. } if LIGHT.data.contains(&colour) => {
+                Some((corners.top_left, corners.top_right, corners.bottom_left))
+            }
+            _ => None,
+        });
+        parts.collect::<Vec<_>>()
+    };
+    let round = |radius| (radius, radius, 0.0);
+
+    let two_parts = days(&[("own-a", &[dollars(10.0)]), ("own-b", &[dollars(10.0)])]);
+    assert_eq!(radii(two_parts, 1144.0), [round(0.0), round(3.0)]);
+    let low = days(&[("own-a", &[dollars(1000.0), dollars(0.001)])]);
+    assert_eq!(radii(low, 1144.0), [round(3.0), round(2.0)]);
+    let narrow = days(&[("own-a", &[dollars(10.0); 90])]);
+    assert_eq!(radii(narrow, 640.0), [round(1.0); 90]);
+}
+
+#[test]
+fn labels_keep_apart_where_there_is_room() {
+    let label = |start, width, top| Label {
+        text: String::new(),
+        start,
+        width,
+        top,
+    };
+    // Of the chart, the other label, this one, and where this one then starts.
+    for (room, other, (start, top), expected) in [
+        (200.0, 100.0, (10.0, 50.0), Some(10.0)),
+        (200.0, 100.0, (44.0, 50.0), Some(44.0)),
+        (200.0, 100.0, (45.0, 50.0), Some(44.0)),
+        (200.0, 100.0, (146.0, 50.0), Some(146.0)),
+        (200.0, 100.0, (145.0, 50.0), Some(44.0)),
+        (200.0, 100.0, (100.0, 36.0), Some(100.0)),
+        (200.0, 100.0, (100.0, 64.0), Some(100.0)),
+        (200.0, 100.0, (100.0, 37.0), Some(44.0)),
+        (200.0, 56.0, (56.0, 50.0), Some(0.0)),
+        (200.0, 20.0, (20.0, 50.0), Some(66.0)),
+        (116.0, 20.0, (20.0, 50.0), Some(66.0)),
+        (115.0, 20.0, (20.0, 50.0), None),
+    ] {
+        let beside = label(start, 50.0, top).start_beside(&label(other, 40.0, 50.0), room);
+        assert_eq!(beside, expected, "{start} at {top}, beside {other} in {room}");
+    }
 }
 
 #[test]
