@@ -17,6 +17,8 @@ mod cases;
 #[path = "../../../lustrum-format/src/problems/healthy.rs"]
 mod healthy;
 mod history;
+mod records;
+mod tools;
 mod walk;
 
 use gpui_kit::{ElementId, TestAppContext};
@@ -101,6 +103,16 @@ async fn running_sessions_by_mouse(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn running_sessions_by_keyboard(cx: &mut TestAppContext) {
     follow(Hand::Keyboard, cases::running(), cx).await;
+}
+
+#[gpui_kit::test]
+async fn tools_by_mouse(cx: &mut TestAppContext) {
+    tools::follow(Hand::Mouse, cx).await;
+}
+
+#[gpui_kit::test]
+async fn tools_by_keyboard(cx: &mut TestAppContext) {
+    tools::follow(Hand::Keyboard, cx).await;
 }
 
 /// Notices a new headline number, a new table or chart, and a new field of the answer. It doesn't notice a new number in

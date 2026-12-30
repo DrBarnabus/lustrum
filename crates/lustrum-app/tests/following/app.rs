@@ -1,7 +1,7 @@
 //! The app in a window that nobody sees, used as a person would, by mouse or by keyboard.
 
 use gpui_kit::{
-    ElementId, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
+    ElementId, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
     test::{ElementSnapshot, TestQueryExt, TestWindowExt},
 };
 use lustrum_app::{
@@ -11,6 +11,10 @@ use lustrum_app::{
 
 use crate::analytics::Analytics;
 
+/// Of the ring around a mark.
+const BELOW_MARK: Pixels = px(4.);
+/// In the timeline.
+const GAP_AFTER_LABELS: Pixels = px(4.);
 const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +26,8 @@ pub enum Hand {
 pub struct App {
     data: Data,
     pub hand: Hand,
+    /// The page, the number and the step that is under way, said if the test ends here.
+    pub step: String,
     cx: VisualTestContext,
 }
 
@@ -34,11 +40,35 @@ impl App {
         let mut app = Self {
             data,
             hand,
+            step: String::new(),
             cx: VisualTestContext::from_window(window, cx),
         };
         app.cx.update(|window, _| window.activate_window());
         app.cx.run_until_parked();
         app
+    }
+
+    /// So that nothing is out of sight, where the mouse couldn't reach it.
+    pub fn make_room(&mut self) {
+        self.cx.simulate_resize(size(px(1920.), px(2400.)));
+        self.cx.run_until_parked();
+    }
+
+    /// Finds a page by its name with `Ctrl+K`, and opens it.
+    #[track_caller]
+    pub fn go_to(&mut self, page: &str) {
+        self.step = format!("{page}, opening it with Ctrl+K");
+        self.press_with_main_modifier("k");
+        self.cx.simulate_input(&page.to_lowercase());
+        self.cx.run_until_parked();
+        match self.hand {
+            Hand::Mouse => {
+                let found = self.named("go-to", page);
+                self.click_at(found.bounds().center());
+            }
+            Hand::Keyboard => self.enter(),
+        }
+        assert_eq!(self.page(), page);
     }
 
     pub fn change_filter(&mut self, change: impl FnOnce(&mut Chosen)) {
@@ -47,8 +77,9 @@ impl App {
         self.cx.run_until_parked();
     }
 
-    fn press(&mut self, key: &str) {
+    pub fn press(&mut self, key: &str) {
         self.cx.simulate_keystrokes(key);
+        self.cx.run_until_parked();
     }
 
     /// Some controls only follow once the key is let go.
@@ -99,6 +130,23 @@ impl App {
         ElementSnapshot::clone(first)
     }
 
+    /// Those in what has this ID that are wanted, from the top.
+    pub fn names_in(&mut self, id: &str, is_wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut found: Vec<_> = self.elements_in(id);
+        found.retain(|element| is_wanted(&name(element)));
+        found.sort_by(|one, other| one.bounds().top().as_f32().total_cmp(&other.bounds().top().as_f32()));
+        found.iter().map(name).collect()
+    }
+
+    #[track_caller]
+    pub fn says(&mut self, id: &str) -> String {
+        name(&self.find(id))
+    }
+
+    pub fn focused_name(&mut self) -> String {
+        self.focused().as_ref().map(name).unwrap_or_default()
+    }
+
     /// The innermost, because a page counts as focused with everything in it.
     fn focused(&mut self) -> Option<ElementSnapshot> {
         self.elements()
@@ -127,16 +175,27 @@ impl App {
     /// Presses the key until what `reads` says begins like this.
     #[track_caller]
     fn press_until(&mut self, key: &str, reads: impl Fn(&mut Self) -> String, start: &str) {
+        self.press_until_that(key, reads, |name| name.starts_with(start), start);
+    }
+
+    #[track_caller]
+    fn press_until_that(
+        &mut self,
+        key: &str,
+        reads: impl Fn(&mut Self) -> String,
+        is_wanted: impl Fn(&str) -> bool,
+        wanted: &str,
+    ) {
         let mut reached = Vec::new();
         for _ in 0..40 {
             let name = reads(self);
-            if name.starts_with(start) {
+            if is_wanted(&name) {
                 return;
             }
             reached.push(name);
             self.press(key);
         }
-        panic!("{key} doesn't lead to {start}, only to {reached:#?}");
+        panic!("{key} doesn't lead to {wanted}, only to {reached:#?}");
     }
 
     /// Of a chart, to which the names of its marks are only told while it has the focus.
@@ -147,6 +206,17 @@ impl App {
     /// Goes to a mark by keyboard, first to the last bar or cell and from there on with `key`.
     #[track_caller]
     pub fn go_to_mark(&mut self, chart: &str, key: &str, start: &str) -> ElementSnapshot {
+        self.go_to_mark_that(chart, key, |name| name.starts_with(start), start)
+    }
+
+    #[track_caller]
+    pub fn go_to_mark_that(
+        &mut self,
+        chart: &str,
+        key: &str,
+        is_wanted: impl Fn(&str) -> bool,
+        wanted: &str,
+    ) -> ElementSnapshot {
         self.tab_into(chart);
         // From a part of a bar, where the keyboard may have been before, to all of it, or to the last row of cells.
         let mut before = None;
@@ -155,7 +225,7 @@ impl App {
             self.press("down");
         }
         self.press("end");
-        self.press_until(key, |app| name(&app.mark(chart)), start);
+        self.press_until_that(key, |app| name(&app.mark(chart)), is_wanted, wanted);
         self.mark(chart)
     }
 
@@ -186,8 +256,121 @@ impl App {
         name(&element)
     }
 
+    /// Follows a row of a table or a link of a list, in which the focus moves from one to the other.
+    #[track_caller]
+    pub fn follow_row(&mut self, group: &str, start: &str) -> String {
+        let element = self.named(group, start);
+        match self.hand {
+            Hand::Mouse => self.click_at(element.bounds().center()),
+            Hand::Keyboard => {
+                self.tab_to_row(group);
+                self.press("home");
+                self.press_until("down", Self::focused_name, start);
+                self.enter();
+            }
+        }
+        name(&element)
+    }
+
+    /// The heads of a table are in it too, and are a stop of the Tab key of their own.
+    #[track_caller]
+    fn tab_to_row(&mut self, group: &str) {
+        let wanted = ElementId::from(group.to_owned());
+        for _ in 0..80 {
+            let is_row = |focused: &ElementSnapshot| focused.path().contains(&wanted) && name(focused).contains(". ");
+            if self.focused().as_ref().is_some_and(is_row) {
+                return;
+            }
+            self.press("tab");
+        }
+        panic!("the Tab key doesn't lead to a row of {group}");
+    }
+
+    /// Chooses one of the values of a switch.
+    #[track_caller]
+    pub fn switch_to(&mut self, switch: &str, value: &str) {
+        let element = self.named(switch, value);
+        match self.hand {
+            Hand::Mouse => self.click_at(element.bounds().center()),
+            Hand::Keyboard => {
+                self.tab_into(switch);
+                for _ in 0..4 {
+                    self.press("left");
+                }
+                self.press_until("right", Self::focused_name, value);
+                self.enter();
+            }
+        }
+    }
+
+    /// Activates the mark that the keyboard is on, by the key or by a click where it is drawn.
+    pub fn activate_mark(&mut self, mark: &ElementSnapshot, is_bar: bool) {
+        match self.hand {
+            Hand::Keyboard => self.enter(),
+            Hand::Mouse => {
+                let ring = mark.bounds();
+                let y = if is_bar {
+                    ring.bottom() - BELOW_MARK - px(1.)
+                } else {
+                    ring.center().y
+                };
+                self.click_at(point(ring.center().x, y));
+            }
+        }
+    }
+
+    /// Follows what stands by itself.
+    #[track_caller]
+    pub fn activate(&mut self, id: &str) {
+        match self.hand {
+            Hand::Mouse => {
+                let element = self.find(id);
+                self.click_at(element.bounds().center());
+            }
+            Hand::Keyboard => {
+                self.tab_into(id);
+                self.enter();
+            }
+        }
+    }
+
+    /// From a session back to the page that it was opened from.
+    pub fn leave_session(&mut self) {
+        match self.hand {
+            Hand::Mouse => {
+                let back = self.find("back");
+                self.click_at(back.bounds().center());
+            }
+            // The first lets go of what is selected.
+            Hand::Keyboard => {
+                self.press("escape");
+                self.press("escape");
+            }
+        }
+    }
+
+    /// Selects a call of the session that is shown, which ran from `start` to `end`.
+    #[track_caller]
+    pub fn select_call(&mut self, call: &CallInTimeline<'_>) {
+        match self.hand {
+            Hand::Keyboard => self.go_to_call(call.is_of_subagent, call.title),
+            Hand::Mouse => {
+                let [start, end] = call.session;
+                let middle = i64::midpoint(call.ran[0], call.ran[1]);
+                let share = (middle - start) as f32 / (end - start) as f32;
+
+                let label = self
+                    .named("timeline-lanes", &format!("{}. Started", call.thread))
+                    .bounds();
+                let left = label.right() + GAP_AFTER_LABELS;
+                let width = self.find("timeline-lanes").bounds().right() - left;
+                self.click_at(point(left + width * share, label.center().y));
+            }
+        }
+    }
+
     /// The name of what has the focus, or of the selected row where all rows have the focus together.
-    fn current_in(&mut self, group: &str) -> String {
+    pub fn current_in(&mut self, group: &str) -> String {
         let id = ElementId::from(group.to_owned());
         let focused = self.focused().filter(|focused| focused.path().last() != Some(&id));
         let rows = self.elements_in(group);
@@ -197,6 +380,25 @@ impl App {
 
     pub fn page(&mut self) -> String {
         name(&self.find("page"))
+    }
+}
+
+pub struct CallInTimeline<'a> {
+    pub title: &'a str,
+    pub thread: &'a str,
+    pub is_of_subagent: bool,
+    pub session: [i64; 2],
+    pub ran: [i64; 2],
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if std::thread::panicking() && !self.step.is_empty() {
+            #[allow(clippy::print_stderr, reason = "it says where the test ended")]
+            {
+                eprintln!("Failed at {}", self.step);
+            }
+        }
     }
 }
 

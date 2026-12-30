@@ -9,8 +9,8 @@ use futures_lite::{StreamExt, stream};
 use jiff::ZonedDateTime;
 use lustrum_app::data::{Answering, Link, Surroundings, Told};
 use lustrum_model::{
-    Filter, FirstOf, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, Overview, OverviewRequest, PriceOrigin,
-    SessionPage, SessionsRequest, Timestamp,
+    Batch, Filter, FirstOf, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, Overview, OverviewRequest, Price,
+    PriceOrigin, SessionPage, SessionsRequest, Timestamp,
 };
 use lustrum_protocol::{Answer, Fresh, Freshness, Request};
 use lustrum_query::Replica;
@@ -50,22 +50,27 @@ struct State {
 impl Analytics {
     /// `waiting` and `busy` are running.
     pub fn over(history: &[Said], waiting: &str, busy: &str) -> Self {
+        let running = [(waiting, LiveState::Waiting), (busy, LiveState::Busy)];
+        let running = running.map(|(session, state)| running_session(session, state));
+        Self::of(&prices(history), batches(history), running.to_vec())
+    }
+
+    pub fn of(prices: &[Price], batches: Vec<Batch>, running: Vec<LiveSessionUpdate>) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let database = folder.path().join("store.db");
         let mut writer = Store::open(&database).unwrap();
         writer.register_source(&source()).unwrap();
-        writer.replace_prices(PriceOrigin::Bundled, &prices(history)).unwrap();
-        for batch in batches(history) {
+        writer.replace_prices(PriceOrigin::Bundled, prices).unwrap();
+        for batch in batches {
             writer.apply(&batch).unwrap();
         }
         let mut store = ReadOnlyStore::open(&database).unwrap();
         let replica = Replica::open(folder.path().join("analytics.duckdb"), &mut store).unwrap();
-        let running = [(waiting, LiveState::Waiting), (busy, LiveState::Busy)];
         Self(Arc::new(Mutex::new(State {
             replica: replica.replica,
             store,
             running: LiveUpdate {
-                sessions: running.map(|(session, state)| running_session(session, state)).to_vec(),
+                sessions: running,
                 ended: Vec::new(),
             },
             overview: None,
@@ -151,6 +156,12 @@ impl Link for Analytics {
                 let id = snapshot.find_session(&request.id, request.agent_type.as_deref());
                 let session = snapshot.session(id.unwrap().unwrap()).unwrap();
                 Answer::Session(Box::new(session))
+            }
+            Request::Report(request) => Answer::Report(state.replica.report(&request).unwrap()),
+            Request::Tool(request) => Answer::Tool(Box::new(state.replica.tool(&request).unwrap())),
+            Request::Efficiency(request) => {
+                let snapshot = state.store.snapshot().unwrap();
+                Answer::Efficiency(state.replica.efficiency(&request, snapshot).unwrap())
             }
             Request::Projects => Answer::Projects(state.store.snapshot().unwrap().projects().unwrap()),
             Request::FilterOptions => Answer::FilterOptions(state.store.snapshot().unwrap().filter_options().unwrap()),

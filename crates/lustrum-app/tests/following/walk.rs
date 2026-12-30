@@ -9,15 +9,13 @@ use lustrum_model::{DateRange, Filter, SessionPage, StackBy};
 
 use crate::{
     analytics::{Analytics, now},
-    app::{App, Hand, name},
+    app::{App, CallInTimeline, Hand, name},
     cases::{BUSY, COST, Case, End, From, Number, WAITING},
     history::{Said, history},
 };
 
 /// Of the ring around a mark.
 const BELOW_MARK: Pixels = px(4.);
-/// In the timeline.
-const GAP_AFTER_LABELS: Pixels = px(4.);
 
 pub struct Walk {
     pub app: App,
@@ -95,6 +93,7 @@ impl Walk {
     }
 
     pub fn follow(&mut self, case: &Case) {
+        self.app.step = format!("Overview, {}, {:?}", case.from.words(), case.number);
         self.go_to_overview(case);
         let shown = self.follow_from(case.from);
         let behind = self.those(case.belongs);
@@ -250,26 +249,21 @@ impl Walk {
             None => "Main thread",
             Some(kind) => kind.as_deref().unwrap_or("Subagent"),
         };
-        match self.app.hand {
-            Hand::Keyboard => self.app.go_to_call(said.subagent.is_some(), &title),
-            Hand::Mouse => {
-                let of_session = self.those(|other| other.session == said.session);
-                let start = of_session.iter().map(|said| said.at).min().unwrap();
-                let ended_at = of_session
-                    .iter()
-                    .filter_map(|said| Some(said.call.as_ref()?.ended_at))
-                    .max();
-                let is_running = [WAITING, BUSY].contains(&said.session.as_str());
-                let end = if is_running { now() } else { ended_at.unwrap() };
-                let middle = i64::midpoint(call.started_at, call.ended_at);
-                let share = (middle - start) as f32 / (end - start) as f32;
-
-                let label = self.app.named("timeline-lanes", &format!("{thread}. Started")).bounds();
-                let left = label.right() + GAP_AFTER_LABELS;
-                let width = self.app.find("timeline-lanes").bounds().right() - left;
-                self.app.click_at(point(left + width * share, label.center().y));
-            }
-        }
+        let of_session = self.those(|other| other.session == said.session);
+        let start = of_session.iter().map(|said| said.at).min().unwrap();
+        let ended_at = of_session
+            .iter()
+            .filter_map(|said| Some(said.call.as_ref()?.ended_at))
+            .max();
+        let is_running = [WAITING, BUSY].contains(&said.session.as_str());
+        let end = if is_running { now() } else { ended_at.unwrap() };
+        self.app.select_call(&CallInTimeline {
+            title: &title,
+            thread,
+            is_of_subagent: said.subagent.is_some(),
+            session: [start, end],
+            ran: [call.started_at, call.ended_at],
+        });
         let selected = name(&self.app.find("selected"));
         let took = duration(call.ended_at.abs_diff(call.started_at));
         for part in [

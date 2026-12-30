@@ -83,6 +83,20 @@ impl From {
     }
 }
 
+impl From {
+    pub fn words(&self) -> String {
+        match *self {
+            Self::Headline(start) => format!("headline {start}"),
+            Self::Legend(start) => format!("legend {start}"),
+            Self::Row(table, start) => format!("{table} row {start}"),
+            Self::Mark(chart, _, start) => format!("{chart} mark {start}"),
+            Self::PartOfBar(start) => format!("part of bar {start}"),
+            Self::Running(start) => format!("running {start}"),
+            Self::Card(start) => format!("card {start}"),
+        }
+    }
+}
+
 impl Case {
     fn new(from: From, belongs: fn(&Said) -> bool) -> Self {
         Self {

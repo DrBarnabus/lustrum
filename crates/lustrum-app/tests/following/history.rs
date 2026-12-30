@@ -217,7 +217,7 @@ pub fn project_key(name: &str) -> ProjectKey {
     }
 }
 
-fn project(name: &str) -> Project {
+pub fn project(name: &str) -> Project {
     Project {
         root_path: format!("/home/sam/{name}"),
         host: None,
