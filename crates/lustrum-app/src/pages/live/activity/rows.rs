@@ -278,16 +278,22 @@ mod tests {
     fn what_a_full_feed_had_forgotten_is_not_new_when_it_comes_back() {
         let most = LivePicture::MOST_EVENTS as Timestamp;
         let full: Vec<_> = (0..most).map(|at| call(&at.to_string(), at + 10, None)).collect();
-        let mut rows = with(&full);
-        let mut now = full.clone();
-        now[0] = call("from before", 5, Some(5000));
-        now[1] = call("new", 4000, None);
-        now.sort_by_key(LiveEvent::began_at);
-        rows.renew(&now, false);
-        assert_eq!(rows.unseen(), 1);
+        let now = |began_at| {
+            let mut now = full.clone();
+            now[0] = call("from before", began_at, Some(5000));
+            now[1] = call("new", 4000, None);
+            now.sort_by_key(LiveEvent::began_at);
+            now
+        };
+        // One from the same time as the earliest that is left can have been forgotten too.
+        for began_at in [5, 10] {
+            let mut rows = with(&full);
+            rows.renew(&now(began_at), false);
+            assert_eq!(rows.unseen(), 1, "{began_at}");
+        }
         // While there was room, nothing had been forgotten.
         let mut rows = with(&full[1..]);
-        rows.renew(&now, false);
+        rows.renew(&now(5), false);
         assert_eq!(rows.unseen(), 2);
     }
 

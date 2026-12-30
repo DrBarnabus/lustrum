@@ -434,6 +434,21 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_begins_to_wait_or_whose_threads_change_has_other_work() {
+        let session = |state, open_call| LiveSession {
+            at_work: FirstOf::new([thread(ThreadId::Main, open_call)].into_iter()),
+            ..session("a", Some(state), 0)
+        };
+        let in_call = || Some(detail("test", NOON, None));
+        let busy = session(LiveState::Busy, in_call());
+        let mut work = Work::default();
+        work.follow(&busy, &[]);
+        assert!(work.is_of(&busy));
+        assert!(!work.is_of(&session(LiveState::Waiting, in_call())));
+        assert!(!work.is_of(&session(LiveState::Busy, None)));
+    }
+
+    #[test]
     fn the_latest_turn_goes_on_while_the_main_thread_is_at_work() {
         let main = || vec![thread(ThreadId::Main, None)];
         let events = [
@@ -506,6 +521,20 @@ mod tests {
         }
         assert_eq!(took(&event), "41.2s, may include waiting");
         assert_eq!(took(&call("test", NOON, None)), "Not finished");
+    }
+
+    #[test]
+    fn the_hover_text_names_the_outcome_of_a_call_only_if_it_did_not_succeed() {
+        let done = call("test", NOON, Some(NOON + 41_200));
+        let outcome = |event: &LiveEvent| {
+            let (_, details) = details(event, &TimeZone::UTC);
+            let mut details = details.into_iter();
+            details.find_map(|(label, value)| (label == "Outcome").then_some(value))
+        };
+        assert_eq!(outcome(&done), None);
+        for (bad, word) in [(Outcome::Failed, "Failed"), (Outcome::Denied, "Denied")] {
+            assert_eq!(outcome(&with_outcome(done.clone(), bad)).as_deref(), Some(word));
+        }
     }
 
     #[test]
