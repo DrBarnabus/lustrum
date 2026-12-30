@@ -535,6 +535,7 @@ impl Artist<'_> {
                 points: vec![(centre - CROSS, middle - rise), (centre + CROSS, middle + rise)],
                 width: 1.6,
                 colour: self.colours.on_colour,
+                has_round_ends: false,
             })
         });
         drawing.add(Layer::Front, crosses);

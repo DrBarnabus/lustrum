@@ -1,10 +1,50 @@
+use std::iter;
+
 use lustrum_format::{exact_count, money_with_cents};
 
 const NANODOLLARS_PER_CENT: u128 = 10_000_000;
 const NANODOLLARS_PER_DOLLAR: u128 = 100 * NANODOLLARS_PER_CENT;
 
+/// Shares are counted in billionths, so that hardly two different ones are equal.
+pub const PERCENT: u64 = 10_000_000;
+
+const SECOND: u64 = 1000;
+const MINUTE: u64 = 60 * SECOND;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+/// Twice each is a round time too.
+const ROUND_TIMES: [u64; 26] = [
+    10,
+    20,
+    50,
+    100,
+    200,
+    500,
+    SECOND,
+    2 * SECOND,
+    3 * SECOND,
+    5 * SECOND,
+    10 * SECOND,
+    15 * SECOND,
+    20 * SECOND,
+    30 * SECOND,
+    MINUTE,
+    2 * MINUTE,
+    3 * MINUTE,
+    5 * MINUTE,
+    10 * MINUTE,
+    15 * MINUTE,
+    30 * MINUTE,
+    HOUR,
+    2 * HOUR,
+    3 * HOUR,
+    6 * HOUR,
+    12 * HOUR,
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scale {
+    start: u128,
     distance: u128,
     count: u128,
 }
@@ -16,6 +56,39 @@ impl Scale {
 
     pub fn of_counts(highest: u64) -> Self {
         Self::new(highest, 2, 1)
+    }
+
+    pub fn of_shares(highest: u64) -> Self {
+        Self::new(highest, 2, u128::from(PERCENT / 10))
+    }
+
+    /// Up to 100%, from the highest of a few round shares that all of them are above.
+    pub fn of_high_shares(lowest: Option<u64>) -> Self {
+        let starts = [90, 80, 50].map(|percent| percent * PERCENT);
+        let start = starts
+            .into_iter()
+            .find(|start| lowest.is_some_and(|lowest| *start < lowest));
+        let start = start.unwrap_or(0);
+        Self {
+            start: start.into(),
+            distance: u128::from(100 * PERCENT - start) / 2,
+            count: 2,
+        }
+    }
+
+    /// In milliseconds.
+    pub fn of_times(highest: u64) -> Self {
+        let days = iter::successors(Some(DAY), |time| time.checked_mul(2));
+        let distance = ROUND_TIMES
+            .into_iter()
+            .chain(days)
+            .find(|time| highest.div_ceil(2) <= *time);
+        let distance = distance.unwrap_or(u64::MAX);
+        Self {
+            start: 0,
+            distance: distance.into(),
+            count: highest.div_ceil(distance).into(),
+        }
     }
 
     fn new(highest: u64, most: u128, least_distance: u128) -> Self {
@@ -32,6 +105,7 @@ impl Scale {
                 .find(|distance| highest <= most * distance);
             if let Some(distance) = found {
                 return Self {
+                    start: 0,
                     distance,
                     count: highest.div_ceil(distance),
                 };
@@ -41,13 +115,17 @@ impl Scale {
     }
 
     pub fn amounts(&self) -> impl Iterator<Item = u64> + use<> {
-        let distance = self.distance;
-        (0..=self.count).map(move |number| u64::try_from(number * distance).unwrap_or(u64::MAX))
+        let Self { start, distance, count } = *self;
+        (0..=count).map(move |number| u64::try_from(start + number * distance).unwrap_or(u64::MAX))
     }
 
     pub fn share(&self, amount: u64) -> f64 {
-        let top = self.distance * self.count;
-        if top == 0 { 0.0 } else { amount as f64 / top as f64 }
+        let height = self.distance * self.count;
+        if height == 0 {
+            0.0
+        } else {
+            (amount as f64 - self.start as f64) / height as f64
+        }
     }
 }
 
@@ -56,6 +134,20 @@ pub fn round_money(nanodollars: u64) -> String {
         format!("${}", exact_count(nanodollars / NANODOLLARS_PER_DOLLAR as u64))
     } else {
         money_with_cents(nanodollars)
+    }
+}
+
+pub fn round_share(billionths: u64) -> String {
+    format!("{}%", billionths as f64 / PERCENT as f64)
+}
+
+/// In its largest unit, of which there is a whole number unless it is less than a second.
+pub fn round_time(milliseconds: u64) -> String {
+    match milliseconds {
+        0..SECOND => format!("{}s", milliseconds as f64 / SECOND as f64),
+        SECOND..MINUTE => format!("{}s", milliseconds / SECOND),
+        MINUTE..HOUR => format!("{}m", milliseconds / MINUTE),
+        _ => format!("{}h", exact_count(milliseconds / HOUR)),
     }
 }
 
@@ -112,6 +204,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn shares_are_in_round_steps_from_zero() {
+        for (percent, labels) in [
+            (0.0, &["0%"][..]),
+            (0.01, &["0%", "0.1%"]),
+            (0.3, &["0%", "0.2%", "0.4%"]),
+            (3.6, &["0%", "2%", "4%"]),
+            (4.7, &["0%", "2.5%", "5%"]),
+            (51.0, &["0%", "30%", "60%"]),
+            (100.0, &["0%", "50%", "100%"]),
+        ] {
+            let scale = Scale::of_shares((percent * PERCENT as f64) as u64);
+            let written: Vec<_> = scale.amounts().map(round_share).collect();
+            assert_eq!(written, labels, "{percent}");
+        }
+    }
+
+    #[test]
+    fn a_high_share_is_measured_from_where_the_scale_starts() {
+        let scale = Scale::of_high_shares(Some(846 * PERCENT / 10));
+        assert!((scale.share(90 * PERCENT) - 0.5).abs() < 1e-9);
+        assert_eq!((scale.share(80 * PERCENT), scale.share(100 * PERCENT)), (0.0, 1.0));
+        let unknown = Scale::of_high_shares(None);
+        assert_eq!(unknown.amounts().next(), Some(0));
+    }
+
+    #[test]
+    fn times_are_in_round_steps_of_their_largest_unit() {
+        for (milliseconds, labels) in [
+            (0, &["0s"][..]),
+            (3, &["0s", "0.01s"]),
+            (310, &["0s", "0.2s", "0.4s"]),
+            (1000, &["0s", "0.5s", "1s"]),
+            (42_600, &["0s", "30s", "1m"]),
+            (90_000, &["0s", "1m", "2m"]),
+            (1_526_000, &["0s", "15m", "30m"]),
+            (3_600_000, &["0s", "30m", "1h"]),
+            (90_000_000, &["0s", "24h", "48h"]),
+            (300_000_000, &["0s", "48h", "96h"]),
+        ] {
+            let written: Vec<_> = Scale::of_times(milliseconds).amounts().map(round_time).collect();
+            assert_eq!(written, labels, "{milliseconds}");
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
@@ -123,6 +260,15 @@ mod tests {
                 prop_assert!(share > 0.49 || highest < least, "{share}");
                 prop_assert!(scale.amounts().count() <= 4);
             }
+        }
+
+        #[test]
+        fn the_longest_time_fits_and_uses_a_good_part_of_the_height(longest in 10_u64..u64::MAX / 4) {
+            let scale = Scale::of_times(longest);
+            let share = scale.share(longest);
+            prop_assert!(share <= 1.0);
+            prop_assert!(share > 0.39, "{share}");
+            prop_assert!(scale.amounts().count() <= 3);
         }
     }
 }

@@ -43,6 +43,11 @@ impl Bands {
         start..start + self.bar_width
     }
 
+    /// How far from the left edge so many bars end, with the room around them. That can be a part of one.
+    pub fn position(&self, bars: f32) -> f32 {
+        self.room.start as f32 + bars * self.distance()
+    }
+
     pub fn middle(&self, bar: usize) -> f32 {
         let bar = self.bar(bar);
         (bar.start + bar.end) as f32 / 2.0

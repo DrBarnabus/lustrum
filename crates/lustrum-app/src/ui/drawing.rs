@@ -1,8 +1,9 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, Corners, Div, Hsla, Path, PathBuilder, Pixels, Point, ShapedLine, SharedString, Styled,
-    TextAlign, TextRun, Window, div, fill, point, px, quad, size, transparent_black,
+    App, BorderStyle, Bounds, Corners, Div, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point,
+    ShapedLine, SharedString, StrokeOptions, Styled, TextAlign, TextRun, Window, div, fill, point, px, quad, size,
+    transparent_black,
 };
 
 use super::Colours;
@@ -36,6 +37,7 @@ pub enum Shape {
         points: Vec<(f32, f32)>,
         width: f32,
         colour: Hsla,
+        has_round_ends: bool,
     },
     Text {
         text: SharedString,
@@ -88,8 +90,13 @@ fn paint_shape(shape: Shape, origin: Point<Pixels>, room: Pixels, window: &mut W
                 window.paint_path(path, colour);
             }
         }
-        Shape::Line { points, width, colour } => {
-            if let Some(path) = path(PathBuilder::stroke(px(width)), &points, false, origin) {
+        Shape::Line {
+            points,
+            width,
+            colour,
+            has_round_ends,
+        } => {
+            if let Some(path) = path(stroke(width, has_round_ends), &points, false, origin) {
                 window.paint_path(path, colour);
             }
         }
@@ -147,6 +154,16 @@ pub fn data_colour(place: Option<usize>, colours: &Colours) -> Hsla {
 
 pub fn square(colour: Hsla) -> Div {
     div().flex_none().size(px(9.)).rounded(px(2.)).bg(colour)
+}
+
+fn stroke(width: f32, has_round_ends: bool) -> PathBuilder {
+    PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: width,
+        line_cap: if has_round_ends { LineCap::Round } else { LineCap::Butt },
+        // A mitre would lead beyond a sharp peak, as if its value were higher.
+        line_join: LineJoin::Round,
+        ..StrokeOptions::default()
+    }))
 }
 
 fn path(mut builder: PathBuilder, points: &[(f32, f32)], is_closed: bool, origin: Point<Pixels>) -> Option<Path> {

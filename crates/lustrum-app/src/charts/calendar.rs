@@ -79,6 +79,7 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
     pub starts_at: Timestamp,
+    pub ends_at: Timestamp,
     pub start: DateTime,
     pub dates: Period,
     pub hour: Option<LocalHour>,
@@ -90,6 +91,17 @@ pub struct Span {
 pub struct LocalHour {
     pub hour: Hour,
     zone: Option<String>,
+}
+
+impl LocalHour {
+    /// It comes twice on its day, because the clocks go back.
+    pub fn is_repeated(&self) -> bool {
+        self.zone.is_some()
+    }
+
+    fn written_zone(&self) -> String {
+        self.zone.as_ref().map(|zone| format!(" {zone}")).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +162,12 @@ impl Calendar {
         }
     }
 
+    /// The bar that a time is in, or the one nearest to it.
+    pub fn nearest(&self, at: Timestamp) -> Option<usize> {
+        let begun = self.spans.partition_point(|span| span.starts_at <= at);
+        (!self.spans.is_empty()).then(|| begun.saturating_sub(1))
+    }
+
     /// Stays the same for as long as the bar stands for the same time.
     pub fn id(&self, bar: usize) -> String {
         let starts_at = self.spans.get(bar).map_or(0, |span| span.starts_at);
@@ -157,8 +175,27 @@ impl Calendar {
     }
 
     pub fn words(&self, span: &Span) -> String {
-        let is_this_year = [span.dates.first, span.dates.last].map(|date| date.year()) == [self.this_year; 2];
-        name(span, &Style::LONG, !is_this_year)
+        name(span, &Style::LONG, !self.is_this_year(span))
+    }
+
+    /// As part of a sentence, such as "on 17 Dec". Of an hour, only its start.
+    pub fn short_words(&self, span: &Span) -> String {
+        let name = dates(span.dates, &Style::WITHOUT_WEEKDAY, !self.is_this_year(span));
+        if let Some(hour) = &span.hour {
+            return format!("on {name}, {:02}:00{}", u8::from(hour.hour), hour.written_zone());
+        }
+        let preposition = if span.dates.first == span.dates.last {
+            "on"
+        } else if name.contains(" to ") {
+            "from"
+        } else {
+            "in"
+        };
+        format!("{preposition} {name}")
+    }
+
+    fn is_this_year(&self, span: &Span) -> bool {
+        [span.dates.first, span.dates.last].map(|date| date.year()) == [self.this_year; 2]
     }
 
     pub fn period(&self) -> Option<String> {
@@ -221,6 +258,7 @@ fn spans(
         };
         Some(Span {
             starts_at,
+            ends_at,
             start,
             dates: Period {
                 first,
@@ -264,22 +302,25 @@ struct Style {
 
 impl Style {
     const SHORT: Self = Self {
-        weekday: "%a",
+        weekday: "%a ",
+        month: "%b",
+    };
+    const WITHOUT_WEEKDAY: Self = Self {
+        weekday: "",
         month: "%b",
     };
     const LONG: Self = Self {
-        weekday: "%A",
+        weekday: "%A ",
         month: "%B",
     };
 }
 
 fn name(span: &Span, style: &Style, has_year: bool) -> String {
     let dates = dates(span.dates, style, has_year);
-    let Some(LocalHour { hour, zone }) = &span.hour else {
+    let Some(hour) = &span.hour else {
         return dates;
     };
-    let zone = zone.as_ref().map(|zone| format!(" {zone}")).unwrap_or_default();
-    format!("{dates}, {}{zone}", hours(*hour))
+    format!("{dates}, {}{}", hours(hour.hour), hour.written_zone())
 }
 
 pub fn hours(hour: Hour) -> String {
@@ -295,7 +336,7 @@ fn dates(Period { first, last }: Period, style: &Style, has_year: bool) -> Strin
     let begins_year = (first.month(), first.day()) == (1, 1);
     let ends_year = (last.month(), last.day()) == (12, 31);
     if first == last {
-        write(first, &format!("{weekday} %-d {month}{year}"))
+        write(first, &format!("{weekday}%-d {month}{year}"))
     } else if begins_year && ends_year && is_same_year {
         write(first, "%Y")
     } else if first.day() == 1 && last == first.last_of_month() {

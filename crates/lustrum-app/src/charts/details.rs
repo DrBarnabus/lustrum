@@ -16,7 +16,9 @@ const MOST_WIDTH: Pixels = px(340.);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Details {
     pub title: String,
+    pub is_title_strong: bool,
     pub amount: String,
+    pub lines: Vec<String>,
     pub parts: Vec<Part>,
     pub is_by_model: bool,
     pub note: Option<String>,
@@ -68,7 +70,13 @@ impl Details {
             .flex()
             .gap(px(16.))
             .body()
-            .child(div().flex_1().whitespace_nowrap().child(self.title.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .whitespace_nowrap()
+                    .when(self.is_title_strong, |title| title.strong())
+                    .child(self.title.clone()),
+            )
             .child(div().flex_none().strong().tabular_figures().child(self.amount.clone()));
         div()
             .flex()
@@ -76,6 +84,7 @@ impl Details {
             .min_w(LEAST_WIDTH)
             .max_w(MOST_WIDTH)
             .child(title)
+            .children(self.lines.iter().map(|line| div().line_clamp(2).child(line.clone())))
             .children(parts)
             .children(
                 self.note

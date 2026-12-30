@@ -478,6 +478,7 @@ impl Figure for CostOverTime {
             parts: self.parts_of(mark),
             is_by_model: self.is_by_model,
             note: note(&bar.cost),
+            ..Details::default()
         }
     }
 

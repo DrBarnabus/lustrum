@@ -1,4 +1,4 @@
-//! The charts of the Overview. Each says with [`Clicked`] which slice of the answer somebody wants to follow.
+//! The charts of all pages. Each says with [`Clicked`] what somebody wants to follow.
 
 mod bands;
 mod calendar;
@@ -7,6 +7,7 @@ mod details;
 mod groups;
 mod heatmap;
 mod legend;
+mod line;
 mod picture;
 mod scale;
 mod sessions;
@@ -15,6 +16,7 @@ mod stack;
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
+mod trend;
 mod view;
 
 use gpui_kit::{App, KeyBinding, actions};
@@ -28,7 +30,9 @@ pub(crate) use cost::sum as sum_of;
 pub(crate) use groups::names_of;
 pub use heatmap::ActivityByHour;
 pub use legend::{cost_legend, heatmap_legend};
+pub use line::{LineOverTime, Share, TimedCalls};
 pub use sessions::SessionsAtOnce;
+pub use trend::TimeFrame;
 pub(crate) use view::Figure;
 pub use view::{Chart, Clicked};
 

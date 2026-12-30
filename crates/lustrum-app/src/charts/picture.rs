@@ -30,6 +30,10 @@ impl Area {
         Shape::Box { x, y, colour, corners }
     }
 
+    pub fn circle(&self, colour: Hsla) -> Shape {
+        self.filled(colour, Corners::all((self.x.end - self.x.start) / 2.0))
+    }
+
     /// Of a bar that is round at its top.
     pub fn radius_that_fits(&self, radius: f32) -> f32 {
         let Self { x, y } = self;
@@ -101,6 +105,16 @@ impl Canvas<'_> {
             x: logical(x),
             y: logical(y),
         }
+    }
+
+    /// Its edges are on whole physical pixels, or a circle in it wouldn't be round.
+    pub fn around(&self, (x, y): (f32, f32), diameter: f32) -> Area {
+        let size = self.physical(diameter).max(1);
+        let from = |middle: f32| {
+            let start = (middle * self.scale_factor - size as f32 / 2.0).round() as i32;
+            start..start + size
+        };
+        self.area(from(x), from(y))
     }
 
     pub fn line(&self, x: Range<f32>, y: f32, colour: Hsla) -> Shape {
