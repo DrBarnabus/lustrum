@@ -89,7 +89,7 @@ async fn an_empty_text_shows_the_pages_and_the_latest_sessions(cx: &mut TestAppC
 
     assert_eq!(
         app.found_rows(),
-        ["Overview", "Sessions", "Preview the tide chart, 23 Dec"]
+        ["Overview", "Sessions", "Tools", "Preview the tide chart, 23 Dec"]
     );
 }
 
