@@ -1,6 +1,5 @@
 //! The line at the foot of the page with the sessions that are running, and the list of all of them above it.
 
-mod board;
 mod list;
 #[cfg(test)]
 mod tests;
@@ -18,9 +17,9 @@ use lustrum_model::SessionKey;
 use crate::{
     data::{Data, Place},
     navigation::Page,
+    running::{self, Board, Running, State},
     ui::{ActiveColours, Button, FocusRingInside, HoverText, Icon, Roving, TextStyles, size, width_of_body},
 };
-use board::{Board, Running, State};
 use words::{Line, MOST_NAMES, Many, Widths};
 
 actions!(lustrum, [CloseRunningList]);
@@ -277,7 +276,7 @@ impl RunningLine {
             Line::One { state, doing, .. } => content
                 .child(count("1 running".to_owned()))
                 .child(sign(state, cx))
-                .children((state == State::Waiting).then(|| waits(format!("{}:", words::state(state)))))
+                .children((state == State::Waiting).then(|| waits(format!("{}:", running::state(state)))))
                 .children(names)
                 .child(
                     quiet(doing)

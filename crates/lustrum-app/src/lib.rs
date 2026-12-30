@@ -13,6 +13,7 @@ mod menu;
 pub mod navigation;
 mod pages;
 mod panel_view;
+mod running;
 #[cfg(windows)]
 pub mod shortcut;
 mod status_item;

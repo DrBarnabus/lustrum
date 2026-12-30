@@ -1,29 +1,11 @@
 //! What the line says, and what of it gives way when there is less room.
 
-use lustrum_format::{counted, duration, exact_count, one_line};
+use lustrum_format::{counted, exact_count};
 use lustrum_model::SessionKey;
 
-use super::board::{Call, Running, State};
-use crate::wording::UNTITLED;
+use crate::running::{Running, State, call, title};
 
 pub const MOST_NAMES: usize = 3;
-
-pub fn title(session: &Running) -> String {
-    session
-        .title
-        .as_deref()
-        .map_or_else(|| UNTITLED.to_owned(), |title| one_line(title).into_owned())
-}
-
-pub fn state(state: State) -> &'static str {
-    match state {
-        State::Waiting => "Waits for you",
-        State::Busy => "Busy",
-        State::Background => "In the background",
-        State::Idle => "Idle",
-        State::NotKnown => "Not known",
-    }
-}
 
 /// Goes on after a number, or after the name of the only session.
 fn in_line(state: State) -> &'static str {
@@ -40,16 +22,6 @@ fn with_subagents(what: String, subagents: u64) -> String {
     match subagents {
         0 => what,
         subagents => format!("{what} with {}", counted(subagents, "subagent")),
-    }
-}
-
-/// In whole seconds, unlike other durations, because it is seen counting.
-pub fn call(call: &Call) -> String {
-    let name = &call.name;
-    match call.seconds {
-        None => name.clone(),
-        Some(seconds @ ..60) => format!("{name}, {seconds}s"),
-        Some(seconds) => format!("{name}, {}", duration(seconds.saturating_mul(1000))),
     }
 }
 
@@ -222,6 +194,7 @@ impl Widths {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::running::Call;
 
     fn session(title: &str, state: State, subagents: u64) -> Running {
         Running {
@@ -305,16 +278,6 @@ mod tests {
             panic!("there are five");
         };
         assert_eq!(nobody.waiting, None);
-    }
-
-    #[test]
-    fn a_call_counts_in_whole_seconds() {
-        let written = |seconds| call(&running("cargo test", seconds).unwrap());
-        assert_eq!(written(None), "cargo test");
-        assert_eq!(written(Some(3)), "cargo test, 3s");
-        assert_eq!(written(Some(59)), "cargo test, 59s");
-        assert_eq!(written(Some(60)), "cargo test, 1m 0s");
-        assert_eq!(written(Some(3_725)), "cargo test, 1h 2m");
     }
 
     #[test]

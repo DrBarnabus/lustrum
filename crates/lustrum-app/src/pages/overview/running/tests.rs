@@ -12,12 +12,12 @@ use gpui_kit::{
 };
 use lustrum_model::{Cost, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, SessionKey, Timestamp};
 
-use super::board::testing::{call, session};
 use crate::{
     data::{
         Surroundings,
         stand_in::{NOON, SetClock, StandIn},
     },
+    running::testing::{call, session},
     test_app::App as TestApp,
 };
 use LiveState::{Background, Busy, Idle, Waiting};

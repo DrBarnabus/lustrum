@@ -5,12 +5,9 @@ use gpui_kit::{
 };
 use lustrum_format::{count, exact_count, money, one_line};
 
-use super::{
-    HEIGHT, LEFT, RIGHT, RunningLine,
-    board::{Running, State},
-    id_of, sign, words,
-};
+use super::{HEIGHT, LEFT, RIGHT, RunningLine, id_of, sign};
 use crate::{
+    running::{self, Running, State},
     ui::{ActiveColours, HoverText, Roving, ScrollDown, ScrollUp, TextStyles, floating, scroll_on_focus, size},
     wording::{NOT_KNOWN, cost, exact_cost},
 };
@@ -78,13 +75,13 @@ fn columns(is_wide: bool) -> &'static [(Column, f32)] {
 
 fn text(column: Column, session: &Running) -> Option<String> {
     match column {
-        Column::State => Some(words::state(session.state).to_owned()),
-        Column::Session => Some(words::title(session)),
+        Column::State => Some(running::state(session.state).to_owned()),
+        Column::Session => Some(running::title(session)),
         Column::Project => session
             .project
             .as_ref()
             .map(|project| one_line(&project.display_name).into_owned()),
-        Column::Call => session.call.as_ref().map(words::call),
+        Column::Call => session.call.as_ref().map(running::call),
         Column::Subagents => Some(exact_count(session.subagents)),
         Column::Context => session.context_tokens.map(count),
         Column::Cost => session.cost.map(|spent| cost(spent, money)),
@@ -110,7 +107,7 @@ fn details(session: &Running) -> Vec<(SharedString, SharedString)> {
     let context = session.context_tokens;
     let context = context.map(|tokens| format!("{} tokens", exact_count(tokens)));
     let details = [
-        ("State", Some(words::state(session.state).to_owned())),
+        ("State", Some(running::state(session.state).to_owned())),
         ("Project", project.map(|project| one_line(&project).into_owned())),
         ("Current call", session.call.as_ref().map(|call| call.name.clone())),
         ("Subagents", Some(exact_count(session.subagents))),
@@ -126,7 +123,7 @@ fn spoken(session: &Running) -> String {
     let details = details(session).into_iter();
     let lasting = details.filter(|(label, _)| ["State", "Project", "Subagents"].contains(&label.as_ref()));
     let lasting = lasting.map(|(label, value)| format!(". {label}: {value}"));
-    [words::title(session)].into_iter().chain(lasting).collect()
+    [running::title(session)].into_iter().chain(lasting).collect()
 }
 
 impl RunningLine {
@@ -170,7 +167,7 @@ impl RunningLine {
                     .track_focus(&focus)
                     .when(is_current, |row| row.bg(colours.accent_tint))
                     .when(!is_current, |row| row.hover(|style| style.bg(colours.hover)))
-                    .hover_details(words::title(session).into(), details(session))
+                    .hover_details(running::title(session).into(), details(session))
                     .on_click(cx.listener(move |line, _, window, cx| line.open_session(key.clone(), window, cx)))
                     .children(columns.iter().map(|(column, share)| cell(*column, *share, session, cx)))
                     .child(scroll_on_focus(&focus, &self.scroll, window, cx));
