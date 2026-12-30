@@ -72,7 +72,7 @@ impl CurrentTurn {
     }
 }
 
-fn is_new_work(record: &Record<'_>, has_tool_result: bool) -> bool {
+pub fn is_new_work(record: &Record<'_>, has_tool_result: bool) -> bool {
     !has_tool_result
         && record.is_compact_summary != Some(true)
         && record.turn_companion != Some(true)

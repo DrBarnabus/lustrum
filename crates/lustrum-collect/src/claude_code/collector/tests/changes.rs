@@ -27,6 +27,32 @@ fn only_what_was_added_is_read() {
 }
 
 #[test]
+fn a_prompt_after_a_final_reply_is_told_whether_or_not_they_are_read_together() {
+    let final_reply = |second| {
+        let reply = Main.reply(second, &format!("msg_{second}"), &text());
+        reply.but(r#""stop_reason":"tool_use""#, r#""stop_reason":"end_turn""#)
+    };
+    let home = Home::with(MAIN, &[Main.prompt(1, "p1"), final_reply(2)]);
+    let mut database = home.database();
+    let mut collector = database.collector();
+    let mut ends_with = |lines: &[String]| {
+        home.append(MAIN, text_of(lines));
+        let look = database.look(&mut collector, Scope::Everything);
+        let item = look.only();
+        (item.finished.as_ref().map(|end| end.at), item.prompted_at)
+    };
+    let time = |second| Some(at(second).parse::<jiff::Timestamp>().unwrap().as_millisecond());
+
+    assert_eq!(ends_with(&[]), (time(2), time(1)));
+    assert_eq!(ends_with(&[Main.prompt(3, "p2")]), (None, time(3)));
+    assert_eq!(ends_with(&[final_reply(4)]), (time(4), None));
+    assert_eq!(
+        ends_with(&[Main.prompt(5, "p3"), final_reply(6), Main.prompt(7, "p4")]),
+        (time(6), time(7))
+    );
+}
+
+#[test]
 fn a_file_shorter_than_what_is_compared_can_grow() {
     let lines = conversation();
     assert!(lines[0].len() < 4096);

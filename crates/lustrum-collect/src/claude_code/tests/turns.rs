@@ -157,6 +157,42 @@ fn what_started_a_turn_is_the_first_known_value() {
 }
 
 #[test]
+fn a_prompt_is_known_before_its_first_reply_and_nothing_else_is_taken_for_one() {
+    let done = [
+        Main.prompt(1, "p1"),
+        Main.reply(2, "msg_1", &text())
+            .but(r#""stop_reason":"tool_use""#, r#""stop_reason":"end_turn""#),
+    ];
+    let prompted_at = |writer, record: &String| {
+        let parsed = parse(writer, &[&done[..], std::slice::from_ref(record)].concat());
+        assert_eq!(parsed.finished_at, Some(milliseconds(2)));
+        assert_eq!(parsed.batch.turns.len(), 1);
+        parsed.prompted_at
+    };
+    let notice = r#""origin":{"kind":"task-notification"},"promptSource":"system","turnOrigin":"task_notification","#;
+    let without_an_origin = Main.user(3, "p1", "");
+    for prompt in [
+        Main.prompt(3, "p2"),
+        Main.user(3, "p2", notice),
+        Main.user(3, "p1", notice),
+        without_an_origin,
+    ] {
+        assert_eq!(prompted_at(Main, &prompt), Some(milliseconds(3)), "{prompt}");
+    }
+    let with = |fields: &str| Main.user(3, "p2", &format!("{fields}{notice}"));
+    let others = [
+        Main.shell_result(3, "p2", "toolu_1"),
+        with(r#""isVisibleInTranscriptOnly":true,"isCompactSummary":true,"#),
+        with(r#""isMeta":true,"turnCompanion":true,"#),
+        with(r#""isMeta":true,"rowSource":"harness","#),
+    ];
+    for other in others.into_iter().chain(unused(3)) {
+        assert_eq!(prompted_at(Main, &other), Some(milliseconds(1)), "{other}");
+    }
+    assert_eq!(parse(Subagent, &[Subagent.prompt(1, "p1")]).prompted_at, None);
+}
+
+#[test]
 fn records_before_the_first_reply_can_name_what_started_the_turn() {
     let from_a_peer = Main.user(4, "p1", r#""origin":{"kind":"peer"},"turnOrigin":"peer","#);
     let unnamed = Main.user(1, "p1", "");

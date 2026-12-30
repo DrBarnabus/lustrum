@@ -71,6 +71,8 @@ pub struct Item {
     /// When the transcript or its metadata last changed, whichever is later.
     pub modified_at: Timestamp,
     pub finished: Option<Finished>,
+    /// When the main thread last got a prompt, whether or not it has a reply yet.
+    pub prompted_at: Option<Timestamp>,
     pub launches: Vec<Launch>,
 }
 
@@ -489,6 +491,7 @@ impl Collector {
             checkpoint,
             report,
             finished_at,
+            prompted_at,
             launches,
             ..
         } = reading;
@@ -512,6 +515,7 @@ impl Collector {
                 thread: transcript.thread.clone(),
                 at,
             }),
+            prompted_at,
             launches,
         };
         (item, known)

@@ -67,6 +67,8 @@ pub struct Reading {
     pub report: Report,
     /// As in [`Parsed`](crate::claude_code::parser::Parsed).
     pub finished_at: Option<Timestamp>,
+    /// As in [`Parsed`](crate::claude_code::parser::Parsed).
+    pub prompted_at: Option<Timestamp>,
     pub launches: Vec<Launch>,
     /// Those whose calls are in this batch.
     pub started_runs: Vec<WorkflowRun>,
@@ -169,6 +171,7 @@ pub fn read(disk: &Disk, task: &Task, now: Timestamp) -> io::Result<Outcome> {
         checkpoint,
         report: parsed.report,
         finished_at: parsed.finished_at,
+        prompted_at: parsed.prompted_at,
         launches: parsed.launches,
         started_runs: parsed.workflow_runs,
         has_metadata,

@@ -16,7 +16,7 @@ use super::{
     record::{self, CompactMetadata, Record, ResultBlock, Started, Usage},
     report::{MalformedLine, RecordError, Report, TypeOf, UnknownType},
     tool,
-    turn::CurrentTurn,
+    turn::{CurrentTurn, is_new_work},
     usage::{self, Calls},
 };
 
@@ -90,6 +90,8 @@ pub struct Parsed {
     pub workflow_runs: Vec<WorkflowRun>,
     /// When the thread last finished its work. It has gone on if anything happened in it later.
     pub finished_at: Option<Timestamp>,
+    /// When the main thread last got a prompt. Its turn is only in the batch once it has a reply.
+    pub prompted_at: Option<Timestamp>,
     pub launches: Vec<Launch>,
 }
 
@@ -123,6 +125,7 @@ pub struct Parser {
     pub(super) report: Report,
     workflow_runs: Vec<WorkflowRun>,
     finished_at: Option<Timestamp>,
+    prompted_at: Option<Timestamp>,
     launches: Vec<Launch>,
 }
 
@@ -144,6 +147,7 @@ impl Parser {
             report: Report::default(),
             workflow_runs: Vec::new(),
             finished_at: None,
+            prompted_at: None,
             launches: Vec::new(),
         }
     }
@@ -187,6 +191,7 @@ impl Parser {
             report: self.report,
             workflow_runs: self.workflow_runs,
             finished_at: self.finished_at,
+            prompted_at: self.prompted_at,
             launches: self.launches,
         }
     }
@@ -411,6 +416,9 @@ impl Parser {
             !results.is_empty(),
             self.state.latest_time,
         )?;
+        if self.thread.thread == ThreadId::Main && is_new_work(record, !results.is_empty()) {
+            self.prompted_at = self.state.latest_time;
+        }
         for result in &results {
             if self.state.spawning_calls.remove(&result.tool_call) {
                 self.read_started_agents(record.tool_use_result, result);

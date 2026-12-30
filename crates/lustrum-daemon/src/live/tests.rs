@@ -116,6 +116,7 @@ fn message(id: &str, thread: ThreadKey, at: Timestamp) -> Item {
         report: Default::default(),
         modified_at: at,
         finished: None,
+        prompted_at: None,
         launches: Vec::new(),
     }
 }
