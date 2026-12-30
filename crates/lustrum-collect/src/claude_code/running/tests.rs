@@ -479,6 +479,24 @@ fn a_file_as_claude_code_writes_it_on_linux_is_understood() {
     assert!(!format!("{file:?}").contains(MARKER));
 }
 
+/// As Claude Code 2.1.358 writes it on macOS for a session that waits, where `procStart` is a date and time in words.
+fn macos_record() -> String {
+    format!(
+        r#"{{"pid":4711,"sessionId":"{SESSION}","cwd":"/Users/sam/{MARKER}","startedAt":1798243200000,"procStart":"Sat Dec 26 00:00:00 2026","version":"9.1.4","peerProtocol":1,"peerFeatures":["{CONTENT}","{CONTENT}","{CONTENT}"],"kind":"interactive","entrypoint":"sdk-cli","pidDomain":"darwin","asksForConvertedSkills":true,"messagingSocketPath":"/tmp/{MARKER}/4711.sock","name":"{CONTENT}","nameSource":"derived","nameSince":1798243200500,"status":"waiting","updatedAt":1798243201000,"statusUpdatedAt":1798243201000,"bridgeSessionId":"{MARKER}","promptedAt":1798243201000,"waitingFor":"{CONTENT}"}}"#
+    )
+}
+
+#[test]
+fn a_file_as_claude_code_writes_it_on_macos_is_understood() {
+    let file = SessionFile::parse(macos_record().as_bytes()).unwrap();
+
+    assert_eq!((file.id.as_str(), file.state), (SESSION, Some(LiveState::Waiting)));
+    assert_eq!(file.started_at, Some(1_798_243_200_000));
+    assert_eq!(file.is_from(&machine("darwin", None)), None);
+    let debugged = format!("{file:?}");
+    assert!(!debugged.contains(MARKER) && !debugged.contains(CONTENT));
+}
+
 #[test]
 fn a_file_is_from_here_if_it_names_this_machine_or_none_on_a_disk_of_its_own() {
     let home = Home::new();
