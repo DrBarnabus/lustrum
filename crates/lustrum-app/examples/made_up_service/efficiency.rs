@@ -3,8 +3,8 @@
 use jiff::{Timestamp as Moment, ToSpan, civil::date, tz::TimeZone};
 use lustrum_model::{
     Avoidable, BucketSize, Compactions, Efficiency, EfficiencyBucket, Evidence, Finding, FirstOf, Involved,
-    NamedSession, NamedSubagent, Period, Project, Rule, RuleFindings, SessionDetail, SessionKey, ThreadId, Timestamp,
-    Tokens, Tool, ToolKind,
+    NamedSession, NamedSubagent, Period, Project, Rule, RuleFindings, SessionCompaction, SessionDetail, SessionKey,
+    ThreadId, Timestamp, Tokens, Tool, ToolKind,
 };
 
 const CENT: u64 = 10_000_000;
@@ -37,8 +37,73 @@ const SESSIONS: [(&str, &str, &str); 7] = [
 const LONG_SESSION: usize = 5;
 const UNTITLED_SESSION: usize = 6;
 
-/// The findings of this session among those of others.
+/// The findings and compactions of this session among those of others.
 pub fn efficiency(session: &SessionDetail) -> Efficiency {
+    let mut answer = with_findings(session);
+    let own = session.threads.iter().flat_map(|thread| {
+        thread.compactions.iter().map(|compaction| SessionCompaction {
+            session: session.summary.session.clone(),
+            thread: thread.thread.clone(),
+            id: compaction.id.clone(),
+            occurred_at: compaction.occurred_at,
+            triggered_by: Some("auto".to_owned()),
+            tokens_before: compaction.tokens_before,
+            tokens_after: compaction.tokens_after,
+        })
+    });
+    answer.compactions = compactions(own.chain(others_compactions(22)).collect());
+    answer
+}
+
+/// More compactions than an answer lists, some of them without a size.
+pub fn many_compactions(session: &SessionDetail) -> Efficiency {
+    let mut latest: Vec<_> = others_compactions(1_234).collect();
+    for compaction in latest.iter_mut().step_by(100) {
+        compaction.tokens_before = None;
+    }
+    Efficiency {
+        compactions: compactions(latest),
+        ..efficiency(session)
+    }
+}
+
+pub fn compactions(mut all: Vec<SessionCompaction>) -> Compactions {
+    let mut sizes: Vec<_> = all.iter().filter_map(|compaction| compaction.tokens_before).collect();
+    sizes.sort_unstable();
+    all.sort_by_key(|compaction| compaction.occurred_at);
+    let total = all.len();
+    Compactions {
+        total: total as u64,
+        median_tokens_before: sizes.get(sizes.len() / 2).copied(),
+        latest: all.split_off(total.saturating_sub(Compactions::MOST)),
+    }
+}
+
+/// Spread over the 30 days, without a pattern that could be seen.
+fn others_compactions(count: u64) -> impl Iterator<Item = SessionCompaction> {
+    const MINUTES: i64 = 29 * 24 * 60;
+    (0..count).map(move |number| {
+        let mixed = (number + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;
+        let session = number as usize % SESSIONS.len();
+        let is_main = mixed % 5 < 3;
+        let size = if is_main { 291_000 } else { 162_000 };
+        SessionCompaction {
+            session: key(session),
+            thread: if is_main {
+                ThreadId::Main
+            } else {
+                ThreadId::Subagent(subagent(session))
+            },
+            id: format!("compaction-{number}"),
+            occurred_at: at(900 - mixed as i64 % MINUTES),
+            triggered_by: Some(if mixed % 9 == 0 { "manual" } else { "auto" }.to_owned()),
+            tokens_before: Some(size + mixed % 18_000),
+            tokens_after: Some(24_000 + mixed % 4_000),
+        }
+    })
+}
+
+fn with_findings(session: &SessionDetail) -> Efficiency {
     let mut findings = session.findings.first.clone();
     findings.extend(low_cache_hits());
     findings.extend(others());
@@ -122,8 +187,15 @@ fn buckets() -> Vec<EfficiencyBucket> {
     days.enumerate()
         .map(|(number, day)| {
             let number = number as u64;
-            let context = 40_000_000 + number * 1_300_000 % 17_000_000;
-            let missed = context * (30 + number * 7 % 25) / 1000;
+            // Nobody worked on these days.
+            let is_quiet = [6, 13, 20, 21, 27].contains(&number);
+            let context = if is_quiet {
+                0
+            } else {
+                40_000_000 + number * 1_300_000 % 17_000_000
+            };
+            let missed_permille = if number == 17 { 154 } else { 30 + number * 7 % 25 };
+            let missed = context * missed_permille / 1000;
             let starts_at = TimeZone::UTC.to_timestamp(day.at(0, 0, 0, 0));
             EfficiencyBucket {
                 starts_at: starts_at.map(Moment::as_millisecond).unwrap_or_default(),
@@ -132,8 +204,12 @@ fn buckets() -> Vec<EfficiencyBucket> {
                     cache_write_5m: missed,
                     ..Tokens::default()
                 },
-                succeeded_tool_calls: 180 + number * 37 % 120,
-                failed_tool_calls: number * 5 % 7,
+                succeeded_tool_calls: if is_quiet { 0 } else { 180 + number * 37 % 120 },
+                failed_tool_calls: match number {
+                    _ if is_quiet => 0,
+                    22 => 8,
+                    _ => number * 5 % 5 + number % 4,
+                },
             }
         })
         .collect()

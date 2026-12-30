@@ -1,3 +1,5 @@
+mod trends;
+
 use std::time::Duration;
 
 use gpui_kit::{
@@ -19,7 +21,7 @@ use super::{
 use crate::{
     data::{
         Chosen, Dates,
-        stand_in::{as_of, healthy},
+        stand_in::{SetClock, as_of, healthy},
     },
     navigation::Page,
     test_app::{App, a_session},
@@ -438,6 +440,7 @@ async fn the_way_back_leads_to_the_same_finding_although_others_have_come(cx: &m
 
 #[gpui_kit::test]
 async fn an_update_moves_nothing_that_has_been_scrolled_to(cx: &mut TestAppContext) {
+    let is_at = |app: &mut App, number, top: Pixels| (bounds(app, &row(number)).top() - top).abs() < px(0.01);
     let mut changed_at = 0;
     let mut app = open_with(of((10..80).map(failures)), cx).await;
     for (scale, width) in [(1.25, 900.), (1.25, 1360.), (1.5, 900.), (1.5, 1360.), (2., 900.)] {
@@ -456,12 +459,12 @@ async fn an_update_moves_nothing_that_has_been_scrolled_to(cx: &mut TestAppConte
         let changed = (10..87).filter(|number| *number != 79).map(failures);
         changed_at += 1;
         renew(&mut app, of(changed), changed_at);
-        assert_eq!(bounds(&mut app, &row(read)).top(), before, "{scale} {width}");
-        assert_eq!(bounds(&mut app, &row(read - 4)).top(), last, "{scale} {width}");
+        assert!(is_at(&mut app, read, before), "{scale} {width}");
+        assert!(is_at(&mut app, read - 4, last), "{scale} {width}");
 
         changed_at += 1;
         renew(&mut app, of((10..80).map(failures)), changed_at);
-        assert_eq!(bounds(&mut app, &row(read)).top(), before, "{scale} {width}");
+        assert!(is_at(&mut app, read, before), "{scale} {width}");
         scroll_down(&mut app, -10_000.);
     }
 }
@@ -778,6 +781,27 @@ async fn names_are_cut_before_times_and_numbers(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(widths[0], widths[1]);
+}
+
+#[gpui_kit::test]
+async fn the_findings_keep_the_dates_of_the_question_that_they_answer(cx: &mut TestAppContext) {
+    let clock = SetClock::at("2026-12-31T23:30:00+00:00[Europe/London]");
+    let mut app = App::open_at(&clock, cx).await;
+    app.navigation().update(&mut app.cx, |navigation, cx| {
+        navigation.open_page(Page::Efficiency, cx);
+    });
+    app.cx.run_until_parked();
+    serve(&mut app, of([failures(3), low_cache_hit("a", 1, None)]), 0);
+    let before = element(&mut app, &row(3)).label().unwrap().to_owned();
+    assert!(before.contains("Main thread, 22 Dec, 14:03 to 14:04"), "{before}");
+
+    clock.set("2027-01-01T09:30:00+09:00[Asia/Tokyo]");
+    app.pass(Duration::from_secs(120));
+    let filter = app.data.filter.clone();
+    let today = filter.read_with(&app.cx, |filter, _| filter.today());
+    assert_eq!(today, Some(date(2027, 1, 1)));
+    click(&mut app, "Failures in a row. ");
+    assert_eq!(element(&mut app, &row(3)).label(), Some(before.as_str()));
 }
 
 #[test]

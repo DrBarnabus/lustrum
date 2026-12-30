@@ -2,6 +2,7 @@ mod list;
 mod rules;
 #[cfg(test)]
 mod tests;
+mod trends;
 
 use std::rc::Rc;
 
@@ -10,7 +11,7 @@ use gpui_kit::{
     Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     container_query, div, point, prelude::FluentBuilder, px,
 };
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use lustrum_model::{Efficiency, EfficiencyRequest, Filter, Finding, Rule};
 
 use crate::{
@@ -25,11 +26,13 @@ use crate::{
 };
 use list::Listed;
 use rules::{Choose, Totals};
+use trends::Trends;
 
-/// Of the page. With less, the findings are below the rules.
+/// Of the page. With less, the findings are below the rules, and the trends have fewer words.
 const LEAST_WIDTH_SIDE_BY_SIDE: Pixels = px(1100.);
 const RULES_WIDTH: Pixels = px(394.);
-const GAP_BELOW_RULES: Pixels = px(24.);
+const GAP_BELOW_TRENDS: Pixels = px(28.);
+const GAP_IF_NARROW: Pixels = px(24.);
 /// How far a row reaches beyond its text.
 const EDGE: Pixels = px(6.);
 const FINDING_HEIGHT: Pixels = px(46.);
@@ -55,7 +58,12 @@ struct Shown {
     chosen: Chosen,
     question: Rc<EfficiencyRequest>,
     value: Rc<Efficiency>,
+    zone: TimeZone,
+    /// When the answer came.
+    today: Option<Date>,
     listed: Vec<Listed>,
+    /// `None` if nobody knows the time zone of the filter here.
+    trends: Option<Trends>,
 }
 
 /// What the findings that are listed have in common.
@@ -116,25 +124,29 @@ impl EfficiencyPage {
         if !self.shown.as_ref().is_none_or(is_same_choice) {
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
+        let earlier = self.shown.take().and_then(|shown| shown.trends);
+        let now = self.data.now();
+        let trends = Trends::renewed(earlier, &question, &value, now, cx);
+        let zone = TimeZone::get(&question.filter.time_zone).unwrap_or(TimeZone::UTC);
+        let today = Timestamp::from_millisecond(now).ok();
+        let today = today.map(|now| zone.to_datetime(now).date());
         self.shown = Some(Shown {
-            listed: self.listed(&value, cx),
+            listed: list::listed(&value, self.rule, &zone, today),
+            zone,
+            today,
+            trends: trends
+                .inspect_err(|error| tracing::error!("could not draw the trends: {error}"))
+                .ok(),
             chosen,
             question,
             value,
         });
     }
 
-    fn listed(&self, value: &Efficiency, cx: &App) -> Vec<Listed> {
-        let filter = self.data.filter.read(cx);
-        let zone = filter.time_zone().cloned().unwrap_or(TimeZone::UTC);
-        list::listed(value, self.rule, &zone, filter.today())
-    }
-
     fn choose(&mut self, rule: Option<Rule>, cx: &mut Context<Self>) {
         self.rule = rule;
-        if let Some(mut shown) = self.shown.take() {
-            shown.listed = self.listed(&shown.value, cx);
-            self.shown = Some(shown);
+        if let Some(shown) = &mut self.shown {
+            shown.listed = list::listed(&shown.value, rule, &shown.zone, shown.today);
         }
         cx.notify();
     }
@@ -176,7 +188,8 @@ impl EfficiencyPage {
         let both = div()
             .id("rules-and-findings")
             .flex()
-            .when(!is_wide, |both| both.flex_col().gap(GAP_BELOW_RULES))
+            .flex_none()
+            .when(!is_wide, |both| both.flex_col().gap(GAP_IF_NARROW))
             .when(is_wide, |both| both.items_start().gap(size::COLUMN_GAP + EDGE))
             .child(div().flex_none().w(rules_width).child(rules))
             .child(
@@ -189,9 +202,11 @@ impl EfficiencyPage {
             .id("efficiency-scroll")
             .flex()
             .flex_col()
+            .gap(if is_wide { GAP_BELOW_TRENDS } else { GAP_IF_NARROW })
             .px(size::PAGE_PADDING)
             .pt(px(20.))
             .pb(size::PAGE_PADDING)
+            .children(shown.trends.as_ref().map(|trends| trends.view(is_wide, cx)))
             .child(both);
         scroll_area(&self.scroll, page).into_any_element()
     }

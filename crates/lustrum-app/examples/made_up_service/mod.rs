@@ -52,6 +52,7 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
         let is_wide_wanted = is_given("wide");
         let is_empty = is_given("empty");
         let has_findings = !is_given("without-findings");
+        let has_many_compactions = is_given("many-compactions");
         let running = running::update(is_given, NOW);
         let session = session.map(Arc::new);
         Arc::new(move || {
@@ -59,6 +60,7 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
                 status: status.clone(),
                 is_empty,
                 has_findings,
+                has_many_compactions,
                 running: running.clone(),
                 session_count,
                 is_wide: is_wide_wanted,
@@ -83,6 +85,7 @@ struct MadeUp {
     status: ServiceStatus,
     is_empty: bool,
     has_findings: bool,
+    has_many_compactions: bool,
     running: LiveUpdate,
     session_count: usize,
     is_wide: bool,
@@ -117,6 +120,8 @@ impl Link for MadeUp {
             (Request::Tool(request), _) => Answer::Tool(Box::new(tools::tool(&request))),
             (Request::Efficiency(_), Some(session)) => Answer::Efficiency(if self.is_empty {
                 efficiency::nothing()
+            } else if self.has_many_compactions {
+                efficiency::many_compactions(session)
             } else if self.has_findings {
                 efficiency::efficiency(session)
             } else {
