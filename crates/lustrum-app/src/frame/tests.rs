@@ -1,14 +1,15 @@
-use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui_kit::{
     Role, TestAppContext, WindowVisibility,
     component::{ActiveTheme, Theme, ThemeMode},
 };
-use lustrum_model::SessionKey;
+use lustrum_model::{Direction, SessionKey};
 
 use super::*;
 use crate::{
     data::stand_in::StandIn,
+    navigation::{ToolColumn, ToolsOpening},
     test_app::{App, a_session},
     ui::{ActiveColours, Button, Column, Link, LinkList, Roving, Row, Table, Tone},
 };
@@ -325,4 +326,28 @@ async fn a_minimised_window_rests_until_it_is_shown_again(cx: &mut TestAppContex
     app.draw();
     assert!(is_seen(&app));
     assert_eq!(app.service.attempts(), 2);
+}
+
+#[gpui_kit::test]
+async fn the_page_of_tools_hears_what_it_is_opened_with(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.open_session();
+    let navigation = app.navigation();
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let hearing = heard.clone();
+    let _subscription = app.cx.update(|_, cx| {
+        cx.subscribe(&navigation, move |_, opening: &ToolsOpening, _| {
+            hearing.borrow_mut().push(opening.clone());
+        })
+    });
+    let opening = ToolsOpening::SortedBy {
+        column: ToolColumn::FailureRate,
+        direction: Direction::Descending,
+    };
+
+    navigation.update(&mut app.cx, |navigation, cx| navigation.open_tools(opening.clone(), cx));
+    app.draw();
+
+    assert_eq!(*heard.borrow(), [opening]);
+    assert_eq!(app.shown_page(), "Tools");
 }

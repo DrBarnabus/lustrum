@@ -100,6 +100,34 @@ pub struct SessionsOrdered {
 
 impl EventEmitter<SessionsOrdered> for Navigation {}
 
+/// What the page of tools was opened with, whatever it showed before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolsOpening {
+    Tool(String),
+    Descriptor {
+        tool: String,
+        /// `None` for the calls without one.
+        descriptor: Option<String>,
+    },
+    SortedBy {
+        column: ToolColumn,
+        direction: Direction,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolColumn {
+    Name,
+    Calls,
+    FailureRate,
+    P50,
+    P95,
+    TotalTime,
+    ResultSize,
+}
+
+impl EventEmitter<ToolsOpening> for Navigation {}
+
 impl Navigation {
     pub fn new() -> Self {
         Self {
@@ -144,6 +172,11 @@ impl Navigation {
 
     pub(crate) fn take_opening(&mut self) -> Option<Opening> {
         self.opening.take()
+    }
+
+    pub fn open_tools(&mut self, opening: ToolsOpening, cx: &mut Context<Self>) {
+        cx.emit(opening);
+        self.open_page(Page::Tools, cx);
     }
 
     /// From a session to the page that it was opened from.
