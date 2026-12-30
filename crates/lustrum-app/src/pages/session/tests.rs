@@ -1296,11 +1296,11 @@ fn a_finding_has_its_day_only_in_a_session_of_several() {
     assert!(said(&detail, at).starts_with("Main thread, 14:38. "));
 
     detail.ended_at = Some(at + DAY);
-    assert!(said(&detail, at).starts_with("Main thread, 22 Dec 14:38. "));
+    assert!(said(&detail, at).starts_with("Main thread, 22 Dec, 14:38. "));
 
     detail.ended_at = None;
     assert!(said(&detail, at).starts_with("Main thread, 14:38. "));
-    assert!(said(&detail, at + DAY).starts_with("Main thread, 22 Dec 14:38 to 23 Dec 14:38. "));
+    assert!(said(&detail, at + DAY).starts_with("Main thread, 22 Dec, 14:38 to 23 Dec, 14:38. "));
 }
 
 #[test]

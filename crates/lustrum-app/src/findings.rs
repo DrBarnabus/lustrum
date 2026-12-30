@@ -4,14 +4,16 @@ use lustrum_model::{Evidence, Finding, LONGEST_CALL_MS, SessionDetail, ThreadId,
 
 use crate::timeline::{clock, thread_name};
 
+const DAY: &str = "%-d %b";
+
 /// What the words have to know of the session that a finding is about.
 pub trait AboutSession {
     fn kind_of(&self, tool: &str) -> Option<ToolKind>;
 
     fn name_of(&self, thread: &ThreadId) -> Option<String>;
 
-    /// Whether its times are written with their day.
-    fn has_days(&self, finding: &Finding, zone: &TimeZone) -> bool;
+    /// How the days of its times are written, or `None` if they go without saying.
+    fn day_pattern(&self, finding: &Finding, zone: &TimeZone) -> Option<&'static str>;
 }
 
 impl AboutSession for SessionDetail {
@@ -25,12 +27,13 @@ impl AboutSession for SessionDetail {
         Some(thread_name(detail).into_owned())
     }
 
-    fn has_days(&self, finding: &Finding, zone: &TimeZone) -> bool {
+    fn day_pattern(&self, finding: &Finding, zone: &TimeZone) -> Option<&'static str> {
         let day = |at| clock(at, zone, "%F");
-        match [self.summary.started_at, self.ended_at] {
+        let has_several = match [self.summary.started_at, self.ended_at] {
             [Some(started), Some(ended)] => day(started) != day(ended),
             _ => day(finding.first_at) != day(finding.last_at),
-        }
+        };
+        has_several.then_some(DAY)
     }
 }
 
@@ -246,13 +249,16 @@ fn number(count: u64, what: &str) -> String {
 }
 
 fn when(finding: &Finding, session: &dyn AboutSession, zone: &TimeZone) -> String {
-    let has_days = session.has_days(finding, zone);
-    let pattern = if has_days { "%-d %b %H:%M" } else { "%H:%M" };
-    let [first, last] = [finding.first_at, finding.last_at].map(|at| clock(at, zone, pattern));
-    if first == last {
-        first
-    } else {
-        format!("{first} to {last}")
+    let [first, last] = [finding.first_at, finding.last_at].map(|at| clock(at, zone, "%H:%M"));
+    let days = session
+        .day_pattern(finding, zone)
+        .map(|pattern| [finding.first_at, finding.last_at].map(|at| clock(at, zone, pattern)));
+    match days {
+        Some([day, last_day]) if day != last_day => format!("{day}, {first} to {last_day}, {last}"),
+        Some([day, _]) if first == last => format!("{day}, {first}"),
+        Some([day, _]) => format!("{day}, {first} to {last}"),
+        None if first == last => first,
+        None => format!("{first} to {last}"),
     }
 }
 
@@ -274,8 +280,8 @@ mod tests {
             (*thread == ThreadId::Main).then(|| "Main thread".to_owned())
         }
 
-        fn has_days(&self, _: &Finding, _: &TimeZone) -> bool {
-            true
+        fn day_pattern(&self, _: &Finding, _: &TimeZone) -> Option<&'static str> {
+            Some(DAY)
         }
     }
 
@@ -314,14 +320,14 @@ mod tests {
             said("PowerShell", ThreadId::Main),
             [
                 "cargo test failed 3 times in a row",
-                "Main thread, 22 Dec 14:00 to 22 Dec 14:01"
+                "Main thread, 22 Dec, 14:00 to 14:01"
             ]
         );
         assert_eq!(
             said("Unheard", ThreadId::Subagent("gone".to_owned())),
             [
                 "Unheard of cargo test failed 3 times in a row",
-                "Subagent, 22 Dec 14:00 to 22 Dec 14:01"
+                "Subagent, 22 Dec, 14:00 to 14:01"
             ]
         );
     }
