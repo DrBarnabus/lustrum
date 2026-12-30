@@ -86,10 +86,6 @@ pub struct Cost {
 }
 
 impl Cost {
-    fn is_partial(&self) -> bool {
-        self.priced > 0 && self.unpriced > 0
-    }
-
     pub fn short(&self) -> String {
         let amount = money(self.nanodollars);
         match (self.priced, self.unpriced) {
@@ -154,7 +150,7 @@ pub fn table(
         })
         .collect();
     let all = Totals::of(efficiency, None);
-    let note = (all.findings > 0).then(|| match all.cost.missing().filter(|_| all.cost.is_partial()) {
+    let note = (all.findings > 0).then(|| match all.cost.missing().filter(|_| all.cost.priced > 0) {
         Some(missing) => format!("{PARTIAL} {missing}. {SHOWN_WHOLE}"),
         None => SHOWN_WHOLE.to_owned(),
     });
