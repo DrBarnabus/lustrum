@@ -6,11 +6,13 @@
 
 mod app;
 mod changes;
+mod following;
 mod launch;
 mod measured;
 mod watched;
 
 use std::{
+    collections::VecDeque,
     error::Error,
     io, process,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -26,8 +28,9 @@ use lustrum_app::{
 use lustrum_protocol::Home;
 
 use app::App;
+use following::Followed;
 use launch::Beginning;
-use watched::{Notes, What};
+use watched::{Clock, Notes, What};
 
 #[derive(Parser)]
 struct Arguments {
@@ -50,6 +53,17 @@ enum Mode {
         #[arg(long)]
         trial: bool,
     },
+    /// Shows a page while sessions go on, until its input ends.
+    Follow {
+        /// Since when the clock goes on from the present moment, in microseconds since 1970.
+        since: u64,
+        page: Followed,
+        /// How many days the page is about, unless it is all time.
+        #[arg(long)]
+        days: Option<u16>,
+        #[arg(long)]
+        visible: bool,
+    },
 }
 
 fn main() {
@@ -62,11 +76,21 @@ fn main() {
     let (sender, events) = async_channel::unbounded();
     let notes = Notes(sender);
     // In the order in which the app itself does it.
-    let surroundings = watched::surroundings(arguments.now, notes.clone());
+    let clock = Clock {
+        start: arguments.now,
+        goes_since: match arguments.mode {
+            Mode::Follow { since, .. } => Some(UNIX_EPOCH + Duration::from_micros(since)),
+            Mode::Launch { .. } | Mode::Changes { .. } => None,
+        },
+    };
+    let surroundings = watched::surroundings(clock, notes.clone());
     let early = EarlyConnection::begin(&surroundings.connector);
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         let begun_at = Instant::now();
-        let is_visible = matches!(arguments.mode, Mode::Launch { visible: true, .. });
+        let is_visible = matches!(
+            arguments.mode,
+            Mode::Launch { visible: true, .. } | Mode::Follow { visible: true, .. }
+        );
         let data = Data::with_early_connection(surroundings, early, cx);
         init(cx);
         let options = window::options(cx);
@@ -88,6 +112,7 @@ fn main() {
                     is_visible,
                     notes,
                     events,
+                    missed: VecDeque::new(),
                     cx,
                 };
                 if !is_visible {
@@ -109,6 +134,7 @@ fn main() {
                         let changes = changes::measure(&mut app, trial).await?;
                         serde_json::to_writer(io::stdout(), &changes)?;
                     }
+                    Mode::Follow { page, days, .. } => following::follow(&mut app, page, days).await?,
                 }
                 Ok::<_, Box<dyn Error>>(())
             };

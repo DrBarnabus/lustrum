@@ -1,7 +1,7 @@
 use std::{
     io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdout, Command, Stdio},
     sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::Duration,
@@ -22,6 +22,14 @@ impl Running {
     pub fn until_its_input_ends(command: &mut Command) -> Result<Self, Error> {
         let command = command.stdin(Stdio::piped()).stdout(Stdio::null());
         Ok(Self(command.spawn()?))
+    }
+
+    /// The same for one that prints what it finds.
+    pub fn with_output(command: &mut Command) -> Result<(Self, ChildStdout), Error> {
+        let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut running = Self(command.spawn()?);
+        let output = running.0.stdout.take();
+        Ok((running, output.ok_or(Error::Unexpected("a program has no output"))?))
     }
 
     /// Returns once it is ready.
@@ -90,7 +98,11 @@ pub fn in_home(program: &Path, home: &Path) -> Command {
 /// Escaped as JSON, a string means the same in TOML.
 pub fn configuration(source: &Source) -> Result<String, Error> {
     let [name, path] = [&source.name, &source.path].map(serde_json::to_string);
-    Ok(format!("[[source]]\nname = {}\npath = {}\n", name?, path?))
+    let mode: &str = source.mode.into();
+    Ok(format!(
+        "[[source]]\nname = {}\npath = {}\nmode = \"{mode}\"\n",
+        name?, path?
+    ))
 }
 
 pub fn state_folder(home: &Path) -> Result<PathBuf, Error> {

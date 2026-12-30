@@ -46,6 +46,10 @@ pub enum Error {
     System(#[from] sysinfo::Error),
     #[error("Ctrl+C could not be listened for")]
     Signal(#[from] ctrlc::Error),
+    #[error(
+        "the service refuses records from more than a day ahead, and the dataset ends later than that. Run this after {0}"
+    )]
+    TooEarly(jiff::Timestamp),
     #[error("interrupted")]
     Interrupted,
     #[error("{0}")]

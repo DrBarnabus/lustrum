@@ -25,6 +25,10 @@ impl Timings {
         other.0.into_iter().for_each(|time| self.add(time));
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = Duration> {
+        self.0.iter().copied()
+    }
+
     pub fn count(&self) -> usize {
         self.0.len()
     }

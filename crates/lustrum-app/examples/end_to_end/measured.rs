@@ -25,6 +25,25 @@ pub enum Kind {
     Opening,
 }
 
+/// What a page that follows running sessions has on it that is new. There is one for each such frame, on a line of its
+/// own.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Seen {
+    /// When the frame was there, since 1970.
+    pub at: Duration,
+    /// Calls that began or ended, of the one session whose calls the page lists.
+    pub calls: Vec<SeenCall>,
+    /// All tokens that the page counts, if it does.
+    pub tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenCall {
+    pub session: String,
+    pub id: String,
+    pub is_over: bool,
+}
+
 /// How long after the click each step was reached.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Change {

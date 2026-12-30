@@ -77,6 +77,21 @@ enum Mode {
         #[arg(long)]
         trial: bool,
     },
+    /// Measures the desktop app while ten made-up sessions are busy: how soon an event is on its pages, and the
+    /// processor time of everything that runs. Prints Markdown.
+    Busy {
+        #[arg(value_enum, default_value_t = Windows::Hidden)]
+        windows: Windows,
+        /// Follows only Live, with a source that is polled.
+        #[arg(long)]
+        polled: bool,
+        /// Everything only for some seconds, to see whether it works. The numbers say nothing.
+        #[arg(long)]
+        trial: bool,
+        /// How many tool calls each session has before that.
+        #[arg(long, default_value_t = 2_000)]
+        calls: u32,
+    },
     /// Measures how soon a client hears of what happens in ten busy sessions instead, which are made up, and prints
     /// Markdown.
     RunningSessions {
@@ -106,6 +121,12 @@ fn main() -> ExitCode {
             Programs::find().and_then(|programs| first_import::run(&programs, folder.as_deref(), samples.max(1)))
         }
         Some(Mode::App { windows, trial }) => app::run(windows, trial, spec),
+        Some(Mode::Busy {
+            windows,
+            polled,
+            trial,
+            calls,
+        }) => app::busy::run(windows, polled, trial, calls, spec),
         Some(Mode::RunningSessions { seconds, calls }) => {
             Programs::find().and_then(|programs| running::run(&programs, seconds.max(2), calls))
         }

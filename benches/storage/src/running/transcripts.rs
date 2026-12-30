@@ -28,6 +28,9 @@ const LENGTH_OF_A_CALL: Timestamp = 1_000;
 
 /// The main thread is one of them.
 pub const THREADS_AT_WORK: u32 = 1 + SUBAGENTS_AT_WORK;
+/// Of every reply that the fixtures write, and each has one call.
+pub const TOKENS_OF_A_CALL: u64 = 12 + 340 + 5_600 + 78 + 900;
+
 /// With fewer calls, a session can't start all of its subagents.
 pub const FEWEST_CALLS: u32 = SUBAGENTS * 5;
 

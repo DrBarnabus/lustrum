@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::Path,
     process,
     sync::atomic::{AtomicBool, Ordering},
@@ -6,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::{error::Error, lustrumd::Running, output::mebibytes};
 
@@ -48,6 +49,47 @@ pub fn processor_time_of(process: u32) -> Result<Duration, Error> {
     let (_, processor_time) =
         look_at(&mut System::new()?, process).ok_or(Error::Unexpected("a process can't be examined"))?;
     Ok(processor_time)
+}
+
+/// The processor time of the service, its workers and the app.
+pub struct ProcessorTimes {
+    system: System,
+    service: Pid,
+    app: Pid,
+    /// By process, because a worker can end and another one start.
+    of_workers: BTreeMap<Pid, Duration>,
+}
+
+impl ProcessorTimes {
+    pub fn of(service: u32, app: u32) -> Result<Self, Error> {
+        Ok(Self {
+            system: System::new()?,
+            service: Pid::from_u32(service),
+            app: Pid::from_u32(app),
+            of_workers: BTreeMap::new(),
+        })
+    }
+
+    /// Since each of them started. What a worker does between the last look and its end is missed. Fails if the service or
+    /// the app has gone.
+    pub fn look(&mut self) -> Result<[Duration; 3], Error> {
+        let only_time = ProcessRefreshKind::nothing().with_cpu();
+        self.system
+            .refresh_processes_specifics(ProcessesToUpdate::All, true, only_time);
+        let time_of = |id| {
+            let process = self.system.process(id);
+            let time = process.map(|process| Duration::from_millis(process.accumulated_cpu_time()));
+            time.ok_or(Error::Unexpected("the service or the app has stopped"))
+        };
+        let (of_service, of_app) = (time_of(self.service)?, time_of(self.app)?);
+        for (id, process) in self.system.processes() {
+            if process.parent() == Some(self.service) {
+                let time = Duration::from_millis(process.accumulated_cpu_time());
+                self.of_workers.insert(*id, time);
+            }
+        }
+        Ok([of_service, self.of_workers.values().sum(), of_app])
+    }
 }
 
 impl Memory {

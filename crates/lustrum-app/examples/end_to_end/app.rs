@@ -1,6 +1,7 @@
 //! The window, and what a person does in it.
 
 use std::{
+    collections::VecDeque,
     error::Error,
     time::{Duration, Instant},
 };
@@ -8,11 +9,12 @@ use std::{
 use async_channel::Receiver;
 use futures_lite::future;
 use gpui_kit::{
-    AnyWindowHandle, App as Context, AsyncApp, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Size, Window, px, test::TestQueryExt,
+    AnyWindowHandle, App as Context, AsyncApp, ElementId, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Size, Window, px, test::TestQueryExt,
 };
 use lustrum_app::data::Data;
 
+use crate::measured::SeenCall;
 use crate::watched::{Answered, Event, Notes, What};
 
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
@@ -25,6 +27,8 @@ pub struct App<'a> {
     pub is_visible: bool,
     pub notes: Notes,
     pub events: Receiver<Event>,
+    /// What happened while a frame was waited for.
+    pub missed: VecDeque<Event>,
     pub cx: &'a mut AsyncApp,
 }
 
@@ -58,43 +62,95 @@ impl App<'_> {
     }
 
     pub async fn next(&mut self) -> Result<Event, Box<dyn Error>> {
-        let limit = self.cx.background_executor().timer(LONGEST_WAIT);
+        let event = self.next_within(LONGEST_WAIT).await;
+        event.ok_or_else(|| "nothing happened for too long".into())
+    }
+
+    async fn next_within(&mut self, time: Duration) -> Option<Event> {
+        if let Some(event) = self.missed.pop_front() {
+            return Some(event);
+        }
+        let limit = self.cx.background_executor().timer(time);
         let event = future::or(async { self.events.recv().await.ok() }, async {
             limit.await;
             None
         });
-        event.await.ok_or_else(|| "nothing happened for too long".into())
+        event.await
     }
 
-    /// Returns when the frame with these answers was there.
-    pub async fn show(&mut self, answers: &[Answered]) -> Result<Instant, Box<dyn Error>> {
-        let at = if self.is_visible {
+    /// Everything that has happened since the last time, or nothing once another second of the clock has begun, when
+    /// durations change by themselves.
+    pub async fn news(&mut self) -> Vec<Event> {
+        let into_second = self.data.now().rem_euclid(1000).unsigned_abs();
+        let first = self
+            .next_within(Duration::from_millis(1000 - into_second) + PAUSE)
+            .await;
+        let mut news: Vec<_> = first.into_iter().chain(self.missed.drain(..)).collect();
+        while let Ok(event) = self.events.try_recv() {
+            news.push(event);
+        }
+        news
+    }
+
+    /// Returns when a frame with everything up to now was there.
+    pub async fn present(&mut self) -> Result<Instant, Box<dyn Error>> {
+        if self.is_visible {
             let notes = self.notes.clone();
             // As the app does it for its first frame.
             self.update(|window, _| {
                 window.on_next_frame(move |_, cx| cx.spawn(async move |_| notes.add(What::Presented)).detach());
             })?;
+            let mut missed = VecDeque::new();
             loop {
                 let event = self.next().await?;
                 if event.what == What::Presented {
-                    break event.at;
+                    self.missed = missed;
+                    return Ok(event.at);
                 }
+                missed.push_back(event);
             }
-        } else {
-            self.draw()?;
-            Instant::now()
-        };
+        }
+        self.draw()?;
+        Ok(Instant::now())
+    }
+
+    /// Returns when the frame with these answers was there.
+    pub async fn show(&mut self, answers: &[Answered]) -> Result<Instant, Box<dyn Error>> {
+        let at = self.present().await?;
+        self.check(answers)?;
+        Ok(at)
+    }
+
+    /// Fails if the last frame doesn't have what these answers say.
+    pub fn check(&mut self, answers: &[Answered]) -> Result<(), Box<dyn Error>> {
         for Answered { says, .. } in answers {
-            // More can follow it.
+            // More can be said beside it.
             let is_said = |name: &str| {
-                let rest = name.strip_prefix(says.as_str());
-                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(". ") || rest.starts_with(", "))
+                let rests = name
+                    .split(". ")
+                    .filter_map(|sentence| sentence.strip_prefix(says.as_str()));
+                rests.into_iter().any(|rest| rest.is_empty() || rest.starts_with(", "))
             };
             if self.find(is_said)?.is_none() {
                 return Err("the frame doesn't have the numbers of the answer".into());
             }
         }
-        Ok(at)
+        Ok(())
+    }
+
+    /// Those of the activity that are in the last frame.
+    pub fn rows_of_calls(&mut self) -> Result<Vec<Row>, Box<dyn Error>> {
+        self.update(|window, _| {
+            let elements = window.elements();
+            let rows = elements.iter().filter_map(|element| match element.path().last()? {
+                ElementId::Name(id) if id.contains("ToolCall") => Some(Row {
+                    id: id.to_string(),
+                    name: element.label()?.to_owned(),
+                }),
+                _ => None,
+            });
+            rows.collect()
+        })
     }
 
     /// The middle of the first thing whose name is wanted.
@@ -152,6 +208,24 @@ impl App<'_> {
 
     pub async fn open_page(&mut self, name: &str) -> Result<Instant, Box<dyn Error>> {
         self.click(|other| other == name).await
+    }
+}
+
+pub struct Row {
+    /// Has the call's own ID in quotes.
+    id: String,
+    name: String,
+}
+
+impl Row {
+    /// Whether it says all that is known of the call. Before its last part, the time of day, a call that is over has how
+    /// long it took.
+    pub fn shows(&self, call: &SeenCall) -> bool {
+        let says_how_long = || {
+            let took = self.name.rsplit(", ").nth(1);
+            took.is_some_and(|took| took.starts_with(|first: char| first.is_ascii_digit() || first == '<'))
+        };
+        self.id.contains(&format!("\"{}\"", call.id)) && (!call.is_over || says_how_long())
     }
 }
 

@@ -1,6 +1,6 @@
 //! How soon a client hears of what happens in running sessions, from the real `lustrumd` and made-up transcripts.
 
-mod transcripts;
+pub mod transcripts;
 
 use std::{
     collections::BTreeMap,
@@ -41,7 +41,7 @@ const LONGEST_WAIT: Duration = Duration::from_mins(2);
 const LATE: Duration = Duration::from_secs(1);
 
 /// What a client was told, and when.
-type Told = Receiver<(Instant, LiveUpdate)>;
+pub type Told = Receiver<(Instant, LiveUpdate)>;
 
 struct Measured {
     calls: Timings,
@@ -82,7 +82,7 @@ fn measure(
 ) -> Result<Measured, Error> {
     eprintln!("Writing the sessions");
     let claude = home.join("claude");
-    let (mut sessions, _processes) = open_sessions(&claude, calls)?;
+    let (mut sessions, _processes) = open_sessions(&claude, calls, now())?;
     let source = Source {
         name: "made-up".to_owned(),
         path: claude.to_string_lossy().into_owned(),
@@ -96,7 +96,7 @@ fn measure(
     let service = Running::lustrumd(program, home)?;
     let client = connect(home)?;
     let told = follow(client.subscribe_to_live()?);
-    wait_until_imported(&client, &told, interruption)?;
+    wait_until_imported(&client, &told, THREADS_AT_WORK, interruption)?;
 
     eprintln!("Following them for {seconds} s");
     let measured = follow_as_they_go_on(&mut sessions, &told, service.id(), seconds, interruption)?;
@@ -104,14 +104,14 @@ fn measure(
     Ok(measured)
 }
 
-/// Returns them with the processes that have them open.
-fn open_sessions(claude: &Path, calls: u32) -> Result<(Vec<Session>, Vec<Running>), Error> {
+/// Writes sessions whose history ends at `now`, and returns them with the processes that have them open.
+pub fn open_sessions(claude: &Path, calls: u32, now: Timestamp) -> Result<(Vec<Session>, Vec<Running>), Error> {
     let project = claude.join("projects").join("C--dev-orchard");
     fs::create_dir_all(claude.join("sessions"))?;
     let mut sessions = Vec::new();
     let mut processes = Vec::new();
     for number in 0..SESSIONS {
-        let session = Session::write(&project, number, calls, now())?;
+        let session = Session::write(&project, number, calls, now)?;
         let process = Running::until_its_input_ends(Command::new(env::current_exe()?).arg(HOLD_MODE))?;
         let (path, json) = session.file_of(process.id());
         fs::write(claude.join(path), json)?;
@@ -121,7 +121,7 @@ fn open_sessions(claude: &Path, calls: u32) -> Result<(Vec<Session>, Vec<Running
     Ok((sessions, processes))
 }
 
-fn follow(live: Live) -> Told {
+pub fn follow(live: Live) -> Told {
     let (sender, told) = mpsc::channel();
     // Ends with the connection.
     thread::spawn(move || {
@@ -134,8 +134,13 @@ fn follow(live: Live) -> Told {
     told
 }
 
-/// Until every session has the threads at work that it should have, and nothing has changed for some seconds.
-fn wait_until_imported(client: &Client, told: &Told, interruption: &Interruption) -> Result<(), Error> {
+/// Until every session has at least so many threads at work, and nothing has changed for some seconds.
+pub fn wait_until_imported(
+    client: &Client,
+    told: &Told,
+    threads: u32,
+    interruption: &Interruption,
+) -> Result<(), Error> {
     let started = Instant::now();
     let mut picture = LivePicture::default();
     let mut quiet_since = started;
@@ -150,7 +155,7 @@ fn wait_until_imported(client: &Client, told: &Told, interruption: &Interruption
         }
         let mut at_work = picture.sessions.values().map(|session| session.summary.at_work.total);
         let is_complete =
-            picture.sessions.len() == SESSIONS as usize && at_work.all(|total| total == u64::from(THREADS_AT_WORK));
+            picture.sessions.len() == SESSIONS as usize && at_work.all(|total| total >= u64::from(threads));
         if is_complete && quiet_since.elapsed() >= TIME_TO_SETTLE && !client.status()?.wait()?.freshness.is_importing {
             return Ok(());
         }
@@ -167,27 +172,28 @@ fn follow_as_they_go_on(
     let mut unheard = Unheard::default();
     let processor_time = processor_time_of(service)?;
     let started = Instant::now();
-    for second in 0..seconds {
-        for (number, session) in (0..).zip(sessions.iter_mut()) {
-            let due = started + TIME_BETWEEN_RECORDS * (second * SESSIONS + number);
-            while let Some(left) = due
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-            {
-                if let Some((at, update)) = next(told, left)? {
-                    unheard.hear(at, &update);
-                }
+    for (number, after) in turns(seconds) {
+        let due = started + after;
+        while let Some(left) = due
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+        {
+            if let Some((at, update)) = next(told, left)? {
+                unheard.hear(at, &update);
             }
-            interruption.check()?;
-            session.go_on(now(), |written| {
-                let of_kind = if written.is_result {
-                    &mut unheard.results
-                } else {
-                    &mut unheard.calls
-                };
-                of_kind.waiting.insert(written.call, Instant::now());
-            })?;
         }
+        interruption.check()?;
+        let Some(session) = sessions.get_mut(number) else {
+            continue;
+        };
+        session.go_on(now(), |written| {
+            let of_kind = if written.is_result {
+                &mut unheard.results
+            } else {
+                &mut unheard.calls
+            };
+            of_kind.waiting.insert(written.call, Instant::now());
+        })?;
     }
     let last_at = Instant::now();
     while !unheard.is_empty() {
@@ -205,6 +211,11 @@ fn follow_as_they_go_on(
         calls: unheard.calls.heard,
         results: unheard.results.heard,
     })
+}
+
+/// Which session writes next, and how long after the beginning.
+pub fn turns(seconds: u32) -> impl Iterator<Item = (usize, Duration)> {
+    (0..seconds * SESSIONS).map(|turn| ((turn % SESSIONS) as usize, TIME_BETWEEN_RECORDS * turn))
 }
 
 /// `None` if nothing is told in that time.

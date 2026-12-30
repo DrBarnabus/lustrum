@@ -8,7 +8,7 @@ use super::{
 use crate::output::{TIMING_COLUMNS, Timings, milliseconds, print_table};
 
 /// The longest wait for a screen that is refreshed 60 times a second.
-const REFRESH: Duration = Duration::from_micros(16_667);
+pub const REFRESH: Duration = Duration::from_micros(16_667);
 
 const LAUNCH_LIMIT: Duration = Duration::from_millis(500);
 

@@ -1,6 +1,7 @@
 //! Measures the desktop app with a real service on the standard dataset, from the start of the process or from a click
 //! to the frame with the new numbers.
 
+pub mod busy;
 #[path = "../../../../crates/lustrum-app/examples/end_to_end/measured.rs"]
 mod measured;
 mod report;
@@ -57,6 +58,34 @@ struct Launches {
 }
 
 pub fn run(windows: Windows, is_trial: bool, spec: Spec) -> Result<(), Error> {
+    let launches = if is_trial { LAUNCHES_IN_A_TRIAL } else { LAUNCHES };
+    let consent = Consent {
+        windows: 3 * launches + 1,
+        minutes: 1,
+    };
+    if !is_trial {
+        let minutes = if windows == Windows::Visible { 2 } else { 5 };
+        eprintln!("This takes about {minutes} min");
+    }
+    with_service(windows, SourceMode::Auto, consent, spec, |bench| {
+        measure(bench, launches, is_trial, spec)
+    })
+}
+
+/// What whoever sits at the computer is asked for if windows show.
+struct Consent {
+    windows: usize,
+    minutes: u32,
+}
+
+/// Prepares a service of its own on the standard dataset, and stops whatever still runs of it in the end.
+fn with_service(
+    windows: Windows,
+    mode: SourceMode,
+    consent: Consent,
+    spec: Spec,
+    measure: impl FnOnce(&Bench<'_>) -> Result<(), Error>,
+) -> Result<(), Error> {
     if windows == Windows::Visible && !io::stdin().is_terminal() {
         return Err(Error::Unexpected(
             "the windows only show if somebody agrees at a terminal, so run this in one",
@@ -66,29 +95,22 @@ pub fn run(windows: Windows, is_trial: bool, spec: Spec) -> Result<(), Error> {
     // Ctrl+C still ends this at once.
     let dataset = dataset::find_or_generate(&programs.files().join("datasets"), spec)?;
     let interruption = Interruption::by_signal()?;
-    // The service and the app are told to stop as well, so that may be noticed first.
-    let measured = measure(programs, dataset, windows, is_trial, spec, &interruption);
-    measured.map_err(|error| interruption.check().err().unwrap_or(error))
-}
-
-fn measure(
-    programs: Programs,
-    dataset: PathBuf,
-    windows: Windows,
-    is_trial: bool,
-    spec: Spec,
-    interruption: &Interruption,
-) -> Result<(), Error> {
-    let launches = if is_trial { LAUNCHES_IN_A_TRIAL } else { LAUNCHES };
     let folder = programs.files().join("app");
     stop_service_left_in(&home_in(&folder))?;
     let scratch = Scratch::new(folder)?;
     eprintln!("Preparing the service");
-    let bench = Bench::prepare(programs, scratch.path(), dataset, windows, spec, interruption)?;
-    if windows == Windows::Visible {
-        wait_for_consent(3 * launches + 1, interruption)?;
-    }
+    let measured =
+        Bench::prepare(programs, scratch.path(), dataset, windows, mode, spec, &interruption).and_then(|bench| {
+            if windows == Windows::Visible {
+                wait_for_consent(&consent, &interruption)?;
+            }
+            measure(&bench)
+        });
+    // The service and the app are told to stop as well, so that may be noticed first.
+    measured.map_err(|error| interruption.check().err().unwrap_or(error))
+}
 
+fn measure(bench: &Bench<'_>, launches: usize, is_trial: bool, spec: Spec) -> Result<(), Error> {
     eprintln!("Launches with a worker that has stopped");
     let mut cold = Vec::new();
     for _ in 0..launches {
@@ -106,7 +128,7 @@ fn measure(
 
     println!("# Desktop app\n");
     machine::describe(&format!("{} events, seed {}", spec.events, spec.seed))?;
-    match windows {
+    match bench.windows {
         Windows::Hidden => {
             eprintln!("Changes of page and filter");
             report::hidden(&measured, &bench.changes(is_trial)?);
@@ -120,15 +142,20 @@ fn measure(
     bench.stop(service)
 }
 
+/// The folder that the service collects from, which has nothing in it at first.
+fn source_in(home: &Path) -> PathBuf {
+    home.join("source")
+}
+
 fn home_in(folder: &Path) -> PathBuf {
     folder.join("home")
 }
 
 /// Whoever sits at the computer has to agree.
-fn wait_for_consent(windows: usize, interruption: &Interruption) -> Result<(), Error> {
+fn wait_for_consent(Consent { windows, minutes }: &Consent, interruption: &Interruption) -> Result<(), Error> {
     eprintln!(
         "\nIn a moment, {windows} windows of Lustrum open one after another. Each takes the focus and closes by itself, for \
-         about a minute altogether. Please don't type or click until it is over.\n\n\
+         about {minutes} min altogether. Please don't type or click until it is over.\n\n\
          Press Enter to begin, or type anything else before it to leave."
     );
     let mut line = String::new();
@@ -156,6 +183,7 @@ impl<'a> Bench<'a> {
         folder: &Path,
         dataset: PathBuf,
         windows: Windows,
+        mode: SourceMode,
         spec: Spec,
         interruption: &'a Interruption,
     ) -> Result<Self, Error> {
@@ -165,13 +193,13 @@ impl<'a> Bench<'a> {
             saved: folder.join("saved"),
         };
         home.start_without_copy()?;
-        let source = home.path.join("source");
+        let source = source_in(&home.path);
         fs::create_dir_all(source.join("projects"))?;
         let source = Source {
-            name: "nothing".to_owned(),
+            name: "made-up".to_owned(),
             path: source.to_string_lossy().into_owned(),
             agent_type: CLAUDE_CODE.to_owned(),
-            mode: SourceMode::Auto,
+            mode,
             state: SourceState::Offline,
         };
         fs::write(home.path.join("config.toml"), configuration(&source)?)?;
