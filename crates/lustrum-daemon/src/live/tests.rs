@@ -1,7 +1,7 @@
 use lustrum_collect::claude_code::{Finished, Launch};
 use lustrum_model::{
-    Batch, LiveSession, LiveState, LiveUpdate, Message, ModelCall, ModelCallKind, Outcome, Positions, Price,
-    PriceOrigin, SourceMode, SourceState, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolResult,
+    Batch, LivePicture, LiveSession, LiveState, LiveUpdate, Message, ModelCall, ModelCallKind, Outcome, Positions,
+    Price, PriceOrigin, SourceMode, SourceState, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolResult,
 };
 use lustrum_protocol::connection::{Listener, Stream};
 use lustrum_store::Store;
@@ -358,8 +358,9 @@ fn a_session_is_shown_before_anything_is_known_of_it_and_filled_in_later() {
     );
     assert_eq!(full.model.as_deref(), Some("model-a"));
     assert_eq!(full.started_at, Some(now));
-    assert_eq!(full.current_tool_call.as_ref(), detail.threads[0].tool_calls.first());
-    assert!(full.current_tool_call.is_some());
+    let open_call = full.at_work.first[0].open_call.as_ref();
+    assert_eq!(open_call, detail.threads[0].tool_calls.first());
+    assert!(open_call.is_some());
     assert_eq!(service.shown().len(), 1, "session-2 isn't running");
 }
 
@@ -639,6 +640,125 @@ fn an_agent_that_was_only_launched_is_at_work() {
 
     desk.collect(&[message("msg_4", thread_of("session-1", None), at)]);
     assert_eq!(desk.active_subagents(), 1, "whatever else happens");
+}
+
+#[test]
+fn threads_at_work_are_told_in_the_order_they_began_and_only_once() {
+    let mut desk = Desk::new();
+    desk.tell(1, &[open("session-1")]);
+    let at = desk.now.date;
+    let of = |subagent| thread_of("session-1", Some(subagent));
+    desk.collect(&[
+        message("msg_1", of("quince"), at - 10),
+        message("msg_2", of("plum"), at - 10),
+        message("msg_3", of("apple"), at - 5),
+        message("msg_4", of("sloe"), at - 20),
+        with_call(message("msg_5", thread_of("session-1", None), at), "toolu_1"),
+    ]);
+
+    let shown = desk.shown().remove(0);
+
+    let threads = shown.at_work.first.into_iter().map(|thread| thread.thread);
+    let expected = [None, Some("sloe"), Some("plum"), Some("quince"), Some("apple")];
+    let expected = expected.map(|subagent| thread_of("session-1", subagent).thread);
+    assert_eq!(threads.collect::<Vec<_>>(), expected);
+
+    let mut known = Known::default();
+    desk.tracking.feed.update(&mut known);
+    desk.tracking.note_new_prices(desk.now);
+    desk.shown();
+    assert_eq!(desk.tracking.feed.update(&mut known), LiveUpdate::default());
+}
+
+#[test]
+fn a_main_thread_has_finished_however_long_its_subagents_go_on() {
+    let mut desk = Desk::new();
+    desk.tell(1, &[open("session-1")]);
+    let main = || thread_of("session-1", None);
+    let pear = || thread_of("session-1", Some("pear"));
+    let at_work = |desk: &mut Desk| {
+        let threads = desk.shown().remove(0).at_work.first.into_iter();
+        threads.map(|thread| thread.thread).collect::<Vec<_>>()
+    };
+    desk.collect(&[
+        finished(message("msg_1", main(), desk.now.date)),
+        message("msg_2", pear(), desk.now.date),
+    ]);
+    assert_eq!(at_work(&mut desk), [pear().thread]);
+
+    desk.pass(2 * HOUR);
+    desk.collect(&[message("msg_3", pear(), desk.now.date)]);
+    assert_eq!(at_work(&mut desk), [pear().thread]);
+
+    desk.collect(&[message("msg_4", main(), desk.now.date)]);
+    assert_eq!(at_work(&mut desk), [ThreadId::Main, pear().thread]);
+}
+
+#[test]
+fn the_latest_final_reply_and_the_latest_prompt_count_in_whatever_order_they_are_read() {
+    let mut desk = Desk::new();
+    desk.tell(1, &[open("session-1")]);
+    let at = desk.now.date;
+    let main = |id, at| message(id, thread_of("session-1", None), at);
+    let prompted = |mut item: Item, at| {
+        item.prompted_at = Some(at);
+        item
+    };
+    desk.collect(&[
+        message("msg_1", thread_of("session-1", Some("pear")), at),
+        prompted(finished(main("msg_2", at - 10)), at - 20),
+    ]);
+    assert_eq!(desk.shown()[0].at_work.total, 1);
+    desk.collect(&[prompted(finished(main("msg_3", at - 30)), at - 40)]);
+    assert_eq!(desk.shown()[0].at_work.total, 1, "an older transcript");
+
+    let mut prompt = main("msg_4", at - 30);
+    prompt.batch.messages.clear();
+    desk.collect(&[prompted(prompt, at - 5)]);
+    assert_eq!(desk.shown()[0].at_work.total, 2);
+    desk.collect(&[finished(main("msg_5", at - 15))]);
+    assert_eq!(desk.shown()[0].at_work.total, 2, "a final reply from before the prompt");
+}
+
+#[test]
+fn a_type_that_becomes_known_later_is_told_with_every_event_of_its_thread() {
+    let mut desk = Desk::new();
+    desk.tell(1, &[open("session-1")]);
+    let at = desk.now.date;
+    let pear = || thread_of("session-1", Some("pear"));
+    desk.collect(&[
+        with_call(message("msg_1", thread_of("session-1", None), at - 10), "toolu_1"),
+        with_call(message("msg_2", pear(), at - 5), "toolu_2"),
+    ]);
+    desk.shown();
+    let mut known = Known::default();
+    let mut picture = LivePicture::default();
+    picture.apply(desk.tracking.feed.update(&mut known));
+
+    let mut described = message("msg_3", pear(), at);
+    described.batch.threads.push(lustrum_model::Thread {
+        key: pear(),
+        subagent_type: Some("picker".to_owned()),
+        model: None,
+        effort: None,
+        depth: None,
+        parent: None,
+        spawning_tool_call: None,
+    });
+    desk.collect(&[described]);
+    desk.shown();
+
+    let update = desk.tracking.feed.update(&mut known);
+    let told = &update.sessions[0];
+    assert!(!told.replaces_events);
+    let threads: Vec<_> = told.events.iter().map(|event| &event.thread).collect();
+    assert_eq!(threads, [&pear().thread; 2], "its start and its call");
+    let types = told.events.iter().map(|event| event.subagent_type.as_deref());
+    assert!(types.eq([Some("picker"); 2]));
+    picture.apply(update);
+    let mut fresh = LivePicture::default();
+    fresh.apply(picture_of(&desk.tracking.feed));
+    assert_eq!(picture, fresh);
 }
 
 #[test]

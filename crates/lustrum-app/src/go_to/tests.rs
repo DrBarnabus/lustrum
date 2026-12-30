@@ -4,7 +4,7 @@ use gpui_kit::{
     InputEvent, Modifiers, MouseButton, MouseDownEvent, Role, TestAppContext, point, px, size,
     test::{ElementSnapshot, TestQueryExt, TestWindowExt},
 };
-use lustrum_model::{FoundSession, LiveSession, LiveSessionUpdate, LiveUpdate, Project, SessionKey};
+use lustrum_model::{FirstOf, FoundSession, LiveSession, LiveSessionUpdate, LiveUpdate, Project, SessionKey};
 use lustrum_protocol::{Answer, Request, RequestError};
 
 use crate::{
@@ -213,7 +213,7 @@ async fn a_session_that_runs_says_so(cx: &mut TestAppContext) {
         cost: None,
         context_tokens: None,
         active_subagents: 0,
-        current_tool_call: None,
+        at_work: FirstOf::default(),
     };
     app.service.tell_live(&LiveUpdate {
         sessions: vec![LiveSessionUpdate {

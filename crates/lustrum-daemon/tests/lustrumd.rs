@@ -36,8 +36,8 @@ use lustrum_model::{
     EfficiencyRequest, Evidence, Filter, FindSessionsRequest, FirstOf, Following, LiveEvent, LiveEventKind,
     LivePicture, LiveSession, LiveState, LiveUpdate, MalformedLines, Measure, OverviewRequest, Place,
     PriceCheckProblem, PricesRequest, ReindexRequest, Remaining, Report, ReportRequest, ServiceStatus, SessionColumn,
-    SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason,
-    ToolRequest, UnreadableError, WaitingReason,
+    SessionDetail, SessionRequest, SessionsRequest, SourceState, SourceStatus, StackBy, StoringFailureReason, ThreadId,
+    ToolCallDetail, ToolRequest, UnreadableError, WaitingReason,
 };
 use lustrum_protocol::{
     ALREADY_RUNNING, Changes, Client, ClientError, ClientMessage, Hello, LOGIN_START, Live, Pending, Request,
@@ -2021,6 +2021,13 @@ fn next_running(live: &Live, is_awaited: impl Fn(&LiveSession) -> bool) -> (Live
     }
 }
 
+fn main_call(session: &LiveSession) -> Option<&ToolCallDetail> {
+    let main = session.at_work.first.first();
+    main.filter(|thread| thread.thread == ThreadId::Main)?
+        .open_call
+        .as_ref()
+}
+
 #[test]
 fn a_running_session_is_followed_until_its_process_ends_without_tidying_up() {
     let home = Home::new();
@@ -2049,6 +2056,7 @@ fn a_running_session_is_followed_until_its_process_ends_without_tidying_up() {
     let live = client.subscribe_to_live().unwrap();
 
     let (shown, events) = next_running(&live, |session| session.title.is_some());
+    let call = main_call(&shown).cloned().unwrap();
     let answer = client
         .session(session_of(SESSION, false), None)
         .unwrap()
@@ -2069,7 +2077,6 @@ fn a_running_session_is_followed_until_its_process_ends_without_tidying_up() {
         (shown.state, shown.sources),
         (Some(LiveState::Busy), vec!["home".to_owned()])
     );
-    let call = shown.current_tool_call.unwrap();
     assert_eq!(
         (call.id.as_str(), call.descriptor.as_deref()),
         ("toolu_1", Some("git commit"))
@@ -2086,9 +2093,17 @@ fn a_running_session_is_followed_until_its_process_ends_without_tidying_up() {
         ],
     );
     let (shown, events) = next_running(&live, |session| {
-        session.current_tool_call.is_none() && session.active_subagents == 1
+        main_call(session).is_none() && session.active_subagents == 1
     });
     assert_eq!(shown.cost.unwrap().unpriced_tokens, 2 * 6_930);
+    let [_, subagent] = &shown.at_work.first[..] else {
+        panic!("{shown:?}");
+    };
+    let call = subagent.open_call.as_ref().unwrap();
+    assert_eq!(
+        (call.id.as_str(), call.descriptor.as_deref()),
+        ("toolu_2", Some("git commit"))
+    );
     let ended_at = |event: &LiveEvent| match &event.event {
         LiveEventKind::ToolCall(call) if call.id == "toolu_1" => call.ended_at,
         _ => None,
@@ -2119,6 +2134,41 @@ fn a_running_session_is_followed_until_its_process_ends_without_tidying_up() {
     let live = client.subscribe_to_live().unwrap();
     assert_eq!(live.next().unwrap(), LiveUpdate::default());
     assert!(home.claude().path(&idle.path()).exists());
+}
+
+#[test]
+fn a_main_thread_that_has_finished_is_at_work_again_before_the_first_reply_to_a_prompt() {
+    let home = Home::new();
+    let agent = Agent::start();
+    let final_reply = |second, id: &str| {
+        Main.reply(second, id, &text())
+            .but(r#""stop_reason":"tool_use""#, r#""stop_reason":"end_turn""#)
+    };
+    let write = |path: &str, lines: &[String]| home.claude().write(path, since_start_of(&agent, lines));
+    write(MAIN, &[Main.prompt(0, "p1"), final_reply(1, "msg_1")]);
+    let call = tool_use("toolu_1", "Bash", &described_calls()[0].1);
+    write(SUBAGENT, &[Subagent.prompt(0, "p1"), Subagent.reply(1, "msg_2", &call)]);
+    home.claude().write(&agent.open().path(), agent.open().json());
+    let _running = Running::start(&home.path());
+    let client = Client::connect(&state_of(&home)).unwrap();
+    let live = client.subscribe_to_live().unwrap();
+    let main_is_listed = |is_listed: bool| {
+        next_running(&live, |session| {
+            let threads = session.at_work.first.iter().map(|thread| &thread.thread);
+            let mains = threads.filter(|thread| **thread == ThreadId::Main).count();
+            session.active_subagents == 1 && mains == usize::from(is_listed)
+        });
+    };
+    let append = |lines: &[String]| home.claude().append(MAIN, since_start_of(&agent, lines));
+
+    main_is_listed(false);
+    append(&[Main.prompt(2, "p2")]);
+    main_is_listed(true);
+    append(&[final_reply(3, "msg_3")]);
+    main_is_listed(false);
+    let notice = r#""origin":{"kind":"task-notification"},"promptSource":"system","turnOrigin":"task_notification","#;
+    append(&[Main.user(4, "p3", notice)]);
+    main_is_listed(true);
 }
 
 /// Takes in what is told until the running sessions are like that.

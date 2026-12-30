@@ -17,7 +17,7 @@ use crate::{
         Surroundings,
         stand_in::{NOON, SetClock, StandIn},
     },
-    running::testing::{call, session},
+    running::testing::{in_call, session},
     test_app::App as TestApp,
 };
 use LiveState::{Background, Busy, Idle, Waiting};
@@ -191,7 +191,7 @@ async fn the_line_says_who_runs_and_names_who_waits(cx: &mut TestAppContext) {
     assert_eq!(app.buttons(), Vec::<String>::new());
 
     let busy = LiveSession {
-        current_tool_call: call(Some("cargo test"), AT_NOON - 72_000),
+        at_work: in_call(Some("cargo test"), AT_NOON - 72_000),
         ..session("b", Some(Busy), 2)
     };
     app.tell(vec![busy]);
@@ -387,7 +387,7 @@ async fn a_session_moves_down_only_after_five_seconds(cx: &mut TestAppContext) {
 async fn a_call_is_named_after_three_seconds_and_goes_with_its_end(cx: &mut TestAppContext) {
     let app = &mut App::open(vec![session("a", Some(Busy), 1)], cx).await;
     let calling = |started_at| LiveSession {
-        current_tool_call: call(Some("cargo test"), started_at),
+        at_work: in_call(Some("cargo test"), started_at),
         ..session("a", Some(Busy), 1)
     };
     app.tell(vec![calling(AT_NOON)]);
@@ -402,7 +402,7 @@ async fn a_call_is_named_after_three_seconds_and_goes_with_its_end(cx: &mut Test
 #[gpui_kit::test]
 async fn nobody_looks_at_the_clock_while_the_page_is_hidden(cx: &mut TestAppContext) {
     let busy = LiveSession {
-        current_tool_call: call(Some("cargo test"), AT_NOON - 60_000),
+        at_work: in_call(Some("cargo test"), AT_NOON - 60_000),
         ..session("a", Some(Busy), 1)
     };
     let app = &mut App::open(vec![busy], cx).await;
@@ -480,7 +480,7 @@ async fn numbers_that_change_all_the_time_are_in_cells_and_not_in_the_name_of_a_
             nanodollars: Some(dollars * 1_000_000_000),
             unpriced_tokens: 0,
         }),
-        current_tool_call: call(Some(descriptor), AT_NOON - 72_000),
+        at_work: in_call(Some(descriptor), AT_NOON - 72_000),
         ..session("a", Some(Busy), 1)
     };
     let app = &mut App::open(vec![of(39_000, "cargo test", 2), session("b", Some(Idle), 2)], cx).await;

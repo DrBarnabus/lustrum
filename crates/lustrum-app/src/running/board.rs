@@ -2,7 +2,9 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use lustrum_model::{Cost, LivePicture, LiveSession, LiveState, Project, SessionKey, Timestamp};
+use lustrum_model::{
+    Cost, LivePicture, LiveSession, LiveState, Project, SessionKey, ThreadId, Timestamp, ToolCallDetail,
+};
 
 use crate::timeline::short_name;
 
@@ -84,7 +86,7 @@ impl Board {
             if let Some(left) = place.follow(state, now) {
                 look_after(left);
             }
-            let call = session.current_tool_call.as_ref().filter(|_| has_calls);
+            let call = main_call(session).filter(|_| has_calls);
             let call = call.and_then(|call| {
                 let seconds = now.div_euclid(SECOND) - call.started_at.div_euclid(SECOND);
                 let until_named = call.started_at.saturating_add(NAMED_AFTER).saturating_sub(now);
@@ -135,6 +137,12 @@ impl Place {
     }
 }
 
+fn main_call(session: &LiveSession) -> Option<&ToolCallDetail> {
+    let first = session.at_work.first.first();
+    let main = first.filter(|thread| thread.thread == ThreadId::Main)?;
+    main.open_call.as_ref()
+}
+
 fn shown(session: &LiveSession, state: State, call: Option<Call>) -> Running {
     Running {
         session: session.session.clone(),
@@ -150,7 +158,9 @@ fn shown(session: &LiveSession, state: State, call: Option<Call>) -> Running {
 
 #[cfg(test)]
 pub mod testing {
-    use lustrum_model::{LiveSession, LiveState, SessionKey, Timestamp, ToolCallDetail};
+    use lustrum_model::{
+        FirstOf, LiveSession, LiveState, SessionKey, ThreadAtWork, ThreadId, Timestamp, ToolCallDetail,
+    };
 
     pub fn session(id: &str, state: Option<LiveState>, started_at: Timestamp) -> LiveSession {
         LiveSession {
@@ -167,12 +177,13 @@ pub mod testing {
             cost: None,
             context_tokens: None,
             active_subagents: 0,
-            current_tool_call: None,
+            at_work: FirstOf::default(),
         }
     }
 
-    pub fn call(descriptor: Option<&str>, started_at: Timestamp) -> Option<ToolCallDetail> {
-        Some(ToolCallDetail {
+    /// The main thread is the only one at work, and waits for a call.
+    pub fn in_call(descriptor: Option<&str>, started_at: Timestamp) -> FirstOf<ThreadAtWork> {
+        let open_call = ToolCallDetail {
             id: "toolu_1".to_owned(),
             tool: "Bash".to_owned(),
             descriptor: descriptor.map(str::to_owned),
@@ -182,7 +193,13 @@ pub mod testing {
             outcome: None,
             input_bytes: None,
             result_bytes: None,
-        })
+        };
+        let main = ThreadAtWork {
+            thread: ThreadId::Main,
+            subagent_type: None,
+            open_call: Some(open_call),
+        };
+        FirstOf::new([main].into_iter())
     }
 }
 
@@ -191,7 +208,7 @@ mod tests {
     use lustrum_model::{LiveSessionUpdate, LiveUpdate};
 
     use super::{
-        testing::{call, session},
+        testing::{in_call, session},
         *,
     };
 
@@ -297,7 +314,7 @@ mod tests {
     fn a_call_is_named_after_three_seconds_and_counted_once_a_second() {
         let of = |state, descriptor| {
             picture([LiveSession {
-                current_tool_call: call(descriptor, START + 200),
+                at_work: in_call(descriptor, START + 200),
                 ..session("a", Some(state), 1)
             }])
         };
@@ -326,5 +343,18 @@ mod tests {
         let waiting = of(LiveState::Waiting, Some("git push"));
         assert_eq!(look(&waiting, START + 60_000), (named("git push", None), None));
         assert_eq!(Board::default().look(&busy, START + 60_000, false).1, None);
+    }
+
+    #[test]
+    fn the_call_of_a_subagent_is_not_that_of_its_session() {
+        let mut background = LiveSession {
+            at_work: in_call(Some("cargo test"), START),
+            ..session("a", Some(LiveState::Background), 1)
+        };
+        background.at_work.first[0].thread = ThreadId::Subagent("pear".to_owned());
+
+        let (sessions, next) = Board::default().look(&picture([background]), START + 60_000, true);
+
+        assert_eq!((&sessions[0].call, next), (&None, None));
     }
 }

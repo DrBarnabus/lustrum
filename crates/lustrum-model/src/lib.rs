@@ -33,6 +33,7 @@ pub use filter::{DateRange, Filter, Hour, NotAnHour, Period, ProjectKey, ThreadK
 pub use findings::{Evidence, Finding, Involved, LONGEST_CALL_MS, Rule};
 pub use live::{
     LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, PicturedSession,
+    ThreadAtWork,
 };
 pub use overview::{
     ActivityHeatmap, BreakdownRow, BucketSize, ConcurrentSessions, CostBucket, CostSeries, CostStack, Overview,

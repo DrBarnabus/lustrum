@@ -52,6 +52,7 @@ struct News {
     /// With the latest event that was among it.
     sessions: BTreeMap<SessionKey, Option<Timestamp>>,
     finished: Vec<Mark<ThreadId>>,
+    prompted: Vec<(SessionKey, Timestamp)>,
     launches: Vec<Mark<String>>,
 }
 
@@ -181,6 +182,7 @@ impl News {
                 .extend(finished.map(|end| (key(&end.thread.session), end.thread.thread.clone(), end.at)));
             // Everything in an item is about one session.
             if let Some(session) = batch.sessions.first() {
+                news.prompted.extend(item.prompted_at.map(|at| (key(&session.id), at)));
                 let launches = item.launches.iter();
                 news.launches
                     .extend(launches.map(|launch| (key(&session.id), launch.tool_call.clone(), launch.at)));
@@ -379,16 +381,28 @@ impl Tracking {
     }
 
     fn note_stored(&mut self, news: News, now: Now) {
-        // Whatever happened longer ago is over in any case.
+        // Whatever a subagent did longer ago is over in any case.
         let earliest = now.date.saturating_sub(LONGEST_CALL_MS);
-        for marks in self.marks.values_mut() {
-            marks.finished.retain(|_, at| *at >= earliest);
+        let sessions = &self.sessions;
+        let is_needed = |session: &SessionKey, thread: &ThreadId, at: Timestamp| {
+            at >= earliest || (*thread == ThreadId::Main && sessions.contains_key(session))
+        };
+        for (session, marks) in &mut self.marks {
+            marks.finished.retain(|thread, at| is_needed(session, thread, *at));
+            marks.prompted_at = marks.prompted_at.filter(|at| is_needed(session, &ThreadId::Main, *at));
             marks.launches.retain(|_, at| *at >= earliest);
         }
-        self.marks
-            .retain(|_, marks| !marks.finished.is_empty() || !marks.launches.is_empty());
-        for (session, thread, at) in news.finished.into_iter().filter(|(.., at)| *at >= earliest) {
-            self.marks.entry(session).or_default().finished.insert(thread, at);
+        self.marks.retain(|_, marks| *marks != Marks::default());
+        let finished = news.finished.into_iter();
+        for (session, thread, at) in finished.filter(|(session, thread, at)| is_needed(session, thread, *at)) {
+            // Another transcript of the session can be read later and be older.
+            let known = self.marks.entry(session).or_default().finished.entry(thread);
+            known.and_modify(|known| *known = at.max(*known)).or_insert(at);
+        }
+        let prompted = news.prompted.into_iter();
+        for (session, at) in prompted.filter(|(session, at)| is_needed(session, &ThreadId::Main, *at)) {
+            let marks = self.marks.entry(session).or_default();
+            marks.prompted_at = marks.prompted_at.max(Some(at));
         }
         for (session, call, at) in news.launches.into_iter().filter(|(.., at)| *at >= earliest) {
             self.marks.entry(session).or_default().launches.insert(call, at);

@@ -1,6 +1,9 @@
 //! The made-up sessions that are running.
 
-use lustrum_model::{Cost, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, Timestamp, ToolCallDetail};
+use lustrum_model::{
+    Cost, FirstOf, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, ThreadAtWork, ThreadId, Timestamp,
+    ToolCallDetail,
+};
 
 /// Title, project, state, seconds of the current call, its descriptor, subagents, thousands of tokens and cents.
 type Made = (
@@ -66,16 +69,40 @@ fn session(made: Made, started_at: Timestamp, now: Timestamp) -> LiveSession {
         }),
         context_tokens: Some(thousands * 1000),
         active_subagents,
-        current_tool_call: call.map(|(seconds, descriptor)| ToolCallDetail {
-            id: "toolu_made_up".to_owned(),
-            tool: "Bash".to_owned(),
-            descriptor: Some(descriptor.to_owned()),
-            started_at: now - seconds * 1000,
-            has_exact_start: true,
-            ended_at: None,
-            outcome: None,
-            input_bytes: None,
-            result_bytes: None,
-        }),
+        at_work: at_work(state, call, active_subagents, now),
+    }
+}
+
+fn at_work(
+    state: Option<LiveState>,
+    call: Option<(i64, &str)>,
+    subagents: u64,
+    now: Timestamp,
+) -> FirstOf<ThreadAtWork> {
+    let main = matches!(state, Some(LiveState::Busy | LiveState::Waiting)).then(|| ThreadAtWork {
+        thread: ThreadId::Main,
+        subagent_type: None,
+        open_call: call.map(|(seconds, descriptor)| open_call(descriptor, now - seconds * 1000)),
+    });
+    let subagents = (0..subagents).map(|number| ThreadAtWork {
+        thread: ThreadId::Subagent(format!("made-up-{number}")),
+        subagent_type: Some("general-purpose".to_owned()),
+        open_call: (number % 3 == 0).then(|| open_call("cargo check", now - 2000)),
+    });
+    let all: Vec<_> = main.into_iter().chain(subagents).collect();
+    FirstOf::new(all.into_iter())
+}
+
+fn open_call(descriptor: &str, started_at: Timestamp) -> ToolCallDetail {
+    ToolCallDetail {
+        id: "toolu_made_up".to_owned(),
+        tool: "Bash".to_owned(),
+        descriptor: Some(descriptor.to_owned()),
+        started_at,
+        has_exact_start: true,
+        ended_at: None,
+        outcome: None,
+        input_bytes: None,
+        result_bytes: None,
     }
 }

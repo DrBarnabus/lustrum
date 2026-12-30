@@ -8,8 +8,8 @@ use std::{
 
 use lustrum_collect::Online;
 use lustrum_model::{
-    Batch, Cost, DateRange, Dimension, Filter, FilterOptions, FindSessionsRequest, Following, ListedPrice, LiveEvent,
-    LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, Location, LongContext, Message,
+    Batch, Cost, DateRange, Dimension, Filter, FilterOptions, FindSessionsRequest, FirstOf, Following, ListedPrice,
+    LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, Location, LongContext, Message,
     OverviewRequest, Positions, Price, PriceOrigin, PricesRequest, Project, Report, ReportRequest, SessionDetail,
     SessionKey, SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool,
     ToolCallDetail, ToolKind, ToolReport, ToolRow, ToolTotals,
@@ -1626,7 +1626,7 @@ fn running(id: &str, cost: u64) -> LiveSession {
         }),
         context_tokens: None,
         active_subagents: 0,
-        current_tool_call: None,
+        at_work: FirstOf::default(),
     }
 }
 
@@ -1634,6 +1634,7 @@ fn running(id: &str, cost: u64) -> LiveSession {
 fn called(number: i64, ended_at: i64) -> LiveEvent {
     LiveEvent {
         thread: ThreadId::Main,
+        subagent_type: None,
         event: LiveEventKind::ToolCall(ToolCallDetail {
             id: number.to_string(),
             tool: "tool-shell".to_owned(),

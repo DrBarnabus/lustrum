@@ -146,7 +146,7 @@ impl App {
             cost: None,
             context_tokens: None,
             active_subagents: 0,
-            current_tool_call: None,
+            at_work: FirstOf::default(),
         };
         self.service.tell_live(&LiveUpdate {
             sessions: vec![LiveSessionUpdate {

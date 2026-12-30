@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
 
 use crate::{
-    CompactionDetail, Cost, Project, SessionKey, ThreadId, Timestamp, ToolCallDetail, TurnDetail, named::named,
+    CompactionDetail, Cost, FirstOf, Project, SessionKey, ThreadId, Timestamp, ToolCallDetail, TurnDetail, named::named,
 };
 
 /// What a client doesn't know yet about the sessions that are running. The first one that it gets has all of them.
@@ -51,9 +51,31 @@ pub struct LiveSession {
     pub context_tokens: Option<u64>,
     /// How many subagents are at work, however deeply nested. One that says nothing doesn't count after 5 minutes, or after
     /// an hour if it is waiting for a tool.
+    ///
+    /// They count in every state. While the session is idle, `at_work` lists none of them.
     pub active_subagents: u64,
-    /// The call that the main thread is waiting for. If there are several, the one that began first.
-    pub current_tool_call: Option<ToolCallDetail>,
+    /// The main thread first, and then the subagents that count, in the order they began. At most
+    /// [`Self::MOST_AT_WORK`] are listed. Empty while the session is idle, and until something is stored about it.
+    ///
+    /// The main thread isn't at work while the session is in the background, nor after its final reply for as long as a
+    /// subagent is, until something new begins in it. If the state isn't known, it only is while it has an open call.
+    pub at_work: FirstOf<ThreadAtWork>,
+}
+
+impl LiveSession {
+    pub const MOST_AT_WORK: usize = 20;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadAtWork {
+    pub thread: ThreadId,
+    /// `None` for the main thread, and for a subagent if it isn't known.
+    pub subagent_type: Option<String>,
+    /// The call that it is waiting for, or `None` between calls. If there are several, the one that began first.
+    ///
+    /// While the session waits for a person, any open call can be the one that needs a permission. The time since it began
+    /// is then not the time that it has been running.
+    pub open_call: Option<ToolCallDetail>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, IntoStaticStr, VariantArray)]
@@ -74,6 +96,8 @@ named!(LiveState);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveEvent {
     pub thread: ThreadId,
+    /// `None` for the main thread, and for a subagent if it isn't known.
+    pub subagent_type: Option<String>,
     pub event: LiveEventKind,
 }
 
@@ -85,12 +109,12 @@ pub enum LiveEventKind {
     ToolCall(ToolCallDetail),
     Compaction(CompactionDetail),
     SubagentStarted {
-        subagent_type: Option<String>,
         started_at: Timestamp,
     },
     /// It can go to work again, which takes this event back.
     SubagentEnded {
-        subagent_type: Option<String>,
+        /// `None` if it isn't known.
+        started_at: Option<Timestamp>,
         ended_at: Timestamp,
     },
 }
@@ -123,7 +147,7 @@ impl LiveEvent {
             LiveEventKind::Turn(turn) => turn.started_at,
             LiveEventKind::ToolCall(call) => Some(call.started_at),
             LiveEventKind::Compaction(compaction) => Some(compaction.occurred_at),
-            LiveEventKind::SubagentStarted { started_at, .. } => Some(*started_at),
+            LiveEventKind::SubagentStarted { started_at } => Some(*started_at),
             LiveEventKind::SubagentEnded { ended_at, .. } => Some(*ended_at),
         }
     }
@@ -211,7 +235,7 @@ mod tests {
             cost: None,
             context_tokens: None,
             active_subagents: 0,
-            current_tool_call: None,
+            at_work: FirstOf::default(),
         };
         let session = LiveSessionUpdate {
             summary,
@@ -227,6 +251,7 @@ mod tests {
     fn call(id: &str, started_at: Timestamp, ended_at: Option<Timestamp>) -> LiveEvent {
         LiveEvent {
             thread: ThreadId::Main,
+            subagent_type: None,
             event: LiveEventKind::ToolCall(ToolCallDetail {
                 id: id.to_owned(),
                 tool: "tool-shell".to_owned(),
@@ -244,30 +269,18 @@ mod tests {
     fn of_subagent(id: &str, event: LiveEventKind) -> LiveEvent {
         LiveEvent {
             thread: ThreadId::Subagent(id.to_owned()),
+            subagent_type: Some("picker".to_owned()),
             event,
         }
     }
 
     fn started(id: &str, started_at: Timestamp) -> LiveEvent {
-        let subagent_type = None;
-        of_subagent(
-            id,
-            LiveEventKind::SubagentStarted {
-                subagent_type,
-                started_at,
-            },
-        )
+        of_subagent(id, LiveEventKind::SubagentStarted { started_at })
     }
 
     fn ended(id: &str, ended_at: Timestamp) -> LiveEvent {
-        let subagent_type = None;
-        of_subagent(
-            id,
-            LiveEventKind::SubagentEnded {
-                subagent_type,
-                ended_at,
-            },
-        )
+        let started_at = None;
+        of_subagent(id, LiveEventKind::SubagentEnded { started_at, ended_at })
     }
 
     fn events(picture: &LivePicture) -> &[LiveEvent] {

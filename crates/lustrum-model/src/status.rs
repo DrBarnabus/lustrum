@@ -240,6 +240,15 @@ impl<T> FirstOf<T> {
     }
 }
 
+impl<T> Default for FirstOf<T> {
+    fn default() -> Self {
+        Self {
+            total: 0,
+            first: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unreadable {
     /// Relative to the source, with `/` between names.

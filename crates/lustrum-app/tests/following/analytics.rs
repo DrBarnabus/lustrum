@@ -9,8 +9,8 @@ use futures_lite::{StreamExt, stream};
 use jiff::ZonedDateTime;
 use lustrum_app::data::{Answering, Link, Surroundings, Told};
 use lustrum_model::{
-    Filter, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, Overview, OverviewRequest, PriceOrigin, SessionPage,
-    SessionsRequest, Timestamp,
+    Filter, FirstOf, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate, Overview, OverviewRequest, PriceOrigin,
+    SessionPage, SessionsRequest, Timestamp,
 };
 use lustrum_protocol::{Answer, Fresh, Freshness, Request};
 use lustrum_query::Replica;
@@ -118,7 +118,7 @@ fn running_session(session: &str, state: LiveState) -> LiveSessionUpdate {
             cost: None,
             context_tokens: None,
             active_subagents: 0,
-            current_tool_call: None,
+            at_work: FirstOf::default(),
         },
         events: Vec::new(),
         replaces_events: false,

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::{AppContext, Entity, TestAppContext};
-use lustrum_model::{LiveSession, LiveSessionUpdate, LiveUpdate, SessionKey};
+use lustrum_model::{FirstOf, LiveSession, LiveSessionUpdate, LiveUpdate, SessionKey};
 
 use super::*;
 use crate::{
@@ -28,7 +28,7 @@ fn runs(id: &str) -> LiveUpdate {
         cost: None,
         context_tokens: None,
         active_subagents: 0,
-        current_tool_call: None,
+        at_work: FirstOf::default(),
     };
     LiveUpdate {
         sessions: vec![LiveSessionUpdate {

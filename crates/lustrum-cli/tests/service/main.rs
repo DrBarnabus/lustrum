@@ -37,7 +37,7 @@ use report::*;
 use session::*;
 use skill::*;
 
-const OWN_VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"), " with protocol 5");
+const OWN_VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"), " with protocol 6");
 
 /// This program is also the `lustrumd` and the `systemctl` of its tests, depending on its file name.
 fn main() -> ExitCode {
@@ -271,7 +271,7 @@ fn enabling_restarts_a_service_with_other_folders() {
 }
 
 fn enabling_leaves_a_newer_service_alone() {
-    let installation = Installation::of_version("99.0.0 5");
+    let installation = Installation::of_version("99.0.0 6");
     success_of(&installation.service("start"));
     let saved = installation.saved_folders();
 
