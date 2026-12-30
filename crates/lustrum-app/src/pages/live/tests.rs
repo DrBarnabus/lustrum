@@ -1159,40 +1159,52 @@ async fn a_screen_reader_is_told_of_every_row_once_while_threads_come_to_work(cx
 #[gpui_kit::test]
 async fn the_row_that_the_keys_are_at_stays_in_view_while_threads_come_to_work(cx: &mut TestAppContext) {
     let app = &mut App::open_with(calls(0..100), cx).await;
+    app.resize(1360., 560.);
     let assert_in_view = |app: &mut App, when: &str| {
         let list = app.app.cx.update(|window, _| window.find("activity").bounds());
         let current = app.current().unwrap_or_else(|| panic!("no row has the ring {when}"));
         let row = app.place_of(&current);
+        // Scrolling rounds a little.
+        let half = px(0.5);
         assert!(
-            row.top() >= list.top() && row.bottom() <= list.bottom(),
+            row.top() >= list.top() - half && row.bottom() <= list.bottom() + half,
             "{when}: {row:?} in {list:?}"
         );
         current
     };
-    app.app.tab_to("Activity");
-    app.press("home");
-    for _ in 0..40 {
-        app.press("down");
-    }
-    let last = app.row_names().len() as i64;
-    for _ in 0..last - 3 {
-        app.press("up");
-    }
-    for threads in [1, 8, 0, 12] {
-        let current = assert_in_view(app, "before");
-        app.tell(vec![at_work("a", threads)]);
-        assert_eq!(assert_in_view(app, &format!("with {threads} at work")), current);
-    }
+    // By as many rows as fit, but for some.
+    let walk_up = |app: &mut App, but_for: usize| {
+        for _ in 0..app.row_names().len() - but_for {
+            app.app.press("up");
+        }
+        app.settle();
+    };
+    for scale in [1., 1.25, 1.5, 2.] {
+        app.app.cx.simulate_scale_factor_change(scale);
+        app.settle();
+        app.app.tab_to("Activity");
+        app.press("end");
+        walk_up(app, 0);
+        for threads in [1, 8, 12] {
+            app.press("up");
+            let current = assert_in_view(app, "before");
+            app.tell(vec![at_work("a", threads)]);
+            assert_eq!(
+                assert_in_view(app, &format!("with {threads} at work at {scale}")),
+                current
+            );
+            app.tell(vec![at_work("a", 0)]);
+            assert_eq!(assert_in_view(app, "with nobody at work"), current);
+        }
 
-    // At the end, from where the list would otherwise be followed.
-    app.tell(vec![at_work("a", 0)]);
-    app.press("end");
-    for _ in 0..app.row_names().len() - 2 {
-        app.press("up");
+        // At the end, from where the list would otherwise be followed.
+        app.press("end");
+        walk_up(app, 2);
+        let current = assert_in_view(app, "at the end");
+        app.tell(vec![at_work("a", 8)]);
+        assert_eq!(assert_in_view(app, &format!("at the end at {scale}")), current);
+        app.tell(vec![at_work("a", 0)]);
     }
-    let current = assert_in_view(app, "at the end");
-    app.tell(vec![at_work("a", 8)]);
-    assert_eq!(assert_in_view(app, "at the end with 8 at work"), current);
 
     // Somebody has scrolled away from it.
     app.scroll(-10_000.);

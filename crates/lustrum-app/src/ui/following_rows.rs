@@ -6,6 +6,8 @@ use gpui_kit::{
 };
 
 const DRAWN_BEYOND_VIEW: Pixels = px(200.);
+/// What scrolling can be out by.
+const ROUNDED: Pixels = px(0.5);
 /// What stays in view from before a page up or down.
 const KEPT_IN_VIEW: Pixels = px(40.);
 
@@ -88,11 +90,11 @@ impl FollowScroll {
         self.1.remaining.set(-place);
     }
 
-    /// Whether all of a row is in view.
+    /// Whether all of a row is in view, but for what rounding hides of it.
     pub fn shows(&self, row: usize) -> bool {
         let view = self.0.viewport_bounds();
         let bounds = self.0.bounds_for_item(row);
-        bounds.is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom())
+        bounds.is_some_and(|row| row.top() >= view.top() - ROUNDED && row.bottom() <= view.bottom() + ROUNDED)
     }
 
     /// Does the rest of the scrolling just before the rows are drawn.
