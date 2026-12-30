@@ -83,7 +83,7 @@ struct MadeUp {
     running: LiveUpdate,
     session_count: usize,
     is_wide: bool,
-    /// What every session that is asked for holds, and what Tools and Efficiency are about.
+    /// What every session that is asked for holds, and what Efficiency is about.
     session: Option<Arc<SessionDetail>>,
 }
 
@@ -106,10 +106,12 @@ impl Link for MadeUp {
             }
             (
                 Request::Report(ReportRequest {
-                    by: Dimension::Tool, ..
+                    filter,
+                    by: Dimension::Tool,
                 }),
-                Some(session),
-            ) => Answer::Report(Report::Tools(tools::report(session))),
+                _,
+            ) => Answer::Report(Report::Tools(tools::report(&filter, self.is_empty))),
+            (Request::Tool(request), _) => Answer::Tool(Box::new(tools::tool(&request))),
             (Request::Efficiency(_), Some(session)) => Answer::Efficiency(efficiency::efficiency(session)),
             (Request::Projects, _) => Answer::Projects(PROJECTS.map(project).to_vec()),
             (Request::FilterOptions, _) => Answer::FilterOptions(options()),
