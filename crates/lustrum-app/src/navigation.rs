@@ -27,6 +27,7 @@ pub(crate) const KEY_CONTEXT: &str = "Frame";
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(main_modifier!("1"), GoToPage(Page::Overview), None),
+        KeyBinding::new(main_modifier!("2"), GoToPage(Page::Live), None),
         KeyBinding::new(main_modifier!("3"), GoToPage(Page::Sessions), None),
         KeyBinding::new(main_modifier!("4"), GoToPage(Page::Tools), None),
         KeyBinding::new(main_modifier!("5"), GoToPage(Page::Efficiency), None),
@@ -46,7 +47,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 4] = [Self::Overview, Self::Sessions, Self::Tools, Self::Efficiency];
+    pub const ALL: [Self; 5] = [
+        Self::Overview,
+        Self::Live,
+        Self::Sessions,
+        Self::Tools,
+        Self::Efficiency,
+    ];
 
     pub fn name(self) -> SharedString {
         match self {

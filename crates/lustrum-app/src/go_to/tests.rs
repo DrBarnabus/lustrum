@@ -91,6 +91,7 @@ async fn an_empty_text_shows_the_pages_and_the_latest_sessions(cx: &mut TestAppC
         app.found_rows(),
         [
             "Overview",
+            "Live",
             "Sessions",
             "Tools",
             "Efficiency",

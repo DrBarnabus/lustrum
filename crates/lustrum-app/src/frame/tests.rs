@@ -85,6 +85,7 @@ async fn each_page_has_a_shortcut_that_works_from_anywhere(cx: &mut TestAppConte
         ("4", "Tools"),
         ("5", "Efficiency"),
         ("1", "Overview"),
+        ("2", "Live"),
         ("3", "Sessions"),
     ] {
         app.press_with_main_modifier(key);
@@ -101,25 +102,9 @@ async fn each_page_has_a_shortcut_that_works_from_anywhere(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-async fn a_page_that_is_still_empty_is_led_to_by_nothing(cx: &mut TestAppContext) {
-    let mut app = App::open(cx).await;
-    app.press_with_main_modifier("2");
-    assert_eq!(app.shown_page(), "Overview");
-
-    let navigation = app.navigation();
-    navigation.update(&mut app.cx, |navigation, cx| navigation.open_page(Page::Live, cx));
-    app.draw();
-    assert_eq!(app.shown_page(), "Live");
-    assert_eq!(
-        app.names_of(Role::Tab, |_| true),
-        ["Overview", "Sessions", "Tools", "Efficiency"]
-    );
-}
-
-#[gpui_kit::test]
 async fn a_session_leads_back_to_the_page_that_it_was_opened_from(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
-    for (key, page) in [("1", "Overview"), ("3", "Sessions"), ("5", "Efficiency")] {
+    for (key, page) in [("1", "Overview"), ("2", "Live"), ("3", "Sessions"), ("5", "Efficiency")] {
         app.press_with_main_modifier(key);
         app.open_session();
         assert_eq!(app.shown_page(), "Session");
@@ -273,8 +258,8 @@ async fn the_arrows_move_in_the_navigation_and_enter_opens(cx: &mut TestAppConte
     app.press("down");
     assert_eq!(app.shown_page(), "Overview");
     app.press("enter");
-    assert_eq!(app.shown_page(), "Sessions");
-    assert_eq!(app.focused().as_deref(), Some("Sessions"));
+    assert_eq!(app.shown_page(), "Live");
+    assert_eq!(app.focused().as_deref(), Some("Live"));
 }
 
 #[gpui_kit::test]
@@ -298,7 +283,7 @@ async fn every_control_has_a_name(cx: &mut TestAppContext) {
     app.open_session();
     assert_eq!(
         app.names_of(Role::Tab, |_| true),
-        ["Overview", "Sessions", "Tools", "Efficiency"]
+        ["Overview", "Live", "Sessions", "Tools", "Efficiency"]
     );
     let buttons = app.names_of(Role::Button, |_| true);
     assert!(buttons.contains(&"Back to Overview".to_owned()));

@@ -1102,6 +1102,35 @@ async fn one_that_goes_on_waiting_after_a_gap_is_not_read_out_again(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+async fn leaving_a_session_gives_the_focus_back_to_what_opened_it(cx: &mut TestAppContext) {
+    let app = &mut App::open_with(calls(0..100), cx).await;
+    let leave = |app: &mut App, by_key_of_page| {
+        assert_eq!(app.open_session(), Some(key("a")));
+        if by_key_of_page {
+            app.app.press_with_main_modifier("2");
+            app.settle();
+        } else {
+            app.press("escape");
+        }
+        assert_eq!(app.open_session(), None);
+    };
+    for by_key_of_page in [false, true] {
+        app.app.tab_to("Activity");
+        app.press("home");
+        app.press("down");
+        app.press("enter");
+        leave(app, by_key_of_page);
+        assert_eq!(app.app.focused().as_deref(), Some("Activity"));
+        assert_eq!(app.current(), some("1"));
+
+        app.app.tab_to("Open session");
+        app.press("enter");
+        leave(app, by_key_of_page);
+        assert_eq!(app.app.focused().as_deref(), Some("Open session"));
+    }
+}
+
+#[gpui_kit::test]
 async fn a_screen_reader_is_told_of_every_row_once_while_threads_come_to_work(cx: &mut TestAppContext) {
     let app = &mut App::open_with(calls(0..100), cx).await;
     app.app.cx.simulate_accessibility_activation();
