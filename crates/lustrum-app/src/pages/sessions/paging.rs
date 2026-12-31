@@ -172,6 +172,7 @@ mod tests {
         SessionPage {
             period: None,
             total: ids.len() as u64,
+            totals: None,
             rows: ids.iter().map(row).collect(),
         }
     }

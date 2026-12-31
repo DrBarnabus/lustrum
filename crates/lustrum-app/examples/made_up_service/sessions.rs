@@ -81,6 +81,7 @@ pub fn page(request: &SessionsRequest, count: usize, is_wide: bool) -> SessionPa
             last: day(29),
         }),
         total: count as u64,
+        totals: None,
         rows,
     }
 }

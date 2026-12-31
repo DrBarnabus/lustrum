@@ -6,8 +6,8 @@ use jiff::civil::Date;
 use lustrum_dataset::Spec;
 use lustrum_model::{
     BreakdownRow, CallList, Cost, DateRange, Dimension, Direction, Efficiency, EfficiencyBucket, Filter, Finding,
-    FirstOf, Group, Overview, ProjectKey, SessionColumn, SessionPage, ThreadKind, Tokens, ToolReport, ToolRequest,
-    ToolTotals, Weekday,
+    FirstOf, Group, Overview, ProjectKey, SessionColumn, SessionPage, SessionsRequest, ThreadKind, Tokens, ToolReport,
+    ToolRequest, ToolTotals, Weekday,
 };
 
 use super::{
@@ -168,6 +168,27 @@ fn assert_sessions_agree(replica: &Replica, filter: &Filter, page: &SessionPage,
         *sessions += 1;
     }
     let report = report(replica, filter.clone(), Dimension::Project);
+    for sort_by in [SessionColumn::Cost, SessionColumn::ActiveMs] {
+        let request = SessionsRequest {
+            filter: filter.clone(),
+            sort_by,
+            direction: Direction::Descending,
+            offset: 1,
+            limit: 3,
+            with_totals: true,
+        };
+        let with_totals = replica.sessions(&request).unwrap();
+        assert_eq!(with_totals.totals, Some(report.total), "{filter:?}");
+        let without_totals = SessionsRequest {
+            with_totals: false,
+            ..request
+        };
+        let expected = SessionPage {
+            totals: None,
+            ..with_totals
+        };
+        assert_eq!(replica.sessions(&without_totals).unwrap(), expected, "{filter:?}");
+    }
     // Work that goes on into the period makes a row, but its session doesn't count.
     let rows = report.rows.into_iter().filter(|row| row.totals.sessions > 0);
     let reported: HashMap<_, _> = rows

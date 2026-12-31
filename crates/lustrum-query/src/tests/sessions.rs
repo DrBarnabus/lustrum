@@ -2,7 +2,7 @@
 
 use lustrum_model::{
     Batch, ClientRequest, Cost, DateRange, Direction, Filter, ModelCall, Outcome, SessionColumn, SessionKey,
-    SessionPage, SessionRow, ThreadKind, Tokens, ToolCall, Usage, Weekday,
+    SessionPage, SessionRow, SessionsRequest, ThreadKind, Tokens, ToolCall, Usage, Weekday,
 };
 
 use super::{
@@ -384,6 +384,16 @@ fn a_page_without_room_or_past_the_end_still_says_how_many_there_are() {
     for (offset, limit) in [(0, 0), (6, 10), (u32::MAX, u32::MAX)] {
         let page = session_page(&replica, two_days(), by_cost, offset, limit);
         assert_eq!((page.total, page.rows.len()), (6, 0));
+        let request = SessionsRequest {
+            filter: two_days(),
+            sort_by: SessionColumn::Cost,
+            direction: Direction::Descending,
+            offset,
+            limit,
+            with_totals: true,
+        };
+        let totals = replica.sessions(&request).unwrap().totals.unwrap();
+        assert_eq!(totals, overview(&replica, two_days()).totals);
     }
 }
 

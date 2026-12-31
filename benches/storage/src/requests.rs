@@ -188,6 +188,7 @@ pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) ->
                 direction: Direction::Descending,
                 offset: 0,
                 limit: SESSIONS_ON_A_PAGE,
+                with_totals: false,
             };
             question(name, Request::Sessions(request))
         }));

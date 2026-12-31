@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Filter, Period, Project, Timestamp, Usage};
+use crate::{Filter, Period, Project, Timestamp, Totals, Usage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionsRequest {
@@ -11,6 +11,8 @@ pub struct SessionsRequest {
     pub offset: u32,
     /// The most sessions that the page can have.
     pub limit: u32,
+    /// Whether to work out `totals` as well, which takes longer.
+    pub with_totals: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::VariantArray)]
@@ -47,6 +49,9 @@ pub struct SessionPage {
     pub period: Option<Period>,
     /// How many there are on all pages.
     pub total: u64,
+    /// Those that a report has with the same filter, or `None` if they weren't asked for. Their active time includes work
+    /// that goes on into the period, even of sessions that don't count.
+    pub totals: Option<Totals>,
     /// In the order asked for, whatever the direction with unknown values last. Those with equal values start with the
     /// latest to begin.
     pub rows: Vec<SessionRow>,

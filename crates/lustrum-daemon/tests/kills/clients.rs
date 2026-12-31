@@ -459,6 +459,7 @@ impl Asker<'_> {
                 direction: self.random.one_of(&[Direction::Ascending, Direction::Descending]),
                 offset: self.random.below(3) as u32 * 20,
                 limit: 20,
+                with_totals: self.random.one_of(&[false, true]),
             }),
         }
     }

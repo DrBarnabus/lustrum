@@ -64,6 +64,7 @@ fn page_of(numbers: &[usize], request: &SessionsRequest) -> SessionPage {
             last: "2026-12-29".parse().unwrap(),
         }),
         total: numbers.len() as u64,
+        totals: None,
         rows: numbers
             .iter()
             .skip(request.offset as usize)

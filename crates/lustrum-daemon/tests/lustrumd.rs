@@ -1091,6 +1091,7 @@ fn sessions_of(filter: Filter, sort_by: SessionColumn) -> SessionsRequest {
         direction: Direction::Descending,
         offset: 0,
         limit: 100,
+        with_totals: false,
     }
 }
 

@@ -456,6 +456,7 @@ async fn the_focus_comes_back_from_a_session_found_through_a_chart(cx: &mut Test
     let page = SessionPage {
         period: None,
         total: 1,
+        totals: None,
         rows: vec![SessionRow {
             session: SessionKey {
                 agent_type: "claude-code".to_owned(),

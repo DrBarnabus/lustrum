@@ -79,6 +79,7 @@ fn question(order: SessionsOrder, offset: usize, under: Option<Filter>) -> impl 
             0
         },
         limit: LIMIT as u32,
+        with_totals: false,
     }
 }
 

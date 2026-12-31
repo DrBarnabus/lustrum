@@ -65,6 +65,7 @@ fn each_request_has_its_own_answer() {
             direction: Direction::Descending,
             offset: 0,
             limit: 50,
+            with_totals: false,
         }),
         Request::Tool(ToolRequest {
             filter: filter.clone(),

@@ -274,6 +274,7 @@ pub fn session_page(
         direction,
         offset,
         limit,
+        with_totals: false,
     };
     replica.sessions(&request).unwrap()
 }

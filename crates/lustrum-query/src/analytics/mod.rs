@@ -21,7 +21,7 @@ use lustrum_model::{
 use lustrum_store::Snapshot;
 
 use crate::{QueryError, Replica};
-use activity::Activity;
+use activity::{Activity, Level};
 use calendar::Calendar;
 use grouping::{Grouping, sorted};
 use selection::Selection;
@@ -139,10 +139,7 @@ fn overview(connection: &Connection, request: &OverviewRequest) -> Result<Overvi
     let peaks = activity::peaks(&levels, &peak_starts);
     Ok(Overview {
         period: Some(period),
-        totals: Totals {
-            active_ms: activity::active_ms(&levels, &range),
-            ..usage.period()?
-        },
+        totals: totals(&usage, &levels, &range)?,
         previous,
         cost_over_time: cost_series(
             bucket_size,
@@ -229,6 +226,13 @@ fn report(connection: &Connection, request: &ReportRequest) -> Result<Report, Qu
     }))
 }
 
+fn totals(usage: &Usage, levels: &[Level], range: &Range<Timestamp>) -> Result<Totals, QueryError> {
+    Ok(Totals {
+        active_ms: activity::active_ms(levels, range),
+        ..usage.period()?
+    })
+}
+
 fn usage_report(
     connection: &Connection,
     filter: &Filter,
@@ -242,10 +246,7 @@ fn usage_report(
     let usage = Usage::read(connection, &selection, None, &days, range.end)?;
     let activity = Activity::read(connection, &selection, &range)?;
     let levels = activity.levels();
-    let total = Totals {
-        active_ms: activity::active_ms(&levels, &range),
-        ..usage.period()?
-    };
+    let total = totals(&usage, &levels, &range)?;
 
     let rows = if let Some(grouping) = grouping {
         let mut groups = usage.by_group(connection, grouping)?;

@@ -42,15 +42,16 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
         return Ok(SessionPage {
             period: None,
             total: 0,
+            totals: request.with_totals.then_some(Totals::ZERO),
             rows: Vec::new(),
         });
     };
     let range = calendar.range(period)?;
     let mut selection = Selection::create(connection, filter, &calendar, &range)?;
     let usage = Usage::read(connection, &selection, None, &[range.start], range.end)?;
-    let totals = usage.by_session()?;
+    let used = usage.by_session()?;
     let mut sessions = in_order(connection, request.sort_by, request.direction)?;
-    sessions.retain(|session| totals.contains_key(session));
+    sessions.retain(|session| used.contains_key(session));
     let total = sessions.len() as u64;
 
     let read_active_ms = |selection: &Selection| -> Result<_, QueryError> {
@@ -58,7 +59,13 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
     };
     let read_calls = |selection: &Selection| tools::by_session(connection, selection, &range);
     let everything: HashSet<_> = sessions.iter().copied().collect();
-    let mut all_active_ms = None;
+    let (totals, mut all_active_ms) = if request.with_totals {
+        let activity = Activity::read(connection, &selection, &range)?;
+        let totals = super::totals(&usage, &activity.levels(), &range)?;
+        (Some(totals), Some(activity.by_session()))
+    } else {
+        (None, None)
+    };
     let mut all_calls = None;
     let mut order = Order {
         sessions: &mut sessions,
@@ -74,18 +81,21 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
             let subagents = usage.subagents(connection, &everything)?;
             order.sort_by(|session| Some(subagents.get(&session).copied().unwrap_or(0)), Ord::cmp);
         }
-        SessionColumn::Cost => order.sort_by(|session| totals.get(&session)?.usage.cost.nanodollars, Ord::cmp),
+        SessionColumn::Cost => order.sort_by(|session| used.get(&session)?.usage.cost.nanodollars, Ord::cmp),
         SessionColumn::Tokens => {
-            order.sort_by(|session| Some(totals.get(&session)?.usage.tokens.total()), Ord::cmp);
+            order.sort_by(|session| Some(used.get(&session)?.usage.tokens.total()), Ord::cmp);
         }
         SessionColumn::CacheHitRate => {
             order.sort_by(
-                |session| totals.get(&session)?.usage.tokens.cache_hit_rate(),
+                |session| used.get(&session)?.usage.tokens.cache_hit_rate(),
                 f64::total_cmp,
             );
         }
         SessionColumn::ActiveMs => {
-            let active_ms = all_active_ms.insert(read_active_ms(&selection)?);
+            let active_ms = match &mut all_active_ms {
+                Some(active_ms) => active_ms,
+                none => none.insert(read_active_ms(&selection)?),
+            };
             order.sort_by(|session| Some(active_ms.get(&session).copied().unwrap_or(0)), Ord::cmp);
         }
         SessionColumn::ToolCalls | SessionColumn::FailedToolCalls => {
@@ -108,6 +118,7 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
         return Ok(SessionPage {
             period: Some(period),
             total,
+            totals,
             rows: Vec::new(),
         });
     }
@@ -134,7 +145,7 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
             started_at,
             branches: branches.remove(&session).unwrap_or_default().into_iter().collect(),
             active_ms: active_ms.get(&session).copied().unwrap_or(0),
-            usage: totals.get(&session).unwrap_or(&Totals::ZERO).usage,
+            usage: used.get(&session).unwrap_or(&Totals::ZERO).usage,
             tool_calls: calls.calls,
             failed_tool_calls: calls.failed,
             subagents: subagents.get(&session).copied().unwrap_or(0),
@@ -143,6 +154,7 @@ pub fn sessions(connection: &Connection, request: &SessionsRequest) -> Result<Se
     Ok(SessionPage {
         period: Some(period),
         total,
+        totals,
         rows: page.into_iter().map(row).collect::<Result<_, QueryError>>()?,
     })
 }

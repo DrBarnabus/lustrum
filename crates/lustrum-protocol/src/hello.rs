@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// From the first release on, it goes up with every change to the examples in `examples.jsonl`.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// The first message in both directions.
 ///
@@ -99,11 +99,11 @@ mod tests {
 
     #[test]
     fn what_a_later_version_adds_is_ignored() {
-        let hello: Hello = frame::parse(br#"{"protocol_version":8,"new":[1],"program_version":"2.0.0"}"#).unwrap();
+        let hello: Hello = frame::parse(br#"{"protocol_version":9,"new":[1],"program_version":"2.0.0"}"#).unwrap();
         let stop: ClientMessage = frame::parse(br#"{"id":4,"new":{},"request":"admin.stop"}"#).unwrap();
         let stopping: ServiceMessage = frame::parse(br#"{"stopping":{"id":4,"new":null}}"#).unwrap();
 
-        assert_eq!(hello.protocol_version, 8);
+        assert_eq!(hello.protocol_version, 9);
         assert!(!hello.is_compatible());
         assert_eq!((stop.id, stop.request), (4, Request::Stop));
         assert_eq!(stopping, ServiceMessage::Stopping { id: 4 });
