@@ -33,6 +33,7 @@ use crate::navigation::Navigation;
 pub use connection::{Connection, ConnectionEvent, ConnectionState};
 pub use early::EarlyConnection;
 pub use filter::{Chosen, Clock, Dates, FilterChanged, SharedFilter, Slice, StateFolder};
+pub(crate) use keeper::{Keeper, KeptFile};
 pub use kept::KeptReport;
 pub use link::{Answering, Connector, Link, Told, own_service};
 pub use outgoing::{Outgoing, SendOut, to_the_system};

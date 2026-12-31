@@ -10,6 +10,10 @@ publish.workspace = true
 name = "log"
 harness = false
 
+[[test]]
+name = "window_place"
+harness = false
+
 [dependencies]
 async-channel = { workspace = true, features = ["std"] }
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
@@ -35,7 +39,8 @@ tracing-subscriber = { workspace = true, features = ["fmt", "tracing-log"] }
 url = { workspace = true, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell"] }
+raw-window-handle.workspace = true
+windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 lustrum-properties.workspace = true
@@ -52,7 +57,7 @@ rand_xoshiro.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 lustrum-programs.workspace = true
-windows = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+windows = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_StationsAndDesktops"] }
 
 [lints]
 workspace = true

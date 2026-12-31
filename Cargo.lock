@@ -4803,6 +4803,7 @@ dependencies = [
  "lustrum-version",
  "proptest",
  "rand_xoshiro",
+ "raw-window-handle",
  "regex",
  "semver",
  "serde",

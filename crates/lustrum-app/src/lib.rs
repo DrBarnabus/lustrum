@@ -40,11 +40,18 @@ use data::{Data, EarlyConnection, Surroundings};
 pub fn run(started_at: Instant, terminal: ParentTerminal) {
     let surroundings = Surroundings::own();
     let early = EarlyConnection::begin(&surroundings.connector);
+    let state_folder = surroundings.state_folder.clone();
+    let read_place = move || window::Reading::begin(state_folder);
+    // GPUI relies on being the only thread there while it starts.
+    #[cfg(not(target_os = "linux"))]
+    let place = read_place();
     let begin = log::quoting_panics_until_called(move |cx: &mut App| {
         #[cfg(target_os = "linux")]
         if let Err(error) = display_server::check(cx) {
             fail(&error);
         }
+        #[cfg(target_os = "linux")]
+        let place = read_place();
         let data = Data::with_early_connection(surroundings, early, cx);
         init(cx);
         let on_first_frame = move || {
@@ -52,7 +59,7 @@ pub fn run(started_at: Instant, terminal: ParentTerminal) {
             tracing::info!(elapsed_ms, "first frame presented");
             terminal.release();
         };
-        let opening = window::open(window::options(cx), data, on_first_frame, cx);
+        let opening = window::open_where_left(place, data, on_first_frame, cx);
         cx.spawn(async move |_| {
             if let Err(error) = opening.await {
                 fail(&error);

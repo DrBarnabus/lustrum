@@ -83,7 +83,7 @@ If the service fails after an upgrade, look at the latest [log](#folders) first:
 
 ## The desktop app
 
-Start Lustrum from the Start menu, from `~/Applications` on macOS, or from the applications of your Linux desktop. `lustrum-app` in a terminal opens the same window. It starts the service if it isn't running, and what it shows keeps up with your sessions. Light or dark follows your system.
+Start Lustrum from the Start menu, from `~/Applications` on macOS, or from the applications of your Linux desktop. `lustrum-app` in a terminal opens the same window. It starts the service if it isn't running, and what it shows keeps up with your sessions. Light or dark follows your system. The window opens where you left it, with the same size, and maximised if it was. If its screen is gone, it opens in the middle of the main one. macOS doesn't tell whether a window is zoomed, so that one only keeps its size, and under Wayland the system chooses the place.
 
 | Page | |
 |---|---|
@@ -400,7 +400,7 @@ They are the same on Windows, macOS and Linux:
 | Database and logs | `$LUSTRUM_HOME/data` | `$XDG_DATA_HOME/lustrum`, or `~/.local/share/lustrum` |
 | State | `$LUSTRUM_HOME/state` | `~/.local/state/lustrum` |
 
-The state folder also has the filter that the app remembers, in `app-filter.json`.
+The state folder also has what the app remembers: the filter in `app-filter.json`, and the place and size of its window in `app-window.json`.
 
 The first start saves which configuration, data and Claude Code folders it uses in `folders.toml` in the state folder. Every later start uses the same ones, even if `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `CLAUDE_CONFIG_DIR` has changed. To use the folders that these variables name now, run `lustrum service enable`, which also restarts a service that runs with others. It doesn't move the database. If a later start finds no database in the saved data folder, it warns and creates a new one. Another `LUSTRUM_HOME` is a separate copy with folders of its own. On macOS and Linux its path can have at most 80 bytes, because a socket is created in the state folder. There, `lustrumd` also refuses to start as root if the home it would use belongs to another user, so don't run it with `sudo`.
 
