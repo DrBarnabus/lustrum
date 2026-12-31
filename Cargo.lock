@@ -4942,6 +4942,7 @@ version = "0.0.0"
 dependencies = [
  "lustrum-version",
  "portable-pty",
+ "sha2",
  "sysinfo 0.40.5",
  "winreg 0.56.0",
 ]

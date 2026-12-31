@@ -2,22 +2,48 @@
 $global:LASTEXITCODE = 2
 # In a module of its own, so that a session that this is piped into keeps none of its settings, functions and variables.
 . (New-Module {}) {
-    [CmdletBinding()]
+    [CmdletBinding(PositionalBinding = $false)]
     param(
+        # Gets this release, such as 0.2.0, and not the latest one.
+        [string] $Version,
+        # A folder with the files of a release, or an address of releases in place of GitHub's.
+        [string] $From,
+        # Builds the checkout that this script is in.
+        [switch] $FromSource,
         [Parameter(ValueFromRemainingArguments)] [string[]] $Unknown
     )
 
-    if ($Unknown) {
-        $Host.UI.WriteErrorLine("error: there is no option $Unknown")
+    $wantedVersion = $Version -replace '^v'
+    $isFromAddress = -not $From -or $From -match '^https?://'
+    $misuse = if ($Unknown) {
+        "there is no option $Unknown"
+    } elseif ($PSBoundParameters.ContainsKey('Version') -and -not $Version) {
+        '-Version needs a value'
+    } elseif ($PSBoundParameters.ContainsKey('From') -and -not $From) {
+        '-From needs a value'
+    } elseif ($FromSource -and ($Version -or $From)) {
+        '-FromSource builds what is in the checkout, so it goes with no other option'
+    } elseif ($Version -and $wantedVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+        "$Version isn't a version, such as 0.2.0"
+    } elseif ($Version -and -not $isFromAddress) {
+        'a folder has the files of only one release, so -Version doesn''t go with it'
+    }
+    if ($misuse) {
+        $Host.UI.WriteErrorLine("error: $misuse")
         return
     }
 
     Set-StrictMode -Version 3.0
     $ErrorActionPreference = 'Stop'
     $PSNativeCommandUseErrorActionPreference = $false
+    # Windows PowerShell takes far longer for a download if it shows how far that is.
+    $ProgressPreference = 'SilentlyContinue'
 
     $names = 'lustrumd.exe', 'lustrum.exe', 'lustrum-app.exe'
-    $version = ''
+    $repository = 'https://github.com/DrBarnabus/lustrum'
+    $releases = 'https://github.com/DrBarnabus/lustrum/releases'
+    $knownNotices = 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM', 'LICENSE-INTER', 'THIRD-PARTY-NOTICES'
+    $newVersion = ''
     $installedVersion = ''
     $cargo = ''
     $isUpgrade = $false
@@ -27,7 +53,8 @@ $global:LASTEXITCODE = 2
     $hasTriedEntry = $false
     $toDo = ''
     $staging = ''
-    $probe = ''
+    $scratch = ''
+    $checkout = ''
     $variables = @{}
 
     function Write-Problem([string] $Message) {
@@ -129,7 +156,114 @@ $global:LASTEXITCODE = 2
         return $output
     }
 
-    function Assert-BuildTools([string] $Checkout) {
+    function New-Scratch {
+        $script:scratch = Join-Path ([IO.Path]::GetTempPath()) ('lustrum-' + [IO.Path]::GetRandomFileName())
+        [void] [IO.Directory]::CreateDirectory($scratch)
+    }
+
+    function Remove-Scratch {
+        if ($scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction Ignore }
+    }
+
+    # The programs themselves could only fail to start on such a computer.
+    function Assert-IsSupported {
+        # Programs for x64 are told that they run on such a processor, wherever they run.
+        $processor = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+        if ($processor -and $processor -ne 'AMD64') {
+            throw ("there is no release for this computer, because it has the processor $processor, and releases are " +
+                "for x64. You can try to build Lustrum yourself: get the source from $repository, and run its " +
+                'scripts\install.ps1 -FromSource.')
+        }
+    }
+
+    # Windows PowerShell follows a redirect from HTTPS to HTTP without a word.
+    function Get-FinalAddress($Response) {
+        if ($Response.PSObject.Properties['ResponseUri']) { return $Response.ResponseUri }
+        return $Response.RequestMessage.RequestUri
+    }
+
+    function Get-ReleaseFile([string] $Place, [string] $Name) {
+        if (-not $isFromAddress) {
+            [IO.File]::Copy("$Place\$Name", "$scratch\$Name")
+            return
+        }
+        $request = @{
+            UseBasicParsing = $true
+            Uri = "$Place/$Name"
+            OutFile = "$scratch\$Name"
+            TimeoutSec = 30
+            # Windows PowerShell takes ten times the size of the file in memory for this. The archive can do without,
+            # because the checksums vouch for it.
+            PassThru = $Name -eq 'SHA256SUMS'
+        }
+        # Without it, as in Windows PowerShell, a download that stalls ends after five minutes.
+        if ((Get-Command Invoke-WebRequest).Parameters.ContainsKey('OperationTimeoutSeconds')) {
+            $request.OperationTimeoutSeconds = 60
+        }
+        try {
+            $answer = Invoke-WebRequest @request
+            if ($answer -and $Place -match '^https:' -and (Get-FinalAddress $answer.BaseResponse).Scheme -ne 'https') {
+                throw 'it led to an address without HTTPS.'
+            }
+        } catch {
+            $answer = $_.Exception.PSObject.Properties['Response']
+            if ($answer -and $answer.Value -and [int] $answer.Value.StatusCode -eq 404) {
+                throw "there is no $Place/$Name, so there is no such release, or it isn't complete."
+            }
+            throw "$Place/$Name can't be downloaded: $($_.Exception.Message)"
+        }
+    }
+
+    function Assert-IsAsPublished([string] $Name) {
+        $sums = @{}
+        foreach ($line in [IO.File]::ReadAllLines("$scratch\SHA256SUMS")) {
+            if ($line -match '^([0-9a-f]{64}) [ *](.+)$') { $sums[$Matches[2]] = $Matches[1] }
+        }
+        if (-not $sums.ContainsKey($Name)) { throw "SHA256SUMS doesn't name $Name." }
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        $file = [IO.File]::OpenRead("$scratch\$Name")
+        try {
+            $found = [BitConverter]::ToString($algorithm.ComputeHash($file)).Replace('-', '')
+        } finally {
+            $file.Dispose()
+            $algorithm.Dispose()
+        }
+        if ($found -ne $sums[$Name]) {
+            throw ("the checksum of $Name isn't the one in SHA256SUMS, so the file is damaged or was changed. Run this " +
+                'again.')
+        }
+    }
+
+    # Everything after this only needs what it returns, which are lists of files.
+    function Get-Release {
+        $target = 'lustrum-x86_64-pc-windows-msvc'
+        $archive = "$target.zip"
+        Assert-IsSupported
+        if (-not $isFromAddress) {
+            $place = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($From)
+            if (-not [IO.Directory]::Exists($place)) { throw "there is no folder $place." }
+        } else {
+            $place = if ($From) { $From.TrimEnd('/') } else { $releases }
+            $place += if ($wantedVersion) { "/download/v$wantedVersion" } else { '/latest/download' }
+        }
+        New-Scratch
+        Write-Host "Getting $archive from $place."
+        Get-ReleaseFile $place 'SHA256SUMS'
+        Get-ReleaseFile $place $archive
+        Assert-IsAsPublished $archive
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory("$scratch\$archive", $scratch)
+        $new = @{
+            Programs = @($names | ForEach-Object { "$scratch\$target\$_" })
+            Notices = @('THIRD-PARTY-NOTICES', 'LICENSE-APACHE', 'LICENSE-MIT' | ForEach-Object { "$scratch\$target\$_" })
+        }
+        foreach ($file in $new.Programs + $new.Notices) {
+            if (-not [IO.File]::Exists($file)) { throw "$archive has no $(Split-Path -Leaf $file)." }
+        }
+        return $new
+    }
+
+    function Assert-BuildTools {
         Set-TemporaryVariable 'Path' "$env:Path;$userFolder\.cargo\bin"
         Set-TemporaryVariable 'RUSTUP_AUTO_INSTALL' '0'
         $tools = @(Get-Command cargo, rustc -CommandType Application -ErrorAction Ignore)
@@ -137,12 +271,12 @@ $global:LASTEXITCODE = 2
             throw 'Rust isn''t installed. Get it from https://rustup.rs, open a new terminal and run this again.'
         }
         $script:cargo = $tools[0].Source
-        $toolchain = [IO.File]::ReadAllText("$Checkout\rust-toolchain.toml")
+        $toolchain = [IO.File]::ReadAllText("$checkout\rust-toolchain.toml")
         $needed = [regex]::Match($toolchain, '(?m)^channel = "(.*)"').Groups[1].Value
         $found = (Invoke-Native 'rustc' '--version' 2>$null | Out-String).Trim()
         if ($LASTEXITCODE -ne 0 -or -not $found.StartsWith("rustc $needed ")) {
             if ($LASTEXITCODE -ne 0) { $found = 'none that works' }
-            throw ("Rust $needed is needed, but found $found. Run 'rustup toolchain install' in $Checkout, and then " +
+            throw ("Rust $needed is needed, but found $found. Run 'rustup toolchain install' in $checkout, and then " +
                 'this again.')
         }
         # Programs of the other one need libraries that are missing when Windows starts them.
@@ -150,22 +284,27 @@ $global:LASTEXITCODE = 2
             throw 'the Rust that was found isn''t the one for MSVC. Get that one from https://rustup.rs.'
         }
 
-        $script:probe = Join-Path ([IO.Path]::GetTempPath()) ('lustrum-' + [IO.Path]::GetRandomFileName())
-        [void] [IO.Directory]::CreateDirectory($probe)
-        [IO.File]::WriteAllText("$probe\probe.rs", 'fn main() {}')
-        Invoke-Native 'rustc' '-o', "$probe\probe.exe", "$probe\probe.rs"
+        New-Scratch
+        [IO.File]::WriteAllText("$scratch\probe.rs", 'fn main() {}')
+        Invoke-Native 'rustc' '-o', "$scratch\probe.exe", "$scratch\probe.rs"
         if ($LASTEXITCODE -ne 0) {
             throw ('the tools for C and C++, which Rust needs too, are missing or don''t work. Install ' +
                 '''Desktop development with C++'' with the Visual Studio Installer.')
         }
     }
 
-    # Everything after this only needs what it returns, which are lists of files.
+    # It returns the same as `Get-Release`.
     function Build-Checkout {
-        $checkout = Split-Path -Parent $PSScriptRoot
+        # Piped into PowerShell, this script has no folder.
+        if ($PSScriptRoot) { $script:checkout = Split-Path -Parent $PSScriptRoot }
+        if (-not $checkout -or -not [IO.File]::Exists("$checkout\scripts\install.ps1") -or
+            -not [IO.File]::Exists("$checkout\rust-toolchain.toml")) {
+            throw ("-FromSource builds the checkout that this script is in, and it isn't in one. Get one with " +
+                "'git clone $repository.git', and run its scripts\install.ps1 -FromSource.")
+        }
         Push-Location -LiteralPath $checkout
         try {
-            Assert-BuildTools $checkout | Out-Host
+            Assert-BuildTools | Out-Host
             $hasGit = (Test-Path -LiteralPath '.git') -and (Get-Command git -CommandType Application -ErrorAction Ignore)
             if ($hasGit -and (Invoke-Native 'git' 'status', '--porcelain', '--untracked-files=no' 2>$null)) {
                 Write-Host 'This checkout has uncommitted changes, which the version to install says nothing about.'
@@ -198,14 +337,14 @@ $global:LASTEXITCODE = 2
         foreach ($folder in 'new', 'old') { [void] [IO.Directory]::CreateDirectory("$staging\$folder") }
         foreach ($program in $NewPrograms) { [IO.File]::Copy($program, "$staging\new\$(Split-Path -Leaf $program)") }
         foreach ($name in $names) {
-            $script:version = Get-Version "$staging\new\$name"
-            if (-not $version) { throw "the new $name doesn't run on this computer." }
+            $script:newVersion = Get-Version "$staging\new\$name"
+            if (-not $newVersion) { throw "the new $name doesn't run on this computer." }
         }
-        # Again, because a build takes long enough for somebody to have put something else there.
+        # Again, because a build or a download takes long enough for somebody to have put something else there.
         Assert-IsLustrum
-        if ($installedVersion -and (Test-IsOlder $version $installedVersion)) {
-            throw ("Lustrum $installedVersion is installed, and this is the older $version. It may not be able to use " +
-                'the database any more, so get a newer checkout, and run this again.')
+        if ($installedVersion -and (Test-IsOlder $newVersion $installedVersion)) {
+            throw ("Lustrum $installedVersion is installed, and this is the older $newVersion. It may not be able to " +
+                'use the database any more, so only a newer one can be installed.')
         }
     }
 
@@ -244,12 +383,13 @@ $global:LASTEXITCODE = 2
         foreach ($notice in $NewNotices) {
             [IO.File]::Copy($notice, (Join-Path $notices (Split-Path -Leaf $notice)), $true)
         }
+        Remove-Notices ($NewNotices | Split-Path -Leaf)
         $script:toDo = "& `"$lustrum`" service restart"
         if (-not $isUpgrade) { $script:toDo = "& `"$lustrum`" service enable; $toDo" }
         [IO.File]::Delete($marker)
         $script:isInstalled = $true
         $script:isChanging = $false
-        Write-Host "Installed lustrum, lustrumd and lustrum-app $version in $programs."
+        Write-Host "Installed lustrum, lustrumd and lustrum-app $newVersion in $programs."
         Remove-Staging
         Remove-OlderStaging
     }
@@ -280,6 +420,13 @@ $global:LASTEXITCODE = 2
         }
     }
 
+    # All that any version has installed, except those that are named.
+    function Remove-Notices([string[]] $Except) {
+        foreach ($notice in $knownNotices) {
+            if ($Except -notcontains $notice) { [IO.File]::Delete("$notices\$notice") }
+        }
+    }
+
     function Undo-Installation {
         $isWhole = $true
         foreach ($name in $names) {
@@ -301,9 +448,7 @@ $global:LASTEXITCODE = 2
             if ($LASTEXITCODE -ne 0) { Write-Problem 'It doesn''t run now.' }
         } else {
             if ([IO.Directory]::Exists($notices)) {
-                foreach ($notice in 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM', 'LICENSE-INTER') {
-                    [IO.File]::Delete("$notices\$notice")
-                }
+                Remove-Notices
                 if ([IO.Directory]::GetFileSystemEntries($notices).Length -eq 0) { [IO.Directory]::Delete($notices) }
             }
             Write-Problem 'Nothing was installed.'
@@ -502,10 +647,16 @@ $global:LASTEXITCODE = 2
 
     function Write-Ending([string] $SeparateCopy) {
         if ($isUpgrade) {
-            Write-Host ("Lustrum is upgraded to $version. Whether it starts when you log in, and its folders, are as " +
-                'they were.')
+            Write-Host ("Lustrum is upgraded to $newVersion. Whether it starts when you log in, and its folders, are " +
+                'as they were.')
+        } elseif ($FromSource) {
+            Write-Host ("Lustrum $newVersion is installed. To upgrade it, run: " +
+                "& `"$checkout\scripts\install.ps1`" -FromSource")
+            Write-Host "To remove it, run: & `"$checkout\scripts\uninstall.ps1`""
         } else {
-            Write-Host "Lustrum $version is installed. Run this script again to upgrade it, and uninstall.ps1 to remove it."
+            Write-Host ("Lustrum $newVersion is installed. To upgrade it, run: " +
+                "irm $releases/latest/download/install.ps1 | iex")
+            Write-Host "To remove it, run: irm $releases/latest/download/uninstall.ps1 | iex"
         }
         if ($SeparateCopy) {
             Write-Host ("In this shell, lustrum uses the separate copy in $SeparateCopy, until you remove the variable " +
@@ -534,9 +685,10 @@ $global:LASTEXITCODE = 2
         }
 
         Assert-IsLustrum
-        $new = Build-Checkout
+        $new = if ($FromSource) { Build-Checkout } else { Get-Release }
         Copy-ToStaging $new.Programs
         Install-Programs $new.Notices
+        Remove-Scratch
         Start-Lustrum
         $toDo = ''
         Add-LauncherEntry
@@ -558,12 +710,12 @@ $global:LASTEXITCODE = 2
         if ($isChanging) {
             Undo-Installation
         } elseif (-not $hasSucceeded -and $isInstalled) {
-            if ($toDo) { Write-Problem "Lustrum $version is installed, but this is left to do: $toDo" }
+            if ($toDo) { Write-Problem "Lustrum $newVersion is installed, but this is left to do: $toDo" }
         } elseif (-not $hasSucceeded) {
             Write-Problem 'Nothing was changed.'
         }
         Remove-Staging
-        if ($probe) { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction Ignore }
+        Remove-Scratch
         Restore-Variables
     }
     $global:LASTEXITCODE = [int] (-not $hasSucceeded)

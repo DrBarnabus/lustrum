@@ -13,6 +13,7 @@ Usage: uninstall.sh [--delete-data]
 END
 }
 
+releases=https://github.com/DrBarnabus/lustrum/releases
 deletes_data=false
 on_windows=false
 exe=''
@@ -363,8 +364,8 @@ remove_leftovers() {
     done
     staging=''
     rm -f "$marker"
-    for notice in LICENSE-APACHE LICENSE-MIT LICENSE-LITELLM LICENSE-INTER; do
-        rm -f "$notices/$notice"
+    for notice in LICENSE-APACHE LICENSE-MIT LICENSE-LITELLM LICENSE-INTER THIRD-PARTY-NOTICES; do
+        rm -f "${notices:?}/${notice:?}"
     done
     remove_if_empty "$notices"
 }
@@ -421,7 +422,8 @@ offer_to_delete_data() {
     if ! $deletes_data; then
         say "Sessions that Claude Code has deleted since they were collected are only in this database."
         if ! asks_for "Delete the data for good?"; then
-            say "The data was kept. To delete it, run this script with --delete-data."
+            say "The data was kept. To delete it, run this script with --delete-data, or this command:" \
+                "curl -fsSL $releases/latest/download/uninstall.sh | bash -s -- --delete-data"
             return
         fi
     fi

@@ -32,8 +32,8 @@ const THEIRS: &str = "theirs";
 
 const PROGRAMS: [&str; 3] = ["lustrum", "lustrumd", "lustrum-app"];
 
-const NOTICES: [&str; 3] = ["LICENSE-APACHE", "LICENSE-LITELLM", "LICENSE-MIT"];
-const NOTICE_OF_APP: &str = "LICENSE-INTER";
+const NOTICES_OF_RELEASE: [&str; 3] = ["LICENSE-APACHE", "LICENSE-MIT", "THIRD-PARTY-NOTICES"];
+const NOTICES_OF_CHECKOUT: [&str; 4] = ["LICENSE-APACHE", "LICENSE-INTER", "LICENSE-LITELLM", "LICENSE-MIT"];
 
 /// An app that can't show its window ends within this.
 const TIME_TO_FAIL: Duration = Duration::from_secs(5);
@@ -45,6 +45,11 @@ const TIME_TO_CONNECT_AGAIN: Duration = Duration::from_secs(8);
 pub struct Machine {
     home: PathBuf,
     temporary: PathBuf,
+}
+
+/// Apart from everything that a scenario looks at.
+pub fn folder_for_releases() -> PathBuf {
+    made_up_home().with_file_name("releases")
 }
 
 fn made_up_home() -> PathBuf {
@@ -116,6 +121,31 @@ impl Machine {
         Start::new(shell, script, self.temporary.join(OTHER_DATA))
             .env("LUSTRUM_HOME", self.separate_copy())
             .env("XDG_DATA_HOME", self.data_home())
+    }
+
+    /// A command that a script has named.
+    pub fn typed(&self, shell: Shell, line: String) -> Start {
+        Start::typed(shell, line, self.temporary.join(OTHER_DATA))
+            .env("LUSTRUM_HOME", self.separate_copy())
+            .env("XDG_DATA_HOME", self.data_home())
+    }
+
+    /// Programs with these names and scripts, in a folder that has no others.
+    #[cfg(unix)]
+    pub fn made_up_tools(&self, tools: &[(&str, &str)]) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = self.temporary.join("made-up tools");
+        if folder.exists() {
+            fs::remove_dir_all(&folder).unwrap();
+        }
+        fs::create_dir(&folder).unwrap();
+        for (name, script) in tools {
+            let tool = folder.join(name);
+            fs::write(&tool, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        folder
     }
 
     fn separate_copy(&self) -> PathBuf {
@@ -219,15 +249,27 @@ impl Machine {
         *id
     }
 
+    /// From a release, as the notices tell.
     #[track_caller]
     pub fn assert_is_installed(&self, version: &str) {
         self.assert_is_installed_without_app(version);
+        self.assert_has_app(version);
+    }
+
+    #[track_caller]
+    pub fn assert_is_installed_from_checkout(&self, version: &str) {
+        self.assert_has_command_line(version);
+        self.assert_has_notices(&NOTICES_OF_CHECKOUT);
+        self.assert_has_app(version);
+    }
+
+    #[track_caller]
+    fn assert_has_app(&self, version: &str) {
         self.assert_says_version("lustrum-app", version);
         entry::assert_is_valid(&self.entry());
         let folder = self.entry().parent().unwrap().to_owned();
         assert_eq!(names_in(&folder).len(), 1, "something is left beside the entry");
-        let notice = self.notices().join(NOTICE_OF_APP);
-        for file in entry::icons(&self.home).into_iter().chain([notice]) {
+        for file in entry::icons(&self.home) {
             assert!(fs::metadata(file).unwrap().len() > 0);
         }
     }
@@ -241,15 +283,27 @@ impl Machine {
     /// Whether the app is there makes no difference to this.
     #[track_caller]
     pub fn assert_is_installed_without_app(&self, version: &str) {
+        self.assert_has_command_line(version);
+        self.assert_has_notices(&NOTICES_OF_RELEASE);
+    }
+
+    /// Also none that only the other kind of installation has.
+    #[track_caller]
+    fn assert_has_notices(&self, names: &[&str]) {
+        assert_eq!(names_in(&self.notices()), names);
+        for name in names {
+            assert!(fs::metadata(self.notices().join(name)).unwrap().len() > 0);
+        }
+    }
+
+    #[track_caller]
+    fn assert_has_command_line(&self, version: &str) {
         for name in ["lustrum", "lustrumd"] {
             self.assert_says_version(name, version);
         }
         self.service();
         let answer = self.lustrum("start");
         assert!(answer.contains(&format!("version {version} ")), "{answer}");
-        for notice in NOTICES {
-            assert!(fs::metadata(self.notices().join(notice)).unwrap().len() > 0);
-        }
         self.assert_has_no_leftovers();
         assert!(!self.separate_copy().exists(), "LUSTRUM_HOME was used");
     }
@@ -366,7 +420,6 @@ impl Machine {
     /// As versions before the app have left it.
     pub fn delete_app(&self) {
         fs::remove_file(self.program("lustrum-app")).unwrap();
-        fs::remove_file(self.notices().join(NOTICE_OF_APP)).unwrap();
         for file in entry::icons(&self.home) {
             fs::remove_file(file).unwrap();
         }
@@ -375,6 +428,37 @@ impl Machine {
             fs::remove_dir_all(entry).unwrap();
         } else {
             fs::remove_file(entry).unwrap();
+        }
+    }
+
+    /// The script looks for them before it installs the app, and knows them by name.
+    #[cfg(target_os = "linux")]
+    pub fn assert_script_knows_libraries_of_app(&self) {
+        const OF_EVERY_SYSTEM: [&str; 8] = [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libdl.so.2",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libpthread.so.0",
+            "librt.so.1",
+            // The service needs it too.
+            "libstdc++.so.6",
+        ];
+        let script = fs::read_to_string(checkout::folder().join("scripts/install.sh")).unwrap();
+        let sections = output_of(Command::new("objdump").arg("-p").arg(self.program("lustrum-app")));
+        let needed: Vec<_> = sections
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("NEEDED"))
+            .map(str::trim)
+            .collect();
+        println!("The app needs {needed:?}.");
+        assert!(needed.contains(&"libc.so.6"));
+        for library in needed {
+            assert!(
+                OF_EVERY_SYSTEM.contains(&library) || script.contains(library),
+                "{library}"
+            );
         }
     }
 

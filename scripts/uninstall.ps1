@@ -18,6 +18,7 @@ $global:LASTEXITCODE = 2
     $PSNativeCommandUseErrorActionPreference = $false
 
     $names = 'lustrumd.exe', 'lustrum.exe', 'lustrum-app.exe'
+    $releases = 'https://github.com/DrBarnabus/lustrum/releases'
     $isChanging = $false
     $hasTriedSkill = $false
     $hasProblem = $false
@@ -285,7 +286,8 @@ $global:LASTEXITCODE = 2
         }
         $script:staging = ''
         if ([IO.Directory]::Exists($notices)) {
-            foreach ($notice in 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM', 'LICENSE-INTER') {
+            foreach ($notice in 'LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE-LITELLM', 'LICENSE-INTER',
+                'THIRD-PARTY-NOTICES') {
                 [IO.File]::Delete("$notices\$notice")
             }
             Remove-IfEmpty $notices
@@ -336,7 +338,8 @@ $global:LASTEXITCODE = 2
         if (-not $DeleteData) {
             Write-Host 'Sessions that Claude Code has deleted since they were collected are only in this database.'
             if (-not (Read-Consent 'Delete the data for good?')) {
-                Write-Host 'The data was kept. To delete it, run this script with -DeleteData.'
+                Write-Host ('The data was kept. To delete it, run this script with -DeleteData, or this command: ' +
+                    "& ([scriptblock]::Create((irm $releases/latest/download/uninstall.ps1))) -DeleteData")
                 return
             }
         }

@@ -25,7 +25,20 @@ Lustrum is an independent project, and isn't affiliated with Anthropic, who make
 
 ## Installing
 
-The scripts build the checkout that they are in, so get one first, and stay in its folder:
+There are two ways: a release, or the source. **Until 0.2.0 is released, only the source works.**
+
+### A release
+
+| | Windows (PowerShell) | macOS, Linux, and Windows (Git Bash or MSYS2) |
+|---|---|---|
+| Install or upgrade | `irm https://github.com/DrBarnabus/lustrum/releases/latest/download/install.ps1 \| iex` | `curl -fsSL https://github.com/DrBarnabus/lustrum/releases/latest/download/install.sh \| bash` |
+| Uninstall | `irm https://github.com/DrBarnabus/lustrum/releases/latest/download/uninstall.ps1 \| iex` | `curl -fsSL https://github.com/DrBarnabus/lustrum/releases/latest/download/uninstall.sh \| bash` |
+
+Releases are for Windows on x64, Linux on x86_64 with glibc 2.28 or later, and macOS 15 or later on Apple silicon. On another system the script says so before it downloads anything. It compares the download with the checksums of the release before it changes anything.
+
+To get a certain release, end the command with `| bash -s -- --version 0.2.0`, or in PowerShell use `& ([scriptblock]::Create((irm ADDRESS))) -Version 0.2.0` with the same address. `--from PLACE`, or `-From PLACE`, takes the files of a release from a folder, or releases from another address than GitHub's.
+
+### The source
 
 ```sh
 git clone https://github.com/DrBarnabus/lustrum.git
@@ -34,28 +47,33 @@ cd lustrum
 
 You also need [Rust](https://rustup.rs) and the tools for C and C++ of your system. The scripts check for both, and say what is missing. The first build takes several minutes, because it compiles DuckDB and the app. Lustrum itself needs no administrator, but installing those tools can.
 
-On Linux, the app needs some libraries too. On Debian and Ubuntu they are in these packages, the first line for building it and the second for a graphics driver, which most desktops have:
+| | Windows (PowerShell) | macOS, Linux, and Windows (Git Bash or MSYS2) |
+|---|---|---|
+| Install or upgrade | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -FromSource` | `scripts/install.sh --from-source` |
+| Uninstall | `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1` | `scripts/uninstall.sh` |
+
+`just install` runs `scripts/install.sh --from-source`, on Windows too. To upgrade, run `git pull` first.
+
+The version comes from Git: `lustrum --version` says `0.1.1-preview.9+b5bcc5f` for the ninth commit after 0.1.0, which leads to 0.1.1. That needs the whole history and its tags, so a clone made with `--depth` only builds after `git fetch --unshallow --tags`. A source archive has no history and builds as 0.0.0, unless you set `LUSTRUM_VERSION` to its version. Uncommitted changes are pointed out, because the version says nothing about them.
+
+### Libraries on Linux
+
+The app needs some libraries. On Debian and Ubuntu they are in these packages, the first line for running it, the second for building it, and the third for a graphics driver, which most desktops have:
 
 ```sh
+sudo apt install libfontconfig1 libxcb1 libxkbcommon0 libxkbcommon-x11-0
 sudo apt install pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 sudo apt install libvulkan1 mesa-vulkan-drivers
 ```
 
 Without the libraries, as on a server, the script installs only `lustrum` and `lustrumd`, and says what the app needs. Install that and run the script again to add the app. Once the app is installed, an upgrade needs them too.
 
-The version comes from Git: `lustrum --version` says `0.1.1-preview.9+b5bcc5f` for the ninth commit after 0.1.0, which leads to 0.1.1. That needs the whole history and its tags, so a clone made with `--depth` only builds after `git fetch --unshallow --tags`. A source archive has no history and builds as 0.0.0, unless you set `LUSTRUM_VERSION` to its version.
-
-| | Windows (PowerShell) | macOS, Linux, and Windows (Git Bash or MSYS2) |
-|---|---|---|
-| Install or upgrade | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` | `scripts/install.sh` |
-| Uninstall | `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1` | `scripts/uninstall.sh` |
+### What the scripts do
 
 - **Installing** puts `lustrum`, `lustrumd` and `lustrum-app` into `~/.local/bin`, and the licence notices into `~/.local/share/doc/lustrum`. It adds the app to your applications under the name Lustrum: a shortcut in the Start menu on Windows, `Lustrum.app` in `~/Applications` on macOS, and on Linux an entry in `~/.local/share/applications` with icons in `~/.local/share/icons/hicolor`. If something else is there under that name, it stays, and the script says so. The app doesn't open by itself. The script starts the service, now and whenever you log in. A first installation in a terminal then asks, for each [source](#sources-and-prices), whether to install [the agent skill](#the-skill) there, and the answer is no unless you say yes. Without a terminal it isn't installed, and the script says how to do that.
 - **PATH** is yours to change. If `~/.local/bin` isn't on it, the script ends by saying what to add and where. For zsh and Bash that is the line `export PATH="$HOME/.local/bin:$PATH"` in the start file that it names, for fish it is `fish_add_path ~/.local/bin`, and on Windows you add the folder to `Path` under "Edit environment variables for your account".
-- **Upgrading** is running `git pull`, and then the same script again. A version older than the installed one is refused, and uncommitted changes are pointed out, because the version says nothing about them. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build fails, the installed version stays as it is and keeps running. An open window of the app stays open too, with the version from before, until you close it and open it again. After `install.ps1`, that version stays in a folder beside the programs until a later upgrade. The script asks nothing about the skill, but updates it where it is installed, and leaves a copy that you have edited.
-- **Uninstalling** removes the skill from every source, unless you have edited it or the source can't be reached, and then the programs, the app's entry, the notices and the start at login. An entry of that name that isn't Lustrum's stays. It leaves your PATH alone, so take the folder off it yourself if no other program needs it. It asks before it deletes the configuration, the database, the logs and the filter that the app remembers. Without a terminal it keeps them, unless you pass `--delete-data`, or `-DeleteData` in PowerShell.
-
-`just install` runs `scripts/install.sh`, on Windows too.
+- **Upgrading** is running the same command again. A version older than the installed one is refused. If you have turned off the start at login, it stays off, and the [folders](#folders) stay the same. If the build or the download fails, the installed version stays as it is and keeps running. An open window of the app stays open too, with the version from before, until you close it and open it again. After `install.ps1`, that version stays in a folder beside the programs until a later upgrade. The script asks nothing about the skill, but updates it where it is installed, and leaves a copy that you have edited.
+- **Uninstalling** removes the skill from every source, unless you have edited it or the source can't be reached, and then the programs, the app's entry, the notices and the start at login. An entry of that name that isn't Lustrum's stays. It leaves your PATH alone, so take the folder off it yourself if no other program needs it. It asks before it deletes the configuration, the database, the logs and the filter that the app remembers. Without a terminal it keeps them, unless you pass `--delete-data`, or `-DeleteData` in PowerShell, in the same way as `--version` above.
 
 If the service fails after an upgrade, look at the latest [log](#folders) first:
 

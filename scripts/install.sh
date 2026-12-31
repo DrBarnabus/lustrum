@@ -4,12 +4,24 @@ unset CDPATH
 
 usage() {
     cat <<'END'
-Builds the checkout that this script is in, and installs Lustrum for the current user, or upgrades it.
+Installs Lustrum for the current user, or upgrades it. Without an option, it gets the latest release.
 
-Usage: install.sh
+Usage: install.sh [--version VERSION] [--from PLACE]
+       install.sh --from-source
+
+  --version VERSION  Get this release, such as 0.2.0
+  --from PLACE       Get the files of a release from this folder, or releases from this address in place of
+                     https://github.com/DrBarnabus/lustrum/releases
+  --from-source      Build the checkout that this script is in
+  -h, --help         Show this help
 END
 }
 
+repository=https://github.com/DrBarnabus/lustrum
+releases=https://github.com/DrBarnabus/lustrum/releases
+from_source=false
+wanted_version=''
+place=''
 on_windows=false
 exe=''
 is_upgrade=false
@@ -20,11 +32,15 @@ has_advice_left=false
 to_do=''
 staging=''
 scratch=''
+checkout=''
 installed_version=''
 has_tried_entry=false
 names='lustrumd lustrum lustrum-app'
 app_id=io.github.drbarnabus.lustrum
-app_packages='pkg-config, libfontconfig-dev, libxcb1-dev, libxkbcommon-dev and libxkbcommon-x11-dev'
+app_need=needs
+app_packages='libfontconfig1, libxcb1, libxkbcommon0 and libxkbcommon-x11-0'
+app_libraries='libfontconfig.so.1 libfreetype.so.6 libxcb.so.1 libxkbcommon.so.0 libxkbcommon-x11.so.0'
+notice_names='LICENSE-APACHE LICENSE-MIT LICENSE-LITELLM LICENSE-INTER THIRD-PARTY-NOTICES'
 
 say() { printf '%s\n' "$*"; }
 complain() { printf '%s\n' "$*" >&2; }
@@ -33,20 +49,42 @@ fail() {
     exit 1
 }
 
-parse_options() {
-    case ${1:-} in
-        '') ;;
-        -h | --help)
-            usage
-            exit 0
-            ;;
-        *)
-            complain "error: there is no option $1"
-            usage >&2
-            exit 2
-            ;;
-    esac
+misuse() {
+    complain "error: $*"
+    usage >&2
+    exit 2
 }
+
+parse_options() {
+    local pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+    while (($# > 0)); do
+        case $1 in
+            --from-source) from_source=true ;;
+            --version | --from)
+                [[ -n ${2:-} ]] || misuse "$1 needs a value"
+                if [[ $1 == --version ]]; then
+                    wanted_version=${2#v}
+                    [[ $wanted_version =~ $pattern ]] || misuse "$2 isn't a version, such as 0.2.0"
+                else
+                    place=$2
+                fi
+                shift
+                ;;
+            -h | --help)
+                usage
+                exit 0
+                ;;
+            *) misuse "there is no option $1" ;;
+        esac
+        shift
+    done
+    ! $from_source || [[ -z $wanted_version && -z $place ]] ||
+        misuse "--from-source builds what is in the checkout, so it goes with no other option"
+    [[ -z $wanted_version || -z $place ]] || is_address "$place" ||
+        misuse "a folder has the files of only one release, so --version doesn't go with it"
+}
+
+is_address() { [[ $1 == http://* || $1 == https://* ]]; }
 
 find_folders() {
     case $(uname -s) in
@@ -70,11 +108,16 @@ find_folders() {
     lustrum=$programs/lustrum$exe
 }
 
+registry_value() {
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' reg.exe query "$1" /v "$2" 2>/dev/null |
+        sed -n "s/^ *$2  *REG_[A-Z_]*  *\([^\r]*\).*/\1/p"
+}
+
 # The unexpanded value, because the system's own answer leads to the real Start menu whatever the home folder is.
 start_menu() {
-    local key='HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' folder
-    folder=$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' reg.exe query "$key" /v Programs 2>/dev/null |
-        sed -n 's/^ *Programs  *REG_[A-Z_]*  *\([^\r]*\).*/\1/p') || true
+    local folder
+    folder=$(registry_value 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' Programs) ||
+        true
     if [[ $folder == %[Uu][Ss][Ee][Rr][Pp][Rr][Oo][Ff][Ii][Ll][Ee]%* ]]; then
         folder=$USERPROFILE${folder:13}
     fi
@@ -138,12 +181,170 @@ check_installed_programs() {
 }
 
 # Everything after this only needs `new_programs` and `new_notices`, which are lists of files, and `new_icons`.
+get_release() {
+    local target archive folder name
+    check_system
+    if [[ $(uname -s) == Linux ]] && ! has_app_libraries; then
+        leave_out_app
+    fi
+    find_release
+    make_scratch
+    say "Getting $archive from $place."
+    fetch SHA256SUMS
+    fetch "$archive" shows_progress
+    check_download "$archive"
+    unpack "$archive"
+    folder=$scratch/lustrum-$target
+    new_programs=()
+    for name in $names; do
+        new_programs+=("$folder/$name$exe")
+    done
+    new_notices=("$folder/THIRD-PARTY-NOTICES" "$folder/LICENSE-APACHE" "$folder/LICENSE-MIT")
+    for name in "${new_programs[@]}" "${new_notices[@]}"; do
+        [[ -f $name ]] || fail "$archive has no ${name##*/}."
+    done
+    new_icons=$folder/icons
+}
+
+make_scratch() { scratch=$(mktemp -d "${TMPDIR:-/tmp}/lustrum-XXXXXX"); }
+
+discard_scratch() {
+    if [[ -n $scratch ]] && rm -rf "${scratch:?}" 2>/dev/null; then
+        scratch=''
+    fi
+}
+
+# Sets `target` and `archive`. The programs themselves could only fail to start on such a computer.
+check_system() {
+    local processor system pattern='^glibc ([0-9]+)\.([0-9]+)'
+    processor=$(uname -m)
+    case $(uname -s) in
+        Linux)
+            target=x86_64-unknown-linux-gnu
+            [[ $processor == x86_64 ]] || refuse_system "has the processor $processor, and releases are for x86_64"
+            system=$(getconf GNU_LIBC_VERSION 2>/dev/null) || system=''
+            [[ $system =~ $pattern ]] || refuse_system "doesn't use glibc, which releases need"
+            ((BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 28))) ||
+                refuse_system "has $system, and releases need glibc 2.28 or later"
+            ;;
+        Darwin)
+            target=aarch64-apple-darwin
+            # A shell that runs under Rosetta says x86_64.
+            [[ $processor == arm64 || $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]] ||
+                refuse_system "has an Intel processor, and releases are for Apple silicon"
+            system=$(sw_vers -productVersion)
+            ((${system%%.*} >= 15)) || refuse_system "has macOS $system, and releases need macOS 15 or later"
+            ;;
+        *)
+            target=x86_64-pc-windows-msvc
+            # Programs for x64 are told that they run on such a processor, wherever they run.
+            processor=$(registry_value 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' \
+                PROCESSOR_ARCHITECTURE) || processor=''
+            [[ ${processor:-AMD64} == AMD64 ]] ||
+                refuse_system "has the processor $processor, and releases are for x64"
+            ;;
+    esac
+    archive=lustrum-$target.tar.gz
+    ! $on_windows || archive=lustrum-$target.zip
+}
+
+refuse_system() {
+    fail "there is no release for this computer, because it $1. You can try to build Lustrum yourself:" \
+        "get the source from $repository, and run its scripts/install.sh --from-source."
+}
+
+libraries_of_system() {
+    # It isn't on every user's PATH.
+    PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2>/dev/null
+}
+
+has_app_libraries() {
+    local found library
+    found=$(libraries_of_system) || return 0
+    for library in $app_libraries; do
+        [[ $found == *"$library (libc6,x86-64"* ]] || return 1
+    done
+}
+
+leave_out_app() {
+    ! $has_app ||
+        fail "lustrum-app is installed, but some of the libraries that it $app_need are missing. Install them," \
+            "such as the packages $app_packages on Debian and Ubuntu."
+    names='lustrumd lustrum'
+    say "Some of the libraries that the desktop app $app_need are missing, so only the command line is installed."
+}
+
+find_release() {
+    if [[ -n $place ]] && ! is_address "$place"; then
+        ! $on_windows || place=$(cygpath -u "$place")
+        [[ -d $place ]] || fail "there is no folder $place."
+        return
+    fi
+    command -v curl >/dev/null || fail "curl is missing, which this needs to download Lustrum. Install it first."
+    place=${place:-$releases}
+    if [[ -n $wanted_version ]]; then
+        place=${place%/}/download/v$wanted_version
+    else
+        place=${place%/}/latest/download
+    fi
+}
+
+fetch() {
+    local answer
+    local -a options
+    if ! is_address "$place"; then
+        cp "$place/$1" "$scratch/" || fail "$1 can't be copied from $place, for the reason above."
+        return
+    fi
+    options=(--fail --location --connect-timeout 30 --speed-limit 1 --speed-time 60 --retry 3)
+    if [[ $place == https://* ]]; then
+        options+=(--proto '=https')
+    else
+        options+=(--proto '=http,https')
+    fi
+    if [[ -n ${2:-} && -t 2 ]]; then
+        options+=(--progress-bar)
+    else
+        options+=(--silent --show-error)
+    fi
+    # Written without its folder, because a curl made for Windows can't use every path of this shell.
+    if ! answer=$(cd "$scratch" && curl "${options[@]}" --output "$1" --write-out '%{http_code}' "$place/$1"); then
+        [[ $answer != 404 ]] ||
+            fail "there is no $place/$1, so there is no such release, or it isn't complete."
+        fail "$place/$1 can't be downloaded, for the reason above."
+    fi
+}
+
+check_download() {
+    local sum name expected='' found
+    while read -r sum name; do
+        [[ ${name#\*} != "$1" ]] || expected=$sum
+    done <"$scratch/SHA256SUMS"
+    [[ -n $expected ]] || fail "the SHA256SUMS from $place doesn't name $1."
+    if command -v sha256sum >/dev/null; then
+        found=$(sha256sum <"$scratch/$1")
+    else
+        found=$(shasum -a 256 <"$scratch/$1")
+    fi
+    [[ ${found%% *} == "$expected" ]] ||
+        fail "the checksum of $1 isn't the one in SHA256SUMS, so the file is damaged or was changed. Run this again."
+}
+
+unpack() {
+    if $on_windows; then
+        # That of Windows, because the one of this shell can't read such an archive.
+        (cd "$scratch" && "$(cygpath -S)/tar.exe" -xf "$1")
+    else
+        tar -xzf "$scratch/$1" -C "$scratch"
+    fi || fail "$1 can't be unpacked, for the reason above."
+}
+
 build_checkout() {
-    local checkout program file
+    local program file
     local -a packages
-    checkout=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+    find_checkout
     cd -- "$checkout"
-    scratch=$(mktemp -d)
+    make_scratch
     check_build_tools "$checkout"
     if [[ -e .git && -n $(git status --porcelain --untracked-files=no 2>/dev/null) ]]; then
         say "This checkout has uncommitted changes, which the version to install says nothing about."
@@ -170,6 +371,17 @@ build_checkout() {
     )
     ! installs_app || new_notices+=("$checkout/crates/lustrum-app/fonts/inter/LICENSE-INTER")
     new_icons=$checkout/crates/lustrum-app/icons/logo
+}
+
+find_checkout() {
+    local script=${BASH_SOURCE[0]:-}
+    # Piped into Bash, it has no file, and what Bash says instead depends on its version.
+    if [[ -f $script ]]; then
+        checkout=$(cd -- "$(dirname -- "$script")/.." && pwd)
+    fi
+    [[ -n $checkout && -f $checkout/scripts/install.sh && -f $checkout/rust-toolchain.toml ]] ||
+        fail "--from-source builds the checkout that this script is in, and it isn't in one. Get one with" \
+            "'git clone $repository.git', and run its scripts/install.sh --from-source."
 }
 
 installs_app() { [[ $names == *lustrum-app ]]; }
@@ -199,11 +411,9 @@ check_build_tools() {
     printf 'fn main() {}\n' | rustc --crate-name probe -o "$scratch/probe$exe" - ||
         fail "the tools for C and C++, which Rust needs too, are missing or don't work. $compiler."
     if [[ $(uname -s) == Linux ]] && ! pkg-config --exists fontconfig xcb xkbcommon xkbcommon-x11 2>/dev/null; then
-        ! $has_app ||
-            fail "lustrum-app is installed, but some of the libraries that it is built with are missing. Install them," \
-                "such as the packages $app_packages on Debian and Ubuntu."
-        names='lustrumd lustrum'
-        say "Some of the libraries that the desktop app is built with are missing, so only the command line is installed."
+        app_need='is built with'
+        app_packages='pkg-config, libfontconfig-dev, libxcb1-dev, libxkbcommon-dev and libxkbcommon-x11-dev'
+        leave_out_app
     fi
 }
 
@@ -242,11 +452,11 @@ stage_programs() {
         version=$(version_of "$program" "$staging/new/$program$exe") ||
             fail "the new $program doesn't run on this computer."
     done
-    # Again, because a build takes long enough for somebody to have put something else there.
+    # Again, because a build or a download takes long enough for somebody to have put something else there.
     check_installed_programs
     if [[ -n $installed_version ]] && is_older "$version" "$installed_version"; then
         complain "error: Lustrum $installed_version is installed, and this is the older $version."
-        fail "It may not be able to use the database any more, so get a newer checkout, and run this again."
+        fail "It may not be able to use the database any more, so only a newer one can be installed."
     fi
 }
 
@@ -289,6 +499,7 @@ replace_programs() {
     done
     mkdir -p "$notices"
     cp "${new_notices[@]}" "$notices/"
+    discard_notices "${new_notices[@]##*/}"
     to_do="\"$lustrum\" service restart"
     $is_upgrade || to_do="\"$lustrum\" service enable && $to_do"
     rm -f "$marker"
@@ -304,6 +515,14 @@ replace_programs() {
     fi
     discard_staging
     discard_older_staging
+}
+
+# All that any version has installed, except those that are named.
+discard_notices() {
+    local notice
+    for notice in $notice_names; do
+        [[ " $* " == *" $notice "* ]] || rm -f "${notices:?}/${notice:?}"
+    done
 }
 
 put_back() {
@@ -325,8 +544,7 @@ put_back() {
         complain "Nothing was changed. What was installed before is still there."
         "$lustrum" service start >&2 || complain "It doesn't run now."
     else
-        rm -f "$notices/LICENSE-APACHE" "$notices/LICENSE-MIT" "$notices/LICENSE-LITELLM" \
-            "$notices/LICENSE-INTER"
+        discard_notices
         rmdir "$notices" 2>/dev/null
         complain "Nothing was installed."
     fi
@@ -455,7 +673,7 @@ copy_icon() {
 
 explain_app_needs() {
     if ! installs_app; then
-        say "To install the desktop app too, install the libraries that it is built with, such as the packages" \
+        say "To install the desktop app too, install the libraries that it $app_need, such as the packages" \
             "$app_packages on Debian and Ubuntu, and run this again."
     elif [[ $(uname -s) == Linux ]] && ! has_graphics; then
         say "The app needs a graphics driver for Vulkan or OpenGL, and none was found. Install one, such as the packages" \
@@ -465,8 +683,7 @@ explain_app_needs() {
 
 has_graphics() {
     local libraries
-    # It isn't on every user's PATH.
-    libraries=$(PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2>/dev/null) || return 0
+    libraries=$(libraries_of_system) || return 0
     [[ $libraries == *libvulkan.so.1* || $libraries == *libEGL.so.1* ]]
 }
 
@@ -548,8 +765,12 @@ explain_path() {
 finish() {
     if $is_upgrade; then
         say "Lustrum is upgraded to $version. Whether it starts when you log in, and its folders, are as they were."
+    elif $from_source; then
+        say "Lustrum $version is installed. To upgrade it, run: \"$checkout/scripts/install.sh\" --from-source"
+        say "To remove it, run: \"$checkout/scripts/uninstall.sh\""
     else
-        say "Lustrum $version is installed. Run this script again to upgrade it, and uninstall.sh to remove it."
+        say "Lustrum $version is installed. To upgrade it, run: curl -fsSL $releases/latest/download/install.sh | bash"
+        say "To remove it, run: curl -fsSL $releases/latest/download/uninstall.sh | bash"
     fi
     if [[ -n $separate_copy ]]; then
         say "In this shell, lustrum uses the separate copy in $separate_copy, until you unset LUSTRUM_HOME."
@@ -684,7 +905,7 @@ clean_up() {
         explain_path
     fi
     discard_staging
-    [[ -z $scratch ]] || rm -rf "$scratch"
+    discard_scratch
     exit "$status"
 }
 
@@ -700,12 +921,17 @@ main() {
     trap 'exit 141' PIPE
     ignore_separate_copy
     check_installed_programs
-    build_checkout
+    if $from_source; then
+        build_checkout
+    else
+        get_release
+    fi
     stage_programs
     replace_programs
     start_service
     to_do=''
     add_launcher_entry
+    discard_scratch
     finish
     explain_app_needs
     has_advice_left=true

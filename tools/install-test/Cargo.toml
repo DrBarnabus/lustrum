@@ -11,6 +11,7 @@ lustrum-version.workspace = true
 
 [dev-dependencies]
 portable-pty.workspace = true
+sha2.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
 
 [target.'cfg(windows)'.dev-dependencies]

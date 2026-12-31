@@ -81,7 +81,7 @@ icons:
 
 [doc("Build this checkout and install it for you, or upgrade what is installed")]
 install:
-    @scripts/install.sh
+    @scripts/install.sh --from-source
 
 [doc("Run a development copy of the service until Ctrl+C, apart from an installed one")]
 dev:
