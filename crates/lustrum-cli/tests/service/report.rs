@@ -1,7 +1,10 @@
 use std::{
+    collections::BTreeSet,
     fs,
+    io::Write,
     path::Path,
     process::Output,
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -80,6 +83,7 @@ fn installation_with_barn_at(barn: &str) -> Installation {
     write(
         format!("projects/a-orchard/{}.jsonl", fixtures::SESSION),
         &[
+            fixtures::title("Prune the orchard"),
             Main.prompt(0, "p1"),
             Main.reply_with(1, "msg_1", &shell, &usual()),
             fixtures::call_started(2, "toolu_1"),
@@ -188,6 +192,7 @@ pub fn a_report_has_every_dimension_in_all_three_outputs() {
         ("skill", 2),
         ("subagent", 2),
         ("tool", 2),
+        ("session", 3),
     ] {
         let plain = report(&installation, &["--by", by]);
         assert!(
@@ -317,6 +322,210 @@ pub fn a_report_as_json_has_these_fields() {
             total, alder, larch
         )
     );
+}
+
+pub fn a_report_by_session_has_the_id_and_the_numbers_of_each() {
+    let installation = installation();
+
+    let text = report(&installation, &["--by", "session"]);
+    assert_eq!(
+        text,
+        "2026-03-01 to 2026-03-05 (UTC), API-equivalent cost\n\
+         by session:\n\
+         session\tstarted\tcost\ttokens\thit rate\tunpriced\tsubagents\tactive\tproject\ttitle\n\
+         5e550000-0000-4000-8000-000000000001\t2026-03-02 10:00\t$0.21\t70K\t83.3%\t0\t1\t46.0s\torchard\tPrune the orchard\n\
+         5e550000-0000-4000-8000-000000000003\t2026-03-04 10:05\t$0.04\t14K\t83.3%\t0\t0\t7.00s\torchard\t(none)\n\
+         5e550000-0000-4000-8000-000000000002\t2026-03-03 10:03\t-\t300\t0.0%\t300\t0\t5.00s\tbarn\t(none)\n\
+         total\t\t$0.25\t84K\t83.2%\t300\t\t58.0s\t\t\n\
+         300 tokens have no known price and aren't in any cost. `lustrum prices list` shows the prices\n"
+    );
+
+    let json = json_report(&installation, &["--by", "session"]);
+    assert_eq!(*at(&json, "/by"), "session");
+    assert_eq!(*at(&json, "/cost_basis"), "api_equivalent");
+    let by_model = json_report(&installation, &["--by", "model"]);
+    assert_eq!(at(&json, "/totals"), at(&by_model, "/totals"));
+    assert_eq!(
+        *at(&json, "/rows/items/0"),
+        json!({
+            "session": { "agent_type": "claude-code", "id": fixtures::SESSION },
+            "title": "Prune the orchard",
+            "project": { "name": "orchard", "path": made_up("a/orchard"), "host": null },
+            "started_at": "2026-03-02T10:00:00.25Z",
+            "cost_usd": 0.21, "unpriced_tokens": 0, "total_tokens": 70_000, "input_tokens": 5_000,
+            "output_tokens": 10_000, "thinking_tokens": 0, "cache_read_tokens": 50_000, "cache_write_5m_tokens": 0,
+            "cache_write_1h_tokens": 5_000, "cache_hit_rate": 0.833_333_333_333_333_4,
+            "subagents": 1, "active_ms": 46_000,
+        })
+    );
+
+    let id = at(&json, "/rows/items/0/session/id").as_str().unwrap();
+    let of_one = success_of(&run(&installation, &["session", id]));
+    assert!(of_one.starts_with("title: Prune the orchard\n"), "{of_one}");
+}
+
+pub fn a_limit_keeps_the_sessions_with_the_highest_cost() {
+    let installation = installation();
+
+    let text = report(&installation, &["--by", "session", "--limit", "1"]);
+    assert!(text.contains("\n5e550000-0000-4000-8000-000000000001\t"), "{text}");
+    assert!(
+        !text.contains(SECOND_SESSION) && !text.contains(THIRD_SESSION),
+        "{text}"
+    );
+    for line in [
+        "\n(2 more sessions, counted in the total; --limit shows more)\n",
+        ", 300 of them in rows that aren't shown. ",
+        "\ntotal\t\t$0.25\t",
+    ] {
+        assert!(text.contains(line), "{line}: {text}");
+    }
+
+    let json = json_report(&installation, &["--by", "session", "--limit", "1"]);
+    assert_eq!(*at(&json, "/rows/total"), 3);
+    assert_eq!(*at(&json, "/rows/is_complete"), false);
+    assert_eq!(items(&json).len(), 1);
+    assert_eq!(*at(&json, "/omitted_unpriced_tokens"), 300);
+}
+
+/// Two sessions of the 2nd of March that go on into the 3rd:
+///
+/// - on `night`, a call of `Bash` with an exact start at 23:50, whose result comes at 00:15.
+/// - on `main`, a message on each day, and on the 3rd another one 5s later to a model without a price.
+fn installation_past_midnight() -> Installation {
+    let installation = Installation::collecting();
+    let claude = installation.folder("claude");
+    fs::create_dir_all(claude.join("projects/orchard")).unwrap();
+    let write = |session: &str, branch: &str, records: &[(&str, u32, String)]| {
+        let records: Vec<_> = records
+            .iter()
+            .map(|(time, second, record)| {
+                let record = record.replace(&fixtures::at(*second), &format!("{time}.250Z"));
+                moved(&record, session, &made_up("orchard"), branch, "2026-03-02")
+            })
+            .collect();
+        let path = claude.join(format!("projects/orchard/{session}.jsonl"));
+        fs::write(path, records.join("\n") + "\n").unwrap();
+    };
+    let shell = fixtures::tool_use("toolu_1", "Bash", &fixtures::shell_input());
+    write(
+        SECOND_SESSION,
+        "night",
+        &[
+            ("2026-03-02T23:49:59", 1, Main.reply_with(1, "msg_1", &shell, &usual())),
+            ("2026-03-02T23:50:00", 2, fixtures::call_started(2, "toolu_1")),
+            ("2026-03-03T00:15:00", 3, Main.shell_result(3, "p1", "toolu_1")),
+        ],
+    );
+    let unpriced = Main
+        .reply_with(6, "msg_4", &fixtures::text(), &fixtures::usage(100, 200, 0, 0, 0, 0))
+        .but(r#""model":"claude-alder-9""#, r#""model":"claude-larch-9""#);
+    write(
+        THIRD_SESSION,
+        "main",
+        &[
+            (
+                "2026-03-02T12:00:00",
+                4,
+                Main.reply_with(4, "msg_2", &fixtures::text(), &usual()),
+            ),
+            (
+                "2026-03-03T09:00:00",
+                5,
+                Main.reply_with(5, "msg_3", &fixtures::text(), &usual()),
+            ),
+            ("2026-03-03T09:00:05", 6, unpriced),
+        ],
+    );
+    let config = format!("[[source]]\nname = 'home'\npath = '{}'\n{PRICES}", claude.display());
+    fs::write(installation.folder("config.toml"), config).unwrap();
+    wait_for_the_import(&installation);
+    installation
+}
+
+pub fn a_period_and_a_filter_cut_the_numbers_of_a_session() {
+    let installation = installation_past_midnight();
+    let rows = |arguments: &[&str]| {
+        let text = success_of(&run(
+            &installation,
+            &[&["report", "--by", "session"][..], arguments].concat(),
+        ));
+        let rows = text.lines().skip_while(|line| !line.starts_with("session\t")).skip(1);
+        rows.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let next_day = ["--since", "2026-03-03", "--until", "2026-03-03"];
+    let at_work = "the total also has the time of a session that was at work without a message in this selection, such \
+                   as one from before";
+    let unpriced = "300 tokens have no known price and aren't in any cost. `lustrum prices list` shows the prices";
+
+    let both_days = rows(&["--since", "all", "--until", "2026-03-03", "--branch", "main"]);
+    assert_eq!(
+        both_days.first().unwrap(),
+        "5e550000-0000-4000-8000-000000000003\t2026-03-02 12:00\t$0.08\t28K\t83.0%\t300\t0\t5.00s\torchard\t(none)"
+    );
+    assert_eq!(
+        rows(&next_day),
+        [
+            "5e550000-0000-4000-8000-000000000003\t2026-03-02 12:00\t$0.04\t14K\t82.6%\t300\t0\t5.00s\torchard\t(none)",
+            "total\t\t$0.04\t14K\t82.6%\t300\t\t15m 5s\t\t",
+            at_work,
+            unpriced,
+        ]
+    );
+    let of_a_model = rows(&["--since", "all", "--model", "claude-larch-9"]);
+    assert_eq!(
+        of_a_model.first().unwrap(),
+        "5e550000-0000-4000-8000-000000000003\t2026-03-02 12:00\t-\t300\t0.0%\t300\t0\t0s\torchard\t(none)"
+    );
+    assert_eq!(
+        rows(&[&next_day[..], &["--branch", "night"]].concat()),
+        ["total\t\t$0.00\t0\t-\t\t15m 0s\t\t", at_work]
+    );
+}
+
+pub fn rows_and_total_add_up_while_a_session_is_being_written() {
+    let installation = installation();
+    let path = installation
+        .folder("claude")
+        .join(format!("projects/b-orchard/{THIRD_SESSION}.jsonl"));
+    let is_done = AtomicBool::new(false);
+
+    let seen = thread::scope(|scope| {
+        scope.spawn(|| {
+            for number in 0..2_000 {
+                if is_done.load(Ordering::Relaxed) {
+                    break;
+                }
+                let reply = Main.reply_with(308, &format!("msg_new_{number}"), &fixtures::text(), &usual());
+                let reply = moved(&reply, THIRD_SESSION, &worktree(), "main", "2026-03-04");
+                // Windows only tells of a change once the file is closed.
+                let mut transcript = fs::File::options().append(true).open(&path).unwrap();
+                transcript.write_all((reply + "\n").as_bytes()).unwrap();
+                drop(transcript);
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let mut seen = BTreeSet::new();
+        let started = Instant::now();
+        while seen.len() < 5 && started.elapsed() < PATIENCE {
+            let output = run(
+                &installation,
+                &["report", "--by", "session", "--since", "all", "--json"],
+            );
+            let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let report = at(&json, "/report");
+            for name in ["total_tokens", "unpriced_tokens", "cache_read_tokens"] {
+                let rows = items(report).iter().map(|row| row[name].as_u64().unwrap()).sum::<u64>();
+                assert_eq!(*at(report, &format!("/totals/{name}")), rows, "{name}");
+            }
+            assert_eq!(at(report, "/totals/sessions"), at(report, "/rows/total"));
+            seen.insert(at(report, "/totals/total_tokens").as_u64().unwrap());
+        }
+        is_done.store(true, Ordering::Relaxed);
+        seen.len()
+    });
+
+    assert!(seen >= 5, "only {seen} different totals");
 }
 
 pub fn tool_calls_are_reported_without_a_cost() {
@@ -472,7 +681,7 @@ pub fn an_unknown_project_is_not_found() {
 pub fn a_report_of_nothing_says_that_nothing_matched() {
     let installation = installation();
 
-    for by in ["day", "model", "tool"] {
+    for by in ["day", "model", "tool", "session"] {
         for arguments in [["--model", "claude-fir-1"], ["--branch", "nowhere"]] {
             let text = report(&installation, &[&["--by", by][..], &arguments].concat());
 

@@ -74,7 +74,7 @@ enum Command {
         #[command(flatten)]
         list: ListArguments,
     },
-    /// Add up usage by day, project, branch, model, tool, skill or subagent.
+    /// Add up usage by day, project, branch, model, tool, skill, subagent or session.
     Report {
         /// What each row is.
         #[arg(long, value_enum)]

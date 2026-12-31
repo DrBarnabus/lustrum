@@ -9,13 +9,17 @@ use lustrum_model as model;
 use serde::Serialize;
 
 use crate::{
+    dates,
     filters::Chosen,
+    finding::Session,
     output::List,
     project::Project,
     selection::Selection,
     spent::Spent,
     tool_calls::{ToolTotals, kind_name},
 };
+
+const COST_BASIS: &str = "api_equivalent";
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -39,6 +43,13 @@ pub enum Numbers {
         totals: Usage,
         rows: List<UsageRow>,
         /// How many of the unpriced tokens are in rows that aren't in `rows`.
+        omitted_unpriced_tokens: u64,
+    },
+    Sessions {
+        cost_basis: &'static str,
+        totals: Usage,
+        rows: List<SessionRow>,
+        /// As in `Usage`.
         omitted_unpriced_tokens: u64,
     },
     Tools {
@@ -96,6 +107,21 @@ pub struct Usage {
 }
 
 #[derive(Debug, Serialize)]
+pub struct SessionRow {
+    pub session: Session,
+    pub title: Option<String>,
+    pub project: Option<Project>,
+    /// In UTC, as RFC 3339. It can be before the period.
+    pub started_at: Option<String>,
+    #[serde(flatten)]
+    pub spent: Spent,
+    pub subagents: u64,
+    pub active_ms: u64,
+    #[serde(skip)]
+    pub started: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ToolRow {
     pub tool: String,
     pub kind: &'static str,
@@ -141,7 +167,7 @@ impl Report {
                 let omitted_unpriced_tokens = rows.iter().map(unpriced).sum::<u64>() - shown;
                 let items = rows.into_iter().skip(skipped).take(limit).map(usage_row_of).collect();
                 let numbers = Numbers::Usage {
-                    cost_basis: "api_equivalent",
+                    cost_basis: COST_BASIS,
                     totals: usage_of(total),
                     rows: List::new(count as u64, items),
                     omitted_unpriced_tokens,
@@ -168,9 +194,36 @@ impl Report {
         }
     }
 
+    pub fn of_sessions(
+        by: String,
+        totals: model::Totals,
+        page: model::SessionPage,
+        chosen: Chosen,
+        is_importing: bool,
+    ) -> Self {
+        let model::SessionPage {
+            period, total, rows, ..
+        } = page;
+        let shown = rows.iter().map(|row| row.usage.cost.unpriced_tokens).sum();
+        Self {
+            by,
+            selection: Selection::new(chosen, period, is_importing),
+            numbers: Numbers::Sessions {
+                cost_basis: COST_BASIS,
+                omitted_unpriced_tokens: totals.usage.cost.unpriced_tokens.saturating_sub(shown),
+                totals: usage_of(totals),
+                rows: List::new(total, rows.into_iter().map(session_row_of).collect()),
+            },
+            shared_names: HashSet::new(),
+            days_left_out: 0,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         match &self.numbers {
-            Numbers::Usage { totals, .. } => !has_usage(totals.spent.total_tokens, totals.sessions, totals.active_ms),
+            Numbers::Usage { totals, .. } | Numbers::Sessions { totals, .. } => {
+                !has_usage(totals.spent.total_tokens, totals.sessions, totals.active_ms)
+            }
             Numbers::Tools { totals, .. } => totals.calls == 0,
         }
     }
@@ -229,6 +282,31 @@ fn usage_of(totals: model::Totals) -> Usage {
         spent: Spent::of(usage),
         sessions,
         active_ms,
+    }
+}
+
+fn session_row_of(row: model::SessionRow) -> SessionRow {
+    let model::SessionRow {
+        session: model::SessionKey { agent_type, id },
+        title,
+        project,
+        started_at,
+        active_ms,
+        usage,
+        subagents,
+        branches: _,
+        tool_calls: _,
+        failed_tool_calls: _,
+    } = row;
+    SessionRow {
+        session: Session { agent_type, id },
+        title,
+        project: project.as_ref().map(Project::of),
+        started_at: started_at.and_then(dates::utc),
+        spent: Spent::of(usage),
+        subagents,
+        active_ms,
+        started: started_at,
     }
 }
 

@@ -248,7 +248,7 @@ It takes the same [options](#reports) as `report`, and each session is listed on
 
 ## Reports
 
-`lustrum report --by day|project|branch|model|tool|skill|subagent` adds up what was used, for each row and in total:
+`lustrum report --by day|project|branch|model|tool|skill|subagent|session` adds up what was used, for each row and in total:
 
 ```console
 $ lustrum report --by model --since 7d
@@ -260,6 +260,21 @@ by model
  total           $13.25    51K    332K       20.0M      400K      910K     93.6%        15   3h 31m
 a session and its time can count in several rows, so these can add up to more than the total
 ```
+
+By session, each row has the ID that `lustrum session` takes, and the highest cost comes first:
+
+```console
+$ lustrum report --by session --since 7d --limit 2
+2026-12-22 to 2026-12-28 (Europe/London), API-equivalent cost
+by session
+ session                               started             cost  tokens  hit rate  subagents   active  project  title
+ 5e550000-0000-4000-8000-000000000002  2026-12-23 14:20   $3.47    5.9M     95.1%          4   48m 2s  orchard  Count the pears
+ 5e550000-0000-4000-8000-000000000001  2026-12-28 10:00   $2.31    3.1M     91.8%          1  24m 10s  orchard  Prune the orchard
+ total                                                   $13.25   21.7M     93.6%              3h 31m
+(13 more sessions, counted in the total; --limit shows more)
+```
+
+These numbers are only of what the options choose, while `lustrum session` always shows the whole session. A title is cut after 100 characters. The total can have more active time than the sessions listed: that of one without a message on these days, such as one from the day before with a command that ran past midnight. A line says so.
 
 Cost is what the same calls would cost through the API, which isn't what a subscription charges. Tokens without a known price are shown apart. By tool, there is no cost, because one message can call several tools. It shows calls, failures, denied calls, times and result sizes, and marks a time with `*` if it may include waiting for permission or for earlier calls. Beside those are the number of exactly timed calls, and the p50 and p95 of those calls alone, whose times include no waiting for permission or for earlier calls. A tool that asks you something still waits for your answer. [How the numbers are worked out](docs/numbers.md) has the rules behind them, and what they leave out.
 

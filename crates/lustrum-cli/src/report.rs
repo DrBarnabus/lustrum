@@ -3,18 +3,21 @@ mod json;
 use std::collections::HashSet;
 
 use clap::ValueEnum;
+use jiff::tz::TimeZone;
 use lustrum_format::{branch_name, counted};
-use lustrum_model::{Dimension, ReportRequest};
+use lustrum_model::{Dimension, Direction, ReportRequest, SessionColumn, SessionsRequest};
+use lustrum_protocol::ClientError;
 
 use crate::{
-    dates,
+    dates::{self, LONG_TIME},
     failure::Failure,
     filters::{FilterArguments, WiderPeriod},
     format::{self, MAY_INCLUDE_WAITING},
     output::{self, Block, Column, Format, List, More, Table, Tone},
     project::Project as ShownProject,
     selection,
-    spent::unpriced_warning,
+    session::shortened,
+    spent::{Spent, unpriced_warning},
     tool_calls::{ToolTotals, size, time},
 };
 use json::{Group, Numbers, Report, Usage};
@@ -28,11 +31,13 @@ pub enum By {
     Tool,
     Skill,
     Subagent,
+    Session,
 }
 
 impl By {
-    fn dimension(self) -> Dimension {
-        match self {
+    /// `None` for sessions, which the service lists in another way.
+    fn dimension(self) -> Option<Dimension> {
+        Some(match self {
             Self::Day => Dimension::Day,
             Self::Project => Dimension::Project,
             Self::Branch => Dimension::Branch,
@@ -40,7 +45,8 @@ impl By {
             Self::Tool => Dimension::Tool,
             Self::Skill => Dimension::Skill,
             Self::Subagent => Dimension::Subagent,
-        }
+            Self::Session => return None,
+        })
     }
 
     /// As it is written on the command line.
@@ -51,11 +57,11 @@ impl By {
 }
 
 pub fn run(by: By, filters: &FilterArguments, format: Format, limit: u32) -> Result<(), Failure> {
+    let Some(dimension) = by.dimension() else {
+        return by_session(filters, format, limit);
+    };
     let mut answered = filters.ask(dates::local_zone(), |client, filter| {
-        let request = ReportRequest {
-            filter,
-            by: by.dimension(),
-        };
+        let request = ReportRequest { filter, by: dimension };
         client.report(request, None)?.wait()
     })?;
     let configured = answered.configured();
@@ -69,40 +75,86 @@ pub fn run(by: By, filters: &FilterArguments, format: Format, limit: u32) -> Res
         format == Format::Json,
     );
     filters.check_sources(configured, report.is_empty())?;
+    print(&report, conditions, filters, format)
+}
+
+fn by_session(filters: &FilterArguments, format: Format, limit: u32) -> Result<(), Failure> {
+    let mut answered = filters.ask(dates::local_zone(), |client, filter| {
+        let request = SessionsRequest {
+            filter,
+            sort_by: SessionColumn::Cost,
+            direction: Direction::Descending,
+            offset: 0,
+            limit,
+            with_totals: true,
+        };
+        let page = client.sessions(request, None)?.wait()?;
+        let totals = page.value.totals.ok_or(ClientError::InvalidAnswer)?;
+        Ok((page, totals))
+    })?;
+    let configured = answered.configured();
+    let conditions = filters.describe(&answered.chosen);
+    let (page, totals) = answered.answer;
+    let report = Report::of_sessions(
+        By::Session.name(),
+        totals,
+        page.value,
+        answered.chosen,
+        page.freshness.is_importing,
+    );
+    filters.check_sources(configured, report.is_empty())?;
+    print(&report, conditions, filters, format)
+}
+
+fn print(
+    report: &Report,
+    conditions: Option<String>,
+    filters: &FilterArguments,
+    format: Format,
+) -> Result<(), Failure> {
     if format == Format::Json {
-        output::json("report", &report)
+        output::json("report", report)
     } else {
-        output::print(&blocks(&report, conditions, filters.wider_period()), format)
+        let zone = &dates::local_zone().zone;
+        output::print(&blocks(report, conditions, filters.wider_period(), zone), format)
     }
 }
 
-fn blocks(report: &Report, conditions: Option<String>, wider_period: Option<WiderPeriod>) -> Vec<Block> {
-    let cost = match report.numbers {
-        Numbers::Usage { .. } => ", API-equivalent cost",
-        Numbers::Tools { .. } => "",
+fn blocks(
+    report: &Report,
+    conditions: Option<String>,
+    wider_period: Option<WiderPeriod>,
+    zone: &TimeZone,
+) -> Vec<Block> {
+    let (cost, what) = match report.numbers {
+        Numbers::Usage { .. } | Numbers::Sessions { .. } => (", API-equivalent cost", "usage"),
+        Numbers::Tools { .. } => ("", "tool calls"),
     };
     let mut blocks = report.selection.header(cost, conditions.as_deref());
     if report.is_empty() {
-        let what = match report.numbers {
-            Numbers::Usage { .. } => "usage",
-            Numbers::Tools { .. } => "tool calls",
-        };
         blocks.push(selection::nothing_matched(what, conditions.is_some(), wider_period));
         return blocks;
     }
     match &report.numbers {
-        Numbers::Usage {
-            totals,
-            rows,
-            omitted_unpriced_tokens,
-            ..
-        } => {
+        Numbers::Usage { totals, rows, .. } => {
             usage_blocks(&report.by, &report.shared_names, totals, rows, &mut blocks);
-            if totals.spent.unpriced_tokens > 0 {
-                blocks.push(unpriced_warning(totals.spent.unpriced_tokens, *omitted_unpriced_tokens));
-            }
         }
+        Numbers::Sessions { totals, rows, .. } => session_blocks(totals, rows, zone, &mut blocks),
         Numbers::Tools { totals, rows } => tool_blocks(totals, rows, &mut blocks),
+    }
+    if let Numbers::Usage {
+        totals,
+        omitted_unpriced_tokens,
+        ..
+    }
+    | Numbers::Sessions {
+        totals,
+        omitted_unpriced_tokens,
+        ..
+    } = &report.numbers
+        && totals.spent.unpriced_tokens > 0
+    {
+        blocks.push(unpriced_warning(totals.spent.unpriced_tokens, *omitted_unpriced_tokens));
     }
     if report.days_left_out > 0 {
         let days = counted(report.days_left_out, "day");
@@ -202,6 +254,87 @@ fn usage_blocks(
             "a session and its time can count in several rows, so these can add up to more than the total".to_owned(),
         ));
     }
+}
+
+fn session_blocks(totals: &Usage, rows: &List<json::SessionRow>, zone: &TimeZone, blocks: &mut Vec<Block>) {
+    let has_unpriced = totals.spent.unpriced_tokens > 0;
+    let mut columns = ["session", "started"].map(Column::text).to_vec();
+    columns.extend(["cost", "tokens", "hit rate"].map(Column::number));
+    if has_unpriced {
+        columns.push(Column::number("unpriced"));
+    }
+    columns.extend(["subagents", "active"].map(Column::number));
+    columns.extend(["project", "title"].map(Column::text));
+
+    let row_of = |tone, [id, started]: [String; 2], spent: &Spent, [subagents, active, project, title]: [String; 4]| {
+        let mut cells = vec![
+            id,
+            started,
+            spent.cost_nanodollars.map_or_else(|| "-".to_owned(), format::money),
+            format::count(spent.total_tokens),
+            format::percentage(spent.cache_hit_rate),
+        ];
+        if has_unpriced {
+            cells.push(format::count(spent.unpriced_tokens));
+        }
+        cells.extend([subagents, active, project, title]);
+        cells.into_iter().map(|cell| (tone, cell)).collect::<Vec<_>>()
+    };
+    let none = || "(none)".to_owned();
+    let mut table: Vec<_> = rows
+        .items
+        .iter()
+        .map(|row| {
+            let started = dates::local(row.started, zone, LONG_TIME);
+            let last = [
+                format::exact_count(row.subagents),
+                format::duration(row.active_ms),
+                row.project.as_ref().map_or_else(none, ShownProject::label),
+                row.title
+                    .as_deref()
+                    .map_or_else(none, |title| shortened(title).into_owned()),
+            ];
+            row_of(Tone::Plain, [row.session.id.clone(), started], &row.spent, last)
+        })
+        .collect();
+    let last = [
+        String::new(),
+        format::duration(totals.active_ms),
+        String::new(),
+        String::new(),
+    ];
+    table.push(row_of(
+        Tone::Heading,
+        ["total".to_owned(), String::new()],
+        &totals.spent,
+        last,
+    ));
+    blocks.push(Block::Table(Table {
+        title: "by session".to_owned(),
+        columns,
+        rows: table,
+        omitted: 0,
+        more: More::ByLimit,
+    }));
+    let omitted = rows.omitted();
+    if omitted > 0 {
+        let sessions = if omitted == 1 { "session" } else { "sessions" };
+        let omitted = format::exact_count(omitted);
+        blocks.push(Block::Line(
+            Tone::Plain,
+            format!("({omitted} more {sessions}, counted in the total; --limit shows more)"),
+        ));
+    }
+    let active_ms = rows.items.iter().map(|row| row.active_ms).sum::<u64>();
+    let note = if active_ms > totals.active_ms {
+        "sessions can be active at the same time, so their time can add up to more than the total"
+    } else if rows.is_complete && active_ms < totals.active_ms {
+        "the total also has the time of a session that was at work without a message in this selection, such as one from \
+         before"
+    } else {
+        return;
+    };
+    blocks.push(Block::Line(Tone::Plain, note.to_owned()));
 }
 
 fn group_columns(by: &str) -> &'static [&'static str] {
@@ -384,15 +517,17 @@ mod tests {
     }
 
     fn table(report: &Report) -> Table {
-        let table = blocks(report, None, None).into_iter().find_map(|block| match block {
-            Block::Table(table) => Some(table),
-            Block::Line(..) => None,
-        });
+        let table = blocks(report, None, None, &TimeZone::UTC)
+            .into_iter()
+            .find_map(|block| match block {
+                Block::Table(table) => Some(table),
+                Block::Line(..) => None,
+            });
         table.unwrap()
     }
 
     fn lines(report: &Report) -> Vec<String> {
-        let blocks = blocks(report, None, None).into_iter();
+        let blocks = blocks(report, None, None, &TimeZone::UTC).into_iter();
         blocks
             .filter_map(|block| match block {
                 Block::Line(_, line) => Some(line),
@@ -531,6 +666,70 @@ mod tests {
         ] {
             assert_eq!(left_out(&report), expected);
         }
+    }
+
+    fn of_sessions(rows: &[Totals], title: &str, total: Totals, count: u64) -> Report {
+        let row = |&Totals { usage, active_ms, .. }: &Totals| lustrum_model::SessionRow {
+            session: lustrum_model::SessionKey {
+                agent_type: "made-up".to_owned(),
+                id: "one".to_owned(),
+            },
+            title: Some(title.to_owned()),
+            project: None,
+            started_at: None,
+            branches: Vec::new(),
+            active_ms,
+            usage,
+            tool_calls: 0,
+            failed_tool_calls: 0,
+            subagents: 1_200,
+        };
+        let page = lustrum_model::SessionPage {
+            period: None,
+            total: count,
+            totals: Some(total),
+            rows: rows.iter().map(row).collect(),
+        };
+        Report::of_sessions(By::Session.name(), total, page, chosen(), false)
+    }
+
+    #[test]
+    fn a_session_has_its_long_title_and_what_is_not_known_of_it_in_one_row() {
+        let one = totals(1, 1000, 0);
+        let cells = |has_unpriced: bool| {
+            let total = totals(1, 1000, if has_unpriced { 300 } else { 0 });
+            let table = table(&of_sessions(&[one], &"p".repeat(101), total, 1));
+            assert!(table.rows.iter().all(|row| row.len() == table.columns.len()));
+            assert_eq!(table.columns.contains(&Column::number("unpriced")), has_unpriced);
+            let row = table.rows.into_iter().next().unwrap();
+            row.into_iter().map(|(_, cell)| cell).collect::<Vec<_>>()
+        };
+
+        let title = format!("{}...", "p".repeat(100));
+        let known = ["one", "an unknown time", "<$0.01", "0", "-"];
+        let last = ["1,200", "1.00s", "(none)", &title];
+        assert_eq!(cells(false), [&known[..], &last].concat());
+        assert_eq!(cells(true), [&known[..], &["0"], &last].concat());
+    }
+
+    #[test]
+    fn sessions_that_are_left_out_or_overlap_are_said() {
+        let one = totals(1, 1000, 0);
+        let said = |total, count| {
+            let mut lines = lines(&of_sessions(&[one, one], "pears", total, count));
+            lines.split_off(1)
+        };
+        let left_out = |what: &str| format!("({what}, counted in the total; --limit shows more)");
+        let from_before = "the total also has the time of a session that was at work without a message in this selection, \
+                           such as one from before";
+        let overlap = "sessions can be active at the same time, so their time can add up to more than the total";
+
+        assert!(said(totals(2, 2000, 0), 2).is_empty());
+        assert_eq!(said(totals(2, 1999, 0), 2), [overlap]);
+        assert_eq!(said(totals(2, 2001, 0), 2), [from_before]);
+        assert_eq!(said(totals(3, 2001, 0), 3), [left_out("1 more session")]);
+        assert_eq!(said(totals(3, 2000, 0), 3), [left_out("1 more session")]);
+        assert_eq!(said(totals(1_202, 2000, 0), 1_202), [left_out("1,200 more sessions")]);
     }
 
     #[test]
