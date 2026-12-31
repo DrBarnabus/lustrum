@@ -31,6 +31,7 @@ sha2.workspace = true
 tempfile.workspace = true
 
 [build-dependencies]
+lustrum-properties.workspace = true
 lustrum-version.workspace = true
 
 [dev-dependencies]

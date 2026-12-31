@@ -33,8 +33,9 @@ enum VersionError {
     NoRelease,
 }
 
-/// Makes `CARGO_PKG_VERSION` the version of the checkout, but only for the package whose build script calls this.
-pub fn set_package_version(checkout: impl AsRef<Path>) {
+/// Makes `CARGO_PKG_VERSION` the version of the checkout, but only for the package whose build script calls this. Without a
+/// version, it has told Cargo why.
+pub fn set_package_version(checkout: impl AsRef<Path>) -> Option<Version> {
     println!("cargo::rerun-if-env-changed={OVERRIDE}");
     let given = env::var_os(OVERRIDE).map(|given| given.to_string_lossy().into_owned());
     match find(checkout.as_ref(), given.as_deref()) {
@@ -43,8 +44,12 @@ pub fn set_package_version(checkout: impl AsRef<Path>) {
             for path in found.watched {
                 println!("cargo::rerun-if-changed={}", path.display());
             }
+            Some(found.version)
         }
-        Err(error) => println!("cargo::error={error}"),
+        Err(error) => {
+            println!("cargo::error={error}");
+            None
+        }
     }
 }
 

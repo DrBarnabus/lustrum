@@ -59,7 +59,7 @@ Keep `README.md` true to what the project does today. A change that alters what 
 
 ## Versions
 
-Every build works out its version from Git: the tag of the last release, the commits since then, and their number, as in `0.1.1-preview.9+b5bcc5f`. Never edit a version. The one in `Cargo.toml` stays at 0.0.0, and a build script replaces it. A crate that uses `CARGO_PKG_VERSION` or clap's `version` needs that build script too, or it says 0.0.0: copy `build.rs` from `lustrum-cli`, with its build dependency.
+Every build works out its version from Git: the tag of the last release, the commits since then, and their number, as in `0.1.1-preview.9+b5bcc5f`. Never edit a version. The one in `Cargo.toml` stays at 0.0.0, and a build script replaces it. A crate that uses `CARGO_PKG_VERSION` or clap's `version` needs that build script too, or it says 0.0.0: copy `build.rs` from `lustrum-protocol`, with its build dependency.
 
 The largest change since the last release decides what the next one is called:
 

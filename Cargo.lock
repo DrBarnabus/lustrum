@@ -4785,6 +4785,7 @@ dependencies = [
  "lustrum-format",
  "lustrum-model",
  "lustrum-programs",
+ "lustrum-properties",
  "lustrum-protocol",
  "lustrum-query",
  "lustrum-store",
@@ -4818,6 +4819,7 @@ dependencies = [
  "lustrum-guide",
  "lustrum-model",
  "lustrum-programs",
+ "lustrum-properties",
  "lustrum-protocol",
  "lustrum-store",
  "lustrum-version",
@@ -4872,6 +4874,7 @@ dependencies = [
  "lustrum-model",
  "lustrum-prices",
  "lustrum-programs",
+ "lustrum-properties",
  "lustrum-protocol",
  "lustrum-query",
  "lustrum-store",
@@ -4989,6 +4992,14 @@ dependencies = [
  "object",
  "tempfile",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "lustrum-properties"
+version = "0.0.0"
+dependencies = [
+ "embed-resource",
+ "semver",
 ]
 
 [[package]]

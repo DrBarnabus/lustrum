@@ -2,7 +2,16 @@
 
 use std::path::Path;
 
+use lustrum_programs::{check_c_runtime, check_properties};
+
+const PROGRAM: &str = env!("CARGO_BIN_EXE_lustrum-app");
+
 #[test]
 fn it_runs_on_a_windows_without_the_c_runtime() {
-    lustrum_programs::check_c_runtime(Path::new(env!("CARGO_BIN_EXE_lustrum-app"))).unwrap();
+    check_c_runtime(Path::new(PROGRAM)).unwrap();
+}
+
+#[test]
+fn its_properties_say_what_it_is_and_its_version() {
+    check_properties(Path::new(PROGRAM), "Lustrum", env!("CARGO_PKG_VERSION")).unwrap();
 }

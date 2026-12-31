@@ -63,6 +63,7 @@ winreg.workspace = true
 plist = { workspace = true, features = ["serde"] }
 
 [build-dependencies]
+lustrum-properties.workspace = true
 lustrum-version.workspace = true
 
 [dev-dependencies]

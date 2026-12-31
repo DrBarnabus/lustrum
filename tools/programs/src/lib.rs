@@ -1,6 +1,9 @@
 //! Looks into the programs that were built for Windows.
 
-#[cfg(all(test, windows))]
+#[cfg(windows)]
+mod properties;
+#[cfg(test)]
+#[cfg(windows)]
 mod tests;
 
 use std::{
@@ -9,6 +12,9 @@ use std::{
 };
 
 use object::{Object, read::pe::PeFile64};
+
+#[cfg(windows)]
+pub use properties::check_properties;
 
 const C_RUNTIME_PREFIXES: [&str; 8] = [
     "api-ms-win-crt-",
@@ -29,6 +35,12 @@ pub enum ProgramError {
     Format { program: PathBuf, source: object::Error },
     #[error("{} needs a C runtime that Windows may lack: {}", .program.display(), .libraries.join(", "))]
     CRuntime { program: PathBuf, libraries: Vec<String> },
+    #[error("{} has the properties {found:?} instead of {expected:?}", .program.display())]
+    Properties {
+        program: PathBuf,
+        found: Vec<String>,
+        expected: Vec<String>,
+    },
 }
 
 /// Fails if Windows would have to find a C runtime for the program, at its start or later.

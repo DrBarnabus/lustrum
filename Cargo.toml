@@ -40,6 +40,7 @@ lustrum-guide = { path = "crates/lustrum-guide" }
 lustrum-model = { path = "crates/lustrum-model" }
 lustrum-prices = { path = "crates/lustrum-prices" }
 lustrum-programs = { path = "tools/programs" }
+lustrum-properties = { path = "tools/properties" }
 lustrum-protocol = { path = "crates/lustrum-protocol" }
 lustrum-query = { path = "crates/lustrum-query" }
 lustrum-store = { path = "crates/lustrum-store" }
