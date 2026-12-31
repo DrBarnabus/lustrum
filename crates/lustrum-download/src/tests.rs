@@ -65,13 +65,9 @@ fn get_from(address: &str, largest_bytes: u64) -> Result<Vec<u8>, DownloadError>
     get(&format!("http://{address}/list.json"), local().build(), largest_bytes)
 }
 
-#[test]
-fn a_request_says_nothing_about_the_user_or_the_machine() {
-    let (address, requests) = serve(answer("200 OK", "", b"{}"));
-
-    assert_eq!(get_from(&address, 100).unwrap(), b"{}");
-
-    let request = requests.recv().unwrap().to_lowercase();
+#[track_caller]
+fn assert_says_nothing_about_the_user_or_the_machine(request: &str, address: &str) {
+    let request = request.to_lowercase();
     let mut lines: Vec<_> = request.trim_end().lines().collect();
     lines[1..].sort_unstable();
     let host = format!("host: {address}");
@@ -85,6 +81,35 @@ fn a_request_says_nothing_about_the_user_or_the_machine() {
             "user-agent: lustrum",
         ]
     );
+}
+
+#[test]
+fn a_request_says_nothing_about_the_user_or_the_machine() {
+    let (address, requests) = serve(answer("200 OK", "", b"{}"));
+
+    assert_eq!(get_from(&address, 100).unwrap(), b"{}");
+
+    assert_says_nothing_about_the_user_or_the_machine(&requests.recv().unwrap(), &address);
+}
+
+#[test]
+fn a_redirect_is_followed_and_says_nothing_more() {
+    let (new, asked) = serve(answer("200 OK", "", b"{}"));
+    let to_new = format!("Location: http://{new}/list.json\r\n");
+    let (old, _requests) = serve(answer("301 Moved Permanently", &to_new, b"pears"));
+
+    assert_eq!(get_from(&old, 100).unwrap(), b"{}");
+
+    assert_says_nothing_about_the_user_or_the_machine(&asked.recv().unwrap(), &new);
+}
+
+#[test]
+fn redirects_that_never_end_are_an_error() {
+    let (address, requests) = serve(answer("302 Found", "Location: /list.json\r\n", b""));
+
+    assert_eq!(get_from(&address, 100), Err(DownloadError::InvalidAnswer));
+
+    assert!(requests.try_iter().count() < 20);
 }
 
 #[test]
