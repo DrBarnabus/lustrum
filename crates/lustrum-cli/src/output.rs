@@ -116,6 +116,7 @@ impl Column {
 #[derive(Debug, Serialize)]
 pub struct List<T> {
     pub total: u64,
+    pub is_complete: bool,
     pub items: Vec<T>,
     /// Whether a higher limit would show more of them.
     #[serde(skip)]
@@ -126,8 +127,14 @@ impl<T> List<T> {
     /// One that has nothing left out but what a limit did.
     pub fn new(total: u64, items: Vec<T>) -> Self {
         let is_cut_by_limit = total > items.len() as u64;
+        Self::with_limit(total, items, is_cut_by_limit)
+    }
+
+    /// One that the service may have cut before the limit did.
+    pub fn with_limit(total: u64, items: Vec<T>, is_cut_by_limit: bool) -> Self {
         Self {
             total,
+            is_complete: items.len() as u64 >= total,
             items,
             is_cut_by_limit,
         }

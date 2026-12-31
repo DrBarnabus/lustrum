@@ -527,8 +527,8 @@ fn updated(installation: &Installation, arguments: &[&str]) -> String {
 pub fn an_update_says_which_models_have_new_prices() {
     let new = "new prices for 1 model: claude-alder-9. `lustrum prices list` shows them\n";
     let json = "{\"schema_version\":1,\"price_update\":{\"has_new_prices\":true,\
-                \"updated_models\":{\"total\":1,\"items\":[\"claude-alder-9\"]},\
-                \"skipped_models\":{\"total\":0,\"items\":[]},\"checked_at\":\"2030-01-01T00:00:00Z\"}}\n";
+                \"updated_models\":{\"total\":1,\"is_complete\":true,\"items\":[\"claude-alder-9\"]},\
+                \"skipped_models\":{\"total\":0,\"is_complete\":true,\"items\":[]},\"checked_at\":\"2030-01-01T00:00:00Z\"}}\n";
     for (arguments, printed) in [
         (["prices", "update"].as_slice(), new),
         (&["prices", "update", "--json"], json),

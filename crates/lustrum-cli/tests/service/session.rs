@@ -200,10 +200,10 @@ pub fn a_session_as_json_has_these_fields() {
                 r#""tool_calls":4,"failed_tool_calls":1,"denied_tool_calls":0,"#,
                 r#""slowest_tool_calls":[{"id":"toolu_1","tool":"Bash","descriptor":"cargo build","subagent":null,"started_at":"2026-03-02T10:00:02.25Z","outcome":"succeeded","elapsed_ms":198000,"may_include_waiting":false,"result_bytes":120000},{"id":"toolu_3","tool":"Read","descriptor":"/srv/orchard/pears.rs","subagent":null,"started_at":"2026-03-02T10:13:22.25Z","outcome":"failed","elapsed_ms":2000,"may_include_waiting":true,"result_bytes":25}],"#,
                 r#""largest_tool_calls":[{"id":"toolu_1","tool":"Bash","descriptor":"cargo build","subagent":null,"started_at":"2026-03-02T10:00:02.25Z","outcome":"succeeded","elapsed_ms":198000,"may_include_waiting":false,"result_bytes":120000},{"id":"toolu_2","tool":"AskUserQuestion","descriptor":null,"subagent":null,"started_at":"2026-03-02T10:03:21.25Z","outcome":"succeeded","elapsed_ms":600000,"may_include_waiting":true,"result_bytes":25},{"id":"toolu_3","tool":"Read","descriptor":"/srv/orchard/pears.rs","subagent":null,"started_at":"2026-03-02T10:13:22.25Z","outcome":"failed","elapsed_ms":2000,"may_include_waiting":true,"result_bytes":25},{"id":"toolu_spawn","tool":"Agent","descriptor":"general-purpose","subagent":null,"started_at":"2026-03-02T10:13:44.25Z","outcome":"succeeded","elapsed_ms":2000,"may_include_waiting":true,"result_bytes":25}],"#,
-                r#""threads":{"total":2,"items":["#,
+                r#""threads":{"total":2,"is_complete":true,"items":["#,
                 r#"{"subagent":null,"model":"claude-alder-9","cost_usd":0.783,"unpriced_tokens":0,"total_tokens":257000,"input_tokens":204000,"output_tokens":9000,"thinking_tokens":0,"cache_read_tokens":40000,"cache_write_5m_tokens":0,"cache_write_1h_tokens":4000,"cache_hit_rate":0.16129032258064516,"context_tokens":12000,"active_ms":226000},"#,
                 r#"{"subagent":{"type":"general-purpose","id":"a0b1c2d3e4f5a6b7c"},"model":"claude-larch-9","cost_usd":0.042,"unpriced_tokens":300,"total_tokens":14300,"input_tokens":1100,"output_tokens":2200,"thinking_tokens":0,"cache_read_tokens":10000,"cache_write_5m_tokens":0,"cache_write_1h_tokens":1000,"cache_hit_rate":0.8264462809917356,"context_tokens":100,"active_ms":30000}]},"#,
-                r#""omitted_unpriced_tokens":0,"findings":{"total":4,"items":["#,
+                r#""omitted_unpriced_tokens":0,"findings":{"total":4,"is_complete":true,"items":["#,
                 r#"{"rule":"low-cache-hit","thread":{"subagent":null},"first_at":"2026-03-02T10:13:25.25Z","last_at":"2026-03-02T10:13:25.25Z","evidence":{"messages":1,"cache_read_tokens":0,"uncached_tokens":200000,"after_5m_lifetime":0,"after_1h_lifetime":0},"max_avoidable_cost_usd":0.54,"involved":[{"subagent":null,"id":"msg_4","occurred_at":"2026-03-02T10:13:25.25Z"}]},"#,
                 r#"{"rule":"context-pressure","thread":null,"first_at":"2026-03-02T10:13:30.25Z","last_at":"2026-03-02T10:13:40.25Z","evidence":{"compactions":2,"in_subagents":0,"largest_tokens_before":160000},"max_avoidable_cost_usd":null,"involved":[{"subagent":null,"id":"00000000-0000-4000-8000-000000000810","occurred_at":"2026-03-02T10:13:30.25Z"},{"subagent":null,"id":"00000000-0000-4000-8000-000000000820","occurred_at":"2026-03-02T10:13:40.25Z"}]},"#,
                 r#"{"rule":"oversized-result","thread":{"subagent":null},"first_at":"2026-03-02T10:00:02.25Z","last_at":"2026-03-02T10:00:02.25Z","evidence":{"tool":"Bash","results":1,"largest_bytes":120000,"total_bytes":120000},"max_avoidable_cost_usd":null,"involved":[{"subagent":null,"id":"toolu_1","occurred_at":"2026-03-02T10:00:02.25Z"}]},"#,
@@ -346,6 +346,8 @@ pub fn a_limit_cuts_the_subagents_and_the_findings_of_a_session() {
     assert!(text.contains("\n(3 more; --limit shows more)\nrules:\n"), "{text}");
 
     let json = json_session(&installation, &["--limit", "1"]);
+    assert_eq!(*at(&json, "/threads/is_complete"), false);
+    assert_eq!(*at(&json, "/findings/is_complete"), false);
     assert_eq!(*at(&json, "/threads/total"), 2);
     assert_eq!(at(&json, "/threads/items").as_array().unwrap().len(), 1);
     assert_eq!(*at(&json, "/threads/items/0/subagent"), Value::Null);

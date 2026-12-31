@@ -310,7 +310,7 @@ pub fn a_report_as_json_has_these_fields() {
             concat!(
                 r#"{{"schema_version":1,"report":{{"by":"model","period":{{"first":"2026-03-01","last":"2026-03-05"}},"#,
                 r#""time_zone":"UTC","filter":{{"projects":[],"branches":[],"worktrees":[],"models":[],"sources":[]}},"#,
-                r#""is_importing":false,"cost_basis":"api_equivalent","totals":{{{}}},"rows":{{"total":2,"items":["#,
+                r#""is_importing":false,"cost_basis":"api_equivalent","totals":{{{}}},"rows":{{"total":2,"is_complete":true,"items":["#,
                 r#"{{"model":"claude-alder-9",{}}},{{"model":"claude-larch-9",{}}}]}},"omitted_unpriced_tokens":0}}}}"#,
                 "\n"
             ),
@@ -483,7 +483,10 @@ pub fn a_report_of_nothing_says_that_nothing_matched() {
         }
     }
     let json = json_report(&installation, &["--by", "model", "--model", "claude-fir-1"]);
-    assert_eq!(*at(&json, "/rows"), json!({ "total": 0, "items": [] }));
+    assert_eq!(
+        *at(&json, "/rows"),
+        json!({ "total": 0, "is_complete": true, "items": [] })
+    );
     assert_eq!(*at(&json, "/totals/total_tokens"), 0);
 
     let before = success_of(&run(
@@ -511,6 +514,7 @@ pub fn a_limit_by_day_keeps_the_latest_days() {
 
     let json = json_report(&installation, &["--by", "project", "--limit", "1"]);
     assert_eq!(*at(&json, "/rows/total"), 3);
+    assert_eq!(*at(&json, "/rows/is_complete"), false);
     assert_eq!(costs(&json, "/project/name"), [(json!("orchard"), json!(0.21))]);
     assert_eq!(*at(&json, "/totals/sessions"), 3);
 }

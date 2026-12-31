@@ -46,6 +46,7 @@ pub fn thread_name(subagent: Option<&Subagent>) -> String {
 #[derive(Debug, Serialize)]
 pub struct Findings {
     pub total: u64,
+    pub is_complete: bool,
     pub items: Vec<Finding>,
     pub rules: Vec<Described>,
     #[serde(skip)]
@@ -155,6 +156,7 @@ impl Findings {
         rules.dedup();
         Self {
             total,
+            is_complete: shown.len() as u64 >= total,
             is_cut_by_limit,
             items: shown
                 .into_iter()
@@ -861,6 +863,10 @@ mod tests {
 
         assert!(shown(1).contains(&"(119 more; --limit shows up to 100)".to_owned()));
         assert!(shown(2).contains(&"(118 more; the service lists at most 100)".to_owned()));
+        for limit in [100, 200] {
+            let findings = Findings::new(found(150, vec![pressure(2); 100]), limit, |_, _| None);
+            assert_eq!((findings.total, findings.is_complete), (150, false), "{limit}");
+        }
     }
 
     #[test]

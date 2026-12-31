@@ -6,7 +6,7 @@ Use it when you are asked about usage, cost or efficiency. Don't check yourself 
 
 ## Your session
 
-`lustrum session` answers in one call what your own session has cost: tokens, context size, tool calls with the slowest and the largest, each subagent, and findings. In a subagent, it means the parent's whole session. `lustrum session ID` asks about another.
+`lustrum session` answers in one call what your own session has cost: tokens, context size, tool calls with the 5 slowest and the 5 largest at most, each subagent, and findings. In a subagent, it means the parent's whole session. `lustrum session ID` asks about another.
 
 Findings come from fixed rules, which the output describes. A cost on one is the most that could have been saved, so say "at most".
 
@@ -16,7 +16,7 @@ A cache is kept for 5 minutes or an hour after its last use, depending on how it
 
 ## Commands
 
-A background service answers them, and they start it if needed. Piped output is compact. Add `--json` only to parse it. Lists show 10 rows, and `--limit` changes that. `--help` after a command explains its options.
+A background service answers them, and they start it if needed. Piped output is compact. Add `--json` only to parse it: there, a list's `is_complete` is `false` if `items` has fewer than `total`. Lists show 10 rows, and `--limit` changes that. `--help` after a command explains its options.
 
 Exit codes: 0 success, even if nothing matched; 1 unexpected failure; 2 invalid arguments; 3 the service couldn't be reached or started, for example over a broken `config.toml`; 4 something you named wasn't found. The error's text says what to do.
 

@@ -275,7 +275,7 @@ An option other than the dates can be given more than once, and any of its value
 
 ## Output and exit codes
 
-`status`, `reindex`, `session`, `findings`, `report`, `prices`, `skill install` and `skill uninstall` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
+`status`, `reindex`, `session`, `findings`, `report`, `prices`, `skill install` and `skill uninstall` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. A list with a `total` has its `items` and `is_complete`, which is `false` if not all of them are in `items`. `slowest_tool_calls` and `largest_tool_calls` have no `total`, and at most 5 calls each. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
 
 Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes. `status` gets at most 100 entries of a list from the service, but its list of sources is always complete.
 

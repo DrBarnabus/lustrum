@@ -214,11 +214,9 @@ impl Status {
 }
 
 fn first_of<T, U>(list: model::FirstOf<T>, limit: usize, convert: impl FnMut(T) -> U) -> List<U> {
-    List {
-        total: list.total,
-        is_cut_by_limit: list.first.len() > limit,
-        items: list.first.into_iter().take(limit).map(convert).collect(),
-    }
+    let is_cut_by_limit = list.first.len() > limit;
+    let items = list.first.into_iter().take(limit).map(convert).collect();
+    List::with_limit(list.total, items, is_cut_by_limit)
 }
 
 fn configuration_of(configuration: model::ConfigurationStatus, limit: usize) -> Configuration {
@@ -305,15 +303,14 @@ fn source_of(source: model::SourceStatus, limit: usize) -> Source {
             error: unreadable_error_of(error),
         }),
         unrecognised_files: first_of(unrecognised_files, limit, |path| path),
-        malformed_lines: List {
-            total: malformed_lines.len() as u64,
-            is_cut_by_limit: malformed_lines.len() > limit,
-            items: malformed_lines
+        malformed_lines: List::new(
+            malformed_lines.len() as u64,
+            malformed_lines
                 .into_iter()
                 .take(limit)
                 .map(|model::MalformedLines { error, lines, files }| MalformedLines { error, lines, files })
                 .collect(),
-        },
+        ),
         unknown_types: first_of(unknown_types, limit, |model::UnknownType { of, name, times, files }| {
             UnknownType { of, name, times, files }
         }),
