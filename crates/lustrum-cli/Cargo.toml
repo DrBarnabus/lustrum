@@ -42,6 +42,7 @@ portable-pty.workspace = true
 proptest = { workspace = true, features = ["std"] }
 
 [target.'cfg(windows)'.dev-dependencies]
+lustrum-programs.workspace = true
 winreg.workspace = true
 
 [lints]

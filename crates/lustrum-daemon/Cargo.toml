@@ -80,6 +80,7 @@ sysinfo = { workspace = true, features = ["system"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 interprocess.workspace = true
+lustrum-programs.workspace = true
 widestring.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",

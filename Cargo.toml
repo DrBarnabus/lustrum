@@ -39,6 +39,7 @@ lustrum-format = { path = "crates/lustrum-format" }
 lustrum-guide = { path = "crates/lustrum-guide" }
 lustrum-model = { path = "crates/lustrum-model" }
 lustrum-prices = { path = "crates/lustrum-prices" }
+lustrum-programs = { path = "tools/programs" }
 lustrum-protocol = { path = "crates/lustrum-protocol" }
 lustrum-query = { path = "crates/lustrum-query" }
 lustrum-store = { path = "crates/lustrum-store" }
@@ -47,6 +48,7 @@ lustrum-version = { path = "tools/version" }
 memchr = { version = "2.8.4", default-features = false }
 next_version = "0.3.6"
 notify = { version = "9.0.1", default-features = false }
+object = { version = "0.40.0", default-features = false }
 plist = { version = "1.11.0", default-features = false }
 portable-pty = { version = "0.9.0", default-features = false }
 proptest = { version = "1.12.0", default-features = false }

@@ -4784,6 +4784,7 @@ dependencies = [
  "lustrum-daemon",
  "lustrum-format",
  "lustrum-model",
+ "lustrum-programs",
  "lustrum-protocol",
  "lustrum-query",
  "lustrum-store",
@@ -4816,6 +4817,7 @@ dependencies = [
  "lustrum-format",
  "lustrum-guide",
  "lustrum-model",
+ "lustrum-programs",
  "lustrum-protocol",
  "lustrum-store",
  "lustrum-version",
@@ -4869,6 +4871,7 @@ dependencies = [
  "lustrum-guide",
  "lustrum-model",
  "lustrum-prices",
+ "lustrum-programs",
  "lustrum-protocol",
  "lustrum-query",
  "lustrum-store",
@@ -4976,6 +4979,16 @@ dependencies = [
  "thiserror 2.0.24",
  "toml 1.2.3+spec-1.1.0",
  "ureq",
+]
+
+[[package]]
+name = "lustrum-programs"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "object",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

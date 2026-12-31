@@ -1,0 +1,22 @@
+[package]
+name = "lustrum-programs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "check-programs"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+object = { workspace = true, features = ["pe", "read_core", "std"] }
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
