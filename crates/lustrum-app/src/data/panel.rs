@@ -53,6 +53,7 @@ pub struct Panel<Q: Question> {
     trouble: Option<Trouble>,
     pause: Pause,
     waiting: Waiting,
+    is_held: bool,
     _asking_again: Task<()>,
     _subscriptions: [Subscription; 3],
 }
@@ -135,6 +136,7 @@ impl<Q: Question> Panel<Q> {
             trouble: None,
             pause: Pause::default(),
             waiting: Waiting::No,
+            is_held: false,
             _asking_again: Task::ready(()),
             _subscriptions: subscriptions,
         };
@@ -145,6 +147,15 @@ impl<Q: Question> Panel<Q> {
     /// Asks something else from now on, such as for another order of the same rows.
     pub fn change_question(&mut self, question: impl Fn(&Filter) -> Q + 'static, cx: &mut Context<Self>) {
         self.question = Box::new(question);
+        self.is_held = false;
+        self.look(cx);
+    }
+
+    /// Asks nothing more until [`change_question`](Self::change_question), for a question that is only known once
+    /// something else has been answered. Until then, what is there counts as the value of an older question.
+    pub fn hold(&mut self, cx: &mut Context<Self>) {
+        self.is_held = true;
+        self.attempt = Attempt::None;
         self.look(cx);
     }
 
@@ -241,7 +252,13 @@ impl<Q: Question> Panel<Q> {
                 .is_none_or(|answer| answer.is_outdated || Some(&*answer.question) != self.wanted.as_ref())
     }
 
-    fn look(&mut self, cx: &mut Context<Self>) {
+    /// Asks if there is a reason to, such as a changed filter, which a panel otherwise hears of by itself.
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        let is_shown = self.shown.read(cx).shows(self.place, cx);
+        if self.is_held {
+            self.wait(is_shown, cx);
+            return;
+        }
         let Some(wanted) = self.filter.read(cx).filter().map(&self.question) else {
             return;
         };
@@ -255,7 +272,6 @@ impl<Q: Question> Panel<Q> {
             self.pause = Pause::default();
             cx.notify();
         }
-        let is_shown = self.shown.read(cx).shows(self.place, cx);
         if is_shown && self.needs_answer() && matches!(self.attempt, Attempt::None) {
             let now = cx.background_executor().now();
             match self.rests_until.filter(|until| *until > now) {
@@ -383,7 +399,8 @@ impl<Q: Question> Panel<Q> {
     /// An answer that is only outdated is as good as it was a moment ago, so nothing is said of waiting for a newer one.
     fn wait(&mut self, is_shown: bool, cx: &mut Context<Self>) {
         let answered = self.answer.as_ref().map(|answer| &*answer.question);
-        if !is_shown || answered.is_some() && answered == self.wanted.as_ref() {
+        let is_answered = !self.is_held && answered.is_some() && answered == self.wanted.as_ref();
+        if !is_shown || is_answered {
             self.waiting = Waiting::No;
         } else if matches!(self.waiting, Waiting::No) {
             let moment = cx.background_executor().timer(MOMENT);

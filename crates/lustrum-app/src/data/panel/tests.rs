@@ -713,6 +713,25 @@ fn a_page_can_ask_something_else(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_held_panel_asks_nothing_before_it_has_its_next_question(cx: &mut TestAppContext) {
+    let shows = Shows::answered(cx);
+    shows.panel.update(&mut cx.to_async(), Panel::hold);
+
+    shows.choose(7);
+    shows.tell(1);
+    shows.pass(1000);
+    assert!(shows.is_asked_nothing());
+    assert_eq!(shows.content(), "1, dimmed");
+
+    shows
+        .panel
+        .update(&mut cx.to_async(), |panel, cx| panel.change_question(by_day, cx));
+    shows.answer(2, 1);
+    assert_eq!(shows.content(), "2");
+    assert!(shows.is_asked_nothing());
+}
+
+#[gpui_kit::test]
 fn names_are_only_asked_for_again_when_told(cx: &mut TestAppContext) {
     let shows = Shows::answered(cx);
     let names = cx.update(|cx| shows.data.panel(Place::Everywhere, |_| AskProjects, cx));

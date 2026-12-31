@@ -52,11 +52,8 @@ impl<'a> App<'a> {
     }
 
     fn narrow(&self, slice: &Slice) -> bool {
-        let is_taken = self
-            .filter
-            .update(&mut self.cx.to_async(), |filter, cx| filter.narrow(slice, cx));
-        self.cx.run_until_parked();
-        is_taken
+        let narrowed = self.filter.read_with(self.cx, |filter, _| filter.narrowed(slice));
+        narrowed.is_some_and(|narrowed| self.change(|chosen| *chosen = narrowed))
     }
 
     fn chosen(&self) -> Chosen {

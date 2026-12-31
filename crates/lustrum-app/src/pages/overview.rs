@@ -216,11 +216,9 @@ impl Numbers {
 
     /// To the sessions behind a part of a chart, which can still be that of an older filter. The one of now holds as well.
     fn follow(&self, Clicked(slice): &Clicked, cx: &mut Context<Self>) {
-        if self.data.filter.update(cx, |filter, cx| filter.narrow(slice, cx)) {
-            self.data
-                .navigation
-                .update(cx, |navigation, cx| navigation.open_page(Page::Sessions, cx));
-        }
+        self.data
+            .navigation
+            .update(cx, |navigation, cx| navigation.open_sessions_of(slice, None, cx));
     }
 
     fn content(&mut self, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -325,9 +323,9 @@ impl Numbers {
 
     fn tables(&self, breakdowns: &[Breakdown; 3], width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let columns = if width >= LEAST_WIDTH_FOR_THREE_TABLES { 3 } else { 2 };
-        let filter = self.data.filter.clone();
+        let navigation = self.data.navigation.clone();
         let narrow: OnClick = Rc::new(move |slice, cx| {
-            filter.update(cx, |filter, cx| filter.narrow(slice, cx));
+            navigation.update(cx, |navigation, cx| navigation.narrow(slice, cx));
         });
         let tables = breakdowns
             .iter()

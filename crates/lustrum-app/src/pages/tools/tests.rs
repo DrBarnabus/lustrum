@@ -15,7 +15,7 @@ use lustrum_protocol::{Answer, Request, RequestError};
 
 use super::WIDTH_OF_TABLE;
 use crate::{
-    data::{Dates, stand_in::as_of},
+    data::{Dates, Slice, stand_in::as_of},
     navigation::{Page, ToolColumn, ToolsOpening},
     test_app::App,
     timeline::{Selection, made_up},
@@ -1665,4 +1665,148 @@ async fn what_opens_and_folds_a_list_isnt_a_row_that_is_read(cx: &mut TestAppCon
     renew(&mut app, &more, 2);
     assert_eq!(rows_of(&mut app, "descriptors").len(), 13);
     assert_eq!(title(&mut app), top);
+}
+
+#[gpui_kit::test]
+async fn a_day_and_an_order_together_ask_for_no_tool_before_the_table_says_which_is_first(cx: &mut TestAppContext) {
+    let mut app = open(&Made::default(), cx).await;
+    let mut of_the_day = Made::default();
+    of_the_day.tools[1].totals = totals(1, 9, 0, 0, 30);
+    let day = "2026-12-22".parse().unwrap();
+    let opening = ToolsOpening::SortedBy {
+        column: ToolColumn::FailureRate,
+        direction: Direction::Descending,
+    };
+    app.press_with_main_modifier("5");
+    app.service.take(|_| true);
+
+    let slice = Slice {
+        dates: Some(Period { first: day, last: day }),
+        ..Slice::default()
+    };
+    app.navigation().update(&mut app.cx, |navigation, cx| {
+        navigation.open_tools_of(&slice, opening, cx);
+    });
+    app.draw();
+    let asked = app.service.take(|_| true);
+    assert_eq!(asked.len(), 1);
+    assert!(is_report(&asked[0].request), "{:?}", asked[0].request);
+
+    for asked in asked {
+        asked.answer(Answer::Report(Report::Tools(of_the_day.report())), as_of(0));
+    }
+    app.draw();
+    let asked = serve(&mut app, &of_the_day);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].name, "Read");
+}
+
+fn by_failure_rate() -> ToolsOpening {
+    ToolsOpening::SortedBy {
+        column: ToolColumn::FailureRate,
+        direction: Direction::Descending,
+    }
+}
+
+/// With another tool that failed most than the one that was called most.
+fn with_failures_of_read() -> Made {
+    let mut made = Made::default();
+    made.tools[1].totals = totals(1, 9, 0, 0, 30);
+    made
+}
+
+/// Leaves the page waiting for the table of a day, whose first tool is to be chosen.
+async fn open_and_wait_for_the_first_tool(made: &Made, cx: &mut TestAppContext) -> App {
+    let mut app = open(made, cx).await;
+    let day = "2026-12-22".parse().unwrap();
+    choose_dates(&mut app, Dates::Between { first: day, last: day });
+    open_with(&mut app, by_failure_rate());
+    app.service.take(|request| matches!(request, Request::Tool(_)));
+    app
+}
+
+#[gpui_kit::test]
+async fn an_order_chooses_its_first_tool_also_if_the_filter_before_comes_back(cx: &mut TestAppContext) {
+    let made = with_failures_of_read();
+    let mut app = open_and_wait_for_the_first_tool(&made, cx).await;
+    assert_eq!(selected(&mut app), ["Bash"]);
+
+    choose_dates(&mut app, Dates::LastDays(30));
+
+    let asked = serve(&mut app, &made);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (asked[0].name.as_str(), asked[0].filter.dates),
+        ("Read", {
+            let Period { first, last } = a_month();
+            DateRange {
+                first: Some(first),
+                last: Some(last),
+            }
+        })
+    );
+    assert_eq!(selected(&mut app), ["Read"]);
+}
+
+#[gpui_kit::test]
+async fn while_the_first_tool_is_awaited_nothing_asks_for_the_one_before(cx: &mut TestAppContext) {
+    let made = with_failures_of_read();
+    let mut app = open_and_wait_for_the_first_tool(&made, cx).await;
+    for name in ["Failed", "Failure rate"] {
+        let place = if name == "Failed" { "which-calls" } else { "descriptors" };
+        let at = app.cx.update(|window, _| {
+            let elements = window.elements();
+            let is_wanted = |element: &&ElementSnapshot| {
+                element.label().is_some_and(|label| label.starts_with(name))
+                    && format!("{:?}", element.path()).contains(&format!("\"{place}\""))
+            };
+            elements.iter().find(is_wanted).expect(name).bounds().center()
+        });
+        app.cx.update(|window, cx| window.drag(at, at, cx));
+        app.draw();
+        let asked = app.service.take(|request| matches!(request, Request::Tool(_)));
+        assert!(asked.is_empty(), "{name}: {:?}", asked[0].request);
+    }
+
+    choose_dates(&mut app, Dates::LastDays(7));
+    let asked = serve(&mut app, &made);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].name, "Read");
+    assert_eq!(
+        (asked[0].calls, asked[0].descriptors_by),
+        (CallList::Failed, DescriptorOrder::FailureRate)
+    );
+}
+
+#[gpui_kit::test]
+async fn escape_leaves_the_first_tool_to_be_chosen_while_it_is_awaited(cx: &mut TestAppContext) {
+    let made = with_failures_of_read();
+    let mut app = open(&made, cx).await;
+    click(&mut app, "cargo test. Calls");
+    serve(&mut app, &made);
+    let day = "2026-12-22".parse().unwrap();
+    app.press_with_main_modifier("5");
+    choose_dates(&mut app, Dates::Between { first: day, last: day });
+    open_with(&mut app, by_failure_rate());
+
+    app.press("escape");
+
+    let asked = serve(&mut app, &made);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (asked[0].name.as_str(), &asked[0].descriptor),
+        ("Read", &DescriptorChoice::Any)
+    );
+}
+
+#[gpui_kit::test]
+async fn a_tool_is_asked_for_that_is_opened_while_the_first_one_is_awaited(cx: &mut TestAppContext) {
+    let made = with_failures_of_read();
+    let mut app = open_and_wait_for_the_first_tool(&made, cx).await;
+
+    open_with(&mut app, ToolsOpening::Tool(tool_called("Glob")));
+
+    let asked = app.service.take(|request| matches!(request, Request::Tool(_)));
+    assert_eq!(asked.len(), 1);
+    assert_eq!(selected(&mut app), ["Glob"]);
 }

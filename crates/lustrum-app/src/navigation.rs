@@ -1,7 +1,11 @@
-use gpui_kit::{Action, App, Context, EventEmitter, KeyBinding, SharedString, actions};
+use gpui_kit::{Action, App, Context, Entity, EventEmitter, KeyBinding, SharedString, actions};
 use lustrum_model::{Direction, Finding, SessionColumn, SessionKey, Tool};
 
-use crate::{timeline::Selection, ui::Icon};
+use crate::{
+    data::{Chosen, SharedFilter, Slice},
+    timeline::Selection,
+    ui::Icon,
+};
 
 actions!(lustrum, [GoBack, GoToAnything, FocusFilter]);
 
@@ -83,8 +87,8 @@ impl Page {
 }
 
 /// What the window shows: a page, or a session that was opened from it.
-#[derive(Debug)]
 pub struct Navigation {
+    filter: Entity<SharedFilter>,
     page: Page,
     session: Option<SessionKey>,
     /// Until the page of the session takes it.
@@ -141,8 +145,9 @@ pub enum ToolColumn {
 impl EventEmitter<ToolsOpening> for Navigation {}
 
 impl Navigation {
-    pub fn new() -> Self {
+    pub fn new(filter: Entity<SharedFilter>) -> Self {
         Self {
+            filter,
             page: Page::Overview,
             session: None,
             opening: None,
@@ -171,6 +176,43 @@ impl Navigation {
         cx.emit(SessionsOrdered { by, direction });
         self.open_page(Page::Sessions, cx);
         self.begins_anew = true;
+    }
+
+    /// The sessions in a slice, in an order if one is given. Does nothing if nothing would be left.
+    pub fn open_sessions_of(&mut self, slice: &Slice, order: Option<SessionsOrdered>, cx: &mut Context<Self>) {
+        let Some(narrowed) = self.narrowed(slice, cx) else {
+            return;
+        };
+        match order {
+            Some(SessionsOrdered { by, direction }) => self.open_sessions_by(by, direction, cx),
+            None => self.open_page(Page::Sessions, cx),
+        }
+        self.choose(narrowed, cx);
+    }
+
+    /// The tools in a slice. Does nothing if nothing would be left.
+    pub fn open_tools_of(&mut self, slice: &Slice, opening: ToolsOpening, cx: &mut Context<Self>) {
+        if let Some(narrowed) = self.narrowed(slice, cx) {
+            self.open_tools(opening, cx);
+            self.choose(narrowed, cx);
+        }
+    }
+
+    fn narrowed(&self, slice: &Slice, cx: &App) -> Option<Chosen> {
+        self.filter.read(cx).narrowed(slice)
+    }
+
+    /// Comes after an order that is chosen with it. A page would ask for the new filter in the old order otherwise.
+    fn choose(&self, narrowed: Chosen, cx: &mut Context<Self>) {
+        self.filter
+            .update(cx, |filter, cx| filter.change(|chosen| *chosen = narrowed, cx));
+    }
+
+    /// The same page with only what is in the slice. Does nothing if nothing would be left.
+    pub fn narrow(&mut self, slice: &Slice, cx: &mut Context<Self>) {
+        if let Some(narrowed) = self.narrowed(slice, cx) {
+            self.choose(narrowed, cx);
+        }
     }
 
     pub fn open_session(&mut self, session: SessionKey, cx: &mut Context<Self>) {
@@ -205,11 +247,5 @@ impl Navigation {
         if self.session.take().is_some() {
             cx.notify();
         }
-    }
-}
-
-impl Default for Navigation {
-    fn default() -> Self {
-        Self::new()
     }
 }

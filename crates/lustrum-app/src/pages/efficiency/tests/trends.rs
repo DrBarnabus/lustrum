@@ -136,8 +136,8 @@ async fn a_day_of_the_cache_hit_rate_leads_to_its_sessions(cx: &mut TestAppConte
     assert_eq!(app.shown_page(), "Sessions");
     assert_eq!(filter_dates(&app), on(20));
     let asked = app.service.take(|request| matches!(request, Request::Sessions(_)));
-    let Some(Request::Sessions(request)) = asked.last().map(|asked| &asked.request) else {
-        panic!("no sessions were asked for");
+    let [Request::Sessions(request)] = &asked.iter().map(|asked| &asked.request).collect::<Vec<_>>()[..] else {
+        panic!("the page asks once, for the day and the order together");
     };
     assert_eq!(
         (request.sort_by, request.direction),
@@ -146,9 +146,42 @@ async fn a_day_of_the_cache_hit_rate_leads_to_its_sessions(cx: &mut TestAppConte
     assert_eq!(request.filter.dates.first, Some(date(2026, 12, 20)));
 }
 
+fn tool_row(name: &str, succeeded: u64, failed: u64) -> ToolRow {
+    ToolRow {
+        tool: Tool {
+            name: name.to_owned(),
+            kind: ToolKind::Other,
+            mcp_server: None,
+        },
+        totals: ToolTotals {
+            calls: succeeded + failed,
+            succeeded,
+            failed,
+            ..ToolTotals::ZERO
+        },
+    }
+}
+
 #[gpui_kit::test]
 async fn a_day_of_failures_leads_to_the_tool_that_failed_most_on_it(cx: &mut TestAppContext) {
     let mut app = open_with(two_days(), cx).await;
+    // A tool that is chosen already is none of the day's.
+    let earlier = ToolReport {
+        period: None,
+        total: ToolTotals::ZERO,
+        rows: vec![tool_row("Fetch", 60, 1)],
+    };
+    app.press_with_main_modifier("4");
+    let asked = app
+        .service
+        .take(|request| matches!(request, Request::Report(_)))
+        .remove(0);
+    asked.answer(Answer::Report(Report::Tools(earlier)), as_of(0));
+    draw(&mut app);
+    app.service.take(|request| matches!(request, Request::Tool(_)));
+    app.press_with_main_modifier("5");
+    draw(&mut app);
+
     // The room of the bars begins after 40 px of labels.
     let chart = bounds(&mut app, FAILURE_RATE);
     let left = chart.left() + px(40.);
@@ -161,28 +194,21 @@ async fn a_day_of_failures_leads_to_the_tool_that_failed_most_on_it(cx: &mut Tes
     draw(&mut app);
     assert_eq!(app.shown_page(), "Tools");
     assert_eq!(filter_dates(&app), on(20));
-    let row = |name: &str, succeeded, failed| ToolRow {
-        tool: Tool {
-            name: name.to_owned(),
-            kind: ToolKind::Other,
-            mcp_server: None,
-        },
-        totals: ToolTotals {
-            calls: succeeded + failed,
-            succeeded,
-            failed,
-            ..ToolTotals::ZERO
-        },
-    };
     let report = ToolReport {
         period: Some(Period {
             first: date(2026, 12, 20),
             last: date(2026, 12, 20),
         }),
         total: ToolTotals::ZERO,
-        rows: vec![row("Fetch", 6, 1), row("Notify", 1, 2)],
+        rows: vec![tool_row("Fetch", 6, 1), tool_row("Notify", 1, 2)],
     };
+    assert!(
+        app.service
+            .take(|request| matches!(request, Request::Tool(_)))
+            .is_empty()
+    );
     let mut asked = app.service.take(|request| matches!(request, Request::Report(_)));
+    assert_eq!(asked.len(), 1);
     let Request::Report(request) = &asked[0].request else {
         unreachable!()
     };

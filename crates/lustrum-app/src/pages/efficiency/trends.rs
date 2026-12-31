@@ -17,7 +17,7 @@ use crate::{
         UnknownTimeZone, compactions_legend,
     },
     data::Slice,
-    navigation::{Opening, ToolColumn, ToolsOpening},
+    navigation::{Opening, SessionsOrdered, ToolColumn, ToolsOpening},
     ui::{ActiveColours, HoverText, TextStyles, said, size},
 };
 
@@ -392,23 +392,23 @@ fn trend(headline: &Headline, legend: Option<AnyElement>, chart: Div, cx: &App) 
 impl EfficiencyPage {
     /// The chart can still be that of an older filter. The one of now holds as well.
     fn open_sessions_of(&self, slice: &Slice, cx: &mut Context<Self>) {
-        if self.data.filter.update(cx, |filter, cx| filter.narrow(slice, cx)) {
-            self.data.navigation.update(cx, |navigation, cx| {
-                navigation.open_sessions_by(SessionColumn::CacheHitRate, Direction::Ascending, cx);
-            });
-        }
+        let order = SessionsOrdered {
+            by: SessionColumn::CacheHitRate,
+            direction: Direction::Ascending,
+        };
+        self.data.navigation.update(cx, |navigation, cx| {
+            navigation.open_sessions_of(slice, Some(order), cx);
+        });
     }
 
     fn open_tools_of(&self, slice: &Slice, cx: &mut Context<Self>) {
-        if self.data.filter.update(cx, |filter, cx| filter.narrow(slice, cx)) {
-            let opening = ToolsOpening::SortedBy {
-                column: ToolColumn::FailureRate,
-                direction: Direction::Descending,
-            };
-            self.data
-                .navigation
-                .update(cx, |navigation, cx| navigation.open_tools(opening, cx));
-        }
+        let opening = ToolsOpening::SortedBy {
+            column: ToolColumn::FailureRate,
+            direction: Direction::Descending,
+        };
+        self.data
+            .navigation
+            .update(cx, |navigation, cx| navigation.open_tools_of(slice, opening, cx));
     }
 
     fn open_compaction(&self, compaction: &InSession, cx: &mut Context<Self>) {

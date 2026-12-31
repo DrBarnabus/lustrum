@@ -170,6 +170,7 @@ impl ToolsPage {
 
     /// `page_focus` has the focus until the chosen tool gets it.
     pub(crate) fn begin_with(&mut self, opening: &ToolsOpening, page_focus: &FocusHandle, cx: &mut Context<Self>) {
+        self.arrival = None;
         let (tool, descriptor) = match opening {
             ToolsOpening::Tool(tool) => (Some(tool), DescriptorChoice::Any),
             ToolsOpening::Descriptor { tool, descriptor } => {
@@ -203,6 +204,11 @@ impl ToolsPage {
                 cx,
             );
         }
+        if let (None, Some(Asking { panel, .. })) = (tool, &self.detail) {
+            panel.update(cx, Panel::hold);
+        }
+        // The filter can have changed with the opening, which the panel hears of only after it.
+        self.report.update(cx, Panel::look);
         let report = self.report.read(cx);
         let outdated = match report.content(cx) {
             Content::Value { value, .. } if report.needs_answer() => Some(value.clone()),
@@ -227,26 +233,29 @@ impl ToolsPage {
         else {
             return;
         };
-        let is_outdated = arrival
-            .outdated
-            .as_ref()
-            .is_some_and(|outdated| Rc::ptr_eq(outdated, value));
+        let is_outdated = self.report.read(cx).needs_answer()
+            && arrival
+                .outdated
+                .as_ref()
+                .is_some_and(|outdated| Rc::ptr_eq(outdated, value));
         let is_of_filter = self.data.filter.read(cx).filter() == Some(&question.filter);
         let Report::Tools(report) = &**value else { return };
         if !is_of_filter || (is_outdated && trouble.is_none()) {
             return;
         }
-        let first = arrival.chooses_first.then(|| {
-            let mut tools: Vec<_> = report.rows.iter().collect();
-            self.order.sort(&mut tools);
-            tools.first().map(|row| Chosen::whole(&row.tool.name))
-        });
-        self.arrival = None;
-        if report.rows.is_empty() {
+        let chooses_first = arrival.chooses_first;
+        let mut tools: Vec<_> = report.rows.iter().collect();
+        self.order.sort(&mut tools);
+        let first = tools.first().map(|row| Chosen::whole(&row.tool.name));
+        if first.is_none() {
             self.revealed_tool = None;
             self.focus_comes_from = None;
         }
-        if let Some(first) = first.flatten() {
+        self.arrival = (chooses_first && first.is_none()).then_some(Arrival {
+            chooses_first,
+            outdated: None,
+        });
+        if let Some(first) = first.filter(|_| chooses_first) {
             self.set_chosen(first, cx);
         }
     }
@@ -261,9 +270,6 @@ impl ToolsPage {
 
     fn set_chosen(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
         cx.notify();
-        if self.chosen.as_ref() == Some(&chosen) {
-            return;
-        }
         if self.chosen.as_ref().is_none_or(|before| before.tool != chosen.tool) {
             self.is_top_wanted = true;
             let row = tool_rows::id(&chosen.tool);
@@ -276,14 +282,22 @@ impl ToolsPage {
     /// Back to all calls of the tool. Says whether only a part of them was chosen.
     pub(crate) fn let_go(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(chosen) = &self.chosen else { return false };
-        if chosen.descriptor == DescriptorChoice::Any {
+        if self.awaits_first() || chosen.descriptor == DescriptorChoice::Any {
             return false;
         }
         self.choose(Chosen::whole(chosen.tool.clone()), cx);
         true
     }
 
+    /// Whether the chosen tool is only the one from before.
+    fn awaits_first(&self) -> bool {
+        self.arrival.as_ref().is_some_and(|arrival| arrival.chooses_first)
+    }
+
     fn ask(&mut self, cx: &mut Context<Self>) {
+        if self.awaits_first() {
+            return;
+        }
         let Some(Chosen { tool, descriptor }) = self.chosen.clone() else {
             return;
         };

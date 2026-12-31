@@ -159,7 +159,9 @@ impl ToolsPage {
     }
 
     fn narrow(&self, Clicked(slice): &Clicked, cx: &mut Context<Self>) {
-        self.data.filter.update(cx, |filter, cx| filter.narrow(slice, cx));
+        self.data
+            .navigation
+            .update(cx, |navigation, cx| navigation.narrow(slice, cx));
     }
 
     /// `has_trouble` is whether the page says already why there is nothing newer.

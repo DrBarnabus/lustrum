@@ -93,11 +93,11 @@ impl Data {
     /// Takes over the first attempt to connect, which has to be one of these surroundings.
     pub fn with_early_connection(surroundings: Surroundings, early: Option<EarlyConnection>, cx: &mut App) -> Self {
         let state_folder = surroundings.state_folder;
-        let navigation = cx.new(|_| Navigation::new());
-        let shown = cx.new(|cx| Shown::new(navigation.clone(), cx));
-        let connection = cx.new(|cx| Connection::new(surroundings.connector, early, shown.clone(), cx));
         let clock = surroundings.clock;
         let filter = cx.new(|cx| SharedFilter::new(clock, state_folder.clone(), cx));
+        let navigation = cx.new(|_| Navigation::new(filter.clone()));
+        let shown = cx.new(|cx| Shown::new(navigation.clone(), cx));
+        let connection = cx.new(|cx| Connection::new(surroundings.connector, early, shown.clone(), cx));
         let running =
             cx.new(|cx| RunningSessions::new(connection.clone(), shown.clone(), surroundings.instant.clone(), cx));
         let status = cx.new(|cx| Panel::new(Place::Everywhere, &connection, &filter, &shown, |_| AskStatus, cx));

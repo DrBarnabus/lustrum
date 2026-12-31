@@ -194,15 +194,11 @@ impl SharedFilter {
         true
     }
 
-    /// Leaves only what is in the slice as well, and never lets more through than before. Returns whether the choice was
-    /// taken. If nothing would be left, it changes nothing.
-    pub fn narrow(&mut self, slice: &Slice, cx: &mut Context<Self>) -> bool {
-        let Some(filter) = &self.filter else {
-            return false;
-        };
-        let Some(narrowed) = slice.within(filter) else {
-            return false;
-        };
+    /// What would be chosen if only what is in the slice were left. It never lets more through than now, and is `None`
+    /// if nothing would be left.
+    pub fn narrowed(&self, slice: &Slice) -> Option<Chosen> {
+        let filter = self.filter.as_ref()?;
+        let narrowed = slice.within(filter)?;
         let dates = match narrowed.dates {
             DateRange {
                 first: Some(first),
@@ -210,7 +206,7 @@ impl SharedFilter {
             } if narrowed.dates != filter.dates => Dates::Between { first, last },
             _ => self.chosen.dates,
         };
-        let narrowed = Chosen {
+        Some(Chosen {
             dates,
             projects: narrowed.projects,
             models: narrowed.models,
@@ -220,8 +216,7 @@ impl SharedFilter {
             weekdays: narrowed.weekdays,
             hours: narrowed.hours,
             threads: narrowed.threads,
-        };
-        self.change(|chosen| *chosen = narrowed, cx)
+        })
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
