@@ -101,15 +101,16 @@ fn the_size_limit_counts_what_was_decompressed() {
 }
 
 #[test]
-fn a_list_several_times_as_large_as_todays_is_downloaded() {
-    let list = vec![b' '; 10 * 1024 * 1024];
+fn a_large_answer_is_downloaded_if_the_limit_allows_it() {
+    const LARGE: u64 = 64 * 1024 * 1024;
+    let list = vec![b' '; 11 * 1024 * 1024];
     let (address, _requests) = serve(answer("200 OK", "", &list));
 
-    assert!(get_from(&address, LARGEST_LIST_BYTES).unwrap() == list);
+    assert!(get_from(&address, LARGE).unwrap() == list);
 }
 
 #[test]
-fn an_answer_that_is_not_the_whole_list_is_an_error() {
+fn an_answer_that_is_not_whole_is_an_error() {
     let cut_off = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"pears\": 3";
     let to_elsewhere = "Location: ftp://pears.example.com/pears\r\n";
     for (answer, expected) in [
@@ -194,13 +195,14 @@ fn only_https_is_used_with_the_certificates_of_the_operating_system() {
     assert!(!tls.tls_config().disable_verification());
 }
 
-const PROXIED: &str = "PRICE_DOWNLOAD_TEST_PROXY";
+const PROXIED: &str = "DOWNLOAD_TEST_PROXY";
+const REAL: &str = "https://pears.example.com/list.json";
 
 /// Runs itself again as someone who has a proxy, so that the real address is only ever asked of that proxy.
 fn requests_through_proxy(test: &str, scheme: &str) -> Vec<String> {
     let (address, requests) = serve(answer("403 Forbidden", "", b""));
     let output = Command::new(env::current_exe().unwrap())
-        .args(["--exact", &format!("download::tests::{test}")])
+        .args(["--exact", &format!("tests::{test}")])
         .env(PROXIED, "1")
         .env("ALL_PROXY", format!("{scheme}://{address}"))
         .env("NO_PROXY", "")
@@ -211,28 +213,28 @@ fn requests_through_proxy(test: &str, scheme: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_list_is_fetched_from_github_through_the_users_proxy() {
+fn everything_is_fetched_through_the_users_proxy() {
     if env::var_os(PROXIED).is_some() {
-        download().unwrap_err();
+        download(REAL, 1_000).unwrap_err();
         return;
     }
 
-    let requests = requests_through_proxy("the_list_is_fetched_from_github_through_the_users_proxy", "http");
+    let requests = requests_through_proxy("everything_is_fetched_through_the_users_proxy", "http");
 
-    let expected = "CONNECT raw.githubusercontent.com:443 HTTP/1.1\r\nHost: raw.githubusercontent.com:443\r\n\
+    let expected = "CONNECT pears.example.com:443 HTTP/1.1\r\nHost: pears.example.com:443\r\n\
                     User-Agent: lustrum\r\nProxy-Connection: Keep-Alive\r\n\r\n";
     assert_eq!(requests, [expected]);
 }
 
-/// Only with the kind that leaves it to the proxy to look up GitHub's address.
+/// Only with the kind that leaves it to the proxy to look up the address.
 #[test]
-fn the_list_is_fetched_through_the_users_socks_proxy() {
+fn everything_is_fetched_through_the_users_socks_proxy() {
     if env::var_os(PROXIED).is_some() {
-        download().unwrap_err();
+        download(REAL, 1_000).unwrap_err();
         return;
     }
 
-    let requests = requests_through_proxy("the_list_is_fetched_through_the_users_socks_proxy", "socks5h");
+    let requests = requests_through_proxy("everything_is_fetched_through_the_users_socks_proxy", "socks5h");
 
     assert_eq!(requests, ["\u{5}"]);
 }

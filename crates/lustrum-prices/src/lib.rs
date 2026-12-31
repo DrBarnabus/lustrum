@@ -1,6 +1,5 @@
 //! The prices that Lustrum ships with, each from the day it applied, and newer ones from LiteLLM's list.
 
-mod download;
 mod downloaded;
 mod file;
 pub mod litellm;
@@ -9,13 +8,17 @@ mod tests;
 
 use std::collections::BTreeMap;
 
+use lustrum_download::DownloadError;
 use lustrum_model::{Price, Timestamp};
 
-pub use download::{DownloadError, download};
 pub use downloaded::{ListError, Update};
 pub use file::{PriceFileError, Ratio, nanodollars, start_of_day};
 
 const BUNDLED: &str = include_str!("../prices/claude.toml");
+const LITELLM_LIST: &str =
+    "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
+/// Several times as large as the list is today.
+const LARGEST_LIST_BYTES: u64 = 64 * 1024 * 1024;
 /// The only speed and region that have a multiplier.
 const FAST: &str = "fast";
 const US: &str = "us";
@@ -42,6 +45,11 @@ impl PriceFile {
     pub fn bundled() -> Result<Self, PriceFileError> {
         file::read(BUNDLED)
     }
+}
+
+/// LiteLLM's price list as it is now. Blocks for about a minute at most.
+pub fn download() -> Result<Vec<u8>, DownloadError> {
+    lustrum_download::download(LITELLM_LIST, LARGEST_LIST_BYTES)
 }
 
 /// Whenever each of them starts.

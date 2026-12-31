@@ -8,11 +8,11 @@ use std::{
 };
 
 use fixtures::*;
+use lustrum_download::DownloadError;
 use lustrum_model::{
     DateRange, LiveUpdate, ReindexRequest, ServiceStatus, SessionRequest, SourceMode, SourceStatus,
     StoringFailureReason, WaitingReason,
 };
-use lustrum_prices::DownloadError;
 use lustrum_protocol::{Client, Home};
 use rusqlite::{Connection, types::FromSql};
 use tempfile::TempDir;

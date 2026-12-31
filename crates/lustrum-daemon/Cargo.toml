@@ -34,6 +34,7 @@ ctrlc = { workspace = true, features = ["termination"] }
 dunce.workspace = true
 jiff = { workspace = true, features = ["std", "tzdb-bundle-always"] }
 lustrum-collect.workspace = true
+lustrum-download.workspace = true
 lustrum-guide.workspace = true
 lustrum-log.workspace = true
 lustrum-model.workspace = true

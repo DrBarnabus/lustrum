@@ -36,6 +36,7 @@ lru = "0.19.2"
 lustrum-collect = { path = "crates/lustrum-collect" }
 lustrum-daemon = { path = "crates/lustrum-daemon" }
 lustrum-dataset = { path = "tools/dataset" }
+lustrum-download = { path = "crates/lustrum-download" }
 lustrum-format = { path = "crates/lustrum-format" }
 lustrum-guide = { path = "crates/lustrum-guide" }
 lustrum-log = { path = "crates/lustrum-log" }

@@ -3,8 +3,9 @@
 use std::{io, sync::Arc, thread, time::Duration};
 
 use jiff::Timestamp;
+use lustrum_download::DownloadError;
 use lustrum_model::{Price, PriceCheck, PriceCheckProblem};
-use lustrum_prices::{DownloadError, ListError, PriceFile, PriceFileError, Update};
+use lustrum_prices::{ListError, PriceFile, PriceFileError, Update};
 use lustrum_protocol::RequestError;
 use lustrum_store::WriteError;
 
@@ -60,7 +61,7 @@ impl PriceList {
 /// None of these quote anything that was downloaded.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckError {
-    #[error(transparent)]
+    #[error("LiteLLM's price list can't be downloaded, because {0}")]
     Download(#[from] DownloadError),
     #[error(transparent)]
     List(#[from] ListError),
