@@ -26,6 +26,7 @@ use lustrum_app::{
 use lustrum_protocol::ServiceError;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT, WPARAM},
@@ -53,7 +54,11 @@ pub fn main() {
         let folder = PathBuf::from(arguments.next().unwrap());
         return start_app(folder, serde_json::from_str(&arguments.next().unwrap()).unwrap());
     }
-    let tests: [(_, fn()); 6] = [
+    let tests: [(_, fn()); 7] = [
+        (
+            "the_first_window_has_the_size_that_it_is_meant_to",
+            the_first_window_has_the_size_that_it_is_meant_to,
+        ),
         (
             "a_snapped_window_opens_where_it_was_snapped",
             a_snapped_window_opens_where_it_was_snapped,
@@ -290,6 +295,27 @@ fn a_snapped_window_opens_where_it_was_snapped() {
     }
 }
 
+fn in_pixels((width, height): (f64, f64), scale: f64) -> (i32, i32) {
+    ((width * scale).round() as i32, (height * scale).round() as i32)
+}
+
+fn the_first_window_has_the_size_that_it_is_meant_to() {
+    let folder = tempfile::tempdir().unwrap();
+    let found = start(folder.path(), &[])[0];
+    let middle = (
+        found.window.left + found.window.width / 2,
+        found.window.top + found.window.height / 2,
+    );
+    let is_around = |screen: &Area| {
+        (screen.left..screen.left + screen.width).contains(&middle.0)
+            && (screen.top..screen.top + screen.height).contains(&middle.1)
+    };
+    let screens = screens();
+    let (screen, scale) = screens.iter().find(|(screen, _)| is_around(screen)).unwrap();
+    let (width, height) = in_pixels((1360.0, 960.0), *scale);
+    assert_eq!(found.content, (width.min(screen.width), height.min(screen.height)));
+}
+
 fn a_window_that_nobody_touches_stays() {
     for screen in screens() {
         let folder = tempfile::tempdir().unwrap();
@@ -297,9 +323,12 @@ fn a_window_that_nobody_touches_stays() {
         start(folder.path(), &[Step::Put(there)]);
         let file = || fs::read_to_string(folder.path().join("app-window.json")).unwrap();
         let first = file();
+        let kept: Value = serde_json::from_str(&first).unwrap();
+        let [width, height] = ["width", "height"].map(|side| kept[side].as_f64().unwrap());
         for _ in 0..4 {
             let found = start(folder.path(), &[]);
             assert_eq!(found[0].window, there);
+            assert_eq!(found[0].content, in_pixels((width, height), screen.1));
             assert_eq!(file(), first);
         }
     }
