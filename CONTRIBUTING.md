@@ -22,13 +22,14 @@ To control it from another terminal, set `LUSTRUM_HOME` to that folder, and use 
 ## Files that are made
 
 - **The icon files for Windows and macOS** come from the drawings of the logo in `crates/lustrum-app/icons/logo`. `just icons` makes them again after a change.
+- **The pictures in `docs/pictures`** show made-up numbers. `just pictures` makes them again after a change of how the app looks, without opening a window. They have the window buttons of your system and the scale of your display, so make them on Windows, at 150%.
 - **The licences of everything that is linked into the programs** are written to `target/THIRD-PARTY-NOTICES` by `just notices`, and each release carries them. It needs [cargo-about](https://github.com/EmbarkStudios/cargo-about). What that can't find is collected in `tools/notices`. If an update of a dependency leaves a licence unclear, `just notices` or a test says so, and `tools/notices/notices.toml` is the file to change.
 
 ## Checks
 
 `just check` must pass. It checks the formatting, runs Clippy and the tests, and checks the dependencies' licences, advisories and sources. `just` lists each check by itself.
 
-CI also runs Clippy and the tests on Windows, macOS and Linux, once a maintainer has approved the run. Changes to Markdown alone don't start it.
+CI also runs Clippy and the tests on Windows, macOS and Linux, once a maintainer has approved the run. Changes to Markdown or the pictures alone don't start it.
 
 [AGENTS.md](AGENTS.md) has the rules for the architecture, the code and the tests. They apply to people as much as to agents.
 

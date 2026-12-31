@@ -79,6 +79,10 @@ reconcile folder="":
 icons:
     cargo run --locked --quiet --package lustrum-icons
 
+[doc("Make the pictures of the desktop app in the documentation again, after a change of how it looks")]
+pictures:
+    cargo run --locked --quiet --package lustrum-pictures
+
 [doc("Write the licence notices of everything that is linked into the programs to target/THIRD-PARTY-NOTICES, with cargo-about")]
 notices *options:
     cargo run --locked --quiet --package lustrum-notices -- {{ options }}

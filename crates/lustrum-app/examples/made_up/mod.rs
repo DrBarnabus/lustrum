@@ -668,6 +668,11 @@ fn tokens(total: u64, cache_hit_per_mille: u64) -> Tokens {
     }
 }
 
+fn latest_context(session: &SessionDetail) -> Option<u64> {
+    let main = session.threads.first()?;
+    main.context_over_time.last().map(|size| size.tokens)
+}
+
 /// [`afternoon`] with the numbers that its page shows.
 pub fn afternoon_page() -> SessionDetail {
     let mut session = afternoon();
@@ -680,7 +685,7 @@ pub fn afternoon_page() -> SessionDetail {
     session.summary.failed_tool_calls = 9;
     session.combined_subagent_ms = 2_146_000;
     session.unattributed_nanodollars = Some(29 * CENT as i64);
-    session.context_tokens = Some(59_000);
+    session.context_tokens = latest_context(&session);
     session.transcript = Some(TranscriptLocation {
         source: "windows".to_owned(),
         path: "made-up.jsonl".to_owned(),
@@ -752,7 +757,7 @@ pub fn many_subagents_page() -> SessionDetail {
     session.summary.active_ms = 11_760_000;
     session.summary.usage.tokens = tokens(121_000_000, 965);
     session.combined_subagent_ms = session.threads[1..].iter().map(|thread| thread.active_ms).sum();
-    session.context_tokens = Some(132_000);
+    session.context_tokens = latest_context(&session);
     let spawns: Vec<_> = session.threads[1..]
         .iter()
         .filter_map(|agent| agent.started_at)

@@ -6,6 +6,8 @@
 
 Where did the time, tokens and money of your Claude Code sessions go?
 
+![The Overview of the app with made-up numbers: what 30 days cost, a chart of the cost per day by model, tables by project, model and subagent type, and which sessions run now](docs/pictures/overview-dark.png)
+
 Lustrum reads the session files that Claude Code already writes, and shows them as numbers: in a desktop app, and on the command line, where an agent can ask too. It answers questions such as:
 
 - What did I use this month, on which projects and models, and what would it have cost through the API?

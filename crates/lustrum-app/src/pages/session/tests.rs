@@ -313,7 +313,7 @@ async fn the_page_has_the_numbers_tables_and_findings_of_the_session(cx: &mut Te
         "Active time: 51m 25s. of 55m 10s in all",
         "Subagents: 5. 35m 46s combined",
         "Tool calls: 395. 9 failed",
-        "Context size: 59K. 2 compactions",
+        "Context size: 107K. 2 compactions",
         "Bash. Calls: 74. Failed: 5. p50: 0.77s. p95: 47.2s. Total time: 11m 41s. Results: 343 KB",
         "code-reviewer. Active: 6m 10s. Cost: $1.25. Share: 11.7%",
         "Combined. Active: 35m 46s. Cost: $3.61. Share: 33.7%",

@@ -8,9 +8,14 @@ The window opens where you left it, with the same size, and maximised if it was.
 - **macOS:** a zoomed window only keeps its place and size.
 - **Linux with Wayland:** the system chooses the place. Only the size comes back, and whether the window was maximised.
 
-[How the numbers are worked out](numbers.md) says what each number means, and what `≥`, `*` and "at most" stand for.
+[How the numbers are worked out](numbers.md) says what each number means, and what `≥`, `*` and "at most" stand for. The numbers in the pictures are made up.
 
 ## Overview
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="pictures/overview-dark.png">
+  <img alt="The Overview: headline numbers, the cost per day by model, breakdowns, active time by weekday and hour, sessions at once, and a line with the running sessions" src="pictures/overview-light.png">
+</picture>
 
 What you used in a period, against the period before: cost, tokens, active time, sessions and cache hit rate. Below that:
 
@@ -23,6 +28,11 @@ What you used in a period, against the period before: cost, tokens, active time,
 
 ## Live
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="pictures/live-dark.png">
+  <img alt="Live: a card for a session that waits and two for busy ones, and beside them what the chosen session does" src="pictures/live-light.png">
+</picture>
+
 A card for each running session, those that wait for you first, with what it is doing, its model, the size of its context and its cost so far. Beside the cards is what the chosen session does as it happens: turns, tool calls, subagents and compactions. A click on one of those leads to its place in the session's timeline.
 
 ## Sessions
@@ -30,6 +40,11 @@ A card for each running session, those that wait for you first, with what it is 
 Every session that the filter lets through, with the most costly first. A click on the head of a column sorts by it. Each row counts only what passes the filter. A click on a row, or `Enter`, opens the session.
 
 ## A session
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="pictures/session-dark.png">
+  <img alt="A session: its totals, the timeline of the main thread and five subagents with the size of the context below, and tables of its tools, subagents and findings" src="pictures/session-light.png">
+</picture>
 
 It opens from the list of sessions, a running session, a call, a finding or a compaction. This page always shows the whole session, whatever the filter says:
 
@@ -52,6 +67,11 @@ On macOS it is `Cmd` instead of `Ctrl`.
 
 ## Tools
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="pictures/tools-dark.png">
+  <img alt="Tools: a table of all tools, and beside it Bash with its calls per day, its commands and its slowest calls" src="pictures/tools-light.png">
+</picture>
+
 Every tool with its calls, failure rate, times and result sizes, sorted by any column. The chosen one has beside it, or below in a narrow window:
 
 - its calls or its p95 time per day
@@ -61,6 +81,11 @@ Every tool with its calls, failure rate, times and result sizes, sorted by any c
 A click on a day narrows the filter to that day, and one on a call opens it in its session.
 
 ## Efficiency
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="pictures/efficiency-dark.png">
+  <img alt="Efficiency: charts of the cache hit rate, the compactions and the failed tool calls, and below them the findings by rule" src="pictures/efficiency-light.png">
+</picture>
 
 Three charts, and the [findings](numbers.md#findings) of all sessions by rule, with the most that could have been saved.
 

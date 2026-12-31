@@ -1,0 +1,19 @@
+[package]
+name = "lustrum-pictures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pictures"
+path = "src/main.rs"
+
+[dependencies]
+oxipng = { workspace = true, features = ["parallel"] }
+tempfile.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

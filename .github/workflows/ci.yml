@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**/*.md", LICENSE-APACHE, LICENSE-MIT]
+    paths-ignore: ["**/*.md", "docs/pictures/**", LICENSE-APACHE, LICENSE-MIT]
   pull_request:
-    paths-ignore: ["**/*.md", LICENSE-APACHE, LICENSE-MIT]
+    paths-ignore: ["**/*.md", "docs/pictures/**", LICENSE-APACHE, LICENSE-MIT]
   workflow_dispatch:
 
 permissions:
