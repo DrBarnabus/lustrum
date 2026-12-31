@@ -54,6 +54,15 @@ impl Home {
         })
     }
 
+    /// Whether this belongs to an installed Lustrum, and not to a development build or a separate copy.
+    pub fn is_installed(&self) -> bool {
+        self.is_installed_as(cfg!(debug_assertions))
+    }
+
+    fn is_installed_as(&self, is_debug_build: bool) -> bool {
+        !is_debug_build && self.lustrum.is_none()
+    }
+
     fn allowed_for(self, is_debug_build: bool) -> Result<Self, HomeError> {
         if is_debug_build && self.lustrum.is_none() {
             return Err(HomeError::NotSet);
@@ -119,6 +128,18 @@ mod tests {
         assert!(without.allowed_for(false).is_ok());
         assert!(with.clone().allowed_for(true).is_ok());
         assert!(with.allowed_for(false).is_ok());
+    }
+
+    #[test]
+    fn neither_a_debug_build_nor_a_copy_with_a_home_of_its_own_is_installed() {
+        let folder = tempfile::tempdir().unwrap();
+        let without = home(None, Some(folder.path()));
+        let with = home(Some(folder.path()), Some(folder.path()));
+
+        assert!(without.is_installed_as(false));
+        assert!(!without.is_installed_as(true));
+        assert!(!with.is_installed_as(false));
+        assert!(!with.is_installed_as(true));
     }
 
     #[cfg(unix)]

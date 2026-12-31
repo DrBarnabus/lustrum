@@ -108,7 +108,7 @@ pub struct Registration(Place);
 impl Registration {
     /// The real one. Only an installed copy may have it, so a development build and `LUSTRUM_HOME` never do.
     pub fn of_user(home: &Home) -> Result<Self, LoginStartError> {
-        if cfg!(debug_assertions) || home.lustrum.is_some() {
+        if !home.is_installed() {
             return Err(LoginStartError::SeparateCopy);
         }
         let user = home.user_folder().map_err(FolderError::from)?;
