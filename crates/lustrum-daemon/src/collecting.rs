@@ -30,9 +30,10 @@ use crate::{
     config::ConfigWatcher,
     defects::DefectFinder,
     live::{LiveSource, LiveTracker},
-    prices::{self, CheckError, PriceList},
+    prices::{CheckError, PriceList},
     reindex::During,
     same_folder::{find_same, is_spelled_alike},
+    schedule::LONGEST_WAIT,
     server::ChangeFeed,
     status::StatusBoard,
 };
@@ -603,7 +604,7 @@ impl Collecting<'_> {
         if wait.is_zero() {
             return None;
         }
-        match self.inbox.events.recv_timeout(wait.min(prices::LONGEST_WAIT)) {
+        match self.inbox.events.recv_timeout(wait.min(LONGEST_WAIT)) {
             Err(RecvTimeoutError::Timeout) => None,
             event => Some(event.unwrap_or(Event::Stop)),
         }

@@ -23,7 +23,7 @@ use lustrum_model::{
 };
 use lustrum_protocol::PROTOCOL_VERSION;
 
-use crate::{Config, ConfigError, Folders, Warning, prices};
+use crate::{Config, ConfigError, Folders, Warning, prices, schedule::LONGEST_WAIT};
 
 /// For how long a source can say nothing in the middle of its import before nobody waits for its end any more.
 const LONGEST_SILENCE: Duration = if cfg!(test) {
@@ -339,11 +339,7 @@ impl StatusBoard {
             return None;
         }
         let time = prices::time_until_due(&prices.last_check, now);
-        Some(if is_paused {
-            time.max(prices::LONGEST_WAIT)
-        } else {
-            time
-        })
+        Some(if is_paused { time.max(LONGEST_WAIT) } else { time })
     }
 
     /// Returns whether nobody was looking for newer prices already. Whoever gets `true` must see to it that this ends with

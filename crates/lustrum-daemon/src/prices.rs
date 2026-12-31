@@ -9,18 +9,11 @@ use lustrum_prices::{ListError, PriceFile, PriceFileError, Update};
 use lustrum_protocol::RequestError;
 use lustrum_store::WriteError;
 
-use crate::{collecting::PriceChecker, server::ChangeFeed, status::StatusBoard};
-
-/// From looking for newer prices until doing so again without being asked, if it succeeded and if it failed.
-const TIME_BETWEEN_CHECKS: Duration = Duration::from_hours(24);
-const TIME_AFTER_FAILURE: Duration = Duration::from_hours(1);
-
-/// From looking whether that is due until looking again. Time passes unnoticed in a machine that is asleep, and nobody
-/// says when `config.toml` can be relied on again.
-pub const LONGEST_WAIT: Duration = if cfg!(test) {
-    Duration::from_millis(20)
-} else {
-    Duration::from_mins(1)
+use crate::{
+    collecting::PriceChecker,
+    schedule::{TIME_AFTER_FAILURE, TIME_AFTER_SUCCESS, time_left},
+    server::ChangeFeed,
+    status::StatusBoard,
 };
 
 pub type Downloaded = Result<Vec<u8>, DownloadError>;
@@ -104,14 +97,11 @@ pub fn message_of(problem: PriceCheckProblem) -> &'static str {
 }
 
 pub fn time_until_due(last: &PriceCheck, now: lustrum_model::Timestamp) -> Duration {
-    let (at, pause) = match (last.failure, last.checked_at) {
-        (Some(failure), _) => (failure.at, TIME_AFTER_FAILURE),
-        (None, Some(checked_at)) => (checked_at, TIME_BETWEEN_CHECKS),
-        (None, None) => return Duration::ZERO,
-    };
-    // A time that is still to come was noted before the clock was set back, and could be years away.
-    let waited = u64::try_from(now.saturating_sub(at)).map_or(Duration::MAX, Duration::from_millis);
-    pause.saturating_sub(waited)
+    match (last.failure, last.checked_at) {
+        (Some(failure), _) => time_left(failure.at, TIME_AFTER_FAILURE, now),
+        (None, Some(checked_at)) => time_left(checked_at, TIME_AFTER_SUCCESS, now),
+        (None, None) => Duration::ZERO,
+    }
 }
 
 /// Lets newer prices be looked for, unless they already are.

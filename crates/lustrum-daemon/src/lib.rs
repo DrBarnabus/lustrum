@@ -17,6 +17,7 @@ mod prices;
 mod process;
 mod reindex;
 mod same_folder;
+mod schedule;
 mod server;
 mod setup;
 mod status;

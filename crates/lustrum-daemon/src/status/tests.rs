@@ -419,7 +419,7 @@ fn newer_prices_are_only_due_while_the_file_is_in_use_as_it_is() {
     });
     assert_eq!(time(), Some(Duration::ZERO));
 
-    let paused = Some(prices::LONGEST_WAIT);
+    let paused = Some(LONGEST_WAIT);
     let happenings: [(&dyn Fn(), _); 7] = [
         (&|| board.note_configuration_problem(&ConfigError::NoName(1), 1), paused),
         (

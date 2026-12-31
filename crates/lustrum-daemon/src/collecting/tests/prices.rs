@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use lustrum_model::{FirstOf, LiveSession, Measure, PriceCheck, PriceCheckProblem, PricesStatus, TokenRates};
 
 use super::*;
-use crate::prices::{Downloaded, LONGEST_WAIT};
+use crate::{prices::Downloaded, schedule::LONGEST_WAIT};
 
 const DAY: i64 = 24 * 60 * 60 * 1_000;
 /// Has no bundled price.
