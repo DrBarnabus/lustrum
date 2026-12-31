@@ -14,7 +14,7 @@ use jiff::ZonedDateTime;
 use lustrum_model::{LiveSessionUpdate, LiveUpdate, ServiceStatus};
 use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, Request, RequestError, ServiceError};
 
-use super::{Answering, Connector, Data, Link, Surroundings, Told};
+use super::{Answering, Connector, Data, Link, Surroundings, Told, to_the_system};
 
 #[path = "../../../lustrum-format/src/problems/healthy.rs"]
 mod healthy;
@@ -95,6 +95,7 @@ impl StandIn {
             clock: Arc::new(|| NOON.parse().unwrap()),
             instant: Arc::new(|| NOON.parse().unwrap()),
             state_folder: Arc::new(|| None),
+            send_out: to_the_system,
         }
     }
 

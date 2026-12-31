@@ -98,6 +98,7 @@ impl Analytics {
             clock: Arc::new(move || noon.clone()),
             instant: Arc::new(move || instant),
             state_folder: Arc::new(|| None),
+            send_out: |_, _| {},
         }
     }
 

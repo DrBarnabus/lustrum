@@ -16,7 +16,7 @@
 //! `key ctrl-k` and `type tide`. With `own`, it is the real one of the folder in `LUSTRUM_HOME`, which has to be set,
 //! and `lustrumd` has to be beside this program.
 //!
-//! "Copy command" replaces what is on the real clipboard.
+//! What is copied or opened is only printed on standard error.
 //!
 //! ```sh
 //! printf 'resize 1360 960\nappearance dark\nkey tab\nscreenshot target/dark.png\n' \

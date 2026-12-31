@@ -7,8 +7,8 @@ mod update;
 use std::{path::Path, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, div,
+    AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, div,
     prelude::FluentBuilder, px,
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -16,7 +16,7 @@ use lustrum_format::{Problem, ProblemKind, UPGRADE_COMMAND, counted, problems, s
 use lustrum_model::{Remaining, ServiceStatus, SourceState, SourceStatus};
 
 use crate::{
-    data::{Connection, ConnectionState, Content, Data, Trouble},
+    data::{Connection, ConnectionState, Content, Data, Outgoing, SendOut, Trouble},
     panel_view::open_log_folder,
     problem_report,
     ui::{ActiveColours, Button, Icon, PopUp, TextStyles, announcement},
@@ -121,7 +121,7 @@ impl StatusItem {
     }
 
     fn copy_command(&mut self, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(UPGRADE_COMMAND.to_owned()));
+        (self.data.send_out)(Outgoing::Copied(UPGRADE_COMMAND), cx);
         self.is_copied = true;
         let moment = cx.background_executor().timer(SAYS_COPIED_FOR);
         self._copied = cx.spawn(async move |item, cx| {
@@ -224,6 +224,7 @@ impl Render for StatusItem {
         let notice = newer.map(|newer| Notice {
             newer,
             own: self.data.version,
+            send_out: self.data.send_out,
             is_copied: self.is_copied,
             focus: self.focus_of_update.clone(),
             copy: Box::new(move |cx| item.update(cx, Self::copy_command)),
@@ -301,22 +302,24 @@ fn pop_up(data: &Data, notice: Option<Notice>, cx: &App) -> impl IntoElement + u
                         .child(hairline(cx).mb(px(10.)))
                         .child(heading(&counted(problems.len() as u64, "problem"), cx))
                         .children(problems.iter().enumerate().map(|(index, problem)| {
-                            let button = open_configuration(problem, index, status);
+                            let button = open_configuration(problem, index, status, data.send_out);
                             entry(Icon::Attention, &problem.what, &problem.next_step, button, cx)
                         }))
                 })
         }
     };
-    content.child(hairline(cx).mb(px(6.))).child(about(data.version, cx))
+    content.child(hairline(cx).mb(px(6.))).child(about(data, cx))
 }
 
 fn hairline(cx: &App) -> Div {
     div().flex_none().h(px(1.)).mt(px(7.)).bg(cx.colours().hairline)
 }
 
-fn about(version: &'static str, cx: &App) -> impl IntoElement + use<> {
+fn about(data: &Data, cx: &App) -> impl IntoElement + use<> {
+    let (version, send_out) = (data.version, data.send_out);
     let report = Button::new("report-problem", "Report a problem", move |_, _, cx| {
-        cx.open_url(&problem_report::address(version, &problem_report::this_system()));
+        let address = problem_report::address(version, &problem_report::this_system());
+        send_out(Outgoing::Address(&address), cx);
     });
     let version = format!("Lustrum {version}");
     div()
@@ -356,12 +359,17 @@ fn without_service(trouble: &Trouble, data: &Data, cx: &App) -> impl IntoElement
 }
 
 /// `index` tells it from the button of another problem.
-fn open_configuration(problem: &Problem, index: usize, status: &ServiceStatus) -> Option<AnyElement> {
+fn open_configuration(
+    problem: &Problem,
+    index: usize,
+    status: &ServiceStatus,
+    send_out: SendOut,
+) -> Option<AnyElement> {
     let is_in_file = matches!(problem.kind, ProblemKind::Configuration | ProblemKind::UnknownKey);
     let file = Path::new(&status.folders.config).join("config.toml");
     is_in_file.then(|| {
         Button::new(("open-configuration", index), "Open config.toml", move |_, _, cx| {
-            cx.open_with_system(&file);
+            send_out(Outgoing::Opened(&file), cx);
         })
         .into_any_element()
     })

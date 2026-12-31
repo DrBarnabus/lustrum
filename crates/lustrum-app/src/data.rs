@@ -9,6 +9,7 @@ mod filter;
 mod kept;
 mod link;
 mod logs;
+mod outgoing;
 mod panel;
 mod pause;
 mod question;
@@ -33,6 +34,7 @@ pub use early::EarlyConnection;
 pub use filter::{Chosen, Clock, Dates, FilterChanged, SharedFilter, Slice, StateFolder};
 pub use kept::KeptReport;
 pub use link::{Answering, Connector, Link, Told, own_service};
+pub use outgoing::{Outgoing, SendOut, to_the_system};
 pub use panel::{Content, Panel};
 pub use question::{AskFilterOptions, AskOverview, AskProjects, AskStatus, Question, Renewal};
 pub use running::RunningSessions;
@@ -49,6 +51,7 @@ pub struct Surroundings {
     /// Only the present moment, which unlike `clock` is for the UI thread too.
     pub instant: Instants,
     pub state_folder: StateFolder,
+    pub send_out: SendOut,
 }
 
 impl Surroundings {
@@ -61,6 +64,7 @@ impl Surroundings {
             clock: Arc::new(ZonedDateTime::now),
             instant: Arc::new(jiff::Timestamp::now),
             state_folder: Arc::new(own_state_folder),
+            send_out: to_the_system,
         }
     }
 }
@@ -87,6 +91,8 @@ pub struct Data {
     pub project_names: Entity<Vec<Project>>,
     instant: Instants,
     state_folder: StateFolder,
+    /// Everything that is copied or opened goes through it.
+    pub send_out: SendOut,
 }
 
 impl Data {
@@ -124,6 +130,7 @@ impl Data {
             instant: surroundings.instant,
             project_names,
             state_folder,
+            send_out: surroundings.send_out,
         }
     }
 
@@ -137,13 +144,13 @@ impl Data {
             Content::Value { value, .. } => Some(PathBuf::from(&value.folders.data)),
             _ => None,
         };
-        let state_folder = self.state_folder.clone();
+        let (state_folder, send_out) = (self.state_folder.clone(), self.send_out);
         let find = cx
             .background_executor()
             .spawn(async move { logs::latest(&state_folder()?, data_folder) });
         cx.spawn(async move |cx| {
             if let Some(folder) = find.await {
-                cx.update(|cx| cx.open_with_system(&folder));
+                cx.update(|cx| send_out(Outgoing::Opened(&folder), cx));
             }
         })
         .detach();

@@ -190,6 +190,7 @@ impl Service {
             clock: Arc::new(move || Timestamp::now().to_zoned_datetime(zone.clone())),
             instant: Arc::new(Timestamp::now),
             state_folder: Arc::new(|| None),
+            send_out: |_, _| {},
         }
     }
 }

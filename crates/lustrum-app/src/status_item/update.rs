@@ -6,7 +6,10 @@ use lustrum_model::ServiceStatus;
 use semver::Version;
 
 use super::row;
-use crate::ui::{Button, Icon, TextStyles, command};
+use crate::{
+    data::{Outgoing, SendOut},
+    ui::{Button, Icon, TextStyles, command},
+};
 
 const COPY: &str = "Copy command";
 
@@ -70,6 +73,7 @@ impl Focus {
 pub struct Notice {
     pub newer: String,
     pub own: &'static str,
+    pub send_out: SendOut,
     pub is_copied: bool,
     pub focus: Focus,
     pub copy: Box<dyn Fn(&mut App)>,
@@ -80,6 +84,7 @@ impl Notice {
         let Self {
             newer,
             own,
+            send_out,
             is_copied,
             focus,
             copy,
@@ -93,7 +98,7 @@ impl Notice {
             .read_as(COPY)
             .track_focus(&focus.copy);
         let page = Button::new("whats-new", "What’s new", move |_, _, cx| {
-            cx.open_url(&release_page(&newer));
+            send_out(Outgoing::Address(&release_page(&newer)), cx);
         })
         .track_focus(&focus.page);
         let lines = div()

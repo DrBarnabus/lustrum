@@ -19,9 +19,10 @@ use std::{
 };
 
 use futures_lite::{StreamExt, stream};
+use gpui_kit::App;
 use healthy::{AT, healthy};
 use jiff::{Timestamp, tz::TimeZone};
-use lustrum_app::data::{Answering, Connector, Link, Surroundings, Told};
+use lustrum_app::data::{Answering, Connector, Link, Outgoing, Surroundings, Told};
 use lustrum_model::{
     ConfigurationProblem, ConfigurationProblemKind, Dimension, FilterOptions, FoundSession, LiveUpdate, Place, Project,
     ProjectKey, Remaining, Report, ReportRequest, ServiceStatus, SessionDetail, SessionKey, SourceState, UpdateStatus,
@@ -42,7 +43,10 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
     let is_given = |name: &str| arguments.iter().any(|argument| argument == name);
     // A release build would otherwise find an installed copy.
     if is_given("own") && env::var_os("LUSTRUM_HOME").is_some_and(|home| !home.is_empty()) {
-        return Surroundings::own();
+        return Surroundings {
+            send_out: print,
+            ..Surroundings::own()
+        };
     }
     let connector: Connector = if is_given("away") {
         Arc::new(|| Box::pin(future::ready(Err(ServiceError::Failed { logs: "logs".into() }))))
@@ -109,7 +113,13 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
         }),
         instant: Arc::new(|| Timestamp::from_millisecond(NOW).unwrap_or_default()),
         state_folder: Arc::new(|| None),
+        send_out: print,
     }
+}
+
+/// Apart from what the driver answers on standard output.
+fn print(outgoing: Outgoing<'_>, _: &App) {
+    eprintln!("{outgoing:?}");
 }
 
 /// What becomes of the running sessions after a while.

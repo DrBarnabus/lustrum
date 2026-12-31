@@ -15,7 +15,7 @@ use jiff::tz::TimeZone;
 use lustrum_model::{Cost, Group, LiveState, SessionDetail, SessionKey, SessionRequest, Timestamp};
 
 use crate::{
-    data::{Content, Data, FilterChanged, Panel, Place},
+    data::{Content, Data, FilterChanged, Outgoing, Panel, Place},
     data_colours::ColourPlaces,
     navigation::{GoBack, Navigation, Opening},
     panel_view::{panel_view, trouble_line},
@@ -101,6 +101,7 @@ impl SessionPage {
             cx.observe(&data.shown, |page, _, cx| page.keep_time(cx)),
             cx.subscribe(&data.filter, |page, _, _: &FilterChanged, cx| page.follow_data(cx)),
         ];
+        let send_out = data.send_out;
         Self {
             session,
             data,
@@ -116,7 +117,7 @@ impl SessionPage {
             is_out_of_reach: false,
             is_one_row: None,
             tick: None,
-            reveal: Rc::new(|path, cx| cx.reveal_path(path)),
+            reveal: Rc::new(move |path, cx| send_out(Outgoing::Shown(path), cx)),
             _subscriptions: subscriptions,
         }
     }

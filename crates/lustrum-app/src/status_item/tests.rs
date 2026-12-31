@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui_kit::{EmptyView, Role, TestAppContext, size, test::TestQueryExt};
+use gpui_kit::{ClipboardItem, EmptyView, Role, TestAppContext, size, test::TestQueryExt};
 use lustrum_format::{UPGRADE_SHELL, release_page};
 use lustrum_model::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationWarning, ConfigurationWarningKind, FirstOf, Place,
