@@ -9,20 +9,20 @@ use super::{ActiveColours, TextStyles, logo::logo};
 #[derive(IntoElement)]
 pub struct TitleBar {
     title: SharedString,
-    control: Option<AnyElement>,
+    controls: Vec<AnyElement>,
 }
 
 impl TitleBar {
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
-            control: None,
+            controls: Vec::new(),
         }
     }
 
-    /// A control at the right end of the bar, left of any window buttons there.
-    pub fn control(mut self, control: impl IntoElement) -> Self {
-        self.control = Some(control.into_any_element());
+    /// Controls beside the title.
+    pub fn controls(mut self, controls: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.controls = controls.into_iter().map(IntoElement::into_any_element).collect();
         self
     }
 }
@@ -35,20 +35,19 @@ impl RenderOnce for TitleBar {
             .gap(px(8.))
             .child(logo(window))
             .child(self.title);
-        let control = self.control.map(|control| {
-            div()
-                .flex()
-                .mr(px(6.))
-                // Keeps a press from moving or maximising the window, or on the top edge from resizing it.
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .child(control)
-        });
+        let controls = div()
+            .flex()
+            .gap(px(2.))
+            // Keeps a press from moving or maximising the window, or on the top edge from resizing it.
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .children(self.controls);
+        let beside = div().flex().items_center().gap(px(14.)).child(title).child(controls);
         let bar = component::TitleBar::new().label().bg(cx.colours().frame);
-        with_window_buttons(bar.child(title).children(control))
+        with_window_buttons(bar.child(beside))
     }
 }
 

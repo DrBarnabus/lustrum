@@ -282,7 +282,7 @@ impl Frame {
             "Go to anything",
             cx.listener(|frame, _, window, cx| frame.toggle_go_to(window, cx)),
         )
-        .quiet()
+        .in_title_bar()
         .shortcut_of(GoToAnything)
     }
 
@@ -357,7 +357,7 @@ impl Render for Frame {
             .on_action(cx.listener(|frame, _: &GoToAnything, window, cx| frame.toggle_go_to(window, cx)))
             .on_action(cx.listener(|frame, _: &FocusFilter, window, cx| frame.focus_filter(window, cx)))
             .on_action(cx.listener(|frame, _: &GoBack, window, cx| frame.go_back(window, cx)))
-            .child(TitleBar::new("Lustrum").control(self.go_to_button(cx)))
+            .child(TitleBar::new("Lustrum").controls([self.go_to_button(cx)]))
             .child(
                 div()
                     .flex()

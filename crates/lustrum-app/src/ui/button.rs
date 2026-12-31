@@ -23,6 +23,7 @@ pub struct Button {
     is_faint: bool,
     is_floating: bool,
     is_small: bool,
+    is_in_title_bar: bool,
     focus: Option<FocusHandle>,
     is_disabled: bool,
     on_click: OnClick,
@@ -49,6 +50,7 @@ impl Button {
             is_faint: false,
             is_floating: false,
             is_small: false,
+            is_in_title_bar: false,
             focus: None,
             is_disabled: false,
             on_click: Box::new(on_click),
@@ -112,6 +114,12 @@ impl Button {
         self
     }
 
+    /// Only an icon, on the frame of the window.
+    pub fn in_title_bar(mut self) -> Self {
+        self.is_in_title_bar = true;
+        self.quiet()
+    }
+
     /// Without a border or a fill of its own.
     pub fn quiet(mut self) -> Self {
         self.is_quiet = true;
@@ -165,10 +173,15 @@ impl RenderOnce for Button {
         } else {
             size::CONTROL_RADIUS
         };
+        let (icon_size, icon_colour, disabled_opacity) = if self.is_in_title_bar {
+            (px(16.), colours.text, 0.3)
+        } else {
+            (px(14.), colours.quiet_text, 0.4)
+        };
         let on_click = self.on_click;
         base::Button::new(self.id)
             .disabled(self.is_disabled)
-            .styles(|styles| styles.disabled(|style| style.opacity(0.4)))
+            .styles(|styles| styles.disabled(|style| style.opacity(disabled_opacity)))
             .track_focus(&focus)
             .accessibility_label(name.clone())
             .when_some(self.is_expanded, |button, is_expanded| {
@@ -195,10 +208,23 @@ impl RenderOnce for Button {
             .when(self.is_floating, |button| {
                 button.bg(colours.pop_up).label().shadow(shadow())
             })
-            .hover(|style| style.bg(colours.hover))
+            .when(self.is_in_title_bar, |button| {
+                button
+                    .w(size::CONTROL_HEIGHT)
+                    .h(size::TITLE_BAR_CONTROL_HEIGHT)
+                    .px(px(0.))
+            })
+            // The usual hover can hardly be told from the frame.
+            .hover(|style| {
+                style.bg(if self.is_in_title_bar {
+                    colours.hairline
+                } else {
+                    colours.hover
+                })
+            })
             .active(|style| style.bg(colours.track))
             .when_some(self.icon, |button, icon| {
-                button.child(icon.with_size(px(14.)).text_color(colours.quiet_text))
+                button.child(icon.with_size(icon_size).text_color(icon_colour))
             })
             .when(!self.label.is_empty(), |button| button.child(self.label))
             .when_some(self.trailing_icon, |button, icon| {
