@@ -541,6 +541,29 @@ async fn another_tool_is_asked_for_without_the_table(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn another_tool_is_shown_from_its_top_but_a_command_where_it_was_chosen(cx: &mut TestAppContext) {
+    let made = Made::default();
+    let mut app = open(&made, cx).await;
+    let top_of_tool = |app: &mut App| {
+        app.cx
+            .update(|window, _| window.find_all_by_role(Role::Heading)[0].bounds().top())
+    };
+    let top = top_of_tool(&mut app);
+    scroll(&mut app, "calls", 100.);
+    let scrolled = top_of_tool(&mut app);
+    assert!(scrolled < top);
+
+    click(&mut app, "cargo test. Calls");
+    serve(&mut app, &made);
+    assert_eq!(top_of_tool(&mut app), scrolled);
+
+    click(&mut app, "Read. ");
+    serve(&mut app, &made);
+    assert_eq!(headings(&mut app)[0], "Read");
+    assert_eq!(top_of_tool(&mut app), top);
+}
+
+#[gpui_kit::test]
 async fn a_tool_that_the_filter_leaves_out_says_so_and_comes_back(cx: &mut TestAppContext) {
     let mut app = open(&Made::default(), cx).await;
     app.data.filter.clone().update(&mut app.cx, |filter, cx| {
@@ -1851,6 +1874,22 @@ async fn a_step_brings_back_the_order_the_tool_and_the_command(cx: &mut TestAppC
     assert_eq!(serve(&mut app, &made), [of_the_day], "with what was chosen since");
     assert_eq!(selected(&mut app), ["Read"]);
     assert!(find(&mut app, "p95, sorted").is_some());
+}
+
+#[gpui_kit::test]
+async fn a_step_brings_back_the_tool_that_was_chosen_before_the_order(cx: &mut TestAppContext) {
+    let made = Made::default();
+    let mut app = open(&made, cx).await;
+    click(&mut app, "Read. ");
+    click(&mut app, "Failure rate");
+    serve(&mut app, &made);
+    open_with(&mut app, ToolsOpening::Tool(tool_called("Glob")));
+    serve(&mut app, &made);
+    assert_eq!(selected(&mut app), ["Glob"]);
+
+    step(&mut app, Way::Back);
+    serve(&mut app, &made);
+    assert_eq!(selected(&mut app), ["Read"]);
 }
 
 #[gpui_kit::test]
