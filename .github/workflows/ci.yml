@@ -34,7 +34,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Only `main` saves the caches, so a commit that has passed still runs if one is missing or a dependency has changed.
+      # Only `main` saves the caches, so a commit that has passed still runs if one is missing, or if a dependency or Cargo's configuration has changed.
       - id: look
         shell: bash
         env:
@@ -45,7 +45,8 @@ jobs:
           passes=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq length) || passes=0
           cached=$(gh cache list --ref refs/heads/main --key v0-rust- --limit 100 --json key --jq '[.[].key | split("-")[2]] | unique | length') || cached=0
           changes=$(git diff "$BEFORE" "$GITHUB_SHA" -- Cargo.lock rust-toolchain.toml) || changes="+version unknown"
-          if [[ $passes == 1 && $cached == 3 ]] && ! grep -qE '^[+-](name|version|channel) ' <<<"$changes"; then
+          if [[ $passes == 1 && $cached == 3 ]] && ! grep -qE '^[+-](name|version|channel) ' <<<"$changes" &&
+            git diff --quiet "$BEFORE" "$GITHUB_SHA" -- .cargo/config.toml; then
             echo "skip=true" | tee -a "$GITHUB_OUTPUT"
           fi
 
