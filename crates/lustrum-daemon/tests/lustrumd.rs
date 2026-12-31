@@ -2672,6 +2672,10 @@ fn no_content_reaches_a_file_or_the_log() {
         // Neither the file nor the reader's own message is quoted.
         home.configure(&format!("[[source]]\nname = 'home'\npath = \"C:\\{MARKER}\"\n"));
         running.wait_for_log("the configuration from before stays in use");
+        eventually("the status has the problem", || {
+            let status = client.status().unwrap().wait().unwrap();
+            status.value.configuration.problem.is_some()
+        });
 
         let sent = everything_sent_by(&home);
 
