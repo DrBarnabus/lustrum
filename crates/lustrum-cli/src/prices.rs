@@ -15,7 +15,7 @@ use lustrum_protocol::{ClientError, RequestError};
 use crate::{
     ListArguments, OutputArguments, connection,
     failure::Failure,
-    output::{self, Block, Column, Format, List, Table, Tone},
+    output::{self, Block, Column, Format, List, More, Table, Tone},
 };
 use json::{Price, Prices};
 
@@ -155,7 +155,7 @@ fn table(title: &str, prices: &List<Price>) -> Block {
         ],
         rows: rows.collect(),
         omitted: prices.omitted(),
-        limit_shows_more: true,
+        more: More::ByLimit,
     })
 }
 

@@ -11,7 +11,7 @@ use crate::{
     failure::Failure,
     filters::{FilterArguments, WiderPeriod},
     format::{self, MAY_INCLUDE_WAITING},
-    output::{self, Block, Column, Format, List, Table, Tone},
+    output::{self, Block, Column, Format, List, More, Table, Tone},
     project::Project as ShownProject,
     selection,
     spent::unpriced_warning,
@@ -176,7 +176,7 @@ fn usage_blocks(
         columns,
         rows: table,
         omitted: 0,
-        limit_shows_more: false,
+        more: More::ByLimit,
     }));
 
     let omitted = rows.omitted();
@@ -296,7 +296,7 @@ fn tool_blocks(totals: &ToolTotals, rows: &List<json::ToolRow>, blocks: &mut Vec
         columns,
         rows: table,
         omitted: 0,
-        limit_shows_more: false,
+        more: More::ByLimit,
     }));
     let omitted = rows.omitted();
     if omitted > 0 {

@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::{
     dates::{self, LONG_TIME, SHORT_TIME},
     format,
-    output::{self, Block, Tone},
+    output::{self, Block, More, Tone},
     spent,
 };
 
@@ -189,7 +189,8 @@ impl Findings {
         let mut blocks = vec![Block::Line(Tone::Heading, "findings:".to_owned())];
         let lines = self.items.iter().map(|finding| finding.line(zone, SHORT_TIME));
         blocks.extend(lines.map(|line| Block::Line(Tone::Plain, line)));
-        let left_out = (self.omitted() > 0).then(|| output::left_out(self.omitted(), self.is_cut_by_limit));
+        let more = More::of_service_list(self.total, self.is_cut_by_limit);
+        let left_out = (self.omitted() > 0).then(|| output::left_out(self.omitted(), more));
         self.end_blocks(left_out, &mut blocks);
         blocks
     }
@@ -235,12 +236,17 @@ impl Findings {
             } else {
                 ", in these or other sessions"
             };
-            let way = match (self.is_cut_by_limit, is_of_one_session) {
-                (true, _) => "; --limit shows more",
-                (false, false) => "; a shorter period or a filter shows others",
-                (false, true) => "",
+            let more = More::of_service_list(self.total, self.is_cut_by_limit);
+            let others = if more == More::NotByLimit && !is_of_one_session {
+                ", and a shorter period or a filter shows others"
+            } else {
+                ""
             };
-            format!("({} more {what}{place}{way})", format::exact_count(omitted))
+            format!(
+                "({} more {what}{place}; {}{others})",
+                format::exact_count(omitted),
+                more.hint()
+            )
         });
         self.end_blocks(left_out, &mut blocks);
         blocks
@@ -853,8 +859,8 @@ mod tests {
             lines(&findings)
         };
 
-        assert!(shown(1).contains(&"(119 more; --limit shows more)".to_owned()));
-        assert!(shown(2).contains(&"(118 more)".to_owned()));
+        assert!(shown(1).contains(&"(119 more; --limit shows up to 100)".to_owned()));
+        assert!(shown(2).contains(&"(118 more; the service lists at most 100)".to_owned()));
     }
 
     #[test]
@@ -874,7 +880,7 @@ mod tests {
         };
         let shown = vec![read("a"), read("b"), finding(None, pressure, None)];
 
-        let findings = Findings::new(found(5, shown), 10, |_, _| Some("Explore".to_owned()));
+        let findings = Findings::new(found(103, shown), 10, |_, _| Some("Explore".to_owned()));
         let lines = lines(&findings);
 
         assert_eq!(
@@ -884,7 +890,7 @@ mod tests {
                 "- repeated-read, subagent Explore a1, 03-02 10:00 to 03-02 10:02: `a` was read 4 times, 900 B each",
                 "- repeated-read, subagent Explore a1, 03-02 10:00 to 03-02 10:02: `b` was read 4 times, 900 B each",
                 "- context-pressure, whole session, 03-02 10:00 to 03-02 10:02: 2 compactions",
-                "(2 more)",
+                "(100 more; the service lists at most 100)",
                 "rules:",
                 &format!("repeated-read: {}", Rule::RepeatedRead.description()),
                 &format!("context-pressure: {}", Rule::ContextPressure.description()),
@@ -959,9 +965,14 @@ mod tests {
         );
         assert_eq!(
             shown(101, 1, 200, false),
-            "(100 more findings, in these or other sessions; a shorter period or a filter shows others)"
+            "(100 more findings, in these or other sessions; the service lists at most 100, and a shorter period or \
+             a filter shows others)"
         );
         assert_eq!(shown(2, 2, 1, true), "(1 more finding; --limit shows more)");
-        assert_eq!(shown(101, 1, 200, true), "(100 more findings)");
+        assert_eq!(
+            shown(101, 1, 200, true),
+            "(100 more findings; the service lists at most 100)"
+        );
+        assert_eq!(shown(101, 2, 1, true), "(100 more findings; --limit shows up to 100)");
     }
 }

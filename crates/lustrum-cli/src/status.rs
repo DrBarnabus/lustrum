@@ -8,7 +8,7 @@ use crate::{
     connection,
     dates::{self, LONG_TIME},
     failure::Failure,
-    output::{self, Block, Column, Format, List, Table, Tone},
+    output::{self, Block, Column, Format, List, More, Table, Tone},
 };
 use json::{Source, Status, Update, UpdateProblem};
 
@@ -105,7 +105,7 @@ fn table<T>(title: String, columns: Vec<Column>, list: &List<T>, row: impl Fn(&T
             .map(|item| row(item).into_iter().map(|cell| (Tone::Plain, cell)).collect())
             .collect(),
         omitted: list.omitted(),
-        limit_shows_more: list.is_cut_by_limit,
+        more: More::of_service_list(list.total, list.is_cut_by_limit),
     })
 }
 
@@ -237,7 +237,7 @@ fn sources(status: &Status, zone: &TimeZone) -> Block {
         ],
         rows: rows.collect(),
         omitted: 0,
-        limit_shows_more: false,
+        more: More::ByLimit,
     })
 }
 

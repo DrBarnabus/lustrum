@@ -42,6 +42,7 @@ struct Arguments {
 #[derive(Subcommand)]
 enum Command {
     /// Show what the service is doing, and what is wrong.
+    #[command(mut_arg("limit", |limit| limit.help("How many rows of each list to show. 100 is the most")))]
     Status {
         #[command(flatten)]
         output: OutputArguments,
@@ -49,6 +50,7 @@ enum Command {
         list: ListArguments,
     },
     /// Show what one session cost, what it did and what was inefficient in it.
+    #[command(mut_arg("limit", |limit| limit.help("How many subagents and findings to show, at most 100 findings")))]
     Session {
         /// The session's ID. Without one, the session that this runs in.
         #[arg(value_name = "ID")]
@@ -59,6 +61,7 @@ enum Command {
         list: ListArguments,
     },
     /// List what was inefficient in the sessions of a period, or in one session.
+    #[command(mut_arg("limit", |limit| limit.help("How many findings to show. 100 is the most")))]
     Findings {
         /// Only this session, whenever it was. The filters can't be given with it.
         #[arg(long, value_name = "ID", conflicts_with = "FilterArguments")]

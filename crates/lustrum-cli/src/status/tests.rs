@@ -140,8 +140,7 @@ fn lines(status: ServiceStatus, limit: u32) -> Vec<String> {
                     lines.push(row.into_iter().map(|(_, cell)| cell).collect::<Vec<_>>().join(" | "));
                 }
                 if table.omitted > 0 {
-                    let by = if table.limit_shows_more { " by the limit" } else { "" };
-                    lines.push(format!("{} omitted{by}", table.omitted));
+                    lines.push(format!("{} omitted; {}", table.omitted, table.more.hint()));
                 }
             }
         }
@@ -311,11 +310,11 @@ fn a_long_list_says_how_many_rows_it_leaves_out_and_whether_the_limit_left_them_
 
     assert!(
         cut.windows(3)
-            .any(|lines| lines == ["0.txt", "1.txt", "128 omitted by the limit"]),
+            .any(|lines| lines == ["0.txt", "1.txt", "128 omitted; --limit shows up to 100"]),
         "{cut:?}"
     );
     assert!(
-        all_that_the_service_gives.contains(&"30 omitted".to_owned()),
+        all_that_the_service_gives.contains(&"30 omitted; the service lists at most 100".to_owned()),
         "{all_that_the_service_gives:?}"
     );
 }

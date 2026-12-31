@@ -11,6 +11,7 @@ use std::{
 
 use comfy_table::{Attribute, Cell, CellAlignment, Color, Table as ComfyTable, presets::NOTHING};
 use lustrum_format::is_hidden;
+use lustrum_model::FirstOf;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use crate::failure::Failure;
@@ -60,9 +61,40 @@ pub struct Table {
     pub rows: Vec<Vec<(Tone, String)>>,
     /// How many rows there are besides these.
     pub omitted: u64,
-    /// Whether a higher limit would show some of them.
-    pub limit_shows_more: bool,
+    pub more: More,
 }
+
+/// How to see more of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum More {
+    ByLimit,
+    /// The limit shows more, but the service doesn't list them all.
+    ByLimitToMost,
+    /// The service lists no more than these.
+    NotByLimit,
+}
+
+impl More {
+    /// Of a list that the service cuts.
+    pub fn of_service_list(total: u64, is_cut_by_limit: bool) -> Self {
+        match (is_cut_by_limit, total > MOST_LISTED as u64) {
+            (false, _) => Self::NotByLimit,
+            (true, false) => Self::ByLimit,
+            (true, true) => Self::ByLimitToMost,
+        }
+    }
+
+    pub fn hint(self) -> String {
+        match self {
+            Self::ByLimit => "--limit shows more".to_owned(),
+            Self::ByLimitToMost => format!("--limit shows up to {MOST_LISTED}"),
+            Self::NotByLimit => format!("the service lists at most {MOST_LISTED}"),
+        }
+    }
+}
+
+/// How many the service lists of what it cuts.
+pub const MOST_LISTED: usize = FirstOf::<()>::MOST;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
@@ -218,7 +250,7 @@ fn terminal_text(blocks: &[Block]) -> String {
 
 fn write_omitted(text: &mut String, table: &Table) {
     if table.omitted > 0 {
-        let _ = writeln!(text, "{}", left_out(table.omitted, table.limit_shows_more));
+        let _ = writeln!(text, "{}", left_out(table.omitted, table.more));
     }
 }
 
@@ -230,9 +262,8 @@ pub fn importing_warning() -> Block {
 }
 
 /// The line that says how much of a list isn't shown.
-pub fn left_out(omitted: u64, limit_shows_more: bool) -> String {
-    let hint = if limit_shows_more { "; --limit shows more" } else { "" };
-    format!("({omitted} more{hint})")
+pub fn left_out(omitted: u64, more: More) -> String {
+    format!("({omitted} more; {})", more.hint())
 }
 
 fn colours_of(tone: Tone) -> Option<(anstyle::AnsiColor, Color)> {
@@ -298,7 +329,7 @@ mod tests {
                     vec![(Tone::Good, "shed".to_owned()), (Tone::Plain, "1204".to_owned())],
                 ],
                 omitted: 3,
-                limit_shows_more: true,
+                more: More::ByLimit,
             }),
         ]
     }
@@ -373,7 +404,7 @@ mod tests {
                     columns: vec![Column::text("name")],
                     rows: vec![vec![(tone, "cell".to_owned())]],
                     omitted: 0,
-                    limit_shows_more: false,
+                    more: More::ByLimit,
                 }),
             ]);
 

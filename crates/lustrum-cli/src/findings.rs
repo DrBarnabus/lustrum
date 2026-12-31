@@ -7,7 +7,7 @@ use crate::{
     failure::Failure,
     filters::{FilterArguments, WiderPeriod},
     format,
-    output::{self, Block, Column, Format, Table, Tone},
+    output::{self, Block, Column, Format, More, Table, Tone},
     project::Project,
     selection, session,
 };
@@ -150,7 +150,7 @@ fn rules_table(rules: &[OfRule]) -> Block {
         columns,
         rows: rows.collect(),
         omitted: 0,
-        limit_shows_more: false,
+        more: More::ByLimit,
     })
 }
 

@@ -11,7 +11,7 @@ use crate::{
     failure::Failure,
     finding::{self, Descriptor},
     format::{self, MAY_INCLUDE_WAITING},
-    output::{self, Block, Column, Format, Table, Tone},
+    output::{self, Block, Column, Format, More, Table, Tone},
     project::Project,
     spent,
 };
@@ -222,7 +222,7 @@ fn call_blocks(session: &Session, zone: &TimeZone, blocks: &mut Vec<Block>) {
             columns,
             rows: calls.iter().map(row_of).collect(),
             omitted: 0,
-            limit_shows_more: false,
+            more: More::ByLimit,
         }));
     }
     if is_marked {
@@ -257,7 +257,7 @@ fn thread_table(session: &Session) -> Block {
         columns,
         rows: session.threads.items.iter().map(row_of).collect(),
         omitted: session.threads.omitted(),
-        limit_shows_more: session.threads.is_cut_by_limit,
+        more: More::ByLimit,
     })
 }
 

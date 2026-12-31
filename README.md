@@ -243,7 +243,7 @@ slow-tool: A tool call ran for a long time.
 
 **By rule** adds up all findings, listed or not: how many there are, in how many sessions, and what could have been saved at most. A session can have findings of several rules. If a price isn't known, another column says how many findings aren't in that cost.
 
-It takes the same [options](#reports) as `report`, and each session is listed once, with its project and title, where its first finding ranks. A finding counts for a period if it overlaps it, and under the other options only if something involved in it passes them. Each finding is shown whole, with what is outside the period or filter, so its cost can be more than everything that was spent in them. `--session ID` shows the findings of one session instead, and can't be combined with those options. `--limit` shows more than 10 findings, but never more than the 100 that the service gives.
+It takes the same [options](#reports) as `report`, and each session is listed once, with its project and title, where its first finding ranks. A finding counts for a period if it overlaps it, and under the other options only if something involved in it passes them. Each finding is shown whole, with what is outside the period or filter, so its cost can be more than everything that was spent in them. `--session ID` shows the findings of one session instead, and can't be combined with those options. `--limit` shows more than 10 findings, but 100 is the most, as it is for the findings of `lustrum session` and the lists of `lustrum status`.
 
 ## Reports
 
