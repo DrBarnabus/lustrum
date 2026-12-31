@@ -1,11 +1,11 @@
 use std::{
+    cell::Cell,
     collections::BTreeSet,
     env,
     io::{BufRead, BufReader, Write},
     net::TcpListener,
     path::Path,
     process::Command,
-    sync::atomic::{AtomicI64, Ordering::SeqCst},
     time::Instant,
 };
 
@@ -124,45 +124,46 @@ fn only_an_installed_copy_that_knows_its_version_asks() {
 #[test]
 fn after_the_machine_has_slept_github_is_asked_one_round_later() {
     const DAY: i64 = 24 * 60 * 60 * 1_000;
+    let patience = Duration::from_secs(60);
     let folders = Folders {
         config: "/config".into(),
         data: DataFolder::new("/data"),
         default_source: "/claude".into(),
     };
-    let status = StatusBoard::new(Path::new("/state"), &folders, 1);
-    status.configure(&Config {
-        sources: Vec::new(),
-        uses_default_source: false,
-        price_overrides: Vec::new(),
-        auto_update_prices: false,
-        check_updates: true,
-        warnings: Vec::new(),
-    });
-    let (asked, asking) = mpsc::channel();
-    let releases = Releases::made_up("0.2.0", move || {
-        asked.send(Instant::now()).unwrap();
-        Ok(release("v0.2.1"))
-    });
-    let slept = AtomicI64::new(0);
-    let (until_dropped, dropped) = mpsc::channel();
-
-    thread::scope(|scope| {
-        let (status, slept) = (&status, &slept);
-        scope.spawn(move || {
-            let changes = ChangeFeed::default();
-            watch(&releases, status, &changes, &dropped, || now() + slept.load(SeqCst));
+    // The clock is read twice before the first round, and then before and after each wait.
+    for first_read_awake in [3, 4] {
+        let status = StatusBoard::new(Path::new("/state"), &folders, 1);
+        status.configure(&Config {
+            sources: Vec::new(),
+            uses_default_source: false,
+            price_overrides: Vec::new(),
+            auto_update_prices: false,
+            check_updates: true,
+            warnings: Vec::new(),
         });
-        let patience = Duration::from_secs(60);
-        asking.recv_timeout(patience).unwrap();
-        for _ in 0..5 {
-            thread::sleep(LONGEST_WAIT * 5);
-            let woke_up = Instant::now();
-            slept.fetch_add(2 * DAY, SeqCst);
-            let asked = asking.recv_timeout(patience).unwrap();
-            assert!(asked - woke_up >= LONGEST_WAIT, "{:?}", asked - woke_up);
-        }
+        let (asked, asking) = mpsc::channel();
+        let releases = Releases::made_up("0.2.0", move || {
+            asked.send(Instant::now()).unwrap();
+            Ok(release("v0.2.1"))
+        });
+        let (woke_up, waking) = mpsc::channel();
+        let reads = Cell::new(0);
+        let clock = move || {
+            reads.set(reads.get() + 1);
+            if reads.get() == first_read_awake {
+                woke_up.send(Instant::now()).unwrap();
+            }
+            now() + if reads.get() < first_read_awake { 0 } else { 2 * DAY }
+        };
+        let (until_dropped, dropped) = mpsc::channel();
+        let watching = thread::spawn(move || watch(&releases, &status, &ChangeFeed::default(), &dropped, clock));
+
+        let woke_up = waking.recv_timeout(patience).unwrap();
+        let asked = asking.recv_timeout(patience).unwrap();
+        assert!(asked - woke_up >= LONGEST_WAIT, "{:?}", asked - woke_up);
         drop(until_dropped);
-    });
+        watching.join().unwrap();
+    }
 }
 
 const PROXIED: &str = "UPDATE_TEST_PROXY";
