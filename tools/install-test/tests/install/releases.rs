@@ -11,7 +11,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::{checkout, output_of, script::forget_cargo};
+use super::{checkout, machine::names_in, output_of, script::forget_cargo};
 
 const ADDRESS_IN_SCRIPTS: &str = "https://github.com/DrBarnabus/lustrum/releases";
 
@@ -80,26 +80,45 @@ impl Fault {
     }
 }
 
-/// Releases with made-up versions, on a server that answers as GitHub does.
+/// Two releases, on a server that answers as GitHub does.
 pub struct Releases {
     folder: PathBuf,
     address: SocketAddr,
+    pub older: String,
+    pub newer: String,
 }
 
 impl Releases {
-    /// The last of the versions is then what the build folder of the checkout has.
-    pub fn build(folder: PathBuf, versions: &[&str]) -> Self {
-        for version in versions {
+    /// The newer one is then what the build folder of the checkout has.
+    pub fn build(folder: PathBuf, older: &str, newer: &str) -> Self {
+        for version in [older, newer] {
             pack(&folder.join(format!("v{version}")), &build(version));
         }
-        Self::serve(folder)
+        Self::serve(folder, older.to_owned(), newer.to_owned())
     }
 
-    fn serve(folder: PathBuf) -> Self {
+    /// The folder has the files of this version, and of an older one that is only there to be upgraded.
+    pub fn given(folder: PathBuf, newer: &str) -> Self {
+        let mut tags = names_in(&folder);
+        tags.retain(|tag| *tag != format!("v{}", number(newer)));
+        let [older] = tags.as_slice() else {
+            panic!("there should be one older release: {tags:?}");
+        };
+        let older = older.strip_prefix('v').unwrap().to_owned();
+        for script in SCRIPTS {
+            let file = folder.join(format!("v{}", number(newer))).join(script);
+            assert!(file.is_file(), "the release has no {script}");
+        }
+        Self::serve(folder, older, newer.to_owned())
+    }
+
+    fn serve(folder: PathBuf, older: String, newer: String) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let releases = Self {
             folder,
             address: listener.local_addr().unwrap(),
+            older,
+            newer,
         };
         let server = Arc::new(Server {
             folder: releases.folder.clone(),
@@ -115,7 +134,7 @@ impl Releases {
     }
 
     pub fn files_of(&self, version: &str) -> PathBuf {
-        self.folder.join(format!("v{version}"))
+        self.folder.join(format!("v{}", number(version)))
     }
 
     /// What stands in for GitHub's address, where this version is the latest.
@@ -128,8 +147,13 @@ impl Releases {
     }
 
     fn address(&self, latest: &str, fault: Option<Fault>) -> String {
-        format!("http://{}/{latest}/{}", self.address, Fault::name(fault))
+        format!("http://{}/{}/{}", self.address, number(latest), Fault::name(fault))
     }
+}
+
+/// What a tag has of a version. The rest names the commit of a build between two releases.
+pub fn number(version: &str) -> &str {
+    version.split('+').next().unwrap()
 }
 
 /// With the same command as the scripts, so that nothing is compiled twice.
@@ -240,14 +264,19 @@ impl Server {
         release: &str,
         file: &str,
     ) -> io::Result<()> {
+        let mut path = self.folder.join(release).join(file);
         let mut content = if SCRIPTS.contains(&file) {
-            let script = fs::read_to_string(checkout::folder().join("scripts").join(file)).unwrap();
+            // A made-up release has none of its own.
+            if !path.exists() {
+                path = checkout::folder().join("scripts").join(file);
+            }
+            let script = fs::read_to_string(path).unwrap();
             assert!(script.is_ascii(), "Windows PowerShell would misread {file}");
             assert!(script.contains(ADDRESS_IN_SCRIPTS), "{file} has another address");
             let own = format!("http://{}/{latest}/{}", self.address, Fault::name(fault));
             script.replace(ADDRESS_IN_SCRIPTS, &own).into_bytes()
         } else {
-            fs::read(self.folder.join(release).join(file)).unwrap()
+            fs::read(path).unwrap()
         };
         if fault == Some(Fault::SumsWithoutArchive) && file == SUMS {
             let sums = String::from_utf8(content).unwrap();

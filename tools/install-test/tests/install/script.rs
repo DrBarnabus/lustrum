@@ -16,7 +16,7 @@ use std::{
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
-use super::checkout;
+use super::{checkout, releases::number};
 
 /// Far more than a build takes.
 const TIME_FOR_A_SCRIPT: Duration = Duration::from_secs(30 * 60);
@@ -342,7 +342,7 @@ impl Start {
 
     pub fn version(self, version: &str) -> Self {
         let mut start = self.option("--version", "-Version");
-        start.options.push(version.to_owned());
+        start.options.push(number(version).to_owned());
         start
     }
 

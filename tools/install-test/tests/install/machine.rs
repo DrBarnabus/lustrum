@@ -794,7 +794,7 @@ fn skill_in(source: &Path) -> PathBuf {
     source.join("skills").join("lustrum").join("SKILL.md")
 }
 
-fn names_in(folder: &Path) -> Vec<String> {
+pub fn names_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(folder)
         .into_iter()
         .flatten()
