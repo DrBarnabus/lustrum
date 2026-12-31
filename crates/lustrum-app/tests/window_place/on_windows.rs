@@ -278,7 +278,11 @@ fn a_snapped_window_opens_where_it_was_snapped() {
         let left = start(folder.path(), &[Step::Put(there), Step::Stretch]);
         let snapped = left.last().unwrap();
         assert_eq!(snapped.normal, there);
-        assert_ne!(snapped.window, there);
+        // Not every system does, such as GitHub's Windows Server.
+        if snapped.window == there {
+            eprintln!("this system doesn't snap windows");
+            return;
+        }
         for _ in 0..3 {
             let found = start(folder.path(), &[]);
             assert_eq!(found[0].window, snapped.window);
