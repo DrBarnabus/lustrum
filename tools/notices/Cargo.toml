@@ -1,0 +1,28 @@
+[package]
+name = "lustrum-notices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "third-party-notices"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml = { workspace = true, features = ["display", "parse", "serde", "std"] }
+walkdir.workspace = true
+
+[dev-dependencies]
+flate2 = { workspace = true, features = ["rust_backend"] }
+tar.workspace = true
+
+[lints]
+workspace = true

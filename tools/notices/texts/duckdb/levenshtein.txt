@@ -1,0 +1,16 @@
+StringUtil::LevenshteinDistance in DuckDB is adapted from the C++ version in "Algorithm
+Implementation/Strings/Levenshtein distance" on Wikibooks:
+
+https://en.wikibooks.org/wiki/Algorithm_Implementation/Strings/Levenshtein_distance#C++
+
+Its authors are the contributors to that page, whom its history lists:
+
+https://en.wikibooks.org/w/index.php?title=Algorithm_Implementation/Strings/Levenshtein_distance&action=history
+
+The page is under the Creative Commons Attribution-ShareAlike 4.0 International licence:
+
+https://creativecommons.org/licenses/by-sa/4.0/
+
+DuckDB has changed the function: it ignores case, has its own type for the table, and takes the cost
+of a replaced letter as an argument. Its version is in
+https://github.com/duckdb/duckdb/blob/v2.0.1/src/common/string_util.cpp.

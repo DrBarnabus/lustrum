@@ -1,0 +1,11 @@
+The text of the licence stands above. atspi-proxies declares the licences Apache-2.0 and MIT. 17 of
+its files say that zbus-xmlgen generated them "from DBus introspection data". 16 of them name a file
+as their source, such as Text.xml, and bus.rs names the service org.a11y.Bus.
+
+at-spi2-core, which describes the interfaces of AT-SPI, has a file of each of those 16 names. It
+declares LGPL-2.1-or-later. The files themselves name neither a licence nor an author, and the crate
+doesn't say which version of them it was generated from. Those of at-spi2-core 2.62.2 are at
+https://gitlab.gnome.org/GNOME/at-spi2-core/-/tree/2.62.2/xml.
+
+The source code of the crate is at https://crates.io/crates/atspi-proxies/0.13.0, and that of
+Lustrum at https://github.com/DrBarnabus/lustrum.

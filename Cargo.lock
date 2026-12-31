@@ -4992,6 +4992,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "lustrum-notices"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.24",
+ "toml 1.2.3+spec-1.1.0",
+ "walkdir",
+]
+
+[[package]]
 name = "lustrum-price-history"
 version = "0.0.0"
 dependencies = [

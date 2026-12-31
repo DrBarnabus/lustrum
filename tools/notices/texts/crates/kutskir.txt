@@ -1,0 +1,8 @@
+The box blur in resvg is based on fastblur, whose original is by Ivan Kutskir:
+
+http://blog.ivank.net/fastest-gaussian-blur.html
+
+Copyright (c) 2010 - 2026 Ivan Kutskir
+
+That page says: "All code that you see here is free to use, under MIT licence." It has no text of the
+licence, which is the one that stands under "fastblur, in resvg".

@@ -367,6 +367,8 @@ The app logs in the same way, in files named `lustrum-app` and the day in the `l
 
 The icon files for Windows and macOS are made from the drawings of the logo in `crates/lustrum-app/icons/logo`. `just icons` makes them again after a change.
 
+`just notices` writes `target/THIRD-PARTY-NOTICES`, the licences of everything that is linked into the programs, which each release carries. It needs [cargo-about](https://github.com/EmbarkStudios/cargo-about). What that can't find is collected in `tools/notices`. If an update of a dependency leaves a licence unclear, `just notices` or a test says so, and `tools/notices/notices.toml` is the file to change.
+
 `just check` runs every check, and `just` lists the other commands.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change, and [SECURITY.md](SECURITY.md) how to report a security problem privately.

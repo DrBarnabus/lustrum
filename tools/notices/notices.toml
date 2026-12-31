@@ -1,0 +1,1412 @@
+# What was collected by hand is only right for these versions. After an update, look through the sources again.
+[looked-through]
+duckdb = "v2.0.1"
+rust = "1.100.1"
+
+[looked-through.crates]
+ashpd = ["0.13.13", "0.14.3"]
+atspi-proxies = ["0.13.0"]
+aws-lc-sys = ["0.48.0"]
+cosmic-text = ["0.19.0"]
+encoding_rs = ["0.8.44"]
+freetype-sys = ["0.20.1"]
+gpui = ["0.3.0"]
+gpui_platform_linux = ["0.3.0"]
+libduckdb-sys = ["1.20001.0"]
+markup5ever_rcdom = ["0.3.0"]
+qoi = ["0.4.1"]
+wayland-protocols = ["0.32.13"]
+wayland-protocols-plasma = ["0.3.12"]
+zbus = ["5.19.2", "6.10.0"]
+zgvariant = ["2.0.0"]
+zvariant = ["5.15.2"]
+
+# Folders of a crate whose licences need no entry below: that part isn't linked, or an entry covers it.
+[settled-folders]
+aws-lc-sys = ["aws-lc/"]
+cosmic-text = ["fonts/"]
+freetype-sys = ["freetype2/"]
+markup5ever_rcdom = ["html5lib-tests/", "xml5lib-tests/"]
+qoi = ["ext/"]
+wayland-protocols-plasma = ["plasma-wayland-protocols/"]
+
+# What the source code of these crates says that it has from others, who offer it under Apache-2.0.
+[under-apache]
+accesskit = ["kurbo"]
+async-signal = ["Rustix"]
+calloop = ["Rustix"]
+cpubits = ["cfg-if"]
+data-url = ["mime"]
+derive_more = ["thiserror"]
+fontdb = ["font-kit"]
+gimli = ["rust-dwarf"]
+gpui_platform_linux = ["winit"]
+gpui_platform_windows = ["windows-rs"]
+icu_provider = ["rustc-hash"]
+kurbo = ["Lyon"]
+lyon_geom = ["kurbo"]
+open = ["Alacritty"]
+read-fonts = ["ttf-parser"]
+serde_json = ["Lexical"]
+simdutf8 = ["simdjson"]
+similar = ["Pijul's diff library"]
+spin = ["Folly"]
+
+# Files named like licences that need no entry below. They only say which licences the crate is under, are for one that isn't
+# used, or an entry covers them. That is only right for this content.
+[[settled]]
+crates = [
+    "aho-corasick",
+    "byteorder",
+    "globset",
+    "jiff",
+    "jiff-core",
+    "jiff-tzdb",
+    "jiff-tzdb-platform",
+    "memchr",
+    "same-file",
+    "walkdir",
+    "winapi-util",
+]
+file = "COPYING"
+sha256 = "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+
+[[settled]]
+crates = ["bstr"]
+file = "COPYING"
+sha256 = "68653aaa727a2bfa31b7a751e31701ce33c49d695c12dd291a07d1c54da4c14b"
+
+[[settled]]
+crates = ["core-graphics", "core-text", "euclid"]
+file = "COPYRIGHT"
+sha256 = "ec82b96487e9e778ee610c7ab245162464782cfa1f555c2299333f8dbe5c036a"
+
+[[settled]]
+crates = ["encoding_rs"]
+file = "COPYRIGHT"
+sha256 = "11789f45bb180841cd362a5eee6789c68ddb573a11105e30768c308a6add0190"
+
+[[settled]]
+crates = ["encoding_rs"]
+file = "src/gb18030_2022.rs"
+sha256 = "3c2e06492c5e00fcd39515e4af4c560d8cee5c31e7a7e388db682bc9ee33ee32"
+
+[[settled]]
+crates = ["linux-raw-sys"]
+file = "COPYRIGHT"
+sha256 = "3290ae0fbc9ddb77d2239121d710f0bb9d31b3b4744e6d97fe01e652b4c1870b"
+
+[[settled]]
+crates = ["miniz_oxide"]
+file = "LICENSE"
+sha256 = "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+
+[[settled]]
+crates = ["moxcms", "pxfm"]
+file = "LICENSE.md"
+sha256 = "2aa92cada6431e75615e3fe6cb1a9082c98f777d48ae1c087c0da0e37f7b8bff"
+
+[[settled]]
+crates = ["rand", "rand_chacha", "rand_core"]
+file = "COPYRIGHT"
+sha256 = "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
+
+[[settled]]
+crates = ["rustix"]
+file = "COPYRIGHT"
+sha256 = "377c2e7c53250cc5905c0b0532d35973392af16ffb9596a41d99d202cf3617c9"
+
+[[settled]]
+crates = ["rustls-native-certs"]
+file = "LICENSE"
+sha256 = "d75967ce788187f83c3bd3328210974acfc443d4dc44909f1d7e34f21623a0c6"
+
+[[settled]]
+crates = ["ryu"]
+file = "LICENSE-BOOST"
+sha256 = "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+
+[[settled]]
+crates = ["typenum"]
+file = "LICENSE"
+sha256 = "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a"
+
+[[settled]]
+crates = ["unicode-id", "unicode-segmentation", "unicode-width"]
+file = "COPYRIGHT"
+sha256 = "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d"
+
+[[settled]]
+crates = ["utf8_iter"]
+file = "COPYRIGHT"
+sha256 = "c30152c94a6d75e021adbc52b3a52470366a46edb917e17deae3259251af244c"
+
+[[settled]]
+crates = ["utf_types"]
+file = "COPYRIGHT"
+sha256 = "3210be7332b5bdf48eb24a945258b9f38616a2cceb0dfc06e3c3c7e9740475a0"
+
+[[own]]
+name = "the prices from LiteLLM"
+licence = "MIT"
+file = "crates/lustrum-prices/prices/LICENSE-LITELLM"
+
+[[own]]
+name = "the font Inter"
+licence = "OFL-1.1"
+file = "crates/lustrum-app/fonts/inter/LICENSE-INTER"
+
+[[duckdb]]
+folder = "brotli"
+name = "Brotli 1.1.0"
+licence = "MIT"
+text = "duckdb/brotli.txt"
+source = "https://raw.githubusercontent.com/google/brotli/v1.1.0/LICENSE"
+
+[[duckdb]]
+folder = "concurrentqueue"
+name = "concurrentqueue"
+licence = "BSD-2-Clause OR BSL-1.0"
+text = "duckdb/concurrentqueue.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/concurrentqueue/LICENSE"
+
+[[duckdb]]
+folder = "concurrentqueue"
+name = "Jeff Preshing's semaphore in concurrentqueue"
+licence = "Zlib"
+text = "duckdb/lightweightsemaphore.txt"
+source = "https://raw.githubusercontent.com/preshing/cpp11-on-multicore/41ac9c73dfa32e2fbc0af6668358092fafdfcae4/LICENSE"
+
+[[duckdb]]
+folder = "fast_float"
+name = "fast_float"
+licence = "MIT"
+text = "duckdb/fast_float.txt"
+source = "https://raw.githubusercontent.com/fastfloat/fast_float/v3.10.1/LICENSE-MIT"
+
+[[duckdb]]
+folder = "fastpforlib"
+name = "FastPFor"
+licence = "Apache-2.0"
+text = "duckdb/fastpforlib.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/fastpforlib/LICENSE"
+
+[[duckdb]]
+folder = "fmt"
+name = "fmt 6.1.2"
+licence = "MIT"
+text = "duckdb/fmt.txt"
+source = "https://raw.githubusercontent.com/fmtlib/fmt/6.1.2/LICENSE.rst"
+
+[[duckdb]]
+folder = "fsst"
+name = "FSST"
+licence = "MIT"
+text = "duckdb/fsst.txt"
+source = "https://raw.githubusercontent.com/cwida/fsst/0f0f9057048412da1ee48e35d516155cb7edd155/LICENSE"
+
+[[duckdb]]
+folder = "httplib"
+name = "cpp-httplib 0.53.1"
+licence = "MIT"
+text = "duckdb/httplib.txt"
+source = "https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.53.1/LICENSE"
+
+[[duckdb]]
+folder = "hyperloglog"
+name = "HyperLogLog"
+licence = "MIT"
+text = "duckdb/hyperloglog.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/hyperloglog/LICENSE"
+
+[[duckdb]]
+folder = "hyperloglog"
+name = "HyperLogLog, from Redis"
+licence = "BSD-3-Clause"
+text = "duckdb/hyperloglog-redis.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/hyperloglog/hyperloglog.cpp"
+between = [["/*", "*/"]]
+
+[[duckdb]]
+folder = "hyperloglog"
+name = "SDSLib 2.0"
+licence = "BSD-3-Clause"
+text = "duckdb/hyperloglog-sds.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/hyperloglog/sds.cpp"
+between = [["/*", "*/"]]
+
+[[duckdb]]
+folder = "jaro_winkler"
+name = "jarowinkler-cpp"
+licence = "MIT"
+text = "duckdb/jaro_winkler.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/jaro_winkler/LICENSE"
+
+[[duckdb]]
+folder = "lz4"
+name = "LZ4 1.9.4"
+licence = "BSD-2-Clause"
+text = "duckdb/lz4.txt"
+source = "https://raw.githubusercontent.com/lz4/lz4/v1.9.4/lib/LICENSE"
+
+[[duckdb]]
+folder = "mbedtls"
+name = "Mbed TLS 3.6.7"
+licence = "Apache-2.0"
+text = "duckdb/mbedtls.txt"
+source = "https://raw.githubusercontent.com/Mbed-TLS/mbedtls/v3.6.7/LICENSE"
+between = [["The full text of each of these licenses is given below.\n", "\n========"]]
+
+[[duckdb]]
+folder = "miniz"
+name = "miniz"
+licence = "MIT"
+text = "duckdb/miniz.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/miniz/LICENSE"
+
+[[duckdb]]
+folder = "miniz"
+name = "the ZIP archives of miniz"
+licence = "MIT"
+text = "duckdb/miniz-zip.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/miniz/miniz.cpp"
+between = [["MZ_FREE(pDecomp);\n}\n\n\n\n/**************************************************************************\n", "**************************************************************************/"]]
+
+[[duckdb]]
+folder = "parquet"
+name = "Apache Parquet"
+licence = "Apache-2.0"
+text = "duckdb/parquet.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/parquet/LICENSE"
+
+[[duckdb]]
+folder = "parquet"
+name = "Apache Parquet Format"
+licence = "Apache-2.0 (notice)"
+text = "duckdb/parquet-notice.txt"
+source = "https://raw.githubusercontent.com/apache/parquet-format/apache-parquet-format-2.12.0/NOTICE"
+
+[[duckdb]]
+folder = "pcg"
+name = "PCG"
+licence = "MIT"
+text = "duckdb/pcg.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/pcg/LICENSE"
+
+[[duckdb]]
+folder = "pdqsort"
+name = "pdqsort"
+licence = "Zlib"
+text = "duckdb/pdqsort.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/pdqsort/LICENSE"
+
+[[duckdb]]
+folder = "re2"
+name = "RE2"
+licence = "BSD-3-Clause"
+text = "duckdb/re2.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/re2/LICENSE"
+
+[[duckdb]]
+folder = "re2"
+name = "the runes of RE2, from Plan 9"
+licence = "permission of Lucent Technologies"
+text = "duckdb/re2-rune.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/re2/util/rune.cc"
+between = [["/*", "*/"]]
+
+[[duckdb]]
+folder = "ska_sort"
+name = "ska_sort"
+licence = "BSL-1.0"
+text = "duckdb/ska_sort.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/ska_sort/LICENSE"
+
+[[duckdb]]
+folder = "ska_sort"
+name = "the Boost Software License of ska_sort"
+licence = "BSL-1.0"
+text = "duckdb/boost.txt"
+source = "https://raw.githubusercontent.com/boostorg/boost/boost-1.86.0/LICENSE_1_0.txt"
+
+[[duckdb]]
+folder = "skiplist"
+name = "SkipList"
+licence = "MIT"
+text = "duckdb/skiplist.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/skiplist/LICENSE"
+
+[[duckdb]]
+folder = "snappy"
+name = "Snappy 1.2.1"
+licence = "BSD-3-Clause"
+text = "duckdb/snappy.txt"
+source = "https://raw.githubusercontent.com/google/snappy/1.2.1/COPYING"
+between = [["", "\n===\n"]]
+
+[[duckdb]]
+folder = "tdigest"
+name = "t-digest"
+licence = "Apache-2.0"
+text = "duckdb/tdigest.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/tdigest/LICENSE"
+
+[[duckdb]]
+folder = "tdigest"
+name = "t-digest"
+licence = "Apache-2.0 (notice)"
+text = "duckdb/tdigest-notices.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/tdigest/NOTICES"
+
+[[duckdb]]
+folder = "thrift"
+name = "Apache Thrift"
+licence = "Apache-2.0"
+text = "duckdb/thrift.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/thrift/thrift/LICENSE"
+
+[[duckdb]]
+folder = "thrift"
+name = "Apache Thrift"
+licence = "Apache-2.0 (notice)"
+text = "duckdb/thrift-notice.txt"
+source = "https://raw.githubusercontent.com/apache/thrift/v0.13.0/NOTICE"
+
+[[duckdb]]
+folder = "utf8proc"
+name = "utf8proc 2.9.0"
+licence = "MIT AND Unicode-DFS"
+text = "duckdb/utf8proc.txt"
+source = "https://raw.githubusercontent.com/JuliaStrings/utf8proc/v2.9.0/LICENSE.md"
+
+[[duckdb]]
+folder = "vergesort"
+name = "vergesort"
+licence = "MIT"
+text = "duckdb/vergesort.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/vergesort/LICENSE"
+
+[[duckdb]]
+folder = "vergesort"
+name = "pdqsort in vergesort"
+licence = "Zlib"
+text = "duckdb/vergesort-pdqsort.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/vergesort/detail/insertion_sort.h"
+between = [["/*", "*/"]]
+
+[[duckdb]]
+folder = "yyjson"
+name = "yyjson 0.9.0"
+licence = "MIT"
+text = "duckdb/yyjson.txt"
+source = "https://raw.githubusercontent.com/ibireme/yyjson/0.9.0/LICENSE"
+
+[[duckdb]]
+folder = "zstd"
+name = "Zstandard 1.5.6"
+licence = "BSD-3-Clause"
+text = "duckdb/zstd.txt"
+source = "https://raw.githubusercontent.com/facebook/zstd/v1.5.6/LICENSE"
+
+[[duckdb]]
+folder = "zstd"
+name = "libdivsufsort-lite in Zstandard"
+licence = "MIT"
+text = "duckdb/zstd-divsufsort.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/zstd/dict/divsufsort.cpp"
+between = [["/*", "*/"]]
+
+[[duckdb]]
+folder = "zstd"
+name = "the threads of Zstandard by Tino Reichardt"
+licence = "BSD-3-Clause"
+text = "duckdb/zstd-threading.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/third_party/zstd/common/threading.cpp"
+between = [["/**", "*/"]]
+
+# DuckDB has copied these into its own sources, outside `third_party`.
+
+[[duckdb]]
+name = "base64 by tomykaira"
+licence = "MIT"
+text = "duckdb/base64.txt"
+source = "https://gist.githubusercontent.com/tomykaira/f0fd86b6c73063283afe550bc5d77594/raw/e48d969d74ed0df4c1284714126ef35212230b10/Base64.h"
+between = [["/**", "*/"]]
+
+[[duckdb]]
+name = "merge-sort-tree"
+licence = "MIT"
+text = "duckdb/merge-sort-tree.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/src/include/duckdb/execution/merge_sort_tree.hpp"
+between = [["namespace duckdb {\n", "\n\n// Implementation"]]
+
+[[duckdb]]
+name = "Apache Arrow ADBC"
+licence = "Apache-2.0 (notice)"
+text = "duckdb/adbc-notice.txt"
+source = "https://raw.githubusercontent.com/apache/arrow-adbc/apache-arrow-adbc-25/NOTICE.txt"
+
+[[duckdb]]
+name = "Apache Arrow nanoarrow"
+licence = "Apache-2.0 (notice)"
+text = "duckdb/nanoarrow-notice.txt"
+source = "https://raw.githubusercontent.com/apache/arrow-nanoarrow/apache-arrow-nanoarrow-0.10.0/NOTICE.txt"
+
+[[duckdb]]
+name = "robin-hood-hashing 3.11.5"
+licence = "MIT"
+text = "duckdb/robin-hood-hashing.txt"
+source = "https://raw.githubusercontent.com/martinus/robin-hood-hashing/3.11.5/LICENSE"
+
+[[duckdb]]
+name = "uint128_t"
+licence = "MIT"
+text = "duckdb/uint128_t.txt"
+source = "https://raw.githubusercontent.com/calccrypto/uint128_t/0c916f210828adc2e2edd35497456249563239a7/LICENSE"
+
+[[duckdb]]
+name = "the Levenshtein distance from Wikibooks"
+licence = "CC-BY-SA-4.0"
+text = "duckdb/levenshtein.txt"
+
+[[duckdb]]
+name = "interval_mul from PostgreSQL"
+licence = "PostgreSQL"
+text = "duckdb/postgresql.txt"
+source = "https://raw.githubusercontent.com/postgres/postgres/REL_17_0/COPYRIGHT"
+
+[[rust]]
+name = "Rust's standard library"
+licence = "MIT"
+text = "rust/std.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/LICENSE-MIT"
+
+[[rust]]
+name = "the Unicode tables of Rust's standard library"
+licence = "Unicode-3.0"
+text = "rust/unicode.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/LICENSES/Unicode-3.0.txt"
+
+[[rust]]
+name = "compiler-builtins"
+licence = "MIT AND Apache-2.0 WITH LLVM-exception"
+text = "rust/compiler-builtins.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/library/compiler-builtins/LICENSE.txt"
+
+[[rust]]
+name = "libm in compiler-builtins"
+licence = "MIT"
+text = "rust/libm.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/library/compiler-builtins/libm/LICENSE.txt"
+
+[[rust]]
+name = "stdarch"
+licence = "MIT"
+text = "rust/stdarch.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/library/stdarch/LICENSE-MIT"
+
+[[rust]]
+name = "portable-simd"
+licence = "MIT"
+text = "rust/portable-simd.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/library/portable-simd/LICENSE-MIT"
+
+[[rust]]
+name = "addr2line 0.27.1 in Rust's standard library"
+licence = "MIT"
+text = "rust/addr2line.txt"
+source = "https://raw.githubusercontent.com/gimli-rs/addr2line/61b28a49f14eb4d14ba631ba5e8e4ab3cbedf932/LICENSE-MIT"
+
+[[rust]]
+name = "adler2 2.0.1 in Rust's standard library"
+licence = "MIT"
+text = "rust/adler2.txt"
+source = "https://raw.githubusercontent.com/oyvindln/adler2/89a031a0f42eeff31c70dc598b398cbf31f1680f/LICENSE-MIT"
+
+[[rust]]
+name = "cfg-if 1.0.4 in Rust's standard library"
+licence = "MIT"
+text = "rust/cfg-if.txt"
+source = "https://raw.githubusercontent.com/rust-lang/cfg-if/v1.0.4/LICENSE-MIT"
+
+[[rust]]
+name = "gimli 0.34.0 in Rust's standard library"
+licence = "MIT"
+text = "rust/gimli.txt"
+source = "https://raw.githubusercontent.com/gimli-rs/gimli/86df12a630d43bc97b37eea4d2c7b218fa3ea2e3/LICENSE-MIT"
+
+[[rust]]
+name = "hashbrown 0.17.1 in Rust's standard library"
+licence = "MIT"
+text = "rust/hashbrown.txt"
+source = "https://raw.githubusercontent.com/rust-lang/hashbrown/v0.17.1/LICENSE-MIT"
+
+[[rust]]
+name = "libc 0.2.189 in Rust's standard library"
+licence = "MIT"
+text = "rust/libc.txt"
+source = "https://raw.githubusercontent.com/rust-lang/libc/0.2.189/LICENSE-MIT"
+
+[[rust]]
+name = "memchr 2.8.3 in Rust's standard library"
+licence = "MIT"
+text = "rust/memchr.txt"
+source = "https://raw.githubusercontent.com/BurntSushi/memchr/2.8.3/LICENSE-MIT"
+
+[[rust]]
+name = "miniz_oxide 0.9.1 in Rust's standard library"
+licence = "MIT"
+text = "rust/miniz_oxide.txt"
+source = "https://raw.githubusercontent.com/Frommi/miniz_oxide/4e582392df3a739d2b0dfd2c537dc33e8942be38/miniz_oxide/LICENSE-MIT.md"
+
+[[rust]]
+name = "object 0.39.1 in Rust's standard library"
+licence = "MIT"
+text = "rust/object.txt"
+source = "https://raw.githubusercontent.com/gimli-rs/object/e5ffee99b041b9fe12b9b203da587fccecdd72a1/LICENSE-MIT"
+
+[[rust]]
+name = "rustc-demangle 0.1.28 in Rust's standard library"
+licence = "MIT"
+text = "rust/rustc-demangle.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rustc-demangle/rustc-demangle-v0.1.28/LICENSE-MIT"
+
+[[rust]]
+name = "the channels from Crossbeam in Rust's standard library"
+licence = "MIT"
+text = "rust/crossbeam.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/library/std/src/sync/mpmc/mod.rs"
+between = [["crossbeam-channel crate:\n//\n", "\n\nmod array"]]
+
+[[rust]]
+name = "cbrtf by Sun Microsystems in Rust's standard library"
+licence = "SunPro"
+text = "rust/sunpro.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/library/compiler-builtins/libm/src/math/cbrtf.rs"
+between = [["====================================================\n", "* ===================================================="]]
+
+[[rust]]
+name = "cbrt from CORE-MATH in Rust's standard library"
+licence = "MIT"
+text = "crates/core-math.txt"
+source = "https://gitlab.inria.fr/core-math/core-math/-/raw/70076f6a1ece6495c2537fffdd0e6187b221bdaa/src/binary64/cbrt/cbrt.c"
+between = [["/* Correctly-rounded cubic root of binary64 value.\n", "*/"]]
+
+[[crates]]
+crates = [
+    "accesskit",
+    "accesskit_atspi_common",
+    "accesskit_consumer",
+    "accesskit_macos",
+    "accesskit_unix",
+    "accesskit_windows",
+]
+licence = "MIT"
+text = "crates/accesskit.txt"
+source = "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT"
+
+[[crates]]
+crates = ["duckdb"]
+licence = "MIT"
+text = "crates/duckdb-rs.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb-rs/e3b2d244c90e9074db5e4af635bad58ab469b672/LICENSE"
+
+[[crates]]
+crates = ["harfrust"]
+licence = "MIT"
+text = "crates/harfrust.txt"
+source = "https://raw.githubusercontent.com/harfbuzz/harfrust/efdae3142ab76a2f1524d72cff9e3dfdc5afd7ca/LICENSE"
+
+[[crates]]
+crates = ["lyon_geom", "lyon_path"]
+licence = "MIT"
+text = "crates/lyon.txt"
+source = "https://raw.githubusercontent.com/nical/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-MIT"
+
+[[crates]]
+crates = ["mac"]
+licence = "Apache-2.0"
+text = "crates/apache-2.0.txt"
+source = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+
+[[crates]]
+crates = [
+    "block2",
+    "dispatch2",
+    "objc-sys",
+    "objc2",
+    "objc2-app-kit",
+    "objc2-cloud-kit",
+    "objc2-core-data",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-image",
+    "objc2-core-services",
+    "objc2-core-text",
+    "objc2-core-video",
+    "objc2-encode",
+    "objc2-foundation",
+    "objc2-io-kit",
+    "objc2-metal",
+    "objc2-quartz-core",
+    "objc2-security",
+    "objc2-uniform-type-identifiers",
+    "objc2-user-notifications",
+]
+licence = "MIT"
+text = "crates/objc2.txt"
+source = "https://raw.githubusercontent.com/madsmtm/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt"
+
+[[crates]]
+crates = ["pathfinder_geometry", "pathfinder_simd"]
+licence = "MIT"
+text = "crates/pathfinder.txt"
+source = "https://raw.githubusercontent.com/servo/pathfinder/c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0/LICENSE-MIT"
+
+[[crates]]
+crates = ["profiling"]
+licence = "MIT"
+text = "crates/profiling.txt"
+source = "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT"
+
+[[crates]]
+crates = ["rust-i18n-support"]
+licence = "MIT"
+text = "crates/rust-i18n.txt"
+source = "https://raw.githubusercontent.com/longbridge/rust-i18n/5f3ea5ba03395f2f2908e3587e01788cfdfd3555/LICENSE"
+
+[[crates]]
+crates = ["seahash"]
+licence = "MIT"
+text = "crates/seahash.txt"
+source = "https://gitlab.redox-os.org/redox-os/seahash/-/raw/3088c5c912b70b586d27bf553fbe964e025a2c89/LICENSE"
+
+[[crates]]
+crates = ["svg_fmt"]
+licence = "MIT"
+text = "crates/svg_fmt.txt"
+source = "https://raw.githubusercontent.com/nical/rust_debug/93f414cd572b5c2781df93dbdc068ed13443d05a/LICENSE"
+
+[[crates]]
+crates = ["taffy"]
+licence = "MIT"
+text = "crates/taffy.txt"
+source = "https://raw.githubusercontent.com/DioxusLabs/taffy/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE"
+
+[[crates]]
+crates = ["zed-xim-ctext", "zed-xim-parser"]
+licence = "MIT"
+text = "crates/xim.txt"
+source = "https://raw.githubusercontent.com/Riey/xim-rs/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE"
+
+[[crates]]
+crates = [
+    "accesskit",
+    "accesskit_atspi_common",
+    "accesskit_consumer",
+    "accesskit_macos",
+    "accesskit_unix",
+    "accesskit_windows",
+]
+part = "Chromium"
+licence = "BSD-3-Clause"
+text = "crates/chromium.txt"
+source = "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE.chromium"
+
+[[crates]]
+crates = ["gpui_platform_linux"]
+part = "Arboard"
+licence = "MIT"
+text = "crates/arboard.txt"
+source = "https://raw.githubusercontent.com/1Password/arboard/9fec917c093bb361dd8a0e905823959b4a86558f/LICENSE-MIT.txt"
+
+[[crates]]
+crates = ["gpui_platform_macos"]
+part = "display-link"
+licence = "MIT"
+text = "crates/display-link.txt"
+source = "https://raw.githubusercontent.com/BrainiumLLC/display-link/32780138c65ee3981d0fa44f321bb9946146a580/LICENSE-MIT"
+
+[[crates]]
+crates = ["gpui_platform_apple", "gpui_renderer_d3d11", "gpui_renderer_wgpu"]
+part = "Slug"
+licence = "MIT"
+text = "crates/slug.txt"
+source = "https://raw.githubusercontent.com/EricLengyel/Slug/be3c13eb7d63f9e8aa5c583e42d92c374cb91d98/LICENSE-MIT"
+
+[[crates]]
+crates = ["gpui", "gpui_renderer_d3d11", "gpui_renderer_wgpu"]
+part = "Windows Terminal"
+licence = "MIT"
+text = "crates/windows-terminal.txt"
+source = "https://raw.githubusercontent.com/microsoft/terminal/1283c0f5b99a2961673249fa77c6b986efb5086c/LICENSE"
+
+[[crates]]
+crates = ["libm"]
+part = "cbrt from CORE-MATH"
+licence = "MIT"
+text = "crates/core-math.txt"
+source = "https://gitlab.inria.fr/core-math/core-math/-/raw/70076f6a1ece6495c2537fffdd0e6187b221bdaa/src/binary64/cbrt/cbrt.c"
+between = [["/* Correctly-rounded cubic root of binary64 value.\n", "*/"]]
+
+[[crates]]
+crates = ["read-fonts", "skrifa"]
+part = "FreeType (Lustrum is based in part on the work of the FreeType Team)"
+licence = "FTL"
+text = "crates/freetype.txt"
+source = "https://gitlab.freedesktop.org/freetype/freetype/-/raw/57617782464411201ce7bbc93b086c1b4d7d84a5/docs/FTL.TXT"
+
+[[crates]]
+crates = ["read-fonts", "skrifa"]
+part = "HarfBuzz"
+licence = "MIT-Modern-Variant"
+text = "crates/harfbuzz.txt"
+source = "https://raw.githubusercontent.com/harfbuzz/harfbuzz/a2ea5d28cb5387f4de2049802474b817be15ad5b/COPYING"
+
+[[crates]]
+crates = ["read-fonts", "skrifa"]
+part = "Skia"
+licence = "BSD-3-Clause"
+text = "crates/skia.txt"
+source = "https://raw.githubusercontent.com/google/skia/7134423ec5f150d3268ba521a144b852d4df6c49/LICENSE"
+
+[[crates]]
+crates = ["resvg"]
+part = "the Gaussian filter by Pascal Getreuer"
+licence = "BSD-2-Clause"
+text = "crates/getreuer.txt"
+source = "https://www.ipol.im/pub/art/2013/87/gaussian_20131215.tgz#gaussian_20131215/gaussian_conv_am.c#gaussian_20131215/BSD_simplified.txt"
+between = [["<getreuer@cmla.ens-cachan.fr>\n", "* This program"], ["#gaussian_20131215/gaussian_conv_am.c\n", "#gaussian_20131215/BSD_simplified.txt"]]
+
+[[crates]]
+crates = ["resvg"]
+part = "fastblur"
+licence = "MIT"
+text = "crates/fastblur.txt"
+source = "https://raw.githubusercontent.com/fschutt/fastblur/1145f443b9913f39dad3ca4f5b782c576e38af4a/LICENSE"
+
+[[crates]]
+crates = ["resvg"]
+part = "the box blur by Ivan Kutskir"
+licence = "MIT"
+text = "crates/kutskir.txt"
+
+[[crates]]
+crates = ["kurbo"]
+part = "cu2qu from fontTools"
+licence = "MIT"
+text = "crates/fonttools.txt"
+source = "https://raw.githubusercontent.com/fonttools/fonttools/3b9a73ff8379ab49d3ce35aaaaf04b3a7d9d1655/LICENSE"
+
+[[crates]]
+crates = ["lyon_geom"]
+part = "Paper.js"
+licence = "MIT"
+text = "crates/paperjs.txt"
+source = "https://raw.githubusercontent.com/paperjs/paper.js/0deddebb2c83ea2a0c848f7c8ba5e22fa7562a4e/LICENSE.txt"
+
+[[crates]]
+crates = ["image-webp"]
+part = "libwebp"
+licence = "BSD-3-Clause"
+text = "crates/libwebp.txt"
+source = "https://raw.githubusercontent.com/webmproject/libwebp/e4f7a9f0c7c9fbfae1568bc7fa5c94b989b50872/COPYING"
+
+[[crates]]
+crates = ["bstr"]
+part = "Bjoern Hoehrmann's UTF-8 decoder"
+licence = "MIT"
+text = "crates/hoehrmann.txt"
+source = "https://bjoern.hoehrmann.de/utf-8/decoder/dfa/"
+between = [["\nLicense\n\n", "\nChanges\n"]]
+
+[[crates]]
+crates = ["num-bigint-dig"]
+part = "Go"
+licence = "BSD-3-Clause"
+text = "crates/go.txt"
+source = "https://raw.githubusercontent.com/golang/go/go1.21.0/LICENSE"
+
+[[crates]]
+crates = ["lexical-parse-float"]
+part = "David M. Gay's dtoa"
+licence = "dtoa"
+text = "crates/dtoa.txt"
+source = "https://www.netlib.org/fp/dtoa.c"
+between = [["/****************************************************************", "***************************************************************/"]]
+
+[[crates]]
+crates = ["gpui_http_client"]
+part = "Isahc"
+licence = "MIT"
+text = "crates/isahc.txt"
+source = "https://raw.githubusercontent.com/sagebind/isahc/5c533f1ef4d6bdf1fd291b5103c22110f41d0bf0/LICENSE"
+
+[[crates]]
+crates = ["gpui_platform_windows"]
+part = "Microsoft's examples for Windows"
+licence = "MIT"
+text = "crates/windows-classic-samples.txt"
+source = "https://raw.githubusercontent.com/microsoft/Windows-classic-samples/434f6002bdf9cf9829406c3ff2b33387982d6168/LICENSE"
+
+[[crates]]
+crates = ["sysinfo"]
+part = "psutil"
+licence = "BSD-3-Clause"
+text = "crates/psutil.txt"
+source = "https://raw.githubusercontent.com/giampaolo/psutil/6cd3813ef66d6f71b7cad24f8d2a731b5a2ee50c/LICENSE"
+
+[[crates]]
+crates = ["x11rb-protocol"]
+part = "the descriptions of X11 from xcb-proto"
+licence = "X11"
+text = "crates/xcb-proto.txt"
+source = "https://raw.githubusercontent.com/psychon/x11rb/v0.13.2/xcb-proto-1.17.0/COPYING"
+
+[[crates]]
+crates = ["x11rb"]
+part = "libxcb-cursor"
+licence = "X11"
+text = "crates/libxcb-cursor.txt"
+source = "https://gitlab.freedesktop.org/xorg/lib/libxcb-cursor/-/raw/e21cdc9600fcba5e46696b8993ffbe78a55df8a0/COPYING"
+
+[[crates]]
+crates = ["x11rb", "xcursor"]
+part = "libXcursor"
+licence = "HPND-sell-variant"
+text = "crates/libxcursor.txt"
+source = "https://gitlab.freedesktop.org/xorg/lib/libxcursor/-/raw/09617bcc9a0f1b5072212da5f8fede92ab85d157/COPYING"
+
+[[crates]]
+crates = ["clap_builder"]
+part = "vec_map"
+licence = "MIT"
+text = "crates/vec-map.txt"
+source = "https://raw.githubusercontent.com/contain-rs/vec-map/be5e1fa3c26e351761b33010ddbdaf5f05dbcc33/LICENSE-MIT"
+
+[[crates]]
+crates = ["libduckdb-sys"]
+part = "DuckDB 2.0.1"
+licence = "MIT"
+text = "duckdb/duckdb.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/LICENSE"
+
+[[crates]]
+crates = ["arrow-arith"]
+part = "DuckDB's multiplication of intervals"
+licence = "MIT"
+text = "duckdb/duckdb.txt"
+source = "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/LICENSE"
+
+[[crates]]
+crates = ["arrow-arith"]
+part = "interval_mul from PostgreSQL"
+licence = "PostgreSQL"
+text = "duckdb/postgresql.txt"
+source = "https://raw.githubusercontent.com/postgres/postgres/REL_17_0/COPYRIGHT"
+
+[[crates]]
+crates = [
+    "bstr",
+    "gimli",
+    "harfrust",
+    "plist",
+    "regex-automata",
+    "swash",
+    "unicode-bidi",
+    "unicode-id",
+    "unicode-linebreak",
+    "unicode-script",
+    "unicode-segmentation",
+    "unicode-vo",
+    "unicode-width",
+]
+part = "the Unicode tables"
+licence = "Unicode-3.0"
+text = "rust/unicode.txt"
+source = "https://raw.githubusercontent.com/rust-lang/rust/1.100.1/LICENSES/Unicode-3.0.txt"
+
+[[crates]]
+crates = ["wayland-protocols-plasma"]
+part = "the Wayland protocol blur, from KDE Plasma"
+licence = "LGPL-2.1-or-later"
+text = "crates/lgpl-2.1.txt"
+source = "https://invent.kde.org/libraries/plasma-wayland-protocols/-/raw/v1.16.0/LICENSES/LGPL-2.1-or-later.txt"
+
+[[crates]]
+crates = ["zbus 6.10.0", "zgvariant", "zvariant"]
+part = "gvariant.c of GLib"
+licence = "LGPL-2.1-or-later"
+text = "crates/lgpl-2.1.txt"
+source = "https://invent.kde.org/libraries/plasma-wayland-protocols/-/raw/v1.16.0/LICENSES/LGPL-2.1-or-later.txt"
+
+[[crates]]
+crates = ["atspi-proxies"]
+part = "the descriptions of AT-SPI's interfaces"
+licence = "LGPL-2.1-or-later"
+text = "crates/lgpl-2.1.txt"
+source = "https://invent.kde.org/libraries/plasma-wayland-protocols/-/raw/v1.16.0/LICENSES/LGPL-2.1-or-later.txt"
+
+[[crates]]
+crates = ["zbus 6.10.0", "zgvariant", "zvariant"]
+part = "gvariant.c of GLib"
+licence = "LGPL-2.1-or-later (notice)"
+note = """
+The text of the licence stands above. These crates declare the MIT licence. Each has a function that
+writes a value as text, and says of it: "Implemented based on" gvariant.c of GLib, which begins with
+the notice below. That file is at
+https://gitlab.gnome.org/GNOME/glib/-/blob/e1d47f0b0d0893ac9171e24cc7bf635495376546/glib/gvariant.c.
+The functions are in src/wire/variant.rs of https://crates.io/crates/zbus/6.10.0,
+in src/variant.rs of https://crates.io/crates/zgvariant/2.0.0,
+and in src/value.rs of https://crates.io/crates/zvariant/5.15.2.
+The source code of Lustrum is at https://github.com/DrBarnabus/lustrum."""
+text = "crates/gvariant.txt"
+source = "https://gitlab.gnome.org/GNOME/glib/-/raw/e1d47f0b0d0893ac9171e24cc7bf635495376546/glib/gvariant.c"
+between = [["/*", "*/"]]
+
+[[crates]]
+crates = ["atspi-proxies"]
+part = "the descriptions of AT-SPI's interfaces"
+licence = "LGPL-2.1-or-later (notice)"
+text = "crates/atspi.txt"
+
+[[shipped]]
+crates = ["unicode-bidi"]
+name = "the notice of the Servo project"
+licence = "MIT OR Apache-2.0"
+file = "COPYRIGHT"
+
+[[shipped]]
+crates = ["color_quant"]
+name = "NeuQuant by Anthony Dekker"
+licence = "MIT"
+file = "src/lib.rs"
+between = [["/*", "*/"]]
+
+[[shipped]]
+crates = ["libm"]
+name = "acos and others by SunSoft"
+licence = "SunPro"
+file = "src/math/acos.rs"
+between = [["====================================================\n", "* ===================================================="]]
+
+[[shipped]]
+crates = ["libm"]
+name = "acosf and others by SunPro"
+licence = "SunPro"
+file = "src/math/acosf.rs"
+between = [["====================================================\n", "* ===================================================="]]
+
+[[shipped]]
+crates = ["libm"]
+name = "exp and pow by Sun Microsystems"
+licence = "SunPro"
+file = "src/math/exp.rs"
+between = [["====================================================\n", "* ===================================================="]]
+
+[[shipped]]
+crates = ["libm"]
+name = "k_tan by Sun Microsystems"
+licence = "SunPro"
+file = "src/math/k_tan.rs"
+between = [["====================================================\n", "// ===================================================="]]
+
+[[shipped]]
+crates = ["lexical-parse-float"]
+name = "powf and sqrtf by SunPro"
+licence = "SunPro"
+file = "src/libm.rs"
+between = [["e_powf.c */\n/*\n * Conversion to float by Ian Lance Taylor, Cygnus Support, ian@cygnus.com.\n */\n/*\n * ====================================================\n", "* ===================================================="]]
+
+[[shipped]]
+crates = ["lexical-parse-float"]
+name = "pow by Sun Microsystems"
+licence = "SunPro"
+file = "src/libm.rs"
+between = [["e_pow.c */\n/*\n * ====================================================\n", "* ===================================================="]]
+
+[[shipped]]
+crates = ["lexical-parse-float"]
+name = "sqrt by SunSoft"
+licence = "SunPro"
+file = "src/libm.rs"
+between = [["e_sqrt.c */\n/*\n * ====================================================\n", "* ===================================================="]]
+
+[[shipped]]
+crates = ["lexical-util"]
+name = "log by SunSoft"
+licence = "SunPro"
+file = "src/libm.rs"
+between = [["e_log.c */\n/*\n * ====================================================\n", "* ===================================================="]]
+
+[[shipped]]
+crates = ["lexical-util"]
+name = "logf by SunPro"
+licence = "SunPro"
+file = "src/libm.rs"
+between = [["e_logf.c */\n/*\n * Conversion to float by Ian Lance Taylor, Cygnus Support, ian@cygnus.com.\n */\n/*\n * ====================================================\n", "* ===================================================="]]
+
+[[shipped]]
+crates = [
+    "lexical-core",
+    "lexical-parse-float",
+    "lexical-parse-integer",
+    "lexical-write-float",
+    "lexical-write-integer",
+]
+name = "the parts of Lexical that come from others"
+licence = "Apache-2.0 WITH LLVM-exception AND BSD-3-Clause AND BSL-1.0 AND MIT"
+file = "LICENSE.md"
+
+[[shipped]]
+crates = ["siphasher"]
+name = "the parts by the Rust project and Frank Denis"
+licence = "MIT OR Apache-2.0"
+file = "COPYING"
+
+[[shipped]]
+crates = ["is-wsl"]
+name = "sys-info"
+licence = "MIT"
+file = "src/lib.rs"
+between = [["lib.rs.html#426-433\n//\n", "fn get_os_release"]]
+
+[[shipped]]
+crates = ["rustls-webpki"]
+name = "the revocation lists by Daniel McCarney"
+licence = "ISC"
+file = "src/crl/mod.rs"
+between = [["//", "\n\n"]]
+
+[[shipped]]
+crates = ["rustls-webpki"]
+name = "the subject names by Rafael Fernández López"
+licence = "ISC"
+file = "src/subject_name/mod.rs"
+between = [["//", "\n\n"]]
+
+[[shipped]]
+crates = ["aws-lc-rs"]
+name = "Debug by Trent Clarke"
+licence = "ISC"
+file = "src/debug.rs"
+between = [["//", "\n\n"]]
+
+[[shipped]]
+crates = ["aws-lc-rs"]
+name = "ChaCha20 by Brian Smith and Google"
+licence = "ISC"
+file = "src/aead/chacha.rs"
+between = [["//", "\n\n"]]
+
+[[shipped]]
+crates = ["aws-lc-sys"]
+name = "the multiplication by the HRSS authors"
+licence = "ISC"
+file = "aws-lc/crypto/hrss/asm/poly_rq_mul.S"
+between = [["//", "\n\n"]]
+
+[[shipped]]
+crates = ["aws-lc-sys"]
+name = "ChaCha20-Poly1305 by CloudFlare"
+licence = "ISC"
+file = "aws-lc/crypto/cipher_extra/asm/chacha20_poly1305_x86_64.pl"
+between = [["#!/usr/bin/env perl\n", "\n\n####"]]
+
+[[shipped]]
+crates = ["aws-lc-sys"]
+name = "AES-GCM-SIV by Shay Gueron and Google"
+licence = "ISC"
+file = "aws-lc/crypto/cipher_extra/asm/aes128gcmsiv-x86_64.pl"
+between = [["#!/usr/bin/env perl\n", "\n\nuse"]]
+
+[[shipped]]
+crates = ["aws-lc-sys"]
+name = "the health tests of Jitter Entropy by Joshua E. Hill"
+licence = "BSD-3-Clause"
+file = "aws-lc/third_party/jitterentropy/jitterentropy-library/src/jitterentropy-gcd.c"
+between = [["/*", "*/"]]
+
+[[shipped]]
+crates = ["accesskit_unix"]
+name = "the executor of zbus"
+licence = "MIT"
+file = "src/executor.rs"
+between = [["at your option.\n", "\n\n#"]]
+
+[[shipped]]
+crates = ["ashpd"]
+name = "the USB portal by the GNOME Foundation"
+licence = "MIT"
+file = "src/desktop/usb.rs"
+between = [["//", "\n\n"]]
+
+[[shipped]]
+crates = ["chrono"]
+name = "the parser by John Nagle"
+licence = "MIT OR Apache-2.0"
+file = "src/format/parse.rs"
+between = [["//", "\n\n"]]
+
+[[shipped]]
+crates = ["num-bigint-dig"]
+name = "the parts by Stichting Organism and Friedel Ziegelmayer"
+licence = "MIT OR Apache-2.0"
+file = "src/lib.rs"
+between = [["//", "\n\n"]]
+
+[[shipped]]
+crates = ["freetype-sys"]
+name = "the bit order of FreeType's PCF driver, from X11"
+licence = "X11"
+file = "freetype2/src/pcf/pcfutil.c"
+between = [["/*", "*/"]]
+
+[[shipped]]
+crates = ["futures-channel"]
+name = "the queue by Dmitry Vyukov"
+licence = "BSD-2-Clause"
+file = "src/mpsc/queue.rs"
+between = [["/*", "*/"]]
+
+[[shipped]]
+crates = ["image"]
+name = "the cosine transform (Lustrum is based in part on the work of the Independent JPEG Group)"
+licence = "IJG"
+file = "src/codecs/jpeg/transform.rs"
+between = [["jpegsr9a.zip\n", "*/"]]
+
+[[shipped]]
+crates = ["libm"]
+name = "exp2 from FreeBSD"
+licence = "BSD-2-Clause"
+file = "src/math/exp2.rs"
+between = [["//-\n", "\n\nuse"]]
+
+[[shipped]]
+crates = ["tracing-subscriber"]
+name = "the calendar from musl"
+licence = "MIT"
+file = "src/fmt/time/datetime.rs"
+between = [["----------------------------------------------------------------------", "use std::fmt"]]
+
+[[shipped]]
+crates = ["xkbcommon"]
+name = "the key names from X11"
+licence = "HPND"
+file = "src/xkb/keysyms.rs"
+between = [["/***********************************************************", "******************************************************************/"]]
+
+[[shipped]]
+crates = ["encoding_rs"]
+name = "the GB18030 tables of encoding_rs"
+licence = "BSD-3-Clause"
+file = "LICENSE-WHATWG"
+
+[[shipped]]
+crates = ["freetype-sys"]
+name = "FreeType (Lustrum is based in part on the work of the FreeType Team)"
+licence = "FTL"
+file = "freetype2/docs/FTL.TXT"
+
+[[shipped]]
+crates = ["freetype-sys"]
+name = "the BDF driver of FreeType"
+licence = "MIT"
+file = "freetype2/src/bdf/README"
+between = [["License\n*******", "Credits\n*******"]]
+
+[[shipped]]
+crates = ["freetype-sys"]
+name = "the PCF driver of FreeType"
+licence = "MIT"
+file = "freetype2/src/pcf/README"
+between = [["License\n*******", "Credits\n*******"]]
+
+[[shipped]]
+crates = ["freetype-sys"]
+name = "zlib in FreeType"
+licence = "Zlib"
+file = "freetype2/src/gzip/zlib.h"
+between = [["/*", "*/"]]
+
+[[shipped]]
+crates = ["gpui-kit-assets"]
+name = "the Lucide icons"
+licence = "ISC AND MIT"
+file = "LICENSE-LUCIDE"
+
+[[shipped]]
+crates = ["libsqlite3-sys"]
+name = "SQLite"
+licence = "public domain"
+file = "sqlite3/sqlite3.c"
+between = [["** 2001 September 15\n**", "************"]]
+
+[[shipped]]
+crates = ["read-fonts 0.41.0", "read-fonts 0.47.0"]
+name = "the Adobe Glyph List"
+licence = "BSD-3-Clause"
+file = "data/glyphlist.txt"
+between = [["# -----------------------------------------------------------", "# -----------------------------------------------------------"]]
+
+[[shipped]]
+crates = ["regex-syntax"]
+name = "the Unicode tables of regex-syntax"
+licence = "Unicode-DFS"
+file = "src/unicode_tables/LICENSE-UNICODE"
+
+[[shipped]]
+crates = ["schemars"]
+name = "the part of regex-syntax in schemars"
+licence = "MIT"
+file = "src/_private/regex_syntax.rs"
+between = [["431c4e4867e1eb33eb39b23ed47c9934b2672f8f/regex-syntax/src/lib.rs\n//", "\n\npub fn"]]
+
+[[shipped]]
+crates = ["tracing-core"]
+name = "spin in tracing-core"
+licence = "MIT"
+file = "src/spin/LICENSE"
+
+[[shipped]]
+crates = ["wayland-client"]
+name = "the core protocol of Wayland"
+licence = "MIT"
+file = "wayland.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the protocols of Wayland"
+licence = "MIT"
+file = "protocols/COPYING"
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol cursor-shape-v1"
+licence = "MIT"
+file = "protocols/staging/cursor-shape/cursor-shape-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol ext-background-effect-v1"
+licence = "MIT"
+file = "protocols/staging/ext-background-effect/ext-background-effect-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol fractional-scale-v1"
+licence = "MIT"
+file = "protocols/staging/fractional-scale/fractional-scale-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol xdg-activation-v1"
+licence = "MIT"
+file = "protocols/staging/xdg-activation/xdg-activation-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol xdg-dialog-v1"
+licence = "MIT"
+file = "protocols/staging/xdg-dialog/xdg-dialog-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol xdg-system-bell-v1"
+licence = "MIT"
+file = "protocols/staging/xdg-system-bell/xdg-system-bell-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol linux-dmabuf-v1"
+licence = "MIT"
+file = "protocols/stable/linux-dmabuf/linux-dmabuf-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol tablet-v2"
+licence = "MIT"
+file = "protocols/stable/tablet/tablet-v2.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol viewporter"
+licence = "MIT"
+file = "protocols/stable/viewporter/viewporter.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol xdg-shell"
+licence = "MIT"
+file = "protocols/stable/xdg-shell/xdg-shell.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol pointer-gestures-unstable-v1"
+licence = "HPND-sell-variant"
+file = "protocols/unstable/pointer-gestures/pointer-gestures-unstable-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol primary-selection-unstable-v1"
+licence = "MIT"
+file = "protocols/unstable/primary-selection/primary-selection-unstable-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol text-input-unstable-v3"
+licence = "HPND-sell-variant"
+file = "protocols/unstable/text-input/text-input-unstable-v3.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol xdg-decoration-unstable-v1"
+licence = "MIT"
+file = "protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol xdg-foreign-unstable-v1"
+licence = "MIT"
+file = "protocols/unstable/xdg-foreign/xdg-foreign-unstable-v1.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols"]
+name = "the Wayland protocol xdg-foreign-unstable-v2"
+licence = "MIT"
+file = "protocols/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml"
+between = [["<copyright>", "</copyright>"]]
+
+[[shipped]]
+crates = ["wayland-protocols-plasma"]
+name = "the Wayland protocol blur, from KDE Plasma"
+licence = "LGPL-2.1-or-later (notice)"
+note = """
+The text of the licence stands above. This is the whole of blur.xml, from which the crate generates
+code. The source code of Lustrum is at https://github.com/DrBarnabus/lustrum, and that of the crate,
+with this file, is at https://crates.io/crates/wayland-protocols-plasma/0.3.12."""
+file = "plasma-wayland-protocols/src/protocols/blur.xml"
+
+[[shipped]]
+crates = ["wayland-protocols-wlr"]
+name = "the Wayland protocol wlr-layer-shell-unstable-v1"
+licence = "HPND-sell-variant"
+file = "wlr-protocols/unstable/wlr-layer-shell-unstable-v1.xml"
+between = [["<copyright>", "</copyright>"]]

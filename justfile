@@ -79,6 +79,10 @@ reconcile folder="":
 icons:
     cargo run --locked --quiet --package lustrum-icons
 
+[doc("Write the licence notices of everything that is linked into the programs to target/THIRD-PARTY-NOTICES, with cargo-about")]
+notices *options:
+    cargo run --locked --quiet --package lustrum-notices -- {{ options }}
+
 [doc("Build this checkout and install it for you, or upgrade what is installed")]
 install:
     @scripts/install.sh --from-source
