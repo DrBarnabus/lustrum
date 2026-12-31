@@ -23,6 +23,7 @@ use super::{ConfigError, UnknownKey};
 pub struct File {
     pub source: Option<Vec<SourceEntry>>,
     pub prices: Prices,
+    pub updates: Updates,
 }
 
 #[derive(Deserialize)]
@@ -39,6 +40,19 @@ pub struct SourceEntry {
 pub struct Prices {
     pub auto_update: bool,
     pub models: BTreeMap<String, PriceEntries>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct Updates {
+    pub check: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self { check: true }
+    }
 }
 
 /// A single table, or an array of them with different starts.

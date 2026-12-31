@@ -132,7 +132,7 @@ fn collect() {
 
 impl Installation {
     pub fn new() -> Self {
-        Self::of_version(concat!(env!("CARGO_PKG_VERSION"), " 6"))
+        Self::of_version(concat!(env!("CARGO_PKG_VERSION"), " 7"))
     }
 
     /// With a `lustrumd` that collects, rather than one that only says hello and stops.

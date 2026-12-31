@@ -30,6 +30,8 @@ pub struct Config {
     pub price_overrides: Vec<Price>,
     /// Newer prices are only downloaded without being asked for if the user has turned that on.
     pub auto_update_prices: bool,
+    /// Newer releases are looked for unless the user has turned that off.
+    pub check_updates: bool,
     pub warnings: Vec<Warning>,
 }
 
@@ -241,6 +243,7 @@ impl Config {
             uses_default_source: file.source.is_none(),
             price_overrides,
             auto_update_prices: file.prices.auto_update,
+            check_updates: file.updates.check,
             warnings: unknown_keys.chain(price_warnings).collect(),
         })
     }

@@ -108,7 +108,7 @@ mod tests {
     use lustrum_collect::{Online, claude_code::Failure};
     use lustrum_model::{
         Defect, Following, Measure, PollReason, PriceCheckFailure, PriceCheckProblem, SessionKey, SkipReason,
-        SkippedCount, Source, SourceMode, SourceState, StoringFailureReason,
+        SkippedCount, Source, SourceMode, SourceState, StoringFailureReason, UpdateCheckProblem, UpdateProblem,
     };
 
     use super::*;
@@ -164,7 +164,7 @@ mod tests {
         let has_news = || feed.lock().has_news(&status);
         assert!(has_news());
 
-        let happenings: [(&str, &dyn Fn()); 23] = [
+        let happenings: [(&str, &dyn Fn()); 27] = [
             ("online", &|| told(online())),
             ("unreadable", &|| {
                 told(Online {
@@ -215,6 +215,7 @@ mod tests {
                     uses_default_source: false,
                     price_overrides: Vec::new(),
                     auto_update_prices: true,
+                    check_updates: true,
                     warnings: Vec::new(),
                 });
             }),
@@ -225,6 +226,18 @@ mod tests {
             }),
             ("another look", &|| assert!(status.note_price_check_begun(9))),
             ("its end", &|| status.note_prices_checked(Vec::new(), false, 10)),
+            ("the first look for a newer release", &|| status.note_updates_begun(11)),
+            ("its end", &|| status.note_update_checked(None, 12)),
+            ("a newer release", &|| {
+                status.note_update_checked(Some("0.2.1".to_owned()), 13);
+            }),
+            ("a failure to look", &|| {
+                status.note_update_check_failed(UpdateProblem {
+                    at: 14,
+                    kind: UpdateCheckProblem::TimedOut,
+                    message: "it took too long".to_owned(),
+                });
+            }),
         ];
         for (what, happen) in happenings {
             assert!(!has_news(), "before {what}");

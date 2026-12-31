@@ -116,6 +116,7 @@ fn without_sources_the_users_own_folder_is_collected() {
         assert_eq!(names_and_paths(&config), [("default", at_home(".claude").as_str())]);
         assert_eq!((config.price_overrides, config.warnings), (vec![], vec![]));
         assert!(!config.auto_update_prices);
+        assert!(config.check_updates);
     }
 
     let elsewhere = Surroundings {
@@ -129,6 +130,20 @@ fn without_sources_the_users_own_folder_is_collected() {
 
     assert_eq!(parse("source = []").unwrap().sources, []);
     assert_eq!(parse("\u{feff}source = []").unwrap().sources, []);
+}
+
+#[test]
+fn looking_for_newer_releases_is_on_unless_it_is_turned_off() {
+    for (text, expected) in [
+        ("[updates]", true),
+        ("[updates]\ncheck = true", true),
+        ("[updates]\ncheck = false", false),
+    ] {
+        let config = parse(text).unwrap();
+        assert_eq!((config.check_updates, config.warnings), (expected, vec![]), "{text}");
+        assert_eq!(names_and_paths(&parse(text).unwrap()).len(), 1);
+    }
+    assert!(parse("[updates]\ncheck = \"no\"").is_err());
 }
 
 #[test]

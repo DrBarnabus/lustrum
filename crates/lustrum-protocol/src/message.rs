@@ -216,7 +216,7 @@ mod tests {
         BucketSize, ConfigurationProblemKind, ConfigurationWarningKind, DateRange, Dimension, Direction, Filter,
         Following, Group, LiveEventKind, LiveState, Measure, PollReason, PriceCheckProblem, PriceOrigin, ProjectKey,
         Rule, SessionColumn, SourceMode, SourceState, StackBy, StoringFailureReason, ThreadId, ThreadKind, ToolKind,
-        UnreadableError, WaitingReason, Weekday,
+        UnreadableError, UpdateCheckProblem, WaitingReason, Weekday,
     };
 
     use super::*;
@@ -228,7 +228,7 @@ mod tests {
     /// example, because an older program would misunderstand it.
     #[test]
     fn messages_are_as_in_the_examples_of_this_version() {
-        assert_eq!(PROTOCOL_VERSION, 6);
+        assert_eq!(PROTOCOL_VERSION, 7);
         for example in EXAMPLES.lines() {
             let again = match serde_json::from_str::<ClientMessage>(example) {
                 Ok(message) => serde_json::to_string(&message),
@@ -403,6 +403,13 @@ mod tests {
         }
         for problem in PriceCheckProblem::ALL {
             let example = format!(r#""problem":{{"at":1798297230000,"kind":"{}""#, problem.name());
+            assert!(EXAMPLES.contains(&example), "{problem:?}");
+        }
+        for problem in UpdateCheckProblem::ALL {
+            let example = format!(
+                r#""checked_at":1798297230000,"problem":{{"at":1798300830000,"kind":"{}""#,
+                problem.name()
+            );
             assert!(EXAMPLES.contains(&example), "{problem:?}");
         }
         for reason in WaitingReason::ALL {

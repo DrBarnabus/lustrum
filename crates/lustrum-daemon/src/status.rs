@@ -19,11 +19,15 @@ use lustrum_model::{
     ConfigurationProblem, ConfigurationStatus, ConfigurationWarning, Defect, FirstOf, MalformedLines, PriceCheck,
     PriceCheckFailure, PricesProblem, PricesStatus, Remaining, ServiceFolders, ServiceStatus, SkipReason, SkippedCount,
     Source, SourceState, SourceStatus, StoringFailure, StoringFailureReason, Timestamp, UnknownType, Unreadable,
-    UnreadableError, WaitingConfiguration, WaitingReason,
+    UnreadableError, UpdateProblem, UpdateStatus, WaitingConfiguration, WaitingReason,
 };
 use lustrum_protocol::PROTOCOL_VERSION;
 
-use crate::{Config, ConfigError, Folders, Warning, prices, schedule::LONGEST_WAIT};
+use crate::{
+    Config, ConfigError, Folders, Warning, prices,
+    schedule::{LONGEST_WAIT, TIME_AFTER_FAILURE, TIME_AFTER_SUCCESS, time_left},
+    updates::TIME_AFTER_START,
+};
 
 /// For how long a source can say nothing in the middle of its import before nobody waits for its end any more.
 const LONGEST_SILENCE: Duration = if cfg!(test) {
@@ -44,6 +48,7 @@ pub struct StatusBoard {
     defects: Mutex<Option<FirstOf<Defect>>>,
     prices: Mutex<Prices>,
     has_stored_prices: AtomicBool,
+    updates: Mutex<Updates>,
 }
 
 #[derive(Debug, Default)]
@@ -74,6 +79,31 @@ impl Prices {
             }),
             skipped_models: FirstOf::new(skipped.iter().cloned()),
         }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Updates {
+    is_on: bool,
+    /// When this service began to look for them. `None` if it never does.
+    began_at: Option<Timestamp>,
+    /// Kept while it is turned off, so that turning it on again doesn't make the next look due.
+    last: UpdateStatus,
+}
+
+impl Updates {
+    fn describe(&self) -> Option<UpdateStatus> {
+        (self.is_on && self.began_at.is_some()).then(|| self.last.clone())
+    }
+
+    fn time_until_next(&self, now: Timestamp) -> Option<Duration> {
+        let began_at = self.began_at.filter(|_| self.is_on)?;
+        let (since, pause) = match (&self.last.problem, self.last.checked_at) {
+            (Some(problem), _) => (problem.at, TIME_AFTER_FAILURE),
+            (None, Some(checked_at)) => (checked_at, TIME_AFTER_SUCCESS),
+            (None, None) => (began_at, TIME_AFTER_START),
+        };
+        Some(time_left(since, pause, now))
     }
 }
 
@@ -179,6 +209,7 @@ impl StatusBoard {
             defects: Mutex::default(),
             prices: Mutex::default(),
             has_stored_prices: AtomicBool::new(false),
+            updates: Mutex::default(),
         }
     }
 
@@ -188,6 +219,7 @@ impl StatusBoard {
         self.list(&config.sources);
         self.lock_configuration().warnings = config.warnings.iter().map(Warning::describe).collect();
         self.lock_prices().auto_update = config.auto_update_prices;
+        self.lock_updates().is_on = config.check_updates;
     }
 
     pub fn list(&self, sources: &[Source]) {
@@ -377,6 +409,32 @@ impl StatusBoard {
         prices.last_check.failure = Some(failure);
     }
 
+    /// This service looks for newer releases from now on, whenever the configuration allows it.
+    pub fn note_updates_begun(&self, now: Timestamp) {
+        self.lock_updates().began_at = Some(now);
+    }
+
+    /// How long until a newer release may have to be looked for. `None` if nobody wants that. It is never due while the user
+    /// may have turned it off in a file that isn't in use.
+    pub fn time_until_update_check(&self, now: Timestamp) -> Option<Duration> {
+        let is_paused = !self.lock_configuration().is_in_use();
+        let time = self.lock_updates().time_until_next(now)?;
+        Some(if is_paused { time.max(LONGEST_WAIT) } else { time })
+    }
+
+    /// `newer` is the version of the latest release if that is newer than this service.
+    pub fn note_update_checked(&self, newer: Option<String>, now: Timestamp) {
+        self.lock_updates().last = UpdateStatus {
+            version: newer,
+            checked_at: Some(now),
+            problem: None,
+        };
+    }
+
+    pub fn note_update_check_failed(&self, problem: UpdateProblem) {
+        self.lock_updates().last.problem = Some(problem);
+    }
+
     pub fn is_importing(&self) -> bool {
         self.lock().iter().any(Entry::is_importing)
     }
@@ -411,6 +469,7 @@ impl StatusBoard {
             sources: entries.iter().map(Entry::describe).collect(),
             defects: self.lock_defects().clone(),
             prices: self.lock_prices().describe(&configuration),
+            update: self.lock_updates().describe(),
             storing_failure: longest_failure(&entries, &configuration),
         }
     }
@@ -443,6 +502,10 @@ impl StatusBoard {
 
     fn lock_prices(&self) -> MutexGuard<'_, Prices> {
         self.prices.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_updates(&self) -> MutexGuard<'_, Updates> {
+        self.updates.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Entry>> {

@@ -57,7 +57,7 @@ pub use status::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationStatus, ConfigurationWarning,
     ConfigurationWarningKind, FirstOf, MalformedLines, Place, PricesProblem, PricesStatus, ReindexRequest,
     ServiceFolders, ServiceStatus, SourceStatus, StoringFailure, StoringFailureReason, UnknownType, Unreadable,
-    UnreadableError, WaitingConfiguration, WaitingReason,
+    UnreadableError, UpdateCheckProblem, UpdateProblem, UpdateStatus, WaitingConfiguration, WaitingReason,
 };
 pub use tools::{
     CallList, DescriptorChoice, DescriptorOrder, DescriptorRow, ListedCall, ToolBucket, ToolDetail, ToolRequest,

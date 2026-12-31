@@ -2,7 +2,8 @@ use lustrum_model::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationStatus, ConfigurationWarning,
     ConfigurationWarningKind, Defect, FirstOf, Following, MalformedLines, Measure, Place, PollReason,
     PriceCheckProblem, PricesProblem, PricesStatus, Remaining, ServiceStatus, SessionKey, SourceState, StoringFailure,
-    StoringFailureReason, UnknownType, Unreadable, UnreadableError, WaitingConfiguration, WaitingReason,
+    StoringFailureReason, UnknownType, Unreadable, UnreadableError, UpdateCheckProblem, UpdateProblem, UpdateStatus,
+    WaitingConfiguration, WaitingReason,
 };
 
 use super::*;
@@ -12,6 +13,14 @@ use crate::output;
 mod healthy;
 
 use healthy::{AT, healthy};
+
+fn update_problem() -> UpdateProblem {
+    UpdateProblem {
+        at: AT + 60_000,
+        kind: UpdateCheckProblem::TimedOut,
+        message: "GitHub took too long to answer".to_owned(),
+    }
+}
 
 fn unwell() -> ServiceStatus {
     let mut status = healthy();
@@ -106,6 +115,11 @@ fn unwell() -> ServiceStatus {
         }),
         skipped_models: FirstOf::new(vec!["claude-a".to_owned(), "claude-b".to_owned()].into_iter()),
     };
+    status.update = Some(UpdateStatus {
+        version: Some("0.2.1".to_owned()),
+        checked_at: Some(AT),
+        problem: Some(update_problem()),
+    });
     status.storing_failure = Some(StoringFailure {
         since: AT,
         reason: StoringFailureReason::DiskFull,
@@ -145,12 +159,60 @@ fn a_service_that_is_well_takes_a_few_lines() {
             "sources:",
             "default | online | watching | up to date since 2026-12-28 09:30 | /home/sam/.claude",
             "prices: not updated automatically",
+            "update: none, last looked for 2026-12-28 09:30",
             "configuration folder: /home/sam/.config/lustrum",
             "data folder: /home/sam/.local/share/lustrum",
             "state folder: /home/sam/.local/state/lustrum",
             "default source folder: /home/sam/.claude",
         ]
     );
+}
+
+#[test]
+fn one_line_says_whether_there_is_a_newer_release() {
+    let lines_about = |update| {
+        let mut status = healthy();
+        status.update = update;
+        let mut lines = lines(status, 10);
+        assert!(lines.contains(&"no problems".to_owned()), "{lines:?}");
+        lines.retain(|line| line.to_lowercase().contains("update") && !line.starts_with("prices: "));
+        lines
+    };
+    let update = |version: Option<&str>, checked_at, problem| {
+        Some(UpdateStatus {
+            version: version.map(str::to_owned),
+            checked_at,
+            problem,
+        })
+    };
+    let upgrade = if cfg!(windows) {
+        "PowerShell: irm https://github.com/DrBarnabus/lustrum/releases/latest/download/install.ps1 | iex"
+    } else {
+        "a terminal: curl -fsSL https://github.com/DrBarnabus/lustrum/releases/latest/download/install.sh | bash"
+    };
+    let available = format!("update: Lustrum 0.2.1 is available. To upgrade, run this in {upgrade}");
+
+    for (update, expected) in [
+        (update(None, None, None), "update: not looked for yet"),
+        (
+            update(None, Some(AT), None),
+            "update: none, last looked for 2026-12-28 09:30",
+        ),
+        (update(Some("0.2.1"), Some(AT), None), &available),
+        (update(Some("0.2.1"), Some(AT), Some(update_problem())), &available),
+        (
+            update(None, None, Some(update_problem())),
+            "update: not known, because looking for one failed at 2026-12-28 09:31: GitHub took too long to answer",
+        ),
+        (
+            update(None, Some(AT), Some(update_problem())),
+            "update: none, last looked for 2026-12-28 09:30. Looking again failed at 2026-12-28 09:31: GitHub took too \
+             long to answer",
+        ),
+    ] {
+        assert_eq!(lines_about(update), [expected]);
+    }
+    assert_eq!(lines_about(None), [""; 0]);
 }
 
 #[test]
@@ -311,6 +373,9 @@ fn the_json_is_as_it_was() {
         r#""checked_at":"2026-12-28T09:30:00Z","changed_at":"2026-12-28T09:30:00Z","#,
         r#""problem":{"at":"2026-12-28T09:30:00Z","kind":"timed_out","message":"the download of LiteLLM's price list took too long"},"#,
         r#""skipped_models":{"total":2,"items":["claude-a"]}},"#,
+        r#""update":{"version":"0.2.1","page":"https://github.com/DrBarnabus/lustrum/releases/tag/v0.2.1","#,
+        r#""checked_at":"2026-12-28T09:30:00Z","problem":{"at":"2026-12-28T09:31:00Z","kind":"timed_out","#,
+        r#""message":"GitHub took too long to answer"}},"#,
         r#""storing_failure":{"since":"2026-12-28T09:30:00Z","reason":"disk_full"}}}"#,
     );
     assert_eq!(json, expected);

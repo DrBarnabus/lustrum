@@ -7,6 +7,7 @@ mod agent_guide;
 mod captured_log;
 mod collecting;
 mod config;
+mod contained;
 mod daemon;
 mod defects;
 mod folder;
@@ -22,6 +23,7 @@ mod server;
 mod setup;
 mod status;
 mod supervisor;
+mod updates;
 mod worker;
 
 pub use agent_guide::write_agent_guide;

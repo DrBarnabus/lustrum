@@ -108,6 +108,7 @@ fn install_upgrade_and_uninstall(shell: Shell, releases: &Releases) {
         "a first installation, piped, after one that was cut off while it wrote the entry of the app",
     );
     machine.cut_off_entry();
+    machine.turn_off_update_check();
     let run = pipe(older).run();
     run.assert_succeeded();
     run.assert_says("LUSTRUM_HOME is set");
@@ -324,6 +325,7 @@ fn install_upgrade_and_uninstall(shell: Shell, releases: &Releases) {
         shell,
         "installing as the first installation has said, and uninstalling with the data and with the app open",
     );
+    machine.turn_off_update_check();
     let command = machine.typed(shell, command_to_upgrade).in_script_that_goes_on();
     command.run().assert_succeeded();
     machine.assert_is_installed(older);
@@ -489,6 +491,7 @@ fn install_from_checkout(shell: Shell) {
     let uninstall = || machine.script(shell, Script::Uninstall);
 
     step(shell, "building the checkout");
+    machine.turn_off_update_check();
     let run = install().run();
     run.assert_succeeded();
     run.assert_never_says("uncommitted changes");
@@ -536,6 +539,7 @@ fn change_between_release_and_checkout(shell: Shell, releases: &Releases) {
     };
 
     step(shell, "from a release to the checkout, with another build folder");
+    machine.turn_off_update_check();
     install(OLDER).run().assert_succeeded();
     machine.assert_is_installed(OLDER);
     let mut script = build(NEWER);

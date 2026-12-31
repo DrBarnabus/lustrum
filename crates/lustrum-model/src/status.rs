@@ -33,6 +33,9 @@ pub struct ServiceStatus {
     /// for again shortly after every change. The largest excess, compared with what was recorded, comes first.
     pub defects: Option<FirstOf<Defect>>,
     pub prices: PricesStatus,
+    /// `None` if the service doesn't look for newer releases, because the configuration says so or because it doesn't belong
+    /// to an installed Lustrum.
+    pub update: Option<UpdateStatus>,
     /// `None` unless something could not be stored and still has to be. It is tried again.
     pub storing_failure: Option<StoringFailure>,
 }
@@ -182,6 +185,44 @@ pub struct PricesProblem {
     /// In English, and complete without the rest.
     pub message: String,
 }
+
+/// Whether there is a newer Lustrum, which is looked for once a day.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateStatus {
+    /// Of the latest release, such as `0.2.1`. `None` unless it is newer than this service, as far as anyone knows.
+    pub version: Option<String>,
+    /// The last time that looking for it succeeded, whether or not there was a newer one. `None` if it never has.
+    pub checked_at: Option<Timestamp>,
+    /// `None` unless it failed the last time. It is tried again after an hour.
+    pub problem: Option<UpdateProblem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateProblem {
+    pub at: Timestamp,
+    pub kind: UpdateCheckProblem,
+    /// In English, and complete without the rest.
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum UpdateCheckProblem {
+    /// GitHub or a proxy can't be reached.
+    Unreachable,
+    /// There is no secure connection to GitHub, for example because its certificate isn't trusted.
+    NotSecure,
+    /// GitHub doesn't tell, for example because it was asked too often from the same address.
+    Refused,
+    TimedOut,
+    /// What GitHub sent doesn't name a release of Lustrum.
+    InvalidAnswer,
+    /// The service couldn't finish asking, for a reason of its own.
+    Other,
+}
+
+named!(UpdateCheckProblem);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceFolders {

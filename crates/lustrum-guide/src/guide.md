@@ -20,7 +20,7 @@ A background service answers them, and they start it if needed. Piped output is 
 
 Exit codes: 0 success, even if nothing matched; 1 unexpected failure; 2 invalid arguments; 3 the service couldn't be reached or started, for example over a broken `config.toml`; 4 something you named wasn't found. The error's text says what to do.
 
-- `lustrum status`: what is wrong, how far each source is imported, and the folders.
+- `lustrum status`: what is wrong, how far each source is imported, whether there is a newer Lustrum, and the folders. Upgrade only if asked.
 - `lustrum reindex --source wsl --since 7d`: reads session files again, all of them without options. It returns at once, and `status` shows when it ends.
 - `lustrum prices list`: what each model costs.
 - `lustrum prices update`: downloads newer prices. It uses the network, so run it only if asked.
@@ -63,6 +63,9 @@ path = "~/.claude"    # absolute, or starting with ~/
 name = "wsl"
 path = '\\wsl.localhost\Ubuntu\home\me\.claude'
 mode = "poll"         # auto (default), watch or poll
+
+[updates]
+check = true          # false stops asking GitHub every day for a newer Lustrum
 
 [prices]
 auto_update = false   # true downloads newer prices every day

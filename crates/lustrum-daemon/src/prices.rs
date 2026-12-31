@@ -1,4 +1,4 @@
-//! Looks for newer prices than the bundled ones in LiteLLM's list. This is the only thing that uses the network.
+//! Looks for newer prices than the bundled ones in LiteLLM's list.
 
 use std::{io, sync::Arc, thread, time::Duration};
 

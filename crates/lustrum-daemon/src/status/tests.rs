@@ -1,7 +1,9 @@
 use std::io::ErrorKind;
 
 use lustrum_collect::claude_code::Failure;
-use lustrum_model::{ConfigurationProblemKind, ConfigurationWarningKind, Following, Place, PollReason, SourceMode};
+use lustrum_model::{
+    ConfigurationProblemKind, ConfigurationWarningKind, Following, Place, PollReason, SourceMode, UpdateCheckProblem,
+};
 
 use super::*;
 use crate::{DataFolder, UnknownKey};
@@ -335,6 +337,7 @@ fn the_configuration_can_fail_to_be_understood_or_stored() {
         uses_default_source: false,
         price_overrides: Vec::new(),
         auto_update_prices: false,
+        check_updates: true,
         warnings: vec![Warning::UnknownKey(UnknownKey {
             name: "colour".to_owned(),
             place: Some(Place { line: 1, column: 2 }),
@@ -405,6 +408,52 @@ fn a_change_waits_until_it_is_in_use() {
 }
 
 #[test]
+fn a_newer_release_is_due_a_minute_after_the_start_then_daily_and_an_hour_after_a_failure() {
+    const HOUR: i64 = 60 * 60 * 1_000;
+    let start = 1_000 * HOUR;
+    let board = board(&[HOME]);
+    let time = |now| board.time_until_update_check(now);
+    let config = |check_updates| Config {
+        sources: vec![source(HOME)],
+        uses_default_source: false,
+        price_overrides: Vec::new(),
+        auto_update_prices: false,
+        check_updates,
+        warnings: Vec::new(),
+    };
+    board.configure(&config(true));
+    assert_eq!((time(start), board.describe().update), (None, None));
+
+    board.note_updates_begun(start);
+    assert_eq!(board.describe().update, Some(UpdateStatus::default()));
+    let after_start = TIME_AFTER_START.as_millis() as i64;
+    assert_eq!(time(start), Some(TIME_AFTER_START));
+    assert_eq!(time(start + after_start - 1), Some(Duration::from_millis(1)));
+    assert_eq!(time(start + after_start), Some(Duration::ZERO));
+
+    board.note_update_checked(None, start);
+    assert_eq!(time(start), Some(Duration::from_hours(24)));
+    assert_eq!(time(start + 23 * HOUR), Some(Duration::from_hours(1)));
+    assert_eq!(time(start + 24 * HOUR), Some(Duration::ZERO));
+    // The clock was set back.
+    assert_eq!(time(start - 1), Some(Duration::ZERO));
+
+    board.note_update_check_failed(UpdateProblem {
+        at: start + 24 * HOUR,
+        kind: UpdateCheckProblem::TimedOut,
+        message: "it took too long".to_owned(),
+    });
+    assert_eq!(time(start + 24 * HOUR), Some(Duration::from_hours(1)));
+    assert_eq!(time(start + 25 * HOUR), Some(Duration::ZERO));
+
+    board.note_configuration_problem(&ConfigError::NoName(1), start);
+    assert_eq!(time(start + 25 * HOUR), Some(LONGEST_WAIT));
+    board.note_configuration_understood(Understood::AsBefore, start);
+    board.configure(&config(false));
+    assert_eq!((time(start + 25 * HOUR), board.describe().update), (None, None));
+}
+
+#[test]
 fn newer_prices_are_only_due_while_the_file_is_in_use_as_it_is() {
     let board = board(&[HOME]);
     let time = || board.time_until_price_check(100);
@@ -415,6 +464,7 @@ fn newer_prices_are_only_due_while_the_file_is_in_use_as_it_is() {
         uses_default_source: false,
         price_overrides: Vec::new(),
         auto_update_prices: true,
+        check_updates: false,
         warnings: Vec::new(),
     });
     assert_eq!(time(), Some(Duration::ZERO));

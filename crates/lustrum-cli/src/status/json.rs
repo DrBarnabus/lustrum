@@ -3,6 +3,7 @@
 //!
 //! Times are in UTC, as RFC 3339.
 
+use lustrum_format::release_page;
 use lustrum_model as model;
 use serde::Serialize;
 
@@ -17,6 +18,8 @@ pub struct Status {
     /// `None` until they have been looked for.
     pub defects: Option<List<Defect>>,
     pub prices: Prices,
+    /// `None` if newer releases aren't looked for.
+    pub update: Option<Update>,
     pub storing_failure: Option<StoringFailure>,
 }
 
@@ -143,6 +146,23 @@ pub struct PricesProblem {
 }
 
 #[derive(Debug, Serialize)]
+pub struct Update {
+    /// `None` unless there is a release newer than the service.
+    pub version: Option<String>,
+    /// What is new in it.
+    pub page: Option<String>,
+    pub checked_at: Option<String>,
+    pub problem: Option<UpdateProblem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UpdateProblem {
+    pub at: Option<String>,
+    pub kind: &'static str,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct StoringFailure {
     pub since: Option<String>,
     pub reason: &'static str,
@@ -159,6 +179,7 @@ impl Status {
             sources,
             defects,
             prices,
+            update,
             storing_failure,
         } = status;
         let model::ServiceFolders {
@@ -183,6 +204,7 @@ impl Status {
             sources: sources.into_iter().map(|source| source_of(source, limit)).collect(),
             defects: defects.map(|defects| first_of(defects, limit, defect_of)),
             prices: prices_of(prices, limit),
+            update: update.map(update_of),
             storing_failure: storing_failure.map(|model::StoringFailure { since, reason }| StoringFailure {
                 since: time(since),
                 reason: storing_failure_reason_of(reason),
@@ -374,6 +396,17 @@ fn price_check_problem_of(value: model::PriceCheckProblem) -> &'static str {
     }
 }
 
+fn update_check_problem_of(value: model::UpdateCheckProblem) -> &'static str {
+    match value {
+        model::UpdateCheckProblem::Unreachable => "unreachable",
+        model::UpdateCheckProblem::NotSecure => "not_secure",
+        model::UpdateCheckProblem::Refused => "refused",
+        model::UpdateCheckProblem::TimedOut => "timed_out",
+        model::UpdateCheckProblem::InvalidAnswer => "invalid_answer",
+        model::UpdateCheckProblem::Other => "other",
+    }
+}
+
 fn poll_reason_of(reason: model::PollReason) -> &'static str {
     match reason {
         model::PollReason::Configured => "configured",
@@ -406,6 +439,24 @@ fn defect_of(defect: model::Defect) -> Defect {
         measure,
         computed,
         recorded,
+    }
+}
+
+fn update_of(update: model::UpdateStatus) -> Update {
+    let model::UpdateStatus {
+        version,
+        checked_at,
+        problem,
+    } = update;
+    Update {
+        page: version.as_deref().map(release_page),
+        version,
+        checked_at: checked_at.and_then(time),
+        problem: problem.map(|model::UpdateProblem { at, kind, message }| UpdateProblem {
+            at: time(at),
+            kind: update_check_problem_of(kind),
+            message,
+        }),
     }
 }
 

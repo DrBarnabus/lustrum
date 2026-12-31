@@ -36,6 +36,7 @@ use crate::{
     schedule::LONGEST_WAIT,
     server::ChangeFeed,
     status::StatusBoard,
+    updates::{Releases, UpdateWatcher},
 };
 
 /// Before trying again to store a changed configuration. It doubles each time, up to the longest.
@@ -343,10 +344,17 @@ impl Daemon {
     /// Prices what is stored, then collects from every source on this thread until it is told to stop. From then on, it
     /// takes up whatever changes in the configuration file, of which `config` is what it said before.
     pub fn collect(&mut self, config: &Config, inbox: Inbox) -> Result<(), CollectError> {
-        self.collect_with(config, inbox, PriceList::of_litellm())
+        let releases = Releases::of_github(self.claim.is_installed);
+        self.collect_with(config, inbox, PriceList::of_litellm(), releases)
     }
 
-    fn collect_with(&mut self, config: &Config, inbox: Inbox, price_list: PriceList) -> Result<(), CollectError> {
+    fn collect_with(
+        &mut self,
+        config: &Config,
+        inbox: Inbox,
+        price_list: PriceList,
+        releases: Option<Releases>,
+    ) -> Result<(), CollectError> {
         let bundled = PriceFile::bundled()?;
         let downloaded = bundled.without_judged(self.store.prices(PriceOrigin::Downloaded)?);
         self.store.replace_prices_together(&[
@@ -362,6 +370,11 @@ impl Daemon {
             Arc::clone(&self.changes),
         )
         .map_err(CollectError::DefectFinder)?;
+        let _update_watcher = releases.and_then(|releases| {
+            UpdateWatcher::start(releases, Arc::clone(&self.status), Arc::clone(&self.changes))
+                .inspect_err(|error| tracing::warn!("newer releases aren't looked for until the next start: {error}"))
+                .ok()
+        });
         let sender = inbox.sender.clone();
         let next_config = NextConfig::default();
         let mut collecting = Collecting {
@@ -382,7 +395,7 @@ impl Daemon {
         collecting.take_up(config)?;
         collecting.has_started = true;
         collecting.live.welcome_subscribers();
-        let _watcher = ConfigWatcher::start(
+        let _config_watcher = ConfigWatcher::start(
             folders.config_file(),
             folders.default_source.clone(),
             config.clone(),

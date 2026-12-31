@@ -2,7 +2,7 @@
 
 use lustrum_model::{
     ConfigurationStatus, FirstOf, Following, PricesStatus, Remaining, ServiceFolders, ServiceStatus, SourceMode,
-    SourceState, SourceStatus,
+    SourceState, SourceStatus, UpdateStatus,
 };
 
 /// 2026-12-28T09:30:00Z.
@@ -49,6 +49,11 @@ pub fn healthy() -> ServiceStatus {
             problem: None,
             skipped_models: FirstOf::new(Vec::new().into_iter()),
         },
+        update: Some(UpdateStatus {
+            version: None,
+            checked_at: Some(AT),
+            problem: None,
+        }),
         storing_failure: None,
     }
 }

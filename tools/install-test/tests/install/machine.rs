@@ -581,6 +581,18 @@ impl Machine {
         }
     }
 
+    /// Services run for more than a minute here, and would then ask GitHub for the latest release. It has to be done again
+    /// whenever the configuration was deleted.
+    pub fn turn_off_update_check(&self) {
+        self.configure("");
+    }
+
+    fn configure(&self, sources: &str) {
+        fs::create_dir_all(self.config()).unwrap();
+        let config = format!("[updates]\ncheck = false\n{sources}");
+        fs::write(self.config().join("config.toml"), config).unwrap();
+    }
+
     /// Some look like Lustrum's own, or are where those are.
     pub fn add_files_of_others(&self) -> Vec<PathBuf> {
         let data = self.data();
@@ -594,7 +606,7 @@ impl Machine {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, "").unwrap();
         }
-        fs::write(self.config().join("config.toml"), "").unwrap();
+        self.turn_off_update_check();
         fs::write(self.filter_of_app(), "{}").unwrap();
         fs::create_dir_all(self.state().join("logs")).unwrap();
         fs::write(self.state().join("logs").join("lustrum-app.2026-12-31.log"), "").unwrap();
@@ -623,7 +635,6 @@ impl Machine {
     /// Besides the default one, a source with an awkward name, and one whose folder is missing.
     pub fn name_more_sources(&self) {
         fs::create_dir_all(self.other_source()).unwrap();
-        fs::create_dir_all(self.config()).unwrap();
         let sources = [
             ("default", "~/.claude"),
             (r#"Sam's \"other\""#, "~/.claude-other"),
@@ -633,7 +644,7 @@ impl Machine {
             .iter()
             .map(|(name, path)| format!("[[source]]\nname = \"{name}\"\npath = \"{path}\"\n"))
             .collect();
-        fs::write(self.config().join("config.toml"), config).unwrap();
+        self.configure(&config);
     }
 
     pub fn printed_skill(&self) -> String {

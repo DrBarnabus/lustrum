@@ -5,7 +5,7 @@ A fast, native, local analytics tool for Claude Code sessions, written in Rust. 
 ## Principles
 
 - **Numbers only.** Never call a model or spend the user's tokens. Findings come from fixed, documented rules.
-- **Private by default.** No telemetry, and no network calls unless the user asks for one.
+- **Private by default.** No telemetry. The README names everything that uses the network, what it sends, and how to turn it off.
 - **Fast is a feature.** Treat a performance regression as a bug.
 - **Small on purpose.** Don't add pages, commands or settings that weren't asked for.
 

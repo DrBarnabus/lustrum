@@ -1,7 +1,7 @@
 mod json;
 
 use jiff::{Timestamp, tz::TimeZone};
-use lustrum_format::{Problem, ProblemKind, counted, size};
+use lustrum_format::{Problem, ProblemKind, UPGRADE_COMMAND, UPGRADE_SHELL, counted, size};
 use lustrum_model::ServiceStatus;
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     failure::Failure,
     output::{self, Block, Column, Format, List, Table, Tone},
 };
-use json::{Source, Status};
+use json::{Source, Status, Update, UpdateProblem};
 
 pub fn run(format: Format, limit: u32) -> Result<(), Failure> {
     let status = connection::ask(connection::status)?;
@@ -56,6 +56,9 @@ fn blocks(status: ServiceStatus, limit: u32, zone: &TimeZone) -> Vec<Block> {
         blocks.push(Block::Line(Tone::Plain, "defects: not looked for yet".to_owned()));
     }
     blocks.push(Block::Line(Tone::Plain, prices(status, zone)));
+    if let Some(update) = &status.update {
+        blocks.push(update_line(update, zone));
+    }
     let folders = &status.folders;
     for (name, folder) in [
         ("configuration", &folders.config),
@@ -255,6 +258,27 @@ fn prices(status: &Status, zone: &TimeZone) -> String {
         text = format!("{text}, last changed {}", local(Some(at), zone));
     }
     text
+}
+
+fn update_line(update: &Update, zone: &TimeZone) -> Block {
+    if let Some(version) = &update.version {
+        let text = format!(
+            "update: Lustrum {version} is available. To upgrade, run this in {UPGRADE_SHELL}: {UPGRADE_COMMAND}"
+        );
+        return Block::Line(Tone::Heading, text);
+    }
+    let none = |at| format!("update: none, last looked for {}", local(Some(at), zone));
+    let failed = |problem: &UpdateProblem| {
+        let at = local(problem.at.as_ref(), zone);
+        format!("failed at {at}: {}", problem.message)
+    };
+    let text = match (&update.checked_at, &update.problem) {
+        (None, None) => "update: not looked for yet".to_owned(),
+        (Some(at), None) => none(at),
+        (None, Some(problem)) => format!("update: not known, because looking for one {}", failed(problem)),
+        (Some(at), Some(problem)) => format!("{}. Looking again {}", none(at), failed(problem)),
+    };
+    Block::Line(Tone::Plain, text)
 }
 
 #[cfg(test)]

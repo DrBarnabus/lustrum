@@ -11,14 +11,15 @@ use jiff::Timestamp;
 use lustrum_log::DailyLog;
 use tracing_subscriber::{filter::LevelFilter, fmt::writer::MakeWriterExt};
 
-use crate::platform;
+use crate::{contained::is_contained, platform};
 
 const LOG_LEVEL: &str = "LUSTRUM_LOG";
 const PANICKED: u8 = 101;
 
 static DAILY_LOG: OnceLock<Mutex<DailyLog>> = OnceLock::new();
 
-/// Starts the log on standard error, and makes a panic in any thread end the whole process.
+/// Starts the log on standard error, and makes a panic in any thread end the whole process, unless it is
+/// [contained](crate::contained::contain).
 ///
 /// Only the place of a panic is logged, because its message can quote what was being read.
 pub fn set_up_process() {
@@ -31,6 +32,14 @@ pub fn set_up_process() {
         .init();
     panic::set_hook(Box::new(|panic| {
         let place = panic.location().map(ToString::to_string);
+        if is_contained() {
+            tracing::error!(
+                place,
+                thread = thread::current().name(),
+                "a panic ended what this thread did"
+            );
+            return;
+        }
         tracing::error!(place, thread = thread::current().name(), "lustrumd panicked and stops");
         platform::exit_now(PANICKED)
     }));

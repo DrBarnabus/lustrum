@@ -4900,6 +4900,7 @@ dependencies = [
  "rand_xoshiro",
  "rusqlite",
  "schemars",
+ "semver",
  "serde",
  "serde_ignored",
  "serde_json",

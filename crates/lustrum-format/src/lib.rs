@@ -2,9 +2,11 @@
 //! nothing out.
 
 mod problems;
+mod release;
 mod text;
 
 pub use problems::{Problem, ProblemKind, problems, sentence};
+pub use release::{UPGRADE_COMMAND, UPGRADE_SHELL, release_page};
 pub use text::{is_hidden, one_line};
 
 const NANODOLLARS_PER_DOLLAR: u64 = 1_000_000_000;

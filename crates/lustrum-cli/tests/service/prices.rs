@@ -448,6 +448,7 @@ impl MadeUp {
             sources: Vec::new(),
             defects: None,
             prices: self.prices_status((is_checking && !is_done).then_some(1), is_done),
+            update: None,
             storing_failure: None,
         }
     }

@@ -1726,7 +1726,7 @@ fn proxy() -> (String, Receiver<Vec<String>>) {
 }
 
 #[test]
-fn only_a_client_that_asks_for_newer_prices_makes_it_use_the_network() {
+fn with_a_home_of_its_own_only_a_client_that_asks_for_newer_prices_makes_it_use_the_network() {
     let home = Home::new();
     home.claude().write(MAIN, reply(1, "msg_1"));
     let (proxy, asked) = proxy();
@@ -1740,6 +1740,7 @@ fn only_a_client_that_asks_for_newer_prices_makes_it_use_the_network() {
     client.update_prices().unwrap().wait().unwrap();
 
     let status = next_status(&client, &changes, |status| status.prices.problem.is_some());
+    assert_eq!(status.update, None);
     assert_eq!(status.prices.checking_since, None);
     assert_eq!(status.prices.problem.unwrap().kind, PriceCheckProblem::Unreachable);
     assert_eq!(

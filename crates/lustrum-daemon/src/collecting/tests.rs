@@ -1,4 +1,5 @@
 mod prices;
+mod updates;
 
 use std::{
     fs::{self, OpenOptions},
@@ -73,7 +74,12 @@ impl Service {
         Self::start_with(folder, PriceList::made_up(|| Err(DownloadError::Unreachable)))
     }
 
+    /// Newer releases are never looked for.
     fn start_with(folder: TempDir, price_list: PriceList) -> Self {
+        Self::start_as(folder, price_list, None)
+    }
+
+    fn start_as(folder: TempDir, price_list: PriceList, releases: Option<Releases>) -> Self {
         let environment = Environment {
             home: Home {
                 lustrum: Some(folder.path().to_owned()),
@@ -99,7 +105,7 @@ impl Service {
             stopper: inbox.stopper(),
             log,
             collecting: Some(thread::spawn(move || {
-                logging.during(|| daemon.collect_with(&config, inbox, price_list))
+                logging.during(|| daemon.collect_with(&config, inbox, price_list, releases))
             })),
         }
     }
@@ -1007,6 +1013,7 @@ fn only_the_latest_change_is_carried_out_or_tried_again() {
         uses_default_source: false,
         price_overrides: Vec::new(),
         auto_update_prices: false,
+        check_updates: false,
         warnings: vec![Warning::UnknownKey(UnknownKey {
             name: name.to_owned(),
             place: None,

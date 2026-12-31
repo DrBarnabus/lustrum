@@ -19,6 +19,7 @@ pub struct Claim {
     pub folders: Folders,
     pub(crate) state: PathBuf,
     pub(crate) has_started_before: bool,
+    pub(crate) is_installed: bool,
     /// The one of the state folder is released last, because whoever gets it expects to get the other one too.
     _locks: [File; 2],
 }
@@ -48,6 +49,7 @@ impl Claim {
             folders,
             state,
             has_started_before,
+            is_installed: environment.home.is_installed(),
             _locks: [data_lock, state_lock],
         })
     }

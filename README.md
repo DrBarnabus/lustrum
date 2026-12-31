@@ -15,7 +15,7 @@ Today `lustrumd` imports your sessions into a local database, and keeps up with 
 ## Principles
 
 - **Numbers only.** No AI analysis, and it never spends your tokens.
-- **Private.** Everything stays on your machine, with no telemetry, and Lustrum only uses the network if you ask for [newer prices](#newer-prices). Lustrum keeps numbers, plus session titles, file paths, branch names and short tool descriptions, such as `cargo build` or the site a page was fetched from. It never keeps prompts, replies or file contents.
+- **Private.** Your data stays on your machine, and there is no telemetry. After it starts and then once a day, Lustrum asks GitHub whether there is [a newer release](#newer-releases), which you can turn off. It downloads [newer prices](#newer-prices) only if you ask for them. Lustrum keeps numbers, plus session titles, file paths, branch names and short tool descriptions, such as `cargo build` or the site a page was fetched from. It never keeps prompts, replies or file contents.
 - **Fast.** Quick to open, quick to filter, and it keeps up with running sessions.
 - **Small.** It does a few things well.
 
@@ -113,6 +113,9 @@ path = "~/.claude"
 name = "wsl"
 path = '\\wsl.localhost\Ubuntu\home\me\.claude'
 
+[updates]
+check = true         # see "Newer releases" below
+
 [prices]
 auto_update = false  # see "Newer prices" below
 
@@ -151,13 +154,26 @@ Only the prices of Claude models are kept. A new price applies from the day it w
 
 If you turn it off again, nothing more is downloaded, but the prices that were stay in use. `lustrumd` also downloads nothing by itself as long as it can't understand `config.toml`, or in the minute after the file stopped naming a source. To look for newer prices once, whether or not this is on, run `lustrum prices update`.
 
-`prices update` is the only command that uses the network, and says so before it does. It waits for the download, then says which models have new prices and which kept theirs because the listed one can't be right. If it fails, it says why, and the prices from before stay in use. If a download is already under way, it waits for that one.
+`prices update` says that it uses the network before it does. It waits for the download, then says which models have new prices and which kept theirs because the listed one can't be right. If it fails, it says why, and the prices from before stay in use. If a download is already under way, it waits for that one.
+
+### Newer releases
+
+`lustrumd` looks for a newer release of Lustrum a minute after it starts, and then every 24 hours. If that fails, it tries again after an hour. `lustrum status` says when there is one, with the command that installs it. Lustrum never upgrades itself.
+
+It asks `https://api.github.com/repos/DrBarnabus/lustrum/releases/latest`, or where GitHub redirects that to, and reads only the version in the answer. The request names the program, `lustrum`, and says nothing else about you or your computer, not even which version you have. GitHub sees the address it comes from, as with any request. It goes through the same proxy as [newer prices](#newer-prices). To turn it off, put this in `config.toml`:
+
+```toml
+[updates]
+check = false
+```
+
+That also works while `lustrumd` runs, and `status` then says nothing about releases any more. As long as `lustrumd` can't understand `config.toml`, or in the minute after the file stopped naming a source, it doesn't ask either. A development build, a copy with `LUSTRUM_HOME` and a build without a version never ask.
 
 ## Checking on Lustrum
 
 | Command | |
 |---|---|
-| `lustrum status` | Shows what is wrong, then the sources and how far they are imported, prices and folders |
+| `lustrum status` | Shows what is wrong, then the sources and how far they are imported, prices, whether there is a newer release, and folders |
 | `lustrum reindex` | Has the files that are still there read again from the start. What is stored from others is kept. |
 
 `reindex` returns as soon as the service has accepted it, and `status` shows when it has ended. `--source NAME` limits it to one source, and `--since DATE` to files with anything that may have happened since then, where the date is `today`, `7d` or `30d` for that many local days including today, `all`, or `YYYY-MM-DD`. Without it, every file is read.
