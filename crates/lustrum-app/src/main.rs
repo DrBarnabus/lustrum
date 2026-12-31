@@ -35,11 +35,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        // They are reported on standard error, with a panic if it can't be written to.
-        .log_internal_errors(false)
-        .init();
+    lustrum_app::log::set_up();
     lustrum_app::run(started_at, terminal);
     ExitCode::SUCCESS
 }

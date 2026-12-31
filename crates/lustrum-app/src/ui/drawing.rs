@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{fmt::Display, ops::Range, sync::Once};
 
 use gpui_kit::{
     App, BorderStyle, Bounds, Corners, Div, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point,
@@ -126,7 +126,8 @@ fn paint_shape(shape: Shape, origin: Point<Pixels>, room: Pixels, window: &mut W
                 ));
             }
             if let Err(error) = line.paint(corner, px(LINE_HEIGHT), TextAlign::Left, None, window, cx) {
-                tracing::warn!("could not draw a text: {error}");
+                static IS_REPORTED: Once = Once::new();
+                report_once(&IS_REPORTED, "could not draw a text", &error);
             }
         }
     }
@@ -170,8 +171,19 @@ fn path(mut builder: PathBuilder, points: &[(f32, f32)], is_closed: bool, origin
     let points: Vec<_> = points.iter().map(|(x, y)| origin + point(px(*x), px(*y))).collect();
     builder.add_polygon(&points, is_closed);
     let path = builder.build();
-    path.inspect_err(|error| tracing::warn!("could not build a path: {error}"))
-        .ok()
+    path.inspect_err(|error| {
+        static IS_REPORTED: Once = Once::new();
+        report_once(&IS_REPORTED, "could not build a path", error);
+    })
+    .ok()
+}
+
+/// Drawing fails anew in every frame. The error is GPUI's and could quote the text, so it is only logged at debug level.
+fn report_once(is_reported: &Once, what: &str, error: &dyn Display) {
+    is_reported.call_once(|| {
+        tracing::warn!("{what}");
+        tracing::debug!("{what}: {error}");
+    });
 }
 
 fn shape_text(text: SharedString, colour: Hsla, window: &Window) -> ShapedLine {

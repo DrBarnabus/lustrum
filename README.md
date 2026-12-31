@@ -343,6 +343,8 @@ The first start saves which configuration, data and Claude Code folders it uses 
 
 `lustrumd` logs to standard error and to the `logs` folder beside the database. It starts a new file each day in UTC, and keeps the last 7. A start that fails before it knows the data folder is logged in the `logs` folder in the state folder instead. The log never names a file unless `LUSTRUM_LOG` is set to `debug`.
 
+The app logs in the same way, in files named `lustrum-app` and the day in the `logs` folder in the state folder. If it falls over, the last lines say where in its code, and also why if it couldn't start. Unless `LUSTRUM_LOG` is set to `debug`, nothing of your sessions is in them: no title, path or prompt.
+
 ## Developing
 
 `just dev` builds a development copy and runs its service until you press Ctrl+C. It keeps everything in `target/dev-home`, so it can run beside an installed copy. To control it from another terminal, set `LUSTRUM_HOME` to that folder, and use `target/debug/lustrum`. A development build doesn't start without that variable. To see the app with the same data, set it as well and run `cargo run --package lustrum-app`.

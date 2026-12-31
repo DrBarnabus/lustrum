@@ -9,6 +9,7 @@ mod filter_bar;
 mod findings;
 pub mod frame;
 mod go_to;
+pub mod log;
 #[cfg(target_os = "macos")]
 mod menu;
 pub mod navigation;
@@ -26,7 +27,7 @@ mod ui;
 pub mod window;
 mod wording;
 
-use std::{error::Error, process, time::Instant};
+use std::{error::Error, future, process, time::Instant};
 
 use gpui_kit::{App, QuitMode, assets::Assets};
 use lustrum_terminal::ParentTerminal;
@@ -38,29 +39,36 @@ use data::{Data, EarlyConnection, Surroundings};
 pub fn run(started_at: Instant, terminal: ParentTerminal) {
     let surroundings = Surroundings::own();
     let early = EarlyConnection::begin(&surroundings.connector);
+    let begin = log::quoting_panics_until_called(move |cx: &mut App| {
+        #[cfg(target_os = "linux")]
+        if let Err(error) = display_server::check(cx) {
+            fail(&error);
+        }
+        let data = Data::with_early_connection(surroundings, early, cx);
+        init(cx);
+        let on_first_frame = move || {
+            let elapsed_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+            tracing::info!(elapsed_ms, "first frame presented");
+            terminal.release();
+        };
+        let opening = window::open(window::options(cx), data, on_first_frame, cx);
+        cx.spawn(async move |_| {
+            if let Err(error) = opening.await {
+                fail(&error);
+            }
+        })
+        .detach();
+        cx.on_app_quit(|_| {
+            log::open();
+            future::ready(())
+        })
+        .detach();
+        cx.background_executor().spawn(async { log::open() }).detach();
+    });
     gpui_kit::application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx| {
-            #[cfg(target_os = "linux")]
-            if let Err(error) = display_server::check(cx) {
-                fail(&error);
-            }
-            let data = Data::with_early_connection(surroundings, early, cx);
-            init(cx);
-            let on_first_frame = move || {
-                let elapsed_ms = started_at.elapsed().as_secs_f64() * 1000.0;
-                tracing::info!(elapsed_ms, "first frame presented");
-                terminal.release();
-            };
-            let opening = window::open(window::options(cx), data, on_first_frame, cx);
-            cx.spawn(async move |_| {
-                if let Err(error) = opening.await {
-                    fail(&error);
-                }
-            })
-            .detach();
-        });
+        .run(begin);
 }
 
 /// Everything that has to be there before a window is opened.
@@ -78,6 +86,7 @@ pub fn init(cx: &mut App) {
 }
 
 fn fail(error: &dyn Error) -> ! {
-    tracing::error!(source = error.source(), "{error}");
+    tracing::error!("{error}");
+    log::open();
     process::exit(1);
 }

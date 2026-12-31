@@ -24,7 +24,8 @@ pub fn load_font(cx: &App) -> Option<SharedString> {
     match cx.text_system().add_fonts(FONT_FILES.map(Cow::Borrowed).to_vec()) {
         Ok(()) => Some(FONT.into()),
         Err(error) => {
-            tracing::error!("could not load the font {FONT}, so the system's is used: {error}");
+            tracing::error!("could not load the font {FONT}, so the system's is used");
+            tracing::debug!("could not load the font {FONT}: {error}");
             None
         }
     }

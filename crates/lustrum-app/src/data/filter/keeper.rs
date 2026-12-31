@@ -61,7 +61,7 @@ impl Keeper {
     }
 }
 
-/// A folder that isn't there is an error, because only the service may create it.
+/// A folder that isn't there is an error, because it isn't for the filter to create it.
 fn replace_file(folder: &Path, filter: &Chosen) -> io::Result<()> {
     let mut file = NamedTempFile::with_prefix_in(FILE_NAME, folder)?;
     let version = VERSION;

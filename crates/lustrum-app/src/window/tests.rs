@@ -31,3 +31,26 @@ async fn reports_the_first_frame_once_and_only_after_it(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert_eq!(reports.get(), 1);
 }
+
+#[test]
+fn the_reason_why_no_window_opens_is_whole_and_does_not_name_the_user() {
+    #[derive(Debug, thiserror::Error)]
+    #[error("no graphics driver\nin {0}")]
+    struct Cause(&'static str);
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("creating the renderer")]
+    struct Failure(#[source] Cause);
+
+    for (folder, place, shown) in [
+        ("/home/sam", "/home/sam/drivers", "~/drivers"),
+        (r"C:\Users\sam", r"C:\Users\sam\drivers", r"~\drivers"),
+        (r"C:\Users\sam", r#""C:\\Users\\sam\\drivers""#, r#""~\\drivers""#),
+        (r"C:\Users\sam", "C:/Users/sam/drivers", "~/drivers"),
+    ] {
+        let error = OpenError::new(&Failure(Cause(place)), Some(Path::new(folder)));
+
+        let expected = format!("could not open the window: creating the renderer: no graphics driver in {shown}");
+        assert_eq!(error.to_string(), expected);
+    }
+}

@@ -4789,6 +4789,7 @@ dependencies = [
  "futures-lite",
  "gpui-kit",
  "jiff 1.1.1",
+ "libtest-mimic",
  "lustrum-daemon",
  "lustrum-format",
  "lustrum-log",
@@ -4808,6 +4809,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tracing",
+ "tracing-log",
  "tracing-subscriber",
  "windows 0.62.2",
 ]

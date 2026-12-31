@@ -57,9 +57,14 @@ impl Surroundings {
             connector: own_service(),
             clock: Arc::new(ZonedDateTime::now),
             instant: Arc::new(jiff::Timestamp::now),
-            state_folder: Arc::new(|| Home::read().and_then(|home| home.state_folder()).ok()),
+            state_folder: Arc::new(own_state_folder),
         }
     }
+}
+
+/// `None` for a debug build unless `LUSTRUM_HOME` is set.
+pub fn own_state_folder() -> Option<PathBuf> {
+    Home::read().and_then(|home| home.state_folder()).ok()
 }
 
 pub type Instants = Arc<dyn Fn() -> jiff::Timestamp + Send + Sync>;

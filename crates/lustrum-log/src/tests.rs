@@ -1,3 +1,5 @@
+use std::thread;
+
 use tempfile::TempDir;
 
 use super::*;
@@ -152,4 +154,31 @@ fn a_first_file_that_cannot_be_created_is_tried_again() {
     fs::remove_file(&in_the_way).unwrap();
     assert!(logs.write("three\n", "2026-01-09T12:00:02Z").is_none());
     assert_eq!(logs.read("lustrumd.2026-01-09.log"), "three\n");
+}
+
+#[test]
+fn programs_that_share_a_file_keep_each_others_lines_whole() {
+    const LINES: usize = 500;
+    let folder = tempfile::tempdir().unwrap();
+    let texts = ["a", "b"].map(|letter| format!("{}\n", letter.repeat(200)));
+
+    thread::scope(|scope| {
+        for text in &texts {
+            let mut log = DailyLog::new(folder.path().to_owned(), "lustrum-app");
+            scope.spawn(move || {
+                for _ in 0..LINES {
+                    let (written, problem) = log.write(text.as_bytes(), "2026-12-31T12:00:00Z".parse().unwrap());
+                    written.unwrap();
+                    assert!(problem.is_none());
+                }
+            });
+        }
+    });
+
+    let written = fs::read_to_string(folder.path().join("lustrum-app.2026-12-31.log")).unwrap();
+    for text in &texts {
+        let count = written.lines().filter(|line| *line == text.trim_end()).count();
+        assert_eq!(count, LINES);
+    }
+    assert_eq!(written.lines().count(), 2 * LINES);
 }
