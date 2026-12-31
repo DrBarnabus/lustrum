@@ -21,6 +21,8 @@ Today `lustrumd` imports your sessions into a local database, and keeps up with 
 
 Windows, macOS and Linux are all supported targets.
 
+Lustrum is an independent project, and isn't affiliated with Anthropic, who make Claude Code.
+
 ## Installing
 
 The scripts build the checkout that they are in, so get one first, and stay in its folder:
