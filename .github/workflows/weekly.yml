@@ -68,3 +68,34 @@ jobs:
           tool: just,cargo-deny
 
       - run: just deny
+
+  notices:
+    name: Licence notices
+    if: ${{ !inputs.only_install }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-about@0.9.3
+
+      # Nothing is built for these, so one machine will do.
+      - name: Collect the notices of everything that is linked, for each system
+        run: |
+          failed=
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+            just notices --target "$target" --to "target/notices/$target" || failed+=" $target"
+          done
+          if [[ -n $failed ]]; then
+            echo "::error::There are no notices for$failed"
+            exit 1
+          fi
+
+      - name: Compare every collected text with its source
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --package lustrum-notices -- --ignored

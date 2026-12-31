@@ -128,17 +128,7 @@ jobs:
           cargo build --release --locked --package lustrum-release
 
       - name: Collect the notices of everything that is linked
-        run: |
-          mkdir -p target
-          if just --show notices >/dev/null 2>&1; then
-            just notices
-          elif [[ $IS_RELEASE == false ]]; then
-            echo 'PLACEHOLDER. This is only a trial, and has none of the notices that a release needs.' \
-              >target/THIRD-PARTY-NOTICES
-          else
-            echo "::error::There is no 'just notices', and nothing is released without its notices."
-            exit 1
-          fi
+        run: just notices
 
       - name: Build
         run: cargo build --release --locked --package lustrum-daemon --package lustrum-cli --package lustrum-app
