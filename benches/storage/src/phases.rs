@@ -15,7 +15,7 @@ use crate::{
     memory::MEMORY_COLUMNS,
     output::{TIMING_COLUMNS, Timings, mebibytes, print_table},
     queries::{self, ROUNDS_BETWEEN_RESTARTS, Workers},
-    requests::{self, CATCH_UP, NO_RANGE, Question},
+    requests::{self, NO_RANGE, Question},
 };
 
 /// What gathers in the 5 minutes that a worker waits before it stops, at 20 batches a second.
@@ -126,10 +126,7 @@ pub fn stopped(
     home.save_copy(Saved::DatasetAndBacklog)?;
     let events = EventsByDay::count(&home.data().database())?.within(requests::last_days(7, spec.end)?);
 
-    let without_backlog = Question {
-        name: "catch up only, without a backlog",
-        ..CATCH_UP
-    };
+    let without_backlog = requests::catch_up("catch up only, without a backlog");
     let with_backlog = questions.iter().map(|question| (Saved::Dataset, question.clone()));
     let asked: Vec<_> = iter::once((Saved::DatasetAndBacklog, without_backlog))
         .chain(with_backlog)

@@ -71,6 +71,15 @@ fn ask(supervisor: &Supervisor, request: &Request) -> Result<Reply, Error> {
     }
 }
 
+/// How long its requests take together.
+fn ask_all(supervisor: &Supervisor, question: &Question) -> Result<Duration, Error> {
+    let waits = question
+        .requests
+        .iter()
+        .map(|request| Ok(ask(supervisor, request)?.waited));
+    waits.sum()
+}
+
 /// How often to sample what takes long.
 pub fn fewer(samples: usize) -> usize {
     samples.div_ceil(4)
@@ -178,7 +187,7 @@ impl Workers {
             .filter(|(question, _)| question.is_slow == is_slow)
             .collect();
         for (question, _) in &asked {
-            ask(&supervisor, &question.request)?;
+            ask_all(&supervisor, question)?;
         }
         let (((), memory), commits) = writer.during(|commits| {
             memory::watch(
@@ -187,7 +196,7 @@ impl Workers {
                     for _ in 0..rounds {
                         for (question, times) in &mut asked {
                             commits.wait()?;
-                            times.add(ask(&supervisor, &question.request)?.waited);
+                            times.add(ask_all(&supervisor, question)?);
                         }
                     }
                     Ok(())
@@ -208,12 +217,12 @@ impl Workers {
         home.start()?;
         let mut writer = Writer::start(&home.data(), spec)?;
         let supervisor = self.supervise(patient())?;
-        ask(&supervisor, &question.request)?;
+        ask_all(&supervisor, question)?;
         writer.during(|_| {
             let started = Instant::now();
             let mut answers = 0;
             while started.elapsed() < duration {
-                ask(&supervisor, &question.request)?;
+                ask_all(&supervisor, question)?;
                 answers += 1;
             }
             Ok(answers)
@@ -231,7 +240,7 @@ impl Workers {
         for _ in 0..samples {
             for ((copy, question), times) in questions.iter().zip(&mut times) {
                 home.restore_copy(*copy)?;
-                times.add(ask(&self.supervise(patient())?, &question.request)?.waited);
+                times.add(ask_all(&self.supervise(patient())?, question)?);
             }
         }
         Ok(times)

@@ -69,18 +69,22 @@ impl Operator {
     }
 }
 
-/// Reads a request from standard input and answers it twice, the second time with profiles. DuckDB prints them on
-/// standard error, so how long the second answer took goes to standard output.
+/// Reads requests from standard input and answers them twice, the second time with profiles. DuckDB prints them on
+/// standard error, so how long the second time took goes to standard output.
 pub fn answer_with_profiles(folder: &DataFolder) -> Result<(), Error> {
-    let request = serde_json::from_reader(io::stdin())?;
+    let requests: Vec<Request> = serde_json::from_reader(io::stdin())?;
     let mut store = ReadOnlyStore::open(folder.database())?;
     let mut replica = Replica::open(folder.copy(), &mut store)?.replica;
-    answer(&mut replica, &mut store, &request)?;
+    answer_all(&mut replica, &mut store, &requests)?;
     replica.print_profiles()?;
     let started = Instant::now();
-    answer(&mut replica, &mut store, &request)?;
+    answer_all(&mut replica, &mut store, &requests)?;
     serde_json::to_writer(io::stdout(), &started.elapsed())?;
     Ok(())
+}
+
+fn answer_all(replica: &mut Replica, store: &mut ReadOnlyStore, requests: &[Request]) -> Result<(), Error> {
+    requests.iter().try_for_each(|request| answer(replica, store, request))
 }
 
 fn answer(replica: &mut Replica, store: &mut ReadOnlyStore, request: &Request) -> Result<(), Error> {
@@ -105,7 +109,7 @@ pub fn print(folder: &DataFolder, saved: &Path, question: &Question) -> Result<(
         .stderr(Stdio::piped())
         .spawn()?;
     if let Some(mut input) = process.stdin.take() {
-        input.write_all(&serde_json::to_vec(&question.request)?)?;
+        input.write_all(&serde_json::to_vec(&question.requests)?)?;
     }
     let output = process.wait_with_output()?;
     if !output.status.success() {
@@ -118,7 +122,9 @@ pub fn print(folder: &DataFolder, saved: &Path, question: &Question) -> Result<(
         .collect::<Result<Vec<Value>, _>>()?;
 
     fs::create_dir_all(saved)?;
-    let name = format!("{} {}.json", question.name, question.range).replace(' ', "-");
+    let name = format!("{} {}.json", question.name, question.range)
+        .replace(' ', "-")
+        .replace('`', "");
     serde_json::to_writer_pretty(File::create(saved.join(name))?, &profiles)?;
 
     let mut profiles = profiles

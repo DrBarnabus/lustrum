@@ -28,6 +28,8 @@ const SESSION_ORDERS: [(&str, SessionColumn); 3] = [
     ("sessions by tool calls", SessionColumn::ToolCalls),
 ];
 const SESSIONS_ON_A_PAGE: u32 = 50;
+/// Unless `--limit` says otherwise.
+const ROWS_OF_A_COMMAND: u32 = 10;
 
 /// Bash has the most calls in the dataset, and Read the most descriptors. The first two are what is asked first, and
 /// the others sort and list by what has to be worked out for every descriptor or counted apart.
@@ -56,18 +58,21 @@ pub struct Question {
     pub events: u64,
     /// In the previous period, if the request reads it as well.
     pub events_before: Option<u64>,
-    pub request: Request,
+    /// Asked one after the other, and timed together.
+    pub requests: Vec<Request>,
     pub is_slow: bool,
 }
 
-pub const CATCH_UP: Question = Question {
-    range: NO_RANGE,
-    name: "catch up only",
-    events: 0,
-    events_before: None,
-    request: Request::CatchUp,
-    is_slow: false,
-};
+pub fn catch_up(name: &'static str) -> Question {
+    Question {
+        range: NO_RANGE,
+        name,
+        events: 0,
+        events_before: None,
+        requests: vec![Request::CatchUp],
+        is_slow: false,
+    }
+}
 
 pub fn overview(dates: DateRange, now: Timestamp) -> Request {
     overview_of(Filter::new(TIME_ZONE, dates), now)
@@ -100,6 +105,35 @@ fn busiest_hour(everything: &Overview) -> Option<(Weekday, Hour)> {
     busiest.map(|(_, weekday, hour)| (weekday, hour))
 }
 
+/// What `lustrum report --by session` asks.
+fn report_by_session(filter: &Filter) -> Vec<Request> {
+    let sessions = SessionsRequest {
+        filter: filter.clone(),
+        sort_by: SessionColumn::Cost,
+        direction: Direction::Descending,
+        offset: 0,
+        limit: ROWS_OF_A_COMMAND,
+        with_totals: true,
+    };
+    vec![Request::Sessions(sessions)]
+}
+
+/// What `lustrum tool Bash` asks.
+fn tool_bash(filter: &Filter) -> Vec<Request> {
+    let tools = ReportRequest {
+        filter: filter.clone(),
+        by: Dimension::Tool,
+    };
+    let tool = ToolRequest {
+        filter: filter.clone(),
+        name: "Bash".to_owned(),
+        descriptor: DescriptorChoice::Any,
+        descriptors_by: DescriptorOrder::TotalTime,
+        calls: CallList::Slowest,
+    };
+    vec![Request::Report(tools), Request::Tool(tool)]
+}
+
 /// `everything` is the answer to an overview of all time, which names the busiest project, model, subagent type and hour
 /// of the week.
 pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) -> Result<Vec<Question>, Error> {
@@ -128,13 +162,13 @@ pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) ->
 
     let busiest_week = events.busiest_week()?;
     let mut questions = vec![
-        CATCH_UP,
+        catch_up("catch up only"),
         Question {
             range: "busiest 7 days",
             name: "overview",
             events: events.within(busiest_week),
             events_before: events.before(busiest_week)?,
-            request: overview(busiest_week, now),
+            requests: vec![overview(busiest_week, now)],
             is_slow: false,
         },
     ];
@@ -162,14 +196,19 @@ pub fn questions(now: Timestamp, events: &EventsByDay, everything: &Overview) ->
             threads: vec![subagent_type.clone()],
             ..filter.clone()
         };
-        let question = |name, request| Question {
+        let question_of = |name, requests: Vec<Request>| Question {
             range,
             name,
             events,
-            events_before: events_before.filter(|_| matches!(request, Request::Overview(_))),
-            request,
+            events_before: events_before.filter(|_| matches!(requests[..], [Request::Overview(_)])),
+            requests,
             is_slow,
         };
+        let question = |name, request| question_of(name, vec![request]);
+        questions.extend([
+            question_of("`lustrum report --by session`", report_by_session(&filter)),
+            question_of("`lustrum tool Bash`", tool_bash(&filter)),
+        ]);
         questions.extend([
             question("overview", overview_of(filter.clone(), now)),
             question("overview of one project", overview_of(of_project, now)),
