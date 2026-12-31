@@ -5,7 +5,7 @@ A fast, native, local analytics tool for Claude Code sessions, written in Rust. 
 ## Principles
 
 - **Numbers only.** Never call a model or spend the user's tokens. Findings come from fixed, documented rules.
-- **Private by default.** No telemetry. The README names everything that uses the network, what it sends, and how to turn it off.
+- **Private by default.** No telemetry. `docs/configuration.md` names everything that uses the network, what it sends, and how to turn it off.
 - **Fast is a feature.** Treat a performance regression as a bug.
 - **Small on purpose.** Don't add pages, commands or settings that weren't asked for.
 
@@ -33,9 +33,13 @@ A fast, native, local analytics tool for Claude Code sessions, written in Rust. 
 - Comments and docs never refer to files outside this repository.
 - British English everywhere.
 
-## README
+## README and manual
 
-Keep `README.md` true to what the project does today. A change that alters what users can install, run or see updates it in the same commit.
+Keep `README.md` and the pages in `docs/` true to what the project does today. A change that alters what users can install, run or see updates them in the same commit.
+
+- The README stays short: details belong in `docs/`.
+- Run `just pictures` after a visible change to a page that they show.
+- Notes of a published release, in `docs/releases/`, stay as they are.
 
 ## Checks
 
