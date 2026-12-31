@@ -1,6 +1,7 @@
 use gpui_kit::{
     Anchor, AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, base, px,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base,
+    component::scroll::ScrollableElement, div, px,
 };
 
 use super::{ActiveColours, FocusRingInside, TextStyles, floating, size};
@@ -95,14 +96,26 @@ impl RenderOnce for PopUp {
                     .into_any_element()
             })
             .content(move |_, window, cx| {
-                floating(cx)
+                let scroll = window.use_keyed_state("pop-up-scroll", cx, |_, _| ScrollHandle::new());
+                let scroll = scroll.read(cx).clone();
+                let content = div()
                     .id("pop-up-content")
+                    .test_support()
                     .role(Role::Group)
                     .aria_label(title)
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(content(window, cx));
+                floating(cx)
+                    .relative()
+                    .flex()
+                    .flex_col()
                     .w(width)
                     .max_h(window.viewport_size().height - px(120.))
-                    .overflow_y_scroll()
-                    .child(content(window, cx))
+                    .child(content)
+                    // Without it, Tab doesn't scroll to what gets the focus.
+                    .vertical_scrollbar(&scroll)
             })
     }
 }

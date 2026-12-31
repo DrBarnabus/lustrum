@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui_kit::{EmptyView, Role, TestAppContext, test::TestQueryExt};
+use gpui_kit::{EmptyView, Role, TestAppContext, size, test::TestQueryExt};
 use lustrum_model::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationWarning, ConfigurationWarningKind, FirstOf, Place,
 };
@@ -323,6 +323,38 @@ async fn every_pop_up_ends_with_the_version_and_a_way_to_report_a_problem(cx: &m
     app.service.go_away();
     app.pass(Duration::from_secs(5));
     ends(&mut app);
+}
+
+#[gpui_kit::test]
+async fn tab_brings_every_button_of_a_long_pop_up_into_view(cx: &mut TestAppContext) {
+    let mut status = unwell();
+    for name in ["laptop", "server", "archive"] {
+        let mut source = healthy().sources.remove(0);
+        source.name = name.to_owned();
+        status.sources.push(source);
+    }
+    let mut app = open_with(status, cx).await;
+    for scale in [1., 1.25, 1.5] {
+        app.cx.simulate_scale_factor_change(scale);
+        app.cx.simulate_resize(size(px(900.), px(520.)));
+        app.draw();
+        app.click("Status: 2 problems, wsl is out of reach");
+
+        for name in ["Open config.toml", "Report a problem"] {
+            app.tab_to(name);
+            app.draw();
+            app.cx.update(|window, _| {
+                let button = window.find_by_label(name).bounds();
+                // Positions are rounded, so what ends together can differ a little.
+                let seen = window.find_by_label("Status").bounds().dilate(px(0.1));
+                assert!(
+                    seen.top() <= button.top() && button.bottom() <= seen.bottom(),
+                    "{name} at {scale}: {button:?} in {seen:?}"
+                );
+            });
+        }
+        app.press("escape");
+    }
 }
 
 #[gpui_kit::test]
