@@ -17,6 +17,7 @@ mod registration;
 mod report;
 mod session;
 mod skill;
+mod tool;
 
 use std::{
     env,
@@ -36,6 +37,7 @@ use prices::*;
 use report::*;
 use session::*;
 use skill::*;
+use tool::*;
 
 const OWN_VERSION: &str = concat!("version ", env!("CARGO_PKG_VERSION"), " with protocol 8");
 
@@ -110,6 +112,11 @@ tests![
     an_unknown_source_is_not_found_unless_something_counted,
     dates_that_cannot_be_and_an_empty_source_are_refused,
     unpriced_usage_in_rows_that_are_cut_off_is_said,
+    a_tool_has_every_number_in_all_three_outputs,
+    a_tool_as_json_has_these_fields,
+    the_calls_of_a_tool_are_chosen_by_what_became_of_them_and_by_descriptor,
+    every_tool_of_a_report_is_found_by_its_name,
+    a_tool_without_calls_says_so_and_names_the_one_that_was_meant,
     a_session_has_every_number_in_all_three_outputs,
     a_session_as_json_has_these_fields,
     a_session_has_the_numbers_of_the_service,

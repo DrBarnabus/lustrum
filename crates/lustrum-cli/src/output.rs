@@ -14,7 +14,7 @@ use lustrum_format::is_hidden;
 use lustrum_model::FirstOf;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
-use crate::failure::Failure;
+use crate::{failure::Failure, format};
 pub use lustrum_format::one_line;
 
 /// Raised when a field of any object is renamed, removed or given another meaning.
@@ -276,7 +276,7 @@ pub fn importing_warning() -> Block {
 
 /// The line that says how much of a list isn't shown.
 pub fn left_out(omitted: u64, more: More) -> String {
-    format!("({omitted} more; {})", more.hint())
+    format!("({} more; {})", format::exact_count(omitted), more.hint())
 }
 
 fn colours_of(tone: Tone) -> Option<(anstyle::AnsiColor, Color)> {

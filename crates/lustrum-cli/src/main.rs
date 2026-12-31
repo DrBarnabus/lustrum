@@ -19,6 +19,7 @@ mod session;
 mod skill;
 mod spent;
 mod status;
+mod tool;
 mod tool_calls;
 
 use std::process::ExitCode;
@@ -27,7 +28,7 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::{
     dates::DateArgument, filters::FilterArguments, output::Format, prices::PricesCommand, report::By,
-    service::ServiceCommand, skill::SkillCommand,
+    service::ServiceCommand, skill::SkillCommand, tool::ToolArguments,
 };
 
 const DEFAULT_LIMIT: u32 = 10;
@@ -79,6 +80,18 @@ enum Command {
         /// What each row is.
         #[arg(long, value_enum)]
         by: By,
+        #[command(flatten)]
+        filters: FilterArguments,
+        #[command(flatten)]
+        output: OutputArguments,
+        #[command(flatten)]
+        list: ListArguments,
+    },
+    /// Show the times, descriptors and slowest calls of one tool.
+    #[command(mut_arg("limit", |limit| limit.help("How many descriptors and calls to show. 100 of each is the most")))]
+    Tool {
+        #[command(flatten)]
+        tool: ToolArguments,
         #[command(flatten)]
         filters: FilterArguments,
         #[command(flatten)]
@@ -140,6 +153,12 @@ fn main() -> ExitCode {
             output,
             list,
         } => report::run(by, &filters, Format::choose(output.json), list.limit),
+        Command::Tool {
+            tool,
+            filters,
+            output,
+            list,
+        } => tool::run(tool, &filters, Format::choose(output.json), list.limit),
         Command::Reindex { source, since, output } => reindex::run(source, since, Format::choose(output.json)),
         Command::Prices(command) => prices::run(command),
         Command::Guide => guide::run(),

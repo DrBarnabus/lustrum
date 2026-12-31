@@ -38,6 +38,8 @@ lustrum report --by day --since 2026-12-21 --until 2026-12-27 --project .   # th
 lustrum report --by tool --since today --limit 100   # slow and failing tools, rarely used ones too
 ```
 
+`lustrum tool NAME --calls slowest|failed|denied|largest --descriptor "cargo build"` shows one tool of `report --by tool`, with the same options: its times, its descriptors (commands, files and the like) by total time, and its slowest or other calls. An empty descriptor means the `(not known)` commands of a shell, and the calls shown as `-` of any other tool. Shell calls shown as `-` had no command, and can't be chosen. At most 100 of each are listed.
+
 `--since` and `--until` take `today`, `7d`, `30d`, `all` or `YYYY-MM-DD`, and cover `30d` to `today` unless given. Days are local, both ends count, and `7d` is today and the six days before. `--project` (name or path), `--branch`, `--worktree`, `--model` and `--source` narrow it, and each can be repeated.
 
 ## Metrics

@@ -9,6 +9,6 @@ Inside WSL, run `lustrum.exe` wherever this says `lustrum`, and `lustrum.exe ses
 
 `lustrum report --by day --since 7d` adds up the last 7 days, today included.
 
-`lustrum guide` explains everything else, such as other periods, reports by session, project, model or tool, and what each number means. Read it before you use any other command.
+`lustrum guide` explains everything else, such as other periods, reports by session, project, model or tool, the commands and slowest calls of one tool (`lustrum tool Bash`), and what each number means. Read it before you use any other command.
 
 If `lustrum` isn't found, run it as `~/.local/bin/lustrum`. If neither is found inside WSL, the user has to add `~/.local/bin` of Windows to the Windows `PATH`. If a sandbox blocks the program, the user has to exclude it from the sandbox.

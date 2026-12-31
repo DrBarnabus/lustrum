@@ -72,6 +72,14 @@ impl Selection {
         }
     }
 
+    /// Whether a date without its year says which day is meant.
+    pub fn is_within_a_year(&self) -> bool {
+        self.period.as_ref().is_none_or(|Period { first, last }| {
+            let years = first.split('-').next().zip(last.split('-').next());
+            years.is_some_and(|(first, last)| first == last)
+        })
+    }
+
     /// The period, with `about` after it, then the conditions, and a warning if an import is under way.
     pub fn header(&self, about: &str, conditions: Option<&str>) -> Vec<Block> {
         let period = self.period.as_ref().map_or_else(

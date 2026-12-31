@@ -136,17 +136,17 @@ So where no time was recorded, active time can miss a long command, or include a
 
 In the example above, the build took `9m 0s*`, or 8m 45s with its start recorded at 10:20:45.
 
-A sum or percentile has the `*` as soon as one of its calls wasn't timed exactly. `lustrum report --by tool`, and the chosen tool on the Tools page of the app, also give the p50 and p95 of the exactly timed calls alone, and how many there are.
+A sum or percentile has the `*` as soon as one of its calls wasn't timed exactly. `lustrum report --by tool`, `lustrum tool` and the chosen tool on the Tools page of the app also give the p50 and p95 of the exactly timed calls alone, and how many there are.
 
 | Number | What it counts |
 |---|---|
-| Calls | Every tool call that started in the period, also those denied or not finished. The command line has a column `unfinished` if there are any. |
+| Calls | Every tool call that started in the period, also those denied or not finished. The command line says how many are unfinished if there are any. |
 | Failure rate | Failed / (succeeded + failed). A tool call failed if Claude Code marked its result as an error. |
 | p50, p95 | At least half of the calls, or 95% of them, took at most this long. It is always the time of a real call. |
 | Results | The size of what the tools returned, in bytes. 1 KB is 1,000 bytes. An image counts as the text that it is encoded in, which says little about its tokens. |
 
 - **Denied calls** are those that you or a rule refused, and those that you stopped while they ran. They are counted apart, and have no part in times, sizes and the failure rate.
-- **The slowest calls** in `lustrum session` leave out tools that wait for you or for a subagent. A report by tool includes them.
+- **The slowest calls** in `lustrum session` leave out tools that wait for you or for a subagent. A report by tool and `lustrum tool` include them.
 
 ## Findings
 

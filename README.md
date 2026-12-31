@@ -289,9 +289,40 @@ Cost is what the same calls would cost through the API, which isn't what a subsc
 
 An option other than the dates can be given more than once, and any of its values then matches. An empty value, such as `--branch ""`, matches what has none, except for `--source`, where it is refused. A path can be relative to the current folder. One inside WSL can be written as Windows does, `\\wsl.localhost\Ubuntu\...`, so `.` works there with `lustrum.exe`. By day, days without usage are left out, and a line says how many, while `--json` keeps them. `--limit` keeps the latest of the days that are shown. `--json` gives exact amounts, such as `cost_usd` and `active_ms`.
 
+### One tool
+
+`lustrum tool NAME` shows how long the calls of one tool took, what it was called with and its slowest calls. The name is the one that `lustrum report --by tool` prints, also for the tools of MCP servers:
+
+```console
+$ lustrum tool Bash --since 7d --limit 3
+2026-12-22 to 2026-12-28 (Europe/London)
+Bash: 1,204 calls, of which 61 failed and 3 denied
+time 3h 12m*, p50 0.41s*, p95 41.2s*; of 212 exactly timed calls p50 0.22s, p95 18.4s
+results 3.1 MB, largest 120 KB
+by descriptor
+ calls  failed  failure rate     p50      p95     time  descriptor
+    84      12         14.3%  38.1s*  2m 41s*   1h 2m*  cargo build
+    91       7          7.7%  1.20s*   33.0s*  19m 5s*  (not known)
+   310       0          0.0%  0.09s*   0.31s*   41.0s*  git status
+(118 more; --limit shows up to 100)
+slowest, of 1,201 calls
+   time  session                               thread       at           descriptor
+ 3m 18s  5e550000-0000-4000-8000-000000000001  main thread  12-28 10:02  cargo build
+   ...
+* may include waiting for permission or for earlier calls
+```
+
+- **By descriptor** has a row for each command, file, skill or the like, the one with the most time first. `(not known)` stands for the shell commands whose program isn't certain, and `-` for the calls without a descriptor. The table is left out with `--descriptor`, and for a tool that has no descriptors.
+- **`--descriptor "cargo build"`** counts and lists only those calls. An empty one, `--descriptor ""`, means `(not known)` for a shell, and `-` for any other tool. The few calls of a shell that came without a command are `-` too, and can't be chosen.
+- **`--calls failed|denied|largest`** lists the latest failed or denied calls, or those with the largest results, in place of the slowest.
+- **`--limit ROWS`** changes the length of both lists, up to 100 each.
+- **`--json`** has the whole tool's `descriptors` even with `--descriptor`, which is then in `only`. `listed` says which calls are in `calls`.
+
+It takes the same options as `report`. A tool without calls gives an empty answer. If no tool of that name is known, the answer names the one that is spelled the same but for its case, as `other_case` in JSON.
+
 ## Output and exit codes
 
-`status`, `reindex`, `session`, `findings`, `report`, `prices`, `skill install` and `skill uninstall` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. A list with a `total` has its `items` and `is_complete`, which is `false` if not all of them are in `items`. `slowest_tool_calls` and `largest_tool_calls` have no `total`, and at most 5 calls each. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
+`status`, `reindex`, `session`, `findings`, `report`, `tool`, `prices`, `skill install` and `skill uninstall` start the service if it isn't running. In a terminal they print tables with colour, unless `NO_COLOR` is set, and otherwise compact text whose columns are separated by tabs. With `--json` they print one object with a `schema_version`, and times in UTC. A list with a `total` has its `items` and `is_complete`, which is `false` if not all of them are in `items`. `slowest_tool_calls` and `largest_tool_calls` have no `total`, and at most 5 calls each. Other times and all dates are local, apart from the day on which a price starts, or in UTC with a warning if the name of the system's time zone can't be told.
 
 Lists show 10 rows and say how many they leave out, which `--limit ROWS` changes. `status` gets at most 100 entries of a list from the service, but its list of sources is always complete.
 
