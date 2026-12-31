@@ -56,6 +56,24 @@ impl Clone {
         folder
     }
 
+    /// Everything that a release needs but its tag.
+    fn ready_for(version: &str) -> Self {
+        let clone = after("v0.1.0", &["feat!: Rename it", "fix: Mend it"]);
+        let notes = clone.path().join("docs/releases");
+        fs::create_dir_all(&notes).unwrap();
+        fs::write(notes.join(format!("{version}.md")), "It has another name.\n").unwrap();
+        clone.publish();
+        clone
+    }
+
+    fn publish(&self) {
+        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
+    fn tag(&self, tag: &str) {
+        self.git(&["tag", "--annotate", "--message", tag, tag]);
+    }
+
     fn hash(&self) -> String {
         self.git(&["rev-parse", "--short=7", "HEAD"]).trim().to_owned()
     }
@@ -228,4 +246,81 @@ fn a_version_set_by_hand_wins() {
     assert_eq!(find(clone.path(), Some("")).unwrap().version, Version::new(0, 1, 0));
     let error = find(clone.path(), Some("v2")).unwrap_err();
     assert!(error.to_string().starts_with("LUSTRUM_VERSION is 'v2'"), "{error}");
+}
+
+#[test]
+fn a_release_has_the_version_that_its_previews_have_named() {
+    let clone = Clone::ready_for("0.2.0");
+    clone.assert_is("0.2.0-preview.2");
+    clone.tag("v0.2.0");
+
+    check_tag(clone.path(), "v0.2.0").unwrap();
+    assert_eq!(clone.version(), Version::new(0, 2, 0));
+}
+
+#[test]
+fn a_release_with_another_version_is_refused() {
+    for version in ["0.1.1", "0.2.1", "0.3.0", "2.0.0"] {
+        let clone = Clone::ready_for(version);
+        let tag = format!("v{version}");
+        clone.tag(&tag);
+
+        let error = check_tag(clone.path(), &tag).unwrap_err();
+
+        assert!(
+            matches!(&error, TagError::OtherVersion { expected, .. } if *expected == Version::new(0, 2, 0)),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn only_its_tag_brings_1_0_0() {
+    let clone = Clone::ready_for("1.0.0");
+    clone.tag("v1.0.0");
+
+    check_tag(clone.path(), "v1.0.0").unwrap();
+}
+
+#[test]
+fn a_tag_that_is_no_release_is_refused() {
+    let clone = Clone::ready_for("0.2.0");
+    for tag in ["0.2.0", "v0.2", "v0.2.0-beta.1", "v0.2.0+build", "v*", "version"] {
+        let error = check_tag(clone.path(), tag).unwrap_err();
+        assert!(matches!(error, TagError::Name(_)), "{error}");
+    }
+    let error = check_tag(clone.path(), "v0.2.0").unwrap_err();
+    assert!(matches!(error, TagError::Git(_)), "{error}");
+
+    clone.git(&["tag", "v0.2.0"]);
+    let error = check_tag(clone.path(), "v0.2.0").unwrap_err();
+    assert!(matches!(error, TagError::Lightweight(_)), "{error}");
+}
+
+#[test]
+fn a_release_comes_from_main() {
+    let clone = Clone::ready_for("0.2.0");
+    clone.commit("fix: Mend more");
+    clone.tag("v0.2.0");
+    let error = check_tag(clone.path(), "v0.2.0").unwrap_err();
+    assert!(matches!(error, TagError::NotOnMain(_)), "{error}");
+
+    clone.publish();
+    clone.commit("fix: Mend even more");
+    let error = check_tag(clone.path(), "v0.2.0").unwrap_err();
+    assert!(matches!(error, TagError::OtherCommit(_)), "{error}");
+}
+
+#[test]
+fn a_release_without_notes_is_refused() {
+    let clone = Clone::ready_for("0.2.0");
+    clone.tag("v0.2.0");
+    fs::write(clone.path().join("docs/releases/0.2.0.md"), "\n").unwrap();
+
+    let error = check_tag(clone.path(), "v0.2.0").unwrap_err();
+
+    assert!(
+        error.to_string().starts_with("docs/releases/0.2.0.md is missing"),
+        "{error}"
+    );
 }

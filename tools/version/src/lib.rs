@@ -1,5 +1,6 @@
 //! Gives packages the version that the Git history of their checkout leads to.
 
+mod tag;
 #[cfg(test)]
 mod tests;
 
@@ -12,10 +13,12 @@ use std::{
 use next_version::VersionUpdater;
 use semver::{BuildMetadata, Prerelease, Version};
 
+pub use tag::{TagError, check_tag};
+
 const OVERRIDE: &str = "LUSTRUM_VERSION";
 
 #[derive(Debug, thiserror::Error)]
-enum VersionError {
+pub enum VersionError {
     #[error("{OVERRIDE} is '{given}', which isn't a semantic version: {source}")]
     Override { given: String, source: semver::Error },
     #[error("Git is needed to work out the version, but couldn't be started: {0}. {OVERRIDE} can set it instead.")]
@@ -76,7 +79,7 @@ fn find(checkout: &Path, given: Option<&str>) -> Result<Found, VersionError> {
     }
     let repository = Repository::at(checkout)?;
     Ok(Found {
-        version: repository.version()?,
+        version: repository.version(None)?,
         watched: repository.watched,
     })
 }
@@ -115,8 +118,9 @@ impl<'a> Repository<'a> {
         })
     }
 
-    fn version(&self) -> Result<Version, VersionError> {
-        let description = run(git(self.checkout).args([
+    fn version(&self, ignored_tag: Option<&str>) -> Result<Version, VersionError> {
+        let mut describe = git(self.checkout);
+        describe.args([
             "describe",
             "--tags",
             "--long",
@@ -124,8 +128,9 @@ impl<'a> Repository<'a> {
             "--match=v[0-9]*.[0-9]*.[0-9]*",
             "--exclude=*-*",
             "--exclude=v*.*.*.*",
-        ]))
-        .map_err(|error| match error {
+        ]);
+        describe.args(ignored_tag.map(|tag| format!("--exclude={tag}")));
+        let description = run(&mut describe).map_err(|error| match error {
             VersionError::Git(_) if self.is_shallow => VersionError::Shallow,
             VersionError::Git(_) => VersionError::NoRelease,
             other => other,
