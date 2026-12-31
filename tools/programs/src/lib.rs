@@ -1,5 +1,6 @@
 //! Looks into the programs that were built for Windows.
 
+mod icon;
 #[cfg(windows)]
 mod properties;
 #[cfg(test)]
@@ -13,6 +14,7 @@ use std::{
 
 use object::{Object, read::pe::PeFile64};
 
+pub use icon::check_icon;
 #[cfg(windows)]
 pub use properties::check_properties;
 
@@ -41,18 +43,13 @@ pub enum ProgramError {
         found: Vec<String>,
         expected: Vec<String>,
     },
+    #[error("{} doesn't have the logo as its only icon, with the number 1. Its icons: {numbers:?}", .program.display())]
+    Icon { program: PathBuf, numbers: Vec<u16> },
 }
 
 /// Fails if Windows would have to find a C runtime for the program, at its start or later.
 pub fn check_c_runtime(program: &Path) -> Result<(), ProgramError> {
-    let data = fs::read(program).map_err(|source| ProgramError::File {
-        program: program.to_owned(),
-        source,
-    })?;
-    let mut libraries = imported_libraries(&data).map_err(|source| ProgramError::Format {
-        program: program.to_owned(),
-        source,
-    })?;
+    let mut libraries = read(program, imported_libraries)?;
     libraries.retain(|library| {
         let library = library.to_ascii_lowercase();
         C_RUNTIME_PREFIXES.iter().any(|prefix| library.starts_with(prefix))
@@ -63,6 +60,17 @@ pub fn check_c_runtime(program: &Path) -> Result<(), ProgramError> {
     Err(ProgramError::CRuntime {
         program: program.to_owned(),
         libraries,
+    })
+}
+
+fn read<T>(program: &Path, look: impl FnOnce(&[u8]) -> object::Result<T>) -> Result<T, ProgramError> {
+    let data = fs::read(program).map_err(|source| ProgramError::File {
+        program: program.to_owned(),
+        source,
+    })?;
+    look(&data).map_err(|source| ProgramError::Format {
+        program: program.to_owned(),
+        source,
     })
 }
 

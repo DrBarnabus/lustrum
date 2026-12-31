@@ -62,3 +62,10 @@ fn a_missing_property_is_found_missing() {
     };
     assert_eq!(found, ["", "", "", "", "", "", "", "0.0.0.0"]);
 }
+
+#[test]
+fn a_program_without_an_icon_does_not_pass() {
+    let folder = tempfile::tempdir().unwrap();
+    let program = compile(folder.path(), &[]);
+    assert!(matches!(check_icon(&program), Err(ProgramError::Icon { .. })));
+}
