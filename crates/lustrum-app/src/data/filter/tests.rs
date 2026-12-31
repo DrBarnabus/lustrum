@@ -5,7 +5,7 @@ use lustrum_model::{Period, ProjectKey};
 use serde_json::json;
 use tempfile::TempDir;
 
-use super::{keeper::FILE_NAME, *};
+use super::*;
 use crate::data::{
     Data, Surroundings,
     stand_in::{SetClock, StandIn, in_folder, pass},
@@ -116,7 +116,7 @@ fn the_first_start_shows_the_last_30_days(cx: &mut TestAppContext) {
 
     assert_eq!(app.dates(), days("2026-11-30", "2026-12-29"));
     assert_eq!(app.filter().time_zone, "Europe/London");
-    assert!(!folder.path().join(FILE_NAME).exists());
+    assert!(!folder.path().join(FILE.name).exists());
 }
 
 #[gpui_kit::test]
@@ -169,8 +169,11 @@ fn a_choice_just_before_the_app_ends_is_kept(cx: &mut TestAppContext) {
     drop(app);
     cx.quit();
 
-    let kept = fs::read_to_string(folder.path().join(FILE_NAME)).unwrap();
-    assert!(kept.contains("all_time"), "{kept}");
+    let kept = fs::read_to_string(folder.path().join(FILE.name)).unwrap();
+    assert!(
+        kept.starts_with(r#"{"version":1,"filter":{"dates":"all_time","#),
+        "{kept}"
+    );
 }
 
 #[gpui_kit::test]
@@ -178,7 +181,7 @@ fn a_file_that_cannot_be_used_means_the_default(cx: &mut TestAppContext) {
     let folder = folder();
     let app = App::start(&noon(), folder.path(), cx);
     app.change(|chosen| chosen.dates = Dates::AllTime);
-    let good: serde_json::Value = serde_json::from_slice(&fs::read(folder.path().join(FILE_NAME)).unwrap()).unwrap();
+    let good: serde_json::Value = serde_json::from_slice(&fs::read(folder.path().join(FILE.name)).unwrap()).unwrap();
     let changed = |place: &str, value| {
         let mut file = good.clone();
         *file.pointer_mut(place).unwrap() = value;
@@ -204,12 +207,12 @@ fn a_file_that_cannot_be_used_means_the_default(cx: &mut TestAppContext) {
         ),
         with_an_unknown_condition,
     ] {
-        fs::write(folder.path().join(FILE_NAME), &text).unwrap();
+        fs::write(folder.path().join(FILE.name), &text).unwrap();
         let app = App::start(&noon(), folder.path(), cx);
         assert_eq!(app.chosen(), Chosen::default(), "{text}");
     }
 
-    fs::write(folder.path().join(FILE_NAME), good.to_string()).unwrap();
+    fs::write(folder.path().join(FILE.name), good.to_string()).unwrap();
     let app = App::start(&noon(), folder.path(), cx);
     assert_eq!(app.chosen().dates, Dates::AllTime);
 }

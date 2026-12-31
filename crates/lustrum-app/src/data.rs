@@ -6,6 +6,7 @@
 mod connection;
 mod early;
 mod filter;
+mod keeper;
 mod kept;
 mod link;
 mod logs;
@@ -116,7 +117,7 @@ impl Data {
         cx.on_app_quit({
             // The window may have gone by then, and everything that belongs to it.
             let filter = filter.clone();
-            move |cx| filter.read(cx).finish_writing(cx)
+            move |cx| filter.read(cx).write_at_the_end()
         })
         .detach();
         Self {

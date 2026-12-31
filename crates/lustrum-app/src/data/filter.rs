@@ -1,4 +1,3 @@
-mod keeper;
 mod slice;
 #[cfg(test)]
 mod tests;
@@ -10,8 +9,14 @@ use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use lustrum_model::{DateRange, Filter, Hour, ProjectKey, ThreadKind, Weekday};
 use serde::{Deserialize, Serialize};
 
-use keeper::Keeper;
+use super::keeper::{Keeper, KeptFile};
 pub use slice::Slice;
+
+const FILE: KeptFile = KeptFile {
+    name: "app-filter.json",
+    version: 1,
+    what: "the filter",
+};
 
 /// Tells the time in the time zone of the system. It can read files, so it isn't for the UI thread.
 pub type Clock = Arc<dyn Fn() -> ZonedDateTime + Send + Sync>;
@@ -36,6 +41,11 @@ pub struct Chosen {
     pub weekdays: Vec<Weekday>,
     pub hours: Vec<Hour>,
     pub threads: Vec<ThreadKind>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    filter: Chosen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,7 +146,7 @@ pub struct SharedFilter {
     /// `None` until what was kept has been read, and the time zone.
     today: Option<Today>,
     filter: Option<Filter>,
-    keeper: Arc<Keeper>,
+    keeper: Arc<Keeper<Kept>>,
     _watch: Task<()>,
 }
 
@@ -148,7 +158,7 @@ impl EventEmitter<FilterChanged> for SharedFilter {}
 
 impl SharedFilter {
     pub(super) fn new(clock: Clock, state_folder: StateFolder, cx: &mut Context<Self>) -> Self {
-        let keeper = Arc::new(Keeper::new(state_folder));
+        let keeper = Arc::new(Keeper::new(FILE, state_folder));
         Self {
             chosen: Chosen::default(),
             today: None,
@@ -187,7 +197,8 @@ impl SharedFilter {
         }
         if !chosen.means_the_same_as(&self.chosen) {
             self.chosen = chosen;
-            self.keeper.keep(self.chosen.clone());
+            let filter = self.chosen.clone();
+            self.keeper.keep(Kept { filter });
             self.finish_writing(cx).detach();
             self.apply(cx);
         }
@@ -225,11 +236,11 @@ impl SharedFilter {
         cx.notify();
     }
 
-    fn watch(clock: Clock, keeper: Arc<Keeper>, cx: &mut Context<Self>) -> Task<()> {
+    fn watch(clock: Clock, keeper: Arc<Keeper<Kept>>, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |shared, cx| {
             let first_look = {
                 let clock = clock.clone();
-                async move { (keeper.read(), clock()) }
+                async move { (keeper.read().map(|kept| kept.filter), clock()) }
             };
             let (kept, mut now) = cx.background_executor().spawn(first_look).await;
             let begun = shared.update(cx, |shared, cx| shared.begin(kept, &now, cx));
@@ -266,6 +277,10 @@ impl SharedFilter {
         if self.filter.as_ref() != Some(&filter) {
             self.apply(cx);
         }
+    }
+
+    pub(super) fn write_at_the_end(&self) -> impl Future<Output = ()> + use<> {
+        self.keeper.write_at_the_end()
     }
 
     pub(crate) fn finish_writing(&self, cx: &App) -> Task<()> {
