@@ -449,7 +449,8 @@ delete_data() {
     rm -f "$config"/config.toml "$config"/.lustrum-??????.new || fail "the configuration in $config can't be deleted."
     remove_agent_guide
     for folder in "$data/logs" "$state/logs"; do
-        rm -f "$folder"/lustrumd.????-??-??.log "$folder"/worker.????-??-??.log ||
+        rm -f "$folder"/lustrumd.????-??-??.log "$folder"/worker.????-??-??.log \
+            "$folder"/lustrum-app.????-??-??.log ||
             fail "the logs in $folder can't be deleted."
         remove_if_empty "$folder"
     done

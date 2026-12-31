@@ -345,7 +345,7 @@ $global:LASTEXITCODE = 2
         }
 
         # Names the files, because a folder with this name can also hold something else, such as a checkout of Lustrum.
-        $log = '^(lustrumd|worker)\.\d{4}-\d\d-\d\d\.log$'
+        $log = '^(lustrumd|worker|lustrum-app)\.\d{4}-\d\d-\d\d\.log$'
         Remove-Matching $data '^(lustrum\.db(-(wal|shm|journal))?|analytics\.duckdb(\..*)?|data\.lock)$'
         $unfinished = '\.lustrum-[A-Za-z0-9]{6}\.new'
         Remove-Matching $config "^(config\.toml|$unfinished)$"

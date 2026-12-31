@@ -596,6 +596,8 @@ impl Machine {
         }
         fs::write(self.config().join("config.toml"), "").unwrap();
         fs::write(self.filter_of_app(), "{}").unwrap();
+        fs::create_dir_all(self.state().join("logs")).unwrap();
+        fs::write(self.state().join("logs").join("lustrum-app.2026-12-31.log"), "").unwrap();
         for folder in [self.config(), self.state()] {
             fs::write(folder.join(".lustrum-Ab3dE9.new"), "").unwrap();
         }
