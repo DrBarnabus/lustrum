@@ -280,8 +280,11 @@ fn ending_the_job_of_a_client_only_stops_the_service_if_it_must() {
         drop(job);
 
         eventually("the client has ended", || client.has_ended());
-        let is_running = installation.services() == [service];
-        assert_eq!(is_running, allows_breakaway);
+        if allows_breakaway {
+            assert_eq!(installation.services(), [service]);
+        } else {
+            eventually("the service has ended", || installation.services().is_empty());
+        }
     }
 }
 
