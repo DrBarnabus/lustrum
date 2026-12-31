@@ -1,7 +1,7 @@
 use gpui_kit::{
     Anchor, AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base,
-    component::scroll::ScrollableElement, div, px,
+    component::scroll::ScrollableElement, div, prelude::FluentBuilder, px,
 };
 
 use super::{ActiveColours, FocusRingInside, TextStyles, floating, size};
@@ -23,6 +23,7 @@ pub struct PopUp {
     is_open: bool,
     on_open_change: OnOpenChange,
     focus: FocusHandle,
+    content_focus: Option<FocusHandle>,
 }
 
 impl PopUp {
@@ -45,7 +46,14 @@ impl PopUp {
             is_open: false,
             on_open_change: Box::new(|_, _, _| {}),
             focus: focus.clone(),
+            content_focus: None,
         }
+    }
+
+    /// Lets what opens have the focus itself, for when the control in it that had it goes.
+    pub fn track_content_focus(mut self, focus: &FocusHandle) -> Self {
+        self.content_focus = Some(focus.clone());
+        self
     }
 
     /// Whether it is open is for the one who draws it to keep, so that it can be closed from elsewhere.
@@ -69,6 +77,7 @@ impl RenderOnce for PopUp {
             is_open,
             on_open_change,
             focus,
+            content_focus,
         } = self;
         base::Popover::new((id.clone(), "pop-up"))
             .anchor(Anchor::BottomLeft)
@@ -103,6 +112,7 @@ impl RenderOnce for PopUp {
                     .test_support()
                     .role(Role::Group)
                     .aria_label(title)
+                    .when_some(content_focus, |content, focus| content.track_focus(&focus))
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)

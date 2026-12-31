@@ -99,7 +99,7 @@ Start Lustrum from the Start menu, from `~/Applications` on macOS, or from the a
 - **Back and Forward** lead through what you have opened and clicked, each time with its filter, like in a browser. They are at the top of the window, on `Alt+Left` and `Alt+Right`, or `Cmd+[` and `Cmd+]` on macOS, and on the side buttons of a mouse.
 - **Keys:** `Ctrl+K` goes to any page, project or session by name, `Ctrl+F` to the filter, and `Esc` back from a session. Hover over a control to see its key. On macOS it is `Cmd` instead of `Ctrl`.
 
-At the bottom left, the app says whether the service is up to date, importing, in trouble or out of reach. A click there names each problem and what to do about it. Below that are the version of the app and "Report a problem", which opens the form for it on GitHub in your browser. Opening it tells GitHub only the version, and your operating system and processor. Nothing is published until you send the form.
+At the bottom left, the app says whether the service is up to date, importing, in trouble or out of reach, or that there is a [newer release](#newer-releases). A click there names each problem and what to do about it, and the newer release, with the command that installs it and a link to what is new. Below that are the version of the app and "Report a problem", which opens the form for it on GitHub in your browser. Opening it tells GitHub only the version, and your operating system and processor. Nothing is published until you send the form.
 
 ## Sources and prices
 
@@ -159,7 +159,7 @@ If you turn it off again, nothing more is downloaded, but the prices that were s
 
 ### Newer releases
 
-`lustrumd` looks for a newer release of Lustrum a minute after it starts, and then every 24 hours. If that fails, it tries again after an hour. `lustrum status` says when there is one, with the command that installs it. Lustrum never upgrades itself.
+`lustrumd` looks for a newer release of Lustrum a minute after it starts, and then every 24 hours. If that fails, it tries again after an hour. `lustrum status` and [the app](#the-desktop-app) say when there is one, with the command that installs it. Lustrum never upgrades itself.
 
 It asks `https://api.github.com/repos/DrBarnabus/lustrum/releases/latest`, or where GitHub redirects that to, and reads only the version in the answer. The request names the program, `lustrum`, and says nothing else about you or your computer, not even which version you have. GitHub sees the address it comes from, as with any request. It goes through the same proxy as [newer prices](#newer-prices). To turn it off, put this in `config.toml`:
 
@@ -168,7 +168,7 @@ It asks `https://api.github.com/repos/DrBarnabus/lustrum/releases/latest`, or wh
 check = false
 ```
 
-That also works while `lustrumd` runs, and `status` then says nothing about releases any more. As long as `lustrumd` can't understand `config.toml`, or in the minute after the file stopped naming a source, it doesn't ask either. A development build, a copy with `LUSTRUM_HOME` and a build without a version never ask.
+That also works while `lustrumd` runs, and `status` and the app then say nothing about releases any more. As long as `lustrumd` can't understand `config.toml`, or in the minute after the file stopped naming a source, it doesn't ask either. A development build, a copy with `LUSTRUM_HOME` and a build without a version never ask.
 
 ## Checking on Lustrum
 

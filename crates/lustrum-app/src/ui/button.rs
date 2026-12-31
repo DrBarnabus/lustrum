@@ -1,6 +1,7 @@
 use gpui_kit::{
     Action, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, base, prelude::FluentBuilder, px, transparent_black,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base, div, prelude::FluentBuilder, px,
+    transparent_black,
 };
 
 use super::{ActiveColours, HoverText, Icon, TextStyles, drop_down::shadow, focus_ring_around_rounded, size};
@@ -11,6 +12,7 @@ type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub struct Button {
     id: ElementId,
     label: SharedString,
+    widest_label: Option<SharedString>,
     name: Option<SharedString>,
     icon: Option<Icon>,
     trailing_icon: Option<Icon>,
@@ -38,6 +40,7 @@ impl Button {
         Self {
             id: id.into(),
             label: label.into(),
+            widest_label: None,
             name: None,
             icon: None,
             trailing_icon: None,
@@ -84,6 +87,12 @@ impl Button {
 
     pub fn read_as(mut self, name: impl Into<SharedString>) -> Self {
         self.read_as = Some(name.into());
+        self
+    }
+
+    /// Is as wide as it would be with this label, so that nothing moves when the label changes to a shorter one.
+    pub fn room_for(mut self, label: impl Into<SharedString>) -> Self {
+        self.widest_label = Some(label.into());
         self
     }
 
@@ -226,7 +235,20 @@ impl RenderOnce for Button {
             .when_some(self.icon, |button, icon| {
                 button.child(icon.with_size(icon_size).text_color(icon_colour))
             })
-            .when(!self.label.is_empty(), |button| button.child(self.label))
+            .when(!self.label.is_empty(), |button| match self.widest_label {
+                Some(widest) => button.child(
+                    div().relative().child(div().invisible().child(widest)).child(
+                        div()
+                            .id(self.label.clone())
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .text_center()
+                            .child(self.label),
+                    ),
+                ),
+                None => button.child(self.label),
+            })
             .when_some(self.trailing_icon, |button, icon| {
                 button.child(icon.with_size(px(12.)).text_color(colours.quiet_text))
             })
@@ -245,7 +267,7 @@ impl RenderOnce for Button {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext, Context, Render, TestAppContext, VisualTestContext, WindowOptions, div,
+        AppContext, Context, Render, TestAppContext, VisualTestContext, WindowOptions,
         test::{TestQueryExt, TestWindowExt},
     };
 

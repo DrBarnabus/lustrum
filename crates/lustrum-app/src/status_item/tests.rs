@@ -1,8 +1,10 @@
 use std::time::Duration;
 
 use gpui_kit::{EmptyView, Role, TestAppContext, size, test::TestQueryExt};
+use lustrum_format::{UPGRADE_SHELL, release_page};
 use lustrum_model::{
     ConfigurationProblem, ConfigurationProblemKind, ConfigurationWarning, ConfigurationWarningKind, FirstOf, Place,
+    UpdateCheckProblem, UpdateProblem, UpdateStatus,
 };
 use lustrum_protocol::{ClientError, Hello, PROTOCOL_VERSION};
 
@@ -37,6 +39,15 @@ fn unwell() -> ServiceStatus {
     status
 }
 
+fn with_update(mut status: ServiceStatus, version: &str) -> ServiceStatus {
+    status.update = Some(UpdateStatus {
+        version: Some(version.to_owned()),
+        checked_at: Some(THIS_MORNING),
+        problem: None,
+    });
+    status
+}
+
 fn mistake(since: i64) -> ConfigurationProblem {
     ConfigurationProblem {
         since,
@@ -50,6 +61,15 @@ async fn open_with(status: ServiceStatus, cx: &mut TestAppContext) -> App {
     let service = StandIn::default();
     service.set_status_quietly(status);
     App::open_with(service, cx).await
+}
+
+fn shows_copied(app: &mut App) -> bool {
+    app.cx.update(|window, _| {
+        let elements = window.elements();
+        elements
+            .iter()
+            .any(|element| element.path().last() == Some(&"Copied".into()))
+    })
 }
 
 /// What the pop-up says, line by line, or nothing while it is closed.
@@ -332,14 +352,20 @@ async fn tab_brings_every_button_of_a_long_pop_up_into_view(cx: &mut TestAppCont
         source.name = name.to_owned();
         status.sources.push(source);
     }
-    let mut app = open_with(status, cx).await;
+    let mut app = open_with(with_update(status, "0.2.1"), cx).await;
     for scale in [1., 1.25, 1.5] {
         app.cx.simulate_scale_factor_change(scale);
         app.cx.simulate_resize(size(px(900.), px(520.)));
         app.draw();
         app.click("Status: 2 problems, wsl is out of reach");
 
-        for name in ["Open config.toml", "Report a problem"] {
+        for name in [
+            "Copy command",
+            "What’s new",
+            "Open config.toml",
+            "Report a problem",
+            "Copy command",
+        ] {
             app.tab_to(name);
             app.draw();
             app.cx.update(|window, _| {
@@ -390,4 +416,141 @@ async fn the_configuration_can_be_opened_from_its_problem(cx: &mut TestAppContex
 
     let opened = app.cx.opened_path().unwrap();
     assert_eq!(opened, Path::new("/home/sam/.config/lustrum").join("config.toml"));
+}
+
+#[gpui_kit::test]
+async fn an_update_only_takes_the_place_of_up_to_date(cx: &mut TestAppContext) {
+    let mut app = open_with(healthy(), cx).await;
+    let notice = format!(
+        "Lustrum 0.2.1 is available. You have 0.2.0. To upgrade, run this in {UPGRADE_SHELL}: {UPGRADE_COMMAND}"
+    );
+    for (status, name) in [
+        (healthy(), "Status: Update available, Lustrum 0.2.1"),
+        (importing(2656), "Status: Importing, 2,656 files to go"),
+        (unwell(), "Status: 2 problems, wsl is out of reach"),
+    ] {
+        app.service.set_status(with_update(status.clone(), "0.2.1"));
+        assert_eq!(app.status().unwrap(), name);
+        app.click(name);
+        let with_update = said(&mut app);
+        assert_eq!(with_update[0], notice);
+
+        app.service.set_status(status);
+        app.draw();
+        assert_eq!(said(&mut app), with_update[1..]);
+        app.press("escape");
+    }
+}
+
+#[gpui_kit::test]
+async fn nothing_is_said_of_updates_unless_there_is_one(cx: &mut TestAppContext) {
+    let mut app = open_with(healthy(), cx).await;
+    app.click("Status: Up to date");
+    let mut failed = healthy();
+    failed.update = Some(UpdateStatus {
+        problem: Some(UpdateProblem {
+            at: THIS_MORNING,
+            kind: UpdateCheckProblem::TimedOut,
+            message: "GitHub took too long to answer".to_owned(),
+        }),
+        ..UpdateStatus::default()
+    });
+    let mut turned_off = healthy();
+    turned_off.update = None;
+    let mut upgraded = with_update(healthy(), "0.2.1");
+    upgraded.program_version = "0.2.1".to_owned();
+
+    for status in [failed, turned_off, upgraded] {
+        app.service.set_status(status);
+        assert_eq!(app.status().unwrap(), "Status: Up to date");
+        assert_eq!(said(&mut app), ["default: Up to date, /home/sam/.claude"]);
+    }
+}
+
+#[gpui_kit::test]
+async fn the_command_is_copied_and_the_button_says_so_for_a_moment(cx: &mut TestAppContext) {
+    let mut app = open_with(with_update(healthy(), "0.2.1"), cx).await;
+    app.cx.simulate_accessibility_activation();
+    app.click("Status: Update available, Lustrum 0.2.1");
+    app.tab_to("Copy command");
+    for scale in [1., 1.25, 1.5] {
+        app.cx.simulate_scale_factor_change(scale);
+        app.draw();
+        let place = |app: &mut App| app.cx.update(|window, _| window.find_by_label("What’s new").bounds());
+        let before = place(&mut app);
+        app.cx.write_to_clipboard(ClipboardItem::new_string("pear".to_owned()));
+        assert!(!shows_copied(&mut app) && !app.is_read_out("\"Copied\""));
+
+        app.press("enter");
+        let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some(UPGRADE_COMMAND));
+        app.pass(SAYS_COPIED_FOR / 2);
+        app.press("enter");
+        app.pass(SAYS_COPIED_FOR - Duration::from_millis(1));
+        assert!(shows_copied(&mut app) && app.is_read_out("\"Copied\""));
+        assert_eq!(app.focused().as_deref(), Some("Copy command"));
+        assert_eq!(place(&mut app), before);
+
+        app.pass(Duration::from_millis(1));
+        assert!(!shows_copied(&mut app) && !app.is_read_out("\"Copied\""));
+    }
+}
+
+#[gpui_kit::test]
+async fn whats_new_opens_the_page_of_the_release(cx: &mut TestAppContext) {
+    let mut app = open_with(with_update(healthy(), "0.2.1"), cx).await;
+    app.click("Status: Update available, Lustrum 0.2.1");
+    assert_eq!(app.cx.opened_url(), None);
+
+    app.click("What’s new");
+
+    assert_eq!(app.cx.opened_url().unwrap(), release_page("0.2.1"));
+}
+
+#[gpui_kit::test]
+async fn the_focus_stays_in_the_notice_until_that_goes(cx: &mut TestAppContext) {
+    let mut app = open_with(with_update(healthy(), "0.2.1"), cx).await;
+    for button in ["Copy command", "What’s new"] {
+        app.click("Status: Update available, Lustrum 0.2.1");
+        app.tab_to(button);
+
+        app.service.set_status(with_update(healthy(), "0.2.2"));
+        app.draw();
+        assert_eq!(app.focused().as_deref(), Some(button));
+
+        app.service.set_status(healthy());
+        app.draw();
+        assert_eq!(app.focused().as_deref(), Some("Status"));
+        app.press("enter");
+        assert_eq!((app.cx.opened_url(), said(&mut app).len()), (None, 1));
+        app.press("tab");
+        assert_eq!(app.focused().as_deref(), Some("Report a problem"));
+        app.press("escape");
+        assert!(said(&mut app).is_empty());
+        app.service.set_status(with_update(healthy(), "0.2.1"));
+        app.draw();
+    }
+}
+
+#[gpui_kit::test]
+async fn a_screen_reader_hears_of_an_update_once(cx: &mut TestAppContext) {
+    let mut app = open_with(unwell(), cx).await;
+    app.cx.simulate_accessibility_activation();
+    let news = "\"Lustrum 0.2.1 is available\"";
+    assert!(!app.is_read_out(news));
+
+    app.service.set_status(with_update(unwell(), "0.2.1"));
+    assert!(app.is_read_out(news));
+
+    app.service.restart();
+    app.pass(Duration::from_millis(100));
+    assert!(app.is_read_out(news));
+
+    app.service.go_away();
+    app.pass(Duration::from_secs(1));
+    assert!(!app.is_read_out(news));
+    app.service.come_back();
+    app.pass(Duration::from_secs(10));
+    assert_eq!(app.status().unwrap(), "Status: 2 problems, wsl is out of reach");
+    assert!(!app.is_read_out(news));
 }

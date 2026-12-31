@@ -7,14 +7,16 @@
 //!
 //! Otherwise, a made-up service answers. `live`, `sessions`, `tools` and `efficiency` begin on these pages. `session`,
 //! `session-large`, `session-unpriced` and `session-unknown` begin on the page of a session, and `importing`, `unwell`,
-//! `away` and `updated` are states of the service. `many` gives it 20,000 sessions, `wide` gives them long numbers, and
-//! with `empty` nothing passes the filter. With `without-findings`, nothing was inefficient, and with
-//! `many-compactions` there were more than one answer lists. Three sessions are running, unless it is `nobody`, `one`,
-//! `one-waiting` or `nine`. After a second and a half, `goes-on` has the first of them do more, `ends` ends it, and
-//! `lost` loses the connection. `filtered` begins with three projects chosen. The menus of the filter bar and going to
-//! anything are opened by the driver, as in `click "label:Dates: Last 30 days"` or `key ctrl-k` and `type tide`. With
-//! `own`, it is the real one of the folder in `LUSTRUM_HOME`, which has to be set, and `lustrumd` has to be beside this
-//! program.
+//! `away` and `updated` are states of the service. With `update`, it knows of a newer release. `many` gives it 20,000
+//! sessions, `wide` gives them long numbers, and with `empty` nothing passes the filter. With `without-findings`,
+//! nothing was inefficient, and with `many-compactions` there were more than one answer lists. Three sessions are
+//! running, unless it is `nobody`, `one`, `one-waiting` or `nine`. After a second and a half, `goes-on` has the first
+//! of them do more, `ends` ends it, and `lost` loses the connection. `filtered` begins with three projects chosen. The
+//! menus of the filter bar and going to anything are opened by the driver, as in `click "label:Dates: Last 30 days"` or
+//! `key ctrl-k` and `type tide`. With `own`, it is the real one of the folder in `LUSTRUM_HOME`, which has to be set,
+//! and `lustrumd` has to be beside this program.
+//!
+//! "Copy command" replaces what is on the real clipboard.
 //!
 //! ```sh
 //! printf 'resize 1360 960\nappearance dark\nkey tab\nscreenshot target/dark.png\n' \

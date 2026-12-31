@@ -4804,6 +4804,7 @@ dependencies = [
  "proptest",
  "rand_xoshiro",
  "regex",
+ "semver",
  "serde",
  "serde_json",
  "similar",

@@ -10,6 +10,8 @@ pub struct Colours {
     pub frame: Hsla,
     pub page: Hsla,
     pub pop_up: Hsla,
+    /// Behind a command in a pop-up.
+    pub command: Hsla,
     pub hover: Hsla,
     /// The active half of a switch.
     pub switch_active: Hsla,
@@ -48,6 +50,7 @@ pub static LIGHT: LazyLock<Colours> = LazyLock::new(|| Colours {
     frame: hex(0xf4f5f7),
     page: hex(0xffffff),
     pop_up: hex(0xffffff),
+    command: hex(0xf4f5f7),
     hover: hex(0xeff1f4),
     switch_active: hex(0xffffff),
     track: hex(0xeceef2),
@@ -73,6 +76,7 @@ pub static DARK: LazyLock<Colours> = LazyLock::new(|| Colours {
     frame: hex(0x15171b),
     page: hex(0x1b1d22),
     pop_up: hex(0x25282f),
+    command: hex(0x1b1d22),
     hover: hex(0x23262c),
     switch_active: hex(0x3a404b),
     track: hex(0x282c33),

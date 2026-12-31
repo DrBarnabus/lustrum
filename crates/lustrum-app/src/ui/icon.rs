@@ -37,6 +37,7 @@ pub enum Icon {
     Tools,
     ToolsStrong,
     Unreachable,
+    Update,
     Waiting,
 }
 
@@ -81,6 +82,7 @@ impl Icon {
             Self::Tools => include_bytes!("../../icons/tools.svg"),
             Self::ToolsStrong => include_bytes!("../../icons/tools-strong.svg"),
             Self::Unreachable => include_bytes!("../../icons/unreachable.svg"),
+            Self::Update => include_bytes!("../../icons/update.svg"),
             Self::Waiting => include_bytes!("../../icons/waiting.svg"),
         }
     }

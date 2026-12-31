@@ -2,26 +2,29 @@
 
 #[cfg(test)]
 mod tests;
+mod update;
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window, div,
+    AnyElement, App, ClipboardItem, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
+    Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, div,
     prelude::FluentBuilder, px,
 };
 use jiff::{Timestamp, tz::TimeZone};
-use lustrum_format::{Problem, ProblemKind, counted, problems, size};
+use lustrum_format::{Problem, ProblemKind, UPGRADE_COMMAND, counted, problems, size};
 use lustrum_model::{Remaining, ServiceStatus, SourceState, SourceStatus};
 
 use crate::{
     data::{Connection, ConnectionState, Content, Data, Trouble},
     panel_view::open_log_folder,
     problem_report,
-    ui::{ActiveColours, Button, Icon, PopUp, TextStyles},
+    ui::{ActiveColours, Button, Icon, PopUp, TextStyles, announcement},
 };
+use update::{Announcer, Focus, Notice, newer_release};
 
 const MOST_NAMED: usize = 3;
+const SAYS_COPIED_FOR: Duration = Duration::from_secs(2);
 
 pub struct StatusItem {
     data: Data,
@@ -30,6 +33,11 @@ pub struct StatusItem {
     is_open: bool,
     /// Of the button that opens the pop-up.
     focus: FocusHandle,
+    announcer: Announcer,
+    focus_of_update: Focus,
+    focus_of_content: FocusHandle,
+    is_copied: bool,
+    _copied: Task<()>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -65,6 +73,11 @@ impl StatusItem {
             summary: None,
             is_open: false,
             focus: cx.focus_handle().tab_stop(true),
+            announcer: Announcer::default(),
+            focus_of_update: Focus::new(cx),
+            focus_of_content: cx.focus_handle(),
+            is_copied: false,
+            _copied: Task::ready(()),
             data,
         }
     }
@@ -79,7 +92,7 @@ impl StatusItem {
     }
 
     /// `None` for the moments between connecting and the first status.
-    fn summary(&self, cx: &App) -> Option<Summary> {
+    fn summary(&self, newer: Option<&str>, cx: &App) -> Option<Summary> {
         let status = status(&self.data, cx);
         match self.data.connection.read(cx).state() {
             ConnectionState::OtherVersion(_) => Some(Summary::new(
@@ -94,9 +107,31 @@ impl StatusItem {
             }
             ConnectionState::Connecting | ConnectionState::Connected => {
                 let status = status?;
-                Some(summary_of(status, &worth_saying(status, &self.data, cx)))
+                Some(summary_of(status, &worth_saying(status, &self.data, cx), newer))
             }
         }
+    }
+
+    /// Nothing while the service is missing, because the last that it said may not be true any more.
+    fn newer_release(&self, cx: &App) -> Option<String> {
+        let state = self.data.connection.read(cx).state();
+        let is_there = matches!(state, ConnectionState::Connecting | ConnectionState::Connected);
+        let status = status(&self.data, cx).filter(|_| is_there)?;
+        newer_release(status, self.data.version)
+    }
+
+    fn copy_command(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(UPGRADE_COMMAND.to_owned()));
+        self.is_copied = true;
+        let moment = cx.background_executor().timer(SAYS_COPIED_FOR);
+        self._copied = cx.spawn(async move |item, cx| {
+            moment.await;
+            let _ = item.update(cx, |item, cx| {
+                item.is_copied = false;
+                cx.notify();
+            });
+        });
+        cx.notify();
     }
 }
 
@@ -107,14 +142,20 @@ fn status<'a>(data: &Data, cx: &'a App) -> Option<&'a ServiceStatus> {
     }
 }
 
-fn summary_of(status: &ServiceStatus, problems: &[Problem]) -> Summary {
+fn summary_of(status: &ServiceStatus, problems: &[Problem], newer: Option<&str>) -> Summary {
     if let Some(first) = problems.first() {
         let count = counted(problems.len() as u64, "problem");
         return Summary::new(Icon::Attention, count, Some(first.what.clone().into()));
     }
     let mut importing = status.sources.iter().filter(|source| is_importing(source)).peekable();
     if importing.peek().is_none() {
-        return Summary::new(Icon::Check, "Up to date", None);
+        return match newer {
+            Some(version) => {
+                let release = format!("Lustrum {version}");
+                Summary::new(Icon::Update, "Update available", Some(release.into()))
+            }
+            None => Summary::new(Icon::Check, "Up to date", None),
+        };
     }
     let files = importing
         .filter_map(|source| source.remaining)
@@ -159,11 +200,16 @@ fn worth_saying(status: &ServiceStatus, data: &Data, cx: &App) -> Vec<Problem> {
 }
 
 impl Render for StatusItem {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.summary = self.summary(cx).or(self.summary.take());
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let newer = self.newer_release(cx);
+        self.summary = self.summary(newer.as_deref(), cx).or(self.summary.take());
         let Some(summary) = self.summary.clone() else {
             return div().into_any_element();
         };
+        if newer.is_none() && self.focus_of_update.is_within(window) {
+            self.focus_of_content.focus(window, cx);
+        }
+        let news = self.announcer.look(newer.as_deref());
         let data = self.data.clone();
         let name = summary.name();
         let label = label(summary, cx);
@@ -174,11 +220,27 @@ impl Render for StatusItem {
                 cx.notify();
             });
         };
-        PopUp::new("status", name, "Status", label, px(405.), &self.focus, move |_, cx| {
-            pop_up(&data, cx)
-        })
-        .open(self.is_open, follow)
-        .into_any_element()
+        let item = cx.entity();
+        let notice = newer.map(|newer| Notice {
+            newer,
+            own: self.data.version,
+            is_copied: self.is_copied,
+            focus: self.focus_of_update.clone(),
+            copy: Box::new(move |cx| item.update(cx, Self::copy_command)),
+        });
+        let pop_up = PopUp::new("status", name, "Status", label, px(405.), &self.focus, move |_, cx| {
+            pop_up(&data, notice, cx)
+        });
+        div()
+            .relative()
+            .child(
+                pop_up
+                    .track_content_focus(&self.focus_of_content)
+                    .open(self.is_open, follow),
+            )
+            .child(announcement("update-news", news))
+            .child(announcement("copied", if self.is_copied { "Copied" } else { "" }))
+            .into_any_element()
     }
 }
 
@@ -200,12 +262,13 @@ fn coloured(icon: Icon, cx: &App) -> impl IntoElement + use<> {
     let colour = match icon {
         Icon::Attention => colours.attention_icon,
         Icon::Unreachable => colours.failure_mark,
+        Icon::Update => colours.text,
         _ => colours.quiet_text,
     };
     icon.with_size(px(16.)).flex_none().text_color(colour)
 }
 
-fn pop_up(data: &Data, cx: &App) -> impl IntoElement + use<> {
+fn pop_up(data: &Data, notice: Option<Notice>, cx: &App) -> impl IntoElement + use<> {
     let content = div().flex().flex_col().px(px(14.)).pt(px(12.)).pb(px(9.));
     let connection = data.connection.read(cx);
     let content = match (connection.state(), status(data, cx)) {
@@ -225,6 +288,9 @@ fn pop_up(data: &Data, cx: &App) -> impl IntoElement + use<> {
             let problems = worth_saying(status, data, cx);
             let sources = status.sources.iter().map(|source| source_row(source, cx));
             content
+                .when_some(notice, |content, notice| {
+                    content.child(notice.draw(cx)).child(hairline(cx).mb(px(10.)))
+                })
                 .child(heading("Sources", cx))
                 .when(status.sources.is_empty(), |content| {
                     content.child(div().py(px(5.)).child("config.toml names no source."))
@@ -346,7 +412,7 @@ fn entry(icon: Icon, what: &str, next_step: &str, buttons: Option<AnyElement>, c
     row(icon, format!("{what}. {next_step}"), lines, cx)
 }
 
-fn row(icon: Icon, name: String, lines: Div, cx: &App) -> impl IntoElement + use<> {
+fn row(icon: Icon, name: String, lines: Div, cx: &App) -> impl IntoElement + Styled + use<> {
     div()
         .id(SharedString::from(name.clone()))
         .test_support()

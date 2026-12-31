@@ -6,6 +6,7 @@ mod button;
 mod calendar;
 mod chip;
 mod colours;
+mod command;
 pub mod drawing;
 mod drop_down;
 mod focus_ring;
@@ -46,6 +47,7 @@ pub use chip::Chip;
 pub use colours::{ActiveColours, Colours};
 #[cfg(test)]
 pub use colours::{DARK, LIGHT};
+pub use command::command;
 pub use drop_down::{Dismissal, DropDown, floating};
 pub use focus_ring::{FocusRingInside, focus_ring_around, focus_ring_around_rounded};
 pub use following_rows::{FollowScroll, following_rows};

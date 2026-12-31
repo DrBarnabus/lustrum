@@ -24,7 +24,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use lustrum_app::data::{Answering, Connector, Link, Surroundings, Told};
 use lustrum_model::{
     ConfigurationProblem, ConfigurationProblemKind, Dimension, FilterOptions, FoundSession, LiveUpdate, Place, Project,
-    ProjectKey, Remaining, Report, ReportRequest, ServiceStatus, SessionDetail, SessionKey, SourceState,
+    ProjectKey, Remaining, Report, ReportRequest, ServiceStatus, SessionDetail, SessionKey, SourceState, UpdateStatus,
     WorktreeOption,
 };
 use lustrum_protocol::{Answer, ClientError, Fresh, Freshness, Hello, PROTOCOL_VERSION, Request, ServiceError};
@@ -49,13 +49,20 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
     } else if is_given("updated") {
         Arc::new(|| Box::pin(future::ready(Err(of_a_newer_version()))))
     } else {
-        let status = if is_given("importing") {
+        let mut status = if is_given("importing") {
             importing()
         } else if is_given("unwell") {
             unwell()
         } else {
             well()
         };
+        if is_given("update") {
+            status.update = Some(UpdateStatus {
+                version: Some("0.2.1".to_owned()),
+                checked_at: Some(AT),
+                problem: None,
+            });
+        }
         let session_count = if is_given("many") { 20_000 } else { 15 };
         let is_wide_wanted = is_given("wide");
         let is_empty = is_given("empty");
