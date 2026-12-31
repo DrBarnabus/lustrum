@@ -96,6 +96,7 @@ Start Lustrum from the Start menu, from `~/Applications` on macOS, or from the a
 
 - **The filter** at the top applies to every page: dates, projects, models, branches, worktrees, and sources if there is more than one. Live only uses projects and sources. What is set shows as chips that you can remove, and it is there again at the next start. A session's page always shows the whole session.
 - **The timeline** zooms with `Ctrl` and the wheel, and moves sideways with `Shift` and the wheel. `Ctrl+0` shows the whole session again. A click on a call shows its numbers, and a click on a finding leads to the calls involved.
+- **Back and Forward** lead through what you have opened and clicked, each time with its filter, like in a browser. They are at the top of the window, on `Alt+Left` and `Alt+Right`, or `Cmd+[` and `Cmd+]` on macOS, and on the side buttons of a mouse.
 - **Keys:** `Ctrl+K` goes to any page, project or session by name, `Ctrl+F` to the filter, and `Esc` back from a session. Hover over a control to see its key. On macOS it is `Cmd` instead of `Ctrl`.
 
 At the bottom left, the app says whether the service is up to date, importing, in trouble or out of reach. A click there names each problem and what to do about it. Below that are the version of the app and "Report a problem", which opens the form for it on GitHub in your browser. Opening it tells GitHub only the version, and your operating system and processor. Nothing is published until you send the form.

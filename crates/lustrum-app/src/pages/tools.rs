@@ -18,7 +18,7 @@ use lustrum_model::{
 use crate::{
     data::{Content, Data, Panel, Place},
     filter_bar::{Lacking, nothing_passes},
-    navigation::{Page, ToolsOpening},
+    navigation::{ChosenTool, Page, ToolsOpening, ToolsOrder, ToolsView},
     panel_view::{DIMMED, panel_view, trouble_line},
     tool_rows,
     ui::{
@@ -27,7 +27,6 @@ use crate::{
     },
 };
 use detail::{Shown, Trend};
-use table::Order;
 
 const WIDTH_OF_TABLE: Pixels = px(596.);
 /// How many tools are listed above the chosen one before all are wanted.
@@ -38,13 +37,7 @@ const NOTE_HEIGHT: Pixels = px(34.);
 const SHOW_ALL: &str = "show-all";
 const SHOW_FEWER: &str = "show-fewer";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Chosen {
-    tool: String,
-    descriptor: DescriptorChoice,
-}
-
-impl Chosen {
+impl ChosenTool {
     fn whole(tool: impl Into<String>) -> Self {
         Self {
             tool: tool.into(),
@@ -65,7 +58,7 @@ struct Arrival {
 enum ListOf {
     Tools {
         question: Rc<ReportRequest>,
-        order: Order,
+        order: ToolsOrder,
         is_whole: bool,
         chosen: Option<String>,
     },
@@ -80,14 +73,14 @@ enum ListOf {
 pub struct ToolsPage {
     data: Data,
     report: Entity<Panel<ReportRequest>>,
-    order: Order,
+    order: ToolsOrder,
     /// Only matters while the table is above the chosen tool.
     has_all_tools: bool,
     /// Every tool that a report had, for one that the present report leaves out.
     known: HashMap<String, Tool>,
 
     /// `None` until something was called or asked for.
-    chosen: Option<Chosen>,
+    chosen: Option<ChosenTool>,
     arrival: Option<Arrival>,
     detail: Option<Asking>,
     descriptors_by: DescriptorOrder,
@@ -115,7 +108,7 @@ pub struct ToolsPage {
     descriptor_stops: Entity<Roving>,
     call_stops: Entity<Roving>,
     name_focus: FocusHandle,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 3],
 }
 
 struct Asking {
@@ -130,14 +123,24 @@ impl ToolsPage {
             by: Dimension::Tool,
         };
         let report = data.panel(Place::Page(Page::Tools), by_tool, cx);
-        let subscription = cx.observe(&report, |page, _, cx| {
-            page.follow_report(cx);
-            cx.notify();
-        });
+        let subscriptions = [
+            cx.observe(&report, |page, _, cx| {
+                page.follow_report(cx);
+                cx.notify();
+            }),
+            cx.subscribe(&data.navigation, |page, _, view: &ToolsView, cx| page.restore(view, cx)),
+            cx.observe(&data.navigation, |page, navigation, cx| {
+                let navigation = navigation.read(cx);
+                // Whoever has gone elsewhere in the meantime no longer waits for the tool.
+                if navigation.page() != Page::Tools || navigation.session().is_some() {
+                    page.focus_comes_from = None;
+                }
+            }),
+        ];
         Self {
             data,
             report,
-            order: Order::MOST_CALLS_FIRST,
+            order: ToolsOrder::MOST_CALLS_FIRST,
             has_all_tools: false,
             known: HashMap::new(),
             chosen: None,
@@ -164,47 +167,54 @@ impl ToolsPage {
             descriptor_stops: cx.new(|_| Roving::default()),
             call_stops: cx.new(|_| Roving::default()),
             name_focus: cx.focus_handle(),
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
     /// `page_focus` has the focus until the chosen tool gets it.
     pub(crate) fn begin_with(&mut self, opening: &ToolsOpening, page_focus: &FocusHandle, cx: &mut Context<Self>) {
+        let ToolsView { order, chosen } = opening.view(self.order);
+        self.order = order;
         self.arrival = None;
-        let (tool, descriptor) = match opening {
-            ToolsOpening::Tool(tool) => (Some(tool), DescriptorChoice::Any),
-            ToolsOpening::Descriptor { tool, descriptor } => {
-                let descriptor = descriptor.clone();
-                (
-                    Some(tool),
-                    descriptor.map_or(DescriptorChoice::Without, DescriptorChoice::Only),
-                )
-            }
-            ToolsOpening::SortedBy { column, direction } => {
-                self.order = Order {
-                    by: *column,
-                    direction: *direction,
-                };
+        let tool = match opening {
+            ToolsOpening::Tool(tool) | ToolsOpening::Descriptor { tool, .. } => Some(tool),
+            ToolsOpening::SortedBy { .. } => {
                 self.scroll.set_offset(point(px(0.), px(0.)));
-                (None, DescriptorChoice::Any)
+                None
             }
         };
         self.has_all_tools = false;
         self.all_descriptors_of = None;
         self.revealed_tool = tool.map(|tool| tool_rows::id(&tool.name));
         self.focus_comes_from = Some(page_focus.clone());
-        if let Some(tool) = tool {
+        if let Some((tool, chosen)) = tool.zip(chosen) {
             self.known.entry(tool.name.clone()).or_insert_with(|| tool.clone());
             self.is_top_wanted = true;
-            self.set_chosen(
-                Chosen {
-                    tool: tool.name.clone(),
-                    descriptor,
-                },
-                cx,
-            );
+            self.set_chosen(chosen, cx);
         }
-        if let (None, Some(Asking { panel, .. })) = (tool, &self.detail) {
+        self.await_report(tool.is_none(), cx);
+    }
+
+    /// Back to what a step had, which leaves the focus alone.
+    fn restore(&mut self, view: &ToolsView, cx: &mut Context<Self>) {
+        self.order = view.order;
+        self.has_all_tools = false;
+        self.all_descriptors_of = None;
+        match &view.chosen {
+            Some(chosen) => {
+                self.choose(chosen.clone(), cx);
+                self.revealed_tool = Some(tool_rows::id(&chosen.tool));
+            }
+            None => {
+                self.revealed_tool = None;
+                self.focus_comes_from = None;
+                self.await_report(true, cx);
+            }
+        }
+    }
+
+    fn await_report(&mut self, chooses_first: bool, cx: &mut Context<Self>) {
+        if let (true, Some(Asking { panel, .. })) = (chooses_first, &self.detail) {
             panel.update(cx, Panel::hold);
         }
         // The filter can have changed with the opening, which the panel hears of only after it.
@@ -215,7 +225,7 @@ impl ToolsPage {
             _ => None,
         };
         self.arrival = Some(Arrival {
-            chooses_first: tool.is_none(),
+            chooses_first,
             outdated,
         });
         self.arrive(cx);
@@ -246,7 +256,7 @@ impl ToolsPage {
         let chooses_first = arrival.chooses_first;
         let mut tools: Vec<_> = report.rows.iter().collect();
         self.order.sort(&mut tools);
-        let first = tools.first().map(|row| Chosen::whole(&row.tool.name));
+        let first = tools.first().map(|row| ChosenTool::whole(&row.tool.name));
         if first.is_none() {
             self.revealed_tool = None;
             self.focus_comes_from = None;
@@ -261,14 +271,14 @@ impl ToolsPage {
     }
 
     /// Takes the place of what an opening would have chosen.
-    fn choose(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
+    fn choose(&mut self, chosen: ChosenTool, cx: &mut Context<Self>) {
         self.arrival = None;
         self.revealed_tool = None;
         self.focus_comes_from = None;
         self.set_chosen(chosen, cx);
     }
 
-    fn set_chosen(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
+    fn set_chosen(&mut self, chosen: ChosenTool, cx: &mut Context<Self>) {
         cx.notify();
         if self.chosen.as_ref().is_none_or(|before| before.tool != chosen.tool) {
             self.is_top_wanted = true;
@@ -276,7 +286,15 @@ impl ToolsPage {
             self.tool_stops.update(cx, |stops, _| stops.set_current(row));
         }
         self.chosen = Some(chosen);
+        self.tell_view(self.chosen.clone(), cx);
         self.ask(cx);
+    }
+
+    fn tell_view(&self, chosen: Option<ChosenTool>, cx: &mut Context<Self>) {
+        let order = self.order;
+        self.data.navigation.update(cx, |navigation, _| {
+            navigation.set_tools_view(ToolsView { order, chosen })
+        });
     }
 
     /// Back to all calls of the tool. Says whether only a part of them was chosen.
@@ -285,7 +303,7 @@ impl ToolsPage {
         if self.awaits_first() || chosen.descriptor == DescriptorChoice::Any {
             return false;
         }
-        self.choose(Chosen::whole(chosen.tool.clone()), cx);
+        self.choose(ChosenTool::whole(chosen.tool.clone()), cx);
         true
     }
 
@@ -298,7 +316,7 @@ impl ToolsPage {
         if self.awaits_first() {
             return;
         }
-        let Some(Chosen { tool, descriptor }) = self.chosen.clone() else {
+        let Some(ChosenTool { tool, descriptor }) = self.chosen.clone() else {
             return;
         };
         let (descriptors_by, calls) = (self.descriptors_by, self.call_list);
@@ -336,7 +354,7 @@ impl ToolsPage {
     fn follow_report(&mut self, cx: &mut Context<Self>) {
         let Some(report) = self.report(cx) else { return };
         // The service answers with the most called first.
-        let most_called = report.rows.first().map(|row| Chosen::whole(&row.tool.name));
+        let most_called = report.rows.first().map(|row| ChosenTool::whole(&row.tool.name));
         let tools: Vec<_> = report.rows.iter().map(|row| row.tool.clone()).collect();
         self.known
             .extend(tools.into_iter().map(|tool| (tool.name.clone(), tool)));
@@ -371,6 +389,7 @@ impl ToolsPage {
                 direction,
                 cx.listener(move |page, _, _, cx| {
                     page.order = page.order.after_click(column);
+                    page.tell_view(page.chosen.clone().filter(|_| !page.awaits_first()), cx);
                     cx.notify();
                 }),
             )
@@ -391,7 +410,7 @@ impl ToolsPage {
             table::row(row)
                 .selected(chosen == Some(name.as_str()))
                 .on_click(cx.listener(move |page, _, _, cx| {
-                    page.choose(Chosen::whole(&name), cx);
+                    page.choose(ChosenTool::whole(&name), cx);
                     if std::mem::take(&mut page.has_all_tools) {
                         page.revealed_tool = Some(tool_rows::id(&name));
                     }

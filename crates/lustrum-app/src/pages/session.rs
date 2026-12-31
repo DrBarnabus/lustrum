@@ -284,6 +284,9 @@ impl SessionPage {
         zone: TimeZone,
         cx: &mut Context<Self>,
     ) {
+        self.data.navigation.update(cx, |navigation, _| {
+            navigation.set_title(&self.session, words::title(&detail));
+        });
         match &mut self.shown {
             Some(shown) => {
                 let path =

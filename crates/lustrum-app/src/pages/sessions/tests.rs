@@ -12,10 +12,10 @@ use lustrum_protocol::{Answer, Request, RequestError};
 
 use crate::{
     data::{
-        Chosen, Dates,
+        Chosen, Dates, Slice,
         stand_in::{NOON, SetClock, as_of},
     },
-    navigation::Page,
+    navigation::{Page, SessionsOrder, Way},
     test_app::App,
     timeline::made_up::{session as session_detail, thread},
     ui::ActiveColours,
@@ -834,5 +834,40 @@ async fn a_list_opened_in_an_order_from_a_session_doesnt_get_the_focus_back(cx: 
         app.draw();
         assert_eq!(app.shown_page(), "Sessions");
         assert_eq!(app.focused().as_deref(), Some(focused));
+    }
+}
+
+#[gpui_kit::test]
+async fn a_step_brings_back_the_order_and_asks_once_for_it_and_the_filter(cx: &mut TestAppContext) {
+    let mut app = open(3, cx).await;
+    app.click("Cost, sorted, highest first");
+    let lowest_first = serve(&mut app, 3);
+    assert_eq!(lowest_first.direction, Direction::Ascending);
+
+    let slice = Slice {
+        weekdays: vec![Weekday::Tuesday],
+        ..Slice::default()
+    };
+    app.navigation().update(&mut app.cx, |navigation, cx| {
+        let order = SessionsOrder {
+            by: SessionColumn::CacheHitRate,
+            direction: Direction::Ascending,
+        };
+        navigation.open_sessions_of(&slice, Some(order), cx);
+    });
+    app.draw();
+    let narrowed = serve(&mut app, 3);
+    assert_eq!(narrowed.sort_by, SessionColumn::CacheHitRate);
+    assert_eq!(narrowed.filter.weekdays, [Weekday::Tuesday]);
+
+    for (way, expected) in [(Way::Back, lowest_first), (Way::Forward, narrowed)] {
+        app.navigation()
+            .update(&mut app.cx, |navigation, cx| navigation.step(way, cx));
+        app.draw();
+        let asked = app.service.next();
+        assert_eq!(asked.request, Request::Sessions(expected.clone()));
+        assert!(app.service.is_asked_nothing(), "{way:?}");
+        asked.answer(Answer::Sessions(page_of(&[0, 1, 2], &expected)), as_of(1));
+        app.draw();
     }
 }

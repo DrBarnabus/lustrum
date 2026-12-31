@@ -63,9 +63,7 @@ impl App {
     #[track_caller]
     pub fn go_to(&mut self, page: &str) {
         self.step = format!("{page}, opening it with Ctrl+K");
-        self.press_with_main_modifier("k");
-        self.cx.simulate_input(&page.to_lowercase());
-        self.cx.run_until_parked();
+        self.search(&page.to_lowercase());
         match self.hand {
             Hand::Mouse => {
                 let found = self.named("go-to", page);
@@ -74,6 +72,13 @@ impl App {
             Hand::Keyboard => self.enter(),
         }
         assert_eq!(self.page(), page);
+    }
+
+    /// Leaves the results open.
+    pub fn search(&mut self, text: &str) {
+        self.press_with_main_modifier("k");
+        self.cx.simulate_input(text);
+        self.cx.run_until_parked();
     }
 
     /// Lets this much time go by for the app.

@@ -18,7 +18,7 @@ use lustrum_model::{Direction, Filter, SessionColumn, SessionKey, SessionPage, S
 use crate::{
     data::{Chosen, Content, Data, FilterChanged, Panel, Place, Trouble},
     filter_bar::{Lacking, nothing_passes},
-    navigation::{Page, SessionsOrdered},
+    navigation::{Page, SessionsOrder},
     panel_view::{DIMMED, panel_view, trouble_line},
     ui::{ActiveColours, RowScroll, TextStyles, size, virtual_rows},
 };
@@ -27,18 +27,10 @@ use paging::{LIMIT, next_offset, row_at};
 
 const SIDE: Pixels = px(12.);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Order {
-    by: SessionColumn,
-    direction: Direction,
-}
-
-impl Order {
-    fn of(request: &SessionsRequest) -> Self {
-        Self {
-            by: request.sort_by,
-            direction: request.direction,
-        }
+fn order_of(request: &SessionsRequest) -> SessionsOrder {
+    SessionsOrder {
+        by: request.sort_by,
+        direction: request.direction,
     }
 }
 
@@ -59,7 +51,7 @@ struct Seen {
 pub struct SessionsPage {
     data: Data,
     panel: Entity<Panel<SessionsRequest>>,
-    order: Order,
+    order: SessionsOrder,
     /// Where the rows to be asked for begin, under `filter`. Under any other filter, at the first.
     offset: usize,
     filter: Option<Filter>,
@@ -76,7 +68,7 @@ pub struct SessionsPage {
     _subscriptions: [Subscription; 3],
 }
 
-fn question(order: Order, offset: usize, under: Option<Filter>) -> impl Fn(&Filter) -> SessionsRequest {
+fn question(order: SessionsOrder, offset: usize, under: Option<Filter>) -> impl Fn(&Filter) -> SessionsRequest {
     move |filter| SessionsRequest {
         filter: filter.clone(),
         sort_by: order.by,
@@ -92,10 +84,7 @@ fn question(order: Order, offset: usize, under: Option<Filter>) -> impl Fn(&Filt
 
 impl SessionsPage {
     pub fn new(data: Data, cx: &mut Context<Self>) -> Self {
-        let order = Order {
-            by: SessionColumn::Cost,
-            direction: Direction::Descending,
-        };
+        let order = SessionsOrder::DEAREST_FIRST;
         let panel = data.panel(Place::Page(Page::Sessions), question(order, 0, None), cx);
         let subscriptions = [
             cx.observe(&panel, |page, _, cx| {
@@ -111,9 +100,8 @@ impl SessionsPage {
                 }
                 page.ask(cx);
             }),
-            cx.subscribe(&data.navigation, |page, _, ordered: &SessionsOrdered, cx| {
-                let SessionsOrdered { by, direction } = *ordered;
-                page.set_order(Order { by, direction }, cx);
+            cx.subscribe(&data.navigation, |page, _, order: &SessionsOrder, cx| {
+                page.set_order(*order, cx)
             }),
         ];
         Self {
@@ -150,10 +138,14 @@ impl SessionsPage {
         } else {
             columns::first_direction(column)
         };
-        self.set_order(Order { by: column, direction }, cx);
+        let order = SessionsOrder { by: column, direction };
+        self.data
+            .navigation
+            .update(cx, |navigation, _| navigation.set_sessions_order(order));
+        self.set_order(order, cx);
     }
 
-    fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+    fn set_order(&mut self, order: SessionsOrder, cx: &mut Context<Self>) {
         self.order = order;
         self.head = order.by;
         self.offset = 0;
@@ -162,7 +154,7 @@ impl SessionsPage {
     }
 
     fn is_current(&self, question: &SessionsRequest, cx: &App) -> bool {
-        Order::of(question) == self.order && self.data.filter.read(cx).filter() == Some(&question.filter)
+        order_of(question) == self.order && self.data.filter.read(cx).filter() == Some(&question.filter)
     }
 
     fn follow_answer(&mut self, cx: &mut Context<Self>) {
@@ -175,7 +167,7 @@ impl SessionsPage {
             if Rc::ptr_eq(&seen.value, &value) {
                 return;
             }
-            let is_same_list = seen.chosen == chosen && Order::of(&seen.question) == Order::of(&question);
+            let is_same_list = seen.chosen == chosen && order_of(&seen.question) == order_of(&question);
             if is_same_list {
                 let in_view = self.scroll.in_view(seen.value.total as usize);
                 let by = paging::shift(

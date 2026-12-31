@@ -22,7 +22,7 @@ use crate::{
     },
     findings,
     frame::Frame,
-    navigation::{Navigation, Opening},
+    navigation::{Navigation, Opening, Page, Way},
     test_app::App as TestApp,
     timeline::{
         Selection,
@@ -2293,4 +2293,29 @@ async fn what_somebody_selects_or_lets_go_of_ends_the_wait_for_what_was_opened(c
     app.press("escape");
     app.show(with_a_later_call());
     assert_eq!(app.selection(), None);
+}
+
+#[gpui_kit::test]
+async fn a_step_shows_the_session_as_it_was_opened_and_not_what_was_chosen_since(cx: &mut TestAppContext) {
+    let mut app = App::open(afternoon_page(), cx).await;
+    let opened_at = Selection::Thread(ThreadId::Main);
+    app.open_at(opened_at.clone());
+    assert_eq!(app.selection(), Some(opened_at.clone()));
+    app.click(FAILURES);
+    assert!(matches!(app.selection(), Some(Selection::Call { .. })));
+
+    app.data.navigation.update(&mut app.cx, |navigation, cx| {
+        navigation.open_page(Page::Live, cx);
+    });
+    app.draw();
+    for expected in [Some(opened_at), None] {
+        app.data
+            .navigation
+            .update(&mut app.cx, |navigation, cx| navigation.step(Way::Back, cx));
+        app.draw();
+        app.page = app.frame.read_with(&app.cx, |frame, _| frame.session.clone());
+        app.answer(afternoon_page());
+        assert_eq!(app.selection(), expected);
+        assert!(app.service.is_asked_nothing(), "it asks once");
+    }
 }

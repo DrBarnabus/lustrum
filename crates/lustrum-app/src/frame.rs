@@ -2,19 +2,23 @@
 
 #[cfg(test)]
 mod tests;
+mod way;
 
 use gpui_kit::{
-    AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle,
-    Window, div, px,
+    AnyView, App, AppContext, Context, DispatchPhase, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, NavigationDirection, ParentElement, Render, Role, ScrollHandle,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, WeakFocusHandle, Window, canvas, div, px,
 };
 use lustrum_model::SessionKey;
 
 use crate::{
-    data::{Chosen as Filtered, Data},
-    filter_bar::{Condition, FilterBar},
+    data::Data,
+    filter_bar::FilterBar,
     go_to::{Chosen, GoTo, Target},
-    navigation::{FocusFilter, GoBack, GoToAnything, GoToPage, KEY_CONTEXT, Navigation, Page, ToolsOpening},
+    navigation::{
+        FocusFilter, GoBack, GoToAnything, GoToPage, KEY_CONTEXT, Navigation, Page, StepBack, StepForward,
+        ToolsOpening, Way,
+    },
     pages::{EfficiencyPage, LivePage, OverviewPage, SessionPage, SessionsPage, ToolsPage},
     status_item::StatusItem,
     timeline::{Timeline, with_keys_of},
@@ -38,8 +42,6 @@ pub struct Frame {
     /// Has the focus while nothing in the page does, so that the keys keep working.
     page_focus: FocusHandle,
     navigation_focus: FocusHandle,
-    /// What had the focus when the session was opened.
-    opened_from: Option<WeakFocusHandle>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -114,7 +116,6 @@ impl Frame {
             go_to: None,
             page_focus,
             navigation_focus: cx.focus_handle(),
-            opened_from: None,
             _subscriptions: subscriptions,
         }
     }
@@ -136,30 +137,31 @@ impl Frame {
     }
 
     fn follow_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (session, opening, begins_anew) = self.data.navigation.update(cx, |navigation, _| {
-            let session = navigation.session().cloned();
-            (session, navigation.take_opening(), navigation.take_begins_anew())
+        let (session, arrival) = self.data.navigation.update(cx, |navigation, _| {
+            (navigation.session().cloned(), navigation.take_arrival())
         });
         match session {
-            Some(session) if self.shows(&session, cx) => {}
+            Some(session) if self.shows(&session, cx) && !arrival.is_step => {}
             Some(session) => {
                 if self.session.is_none() {
-                    self.opened_from = window.focused(cx).map(|focus| focus.downgrade());
+                    let focus = window.focused(cx).map(|focus| focus.downgrade());
+                    self.data
+                        .navigation
+                        .update(cx, |navigation, _| navigation.set_opened_from(focus));
                 }
                 let data = self.data.clone();
                 self.session = Some(cx.new(|cx| SessionPage::new(session, data, cx)));
                 self.page_focus.focus(window, cx);
             }
             None if self.session.take().is_some() => {
-                let opened_from = self.opened_from.take().filter(|_| !begins_anew);
-                let opened_from = opened_from.and_then(|focus| focus.upgrade());
+                let focus = arrival.focus.and_then(|focus| focus.upgrade());
                 if !self.navigation_focus.contains_focused(window, cx) {
-                    opened_from.as_ref().unwrap_or(&self.page_focus).focus(window, cx);
+                    focus.as_ref().unwrap_or(&self.page_focus).focus(window, cx);
                 }
             }
             None => {}
         }
-        if let (Some(page), Some(opening)) = (&self.session, opening) {
+        if let (Some(page), Some(opening)) = (&self.session, arrival.opening) {
             page.update(cx, |page, cx| page.begin_with(opening, cx));
         }
         cx.notify();
@@ -217,18 +219,10 @@ impl Frame {
                     .update(cx, |navigation, cx| navigation.open_session(session, cx));
             }
             Target::Project(project) => {
-                // A session's page shows no filter.
-                self.data.navigation.update(cx, Navigation::go_back);
-                let projects = vec![Some(project.clone())];
-                self.data.filter.update(cx, |filter, cx| {
-                    // Branches and worktrees belong to a project.
-                    let change = |chosen: &mut Filtered| {
-                        Condition::Branch.clear(chosen);
-                        Condition::Worktree.clear(chosen);
-                        chosen.projects = projects;
-                    };
-                    filter.change(change, cx);
-                });
+                let project = project.clone();
+                self.data
+                    .navigation
+                    .update(cx, |navigation, cx| navigation.open_project(project, cx));
             }
         }
     }
@@ -251,6 +245,21 @@ impl Frame {
             None if self.shows_tools(cx) && self.tools_page.update(cx, ToolsPage::let_go) => {}
             None => self.data.navigation.update(cx, Navigation::go_back),
         }
+    }
+
+    /// Whatever is open is closed first, so that nothing of it lies over another page.
+    fn step(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
+        if self.data.navigation.read(cx).next_step(way).is_none() {
+            return;
+        }
+        self.go_to = None;
+        self.filter_bar
+            .update(cx, |bar, cx| bar.close(ui::Dismissal::ClickOutside, window, cx));
+        self.status.update(cx, |status, cx| status.close_pop_up(window, cx));
+        self.page_focus.focus(window, cx);
+        self.data
+            .navigation
+            .update(cx, |navigation, cx| navigation.step(way, cx));
     }
 
     fn shows_tools(&self, cx: &App) -> bool {
@@ -284,6 +293,33 @@ impl Frame {
         )
         .in_title_bar()
         .shortcut_of(GoToAnything)
+    }
+
+    fn step_button(&self, way: Way, cx: &mut Context<Self>) -> Button {
+        let on_click = cx.listener(move |frame, _, window, cx| frame.step(way, window, cx));
+        way::button(way, &self.data, on_click, cx)
+    }
+
+    /// Hears of the side buttons of a mouse before anything else does, wherever the pointer is.
+    fn side_buttons(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let frame = cx.entity();
+        let listen = move |_, (), window: &mut Window, _: &mut App| {
+            window.on_mouse_event(move |press: &MouseDownEvent, phase, window, cx| {
+                let MouseButton::Navigate(direction) = press.button else {
+                    return;
+                };
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                cx.stop_propagation();
+                let way = match direction {
+                    NavigationDirection::Back => Way::Back,
+                    NavigationDirection::Forward => Way::Forward,
+                };
+                frame.update(cx, |frame, cx| frame.step(way, window, cx));
+            });
+        };
+        canvas(|_, _, _| (), listen).absolute().size_0()
     }
 
     fn navigation_column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -357,7 +393,15 @@ impl Render for Frame {
             .on_action(cx.listener(|frame, _: &GoToAnything, window, cx| frame.toggle_go_to(window, cx)))
             .on_action(cx.listener(|frame, _: &FocusFilter, window, cx| frame.focus_filter(window, cx)))
             .on_action(cx.listener(|frame, _: &GoBack, window, cx| frame.go_back(window, cx)))
-            .child(TitleBar::new("Lustrum").controls([self.go_to_button(cx)]))
+            .on_action(cx.listener(|frame, _: &StepBack, window, cx| frame.step(Way::Back, window, cx)))
+            .on_action(cx.listener(|frame, _: &StepForward, window, cx| frame.step(Way::Forward, window, cx)))
+            // First, because what is drawn first also hears first.
+            .child(Self::side_buttons(cx))
+            .child(TitleBar::new("Lustrum").controls([
+                self.step_button(Way::Back, cx),
+                self.step_button(Way::Forward, cx),
+                self.go_to_button(cx),
+            ]))
             .child(
                 div()
                     .flex()

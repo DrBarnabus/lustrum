@@ -861,7 +861,7 @@ pub fn values_in_words(labels: &[String]) -> String {
     }
 }
 
-fn dates_words(dates: Dates) -> SharedString {
+pub fn dates_words(dates: Dates) -> SharedString {
     let preset = PRESETS.iter().find(|(_, preset)| *preset == dates);
     match (preset, dates) {
         (Some((label, _)), _) => (*label).into(),

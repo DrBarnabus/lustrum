@@ -1,3 +1,5 @@
+mod steps;
+
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui_kit::{
@@ -40,6 +42,17 @@ struct ListsWithSession {
     scroll: ScrollHandle,
     row_stops: Entity<Roving>,
     link_stops: Entity<Roving>,
+}
+
+impl ListsWithSession {
+    fn new(navigation: Entity<Navigation>, cx: &mut Context<Self>) -> Self {
+        Self {
+            navigation,
+            scroll: ScrollHandle::new(),
+            row_stops: cx.new(|_| Roving::default()),
+            link_stops: cx.new(|_| Roving::default()),
+        }
+    }
 }
 
 impl Render for ListsWithSession {
@@ -110,7 +123,7 @@ async fn a_session_leads_back_to_the_page_that_it_was_opened_from(cx: &mut TestA
         assert_eq!(app.shown_page(), "Session");
         assert_eq!(app.current_in_navigation(), [page]);
 
-        app.click(&format!("Back to {page}"));
+        app.click_on("back");
         assert_eq!(app.shown_page(), page);
 
         app.open_session();
@@ -149,12 +162,7 @@ async fn the_focus_returns_to_what_opened_the_session(cx: &mut TestAppContext) {
 async fn the_focus_returns_to_the_row_or_link_that_opened_the_session(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     let navigation = app.navigation();
-    app.show_as_overview(|cx| ListsWithSession {
-        navigation,
-        scroll: ScrollHandle::new(),
-        row_stops: cx.new(|_| Roving::default()),
-        link_stops: cx.new(|_| Roving::default()),
-    });
+    app.show_as_overview(|cx| ListsWithSession::new(navigation, cx));
     for (first, second) in [
         ("First row", "Second row"),
         ("First link. Detail. Hover", "Second link. Detail. Hover"),
@@ -238,6 +246,7 @@ async fn tab_goes_from_the_page_through_everything_and_round_again(cx: &mut Test
     app.open_session();
     for name in [
         "Back to Overview",
+        "Back to Overview, last 30 days",
         "Go to anything",
         "Overview",
         "Status: Up to date",

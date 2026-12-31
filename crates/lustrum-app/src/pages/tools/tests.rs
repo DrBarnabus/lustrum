@@ -16,7 +16,7 @@ use lustrum_protocol::{Answer, Request, RequestError};
 use super::WIDTH_OF_TABLE;
 use crate::{
     data::{Dates, Slice, stand_in::as_of},
-    navigation::{Page, ToolColumn, ToolsOpening},
+    navigation::{Page, ToolColumn, ToolsOpening, Way},
     test_app::App,
     timeline::{Selection, made_up},
     ui::{
@@ -1809,4 +1809,116 @@ async fn a_tool_is_asked_for_that_is_opened_while_the_first_one_is_awaited(cx: &
     let asked = app.service.take(|request| matches!(request, Request::Tool(_)));
     assert_eq!(asked.len(), 1);
     assert_eq!(selected(&mut app), ["Glob"]);
+}
+
+fn step(app: &mut App, way: Way) {
+    app.navigation()
+        .update(&mut app.cx, |navigation, cx| navigation.step(way, cx));
+    app.draw();
+}
+
+#[gpui_kit::test]
+async fn a_step_brings_back_the_order_the_tool_and_the_command(cx: &mut TestAppContext) {
+    let made = Made::default();
+    let mut app = open(&made, cx).await;
+    click(&mut app, "Failure rate");
+    click(&mut app, "cargo test. Calls");
+    let of_the_command = serve(&mut app, &made).remove(0);
+    let day = "2026-12-22".parse().unwrap();
+    let slice = Slice {
+        dates: Some(Period { first: day, last: day }),
+        ..Slice::default()
+    };
+    let opening = ToolsOpening::SortedBy {
+        column: ToolColumn::P95,
+        direction: Direction::Descending,
+    };
+    app.navigation().update(&mut app.cx, |navigation, cx| {
+        navigation.open_tools_of(&slice, opening, cx);
+    });
+    app.draw();
+    serve(&mut app, &made);
+    click(&mut app, "Read. ");
+    let of_the_day = serve(&mut app, &made).remove(0);
+    assert_eq!(of_the_day.name, "Read");
+
+    step(&mut app, Way::Back);
+    assert_eq!(serve(&mut app, &made), [of_the_command]);
+    assert_eq!(selected(&mut app), ["Bash", "cargo test"]);
+    assert!(find(&mut app, "Failure rate, sorted, highest first").is_some());
+
+    step(&mut app, Way::Forward);
+    assert_eq!(serve(&mut app, &made), [of_the_day], "with what was chosen since");
+    assert_eq!(selected(&mut app), ["Read"]);
+    assert!(find(&mut app, "p95, sorted").is_some());
+}
+
+#[gpui_kit::test]
+async fn a_step_that_was_left_before_its_answer_still_chooses_the_first_tool(cx: &mut TestAppContext) {
+    let mut of_the_day = Made::default();
+    of_the_day.tools[1].totals = totals(1, 9, 0, 0, 30);
+    let mut app = open(&Made::default(), cx).await;
+    let day = "2026-12-22".parse().unwrap();
+    let slice = Slice {
+        dates: Some(Period { first: day, last: day }),
+        ..Slice::default()
+    };
+    let opening = ToolsOpening::SortedBy {
+        column: ToolColumn::FailureRate,
+        direction: Direction::Descending,
+    };
+    app.navigation().update(&mut app.cx, |navigation, cx| {
+        navigation.open_tools_of(&slice, opening, cx);
+    });
+    app.draw();
+    step(&mut app, Way::Back);
+    serve(&mut app, &Made::default());
+    assert_eq!(selected(&mut app), ["Bash"]);
+
+    step(&mut app, Way::Forward);
+    let asked = serve(&mut app, &of_the_day);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (asked[0].name.as_str(), asked[0].filter.dates.first),
+        ("Read", Some(day))
+    );
+    assert_eq!(selected(&mut app), ["Read"]);
+}
+
+#[gpui_kit::test]
+async fn going_back_before_the_answer_leaves_the_page_of_tools_able_to_ask(cx: &mut TestAppContext) {
+    let made = with_failures_of_read();
+    let mut app = open(&made, cx).await;
+    app.press_with_main_modifier("5");
+    let day = "2026-12-22".parse().unwrap();
+    let slice = Slice {
+        dates: Some(Period { first: day, last: day }),
+        ..Slice::default()
+    };
+    app.navigation().update(&mut app.cx, |navigation, cx| {
+        navigation.open_tools_of(&slice, by_failure_rate(), cx);
+    });
+    app.draw();
+    step(&mut app, Way::Back);
+    assert_eq!(app.shown_page(), "Efficiency");
+
+    app.press_with_main_modifier("4");
+
+    let asked = serve(&mut app, &made);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].name, "Read");
+    assert_eq!(selected(&mut app), ["Read"]);
+}
+
+#[gpui_kit::test]
+async fn a_tool_takes_no_focus_once_the_page_that_it_was_opened_on_has_been_left(cx: &mut TestAppContext) {
+    let made = with_failures_of_read();
+    let mut app = open_and_wait_for_the_first_tool(&made, cx).await;
+    app.press_with_main_modifier("5");
+    app.press_with_main_modifier("4");
+
+    serve(&mut app, &made);
+
+    assert_eq!(selected(&mut app), ["Read"]);
+    assert_eq!(app.focused().as_deref(), Some("Tools"));
 }

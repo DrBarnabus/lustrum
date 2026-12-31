@@ -7,7 +7,7 @@ use lustrum_format::{duration, exact_count, percentage, size};
 use lustrum_model::{DescriptorOrder, Direction, ToolRow, ToolTime, ToolTotals};
 
 use crate::{
-    navigation::ToolColumn,
+    navigation::{ToolColumn, ToolsOrder},
     tool_rows,
     ui::{Column, OrderWords, Row, Tone},
 };
@@ -31,18 +31,7 @@ pub const ORDERS_OF_DESCRIPTORS: [(DescriptorOrder, ToolColumn); 5] = [
     (DescriptorOrder::TotalTime, ToolColumn::TotalTime),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Order {
-    pub by: ToolColumn,
-    pub direction: Direction,
-}
-
-impl Order {
-    pub const MOST_CALLS_FIRST: Self = Self {
-        by: ToolColumn::Calls,
-        direction: Direction::Descending,
-    };
-
+impl ToolsOrder {
     /// After a click on the head of a column.
     pub fn after_click(self, column: ToolColumn) -> Self {
         let direction = match (self.by == column, self.direction) {
@@ -220,7 +209,7 @@ mod tests {
             tool("Denied", 0, 0, None),
         ];
         let mut rows: Vec<_> = rows.iter().collect();
-        Order { by, direction }.sort(&mut rows);
+        ToolsOrder { by, direction }.sort(&mut rows);
         rows.iter().map(|row| row.tool.name.clone()).collect()
     }
 
@@ -273,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_first_click_shows_what_matters_most_and_a_second_turns_it_round() {
-        let order = Order::MOST_CALLS_FIRST;
+        let order = ToolsOrder::MOST_CALLS_FIRST;
         assert_eq!(order.after_click(ToolColumn::Calls).direction, Direction::Ascending);
         let by_rate = order.after_click(ToolColumn::FailureRate);
         assert_eq!(by_rate.direction, Direction::Descending);

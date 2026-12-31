@@ -17,7 +17,7 @@ use crate::{
         UnknownTimeZone, compactions_legend,
     },
     data::Slice,
-    navigation::{Opening, SessionsOrdered, ToolColumn, ToolsOpening},
+    navigation::{Opening, SessionsOrder, ToolColumn, ToolsOpening},
     ui::{ActiveColours, HoverText, TextStyles, said, size},
 };
 
@@ -392,7 +392,7 @@ fn trend(headline: &Headline, legend: Option<AnyElement>, chart: Div, cx: &App) 
 impl EfficiencyPage {
     /// The chart can still be that of an older filter. The one of now holds as well.
     fn open_sessions_of(&self, slice: &Slice, cx: &mut Context<Self>) {
-        let order = SessionsOrdered {
+        let order = SessionsOrder {
             by: SessionColumn::CacheHitRate,
             direction: Direction::Ascending,
         };

@@ -122,6 +122,15 @@ impl App {
         self.draw();
     }
 
+    /// For what shares its name with something else.
+    pub fn click_on(&mut self, id: &'static str) {
+        self.cx.update(|window, cx| {
+            let center = window.find(id).bounds().center();
+            window.drag(center, center, cx);
+        });
+        self.draw();
+    }
+
     pub fn open_session(&mut self) {
         self.navigation().update(&mut self.cx, |navigation, cx| {
             navigation.open_session(a_session(), cx);

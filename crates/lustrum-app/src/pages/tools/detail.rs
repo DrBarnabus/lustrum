@@ -15,7 +15,7 @@ use lustrum_model::{
 };
 
 use super::{
-    Asking, Chosen, EDGE, GAP_BETWEEN_PARTS, ListOf, SHOW_ALL, ToolsPage, show_all, show_fewer,
+    Asking, EDGE, GAP_BETWEEN_PARTS, ListOf, SHOW_ALL, ToolsPage, show_all, show_fewer,
     table::{self, ORDERS_OF_DESCRIPTORS, first_rows},
     words::{Descriptor, kind, subject},
 };
@@ -26,7 +26,7 @@ use crate::{
     },
     data::{Content, Panel},
     filter_bar::{Lacking, nothing_passes},
-    navigation::Opening,
+    navigation::{ChosenTool, Opening},
     panel_view::{DIMMED, panel_view, trouble_line},
     timeline::{Selection, clock, type_name},
     tool_rows::{self, MAY_INCLUDE_WAITING},
@@ -256,7 +256,7 @@ impl ToolsPage {
         let (name, server) = tool_rows::name(tool);
         let is_whole = question.descriptor == DescriptorChoice::Any;
         // By now, another tool can be chosen.
-        let whole = Chosen::whole(&question.name);
+        let whole = ChosenTool::whole(&question.name);
         let title = div()
             .id("tool-name")
             .test_support()
@@ -421,7 +421,7 @@ impl ToolsPage {
             };
             let numbers = ORDERS_OF_DESCRIPTORS.map(|(_, column)| table::cell(column, &row.totals));
             let cells = [(named.name(&kind), tone)].into_iter().chain(numbers);
-            let choice = Chosen {
+            let choice = ChosenTool {
                 tool: question.name.clone(),
                 descriptor: match descriptor {
                     Some(descriptor) => DescriptorChoice::Only(descriptor.to_owned()),
