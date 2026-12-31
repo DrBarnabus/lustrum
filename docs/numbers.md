@@ -4,7 +4,7 @@ Lustrum adds up what Claude Code writes to its session files, by fixed rules. It
 
 Four kinds of number say less than they seem to:
 
-- **A cost** is what the same work would cost at API list prices. It isn't your bill.
+- **A cost** is what the same work would cost at API list prices. On a subscription, it isn't what you pay. If you pay for the API by use, your bill should come close, apart from discounts and from calls that Lustrum can't see.
 - **The time of a tool call** can include waiting, unless Claude Code recorded when the call really started.
 - **An avoidable cost** is the most that could have been saved, not what would have been.
 - **Active time** is partly an estimate, and isn't marked.
@@ -47,7 +47,7 @@ On this page:
 
 ## Cost and prices
 
-**A cost is what the same model calls would cost through the API, in US dollars.** Lustrum calls it API-equivalent. A subscription doesn't charge for each of them, so use it for comparing, not to check a bill.
+**A cost is what the same model calls would cost through the API, in US dollars.** Lustrum calls it API-equivalent. A subscription doesn't charge for each of them, so there it is only for comparing. If you pay by use, compare it with your bill, but the bill is what counts.
 
 Each model call is priced by itself: each kind of token times its rate, plus the web searches. The rates in this example are made up:
 
