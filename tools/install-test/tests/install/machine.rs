@@ -608,6 +608,9 @@ impl Machine {
         }
         self.turn_off_update_check();
         fs::write(self.filter_of_app(), "{}").unwrap();
+        for name in ["app-window.json", "app-window.jsonAb3dE9", "app-filter.jsonAb3dE9"] {
+            fs::write(self.state().join(name), "").unwrap();
+        }
         fs::create_dir_all(self.state().join("logs")).unwrap();
         fs::write(self.state().join("logs").join("lustrum-app.2026-12-31.log"), "").unwrap();
         for folder in [self.config(), self.state()] {

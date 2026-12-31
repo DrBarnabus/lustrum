@@ -443,7 +443,7 @@ remove_agent_guide() {
 
 # Names the files, because a folder with this name can also hold something else, such as a checkout of Lustrum.
 delete_data() {
-    local folder
+    local folder random='[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]'
     rm -rf "$data"/lustrum.db "$data"/lustrum.db-{wal,shm,journal} "$data"/analytics.duckdb "$data"/analytics.duckdb.* "$data"/data.lock ||
         fail "the database in $data can't be deleted."
     rm -f "$config"/config.toml "$config"/.lustrum-??????.new || fail "the configuration in $config can't be deleted."
@@ -456,7 +456,8 @@ delete_data() {
     done
     rm -f "$state"/lustrumd.lock "$state"/lustrumd.pipe "$state"/lustrumd.pipe.new "$state"/lustrumd.sock \
         "$state"/folders.toml.new "$state"/.lustrum-??????.new \
-        "$state"/app-filter.json "$state"/app-filter.json?????? || fail "the state in $state can't be deleted."
+        "$state"/app-filter.json "$state"/app-filter.json$random \
+        "$state"/app-window.json "$state"/app-window.json$random || fail "the state in $state can't be deleted."
     # Last, because it names the other folders, and this may have to be run again.
     rm -f "$state"/folders.toml || fail "the state in $state can't be deleted."
     for folder in "$data" "$config" "$state"; do

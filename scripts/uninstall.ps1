@@ -355,7 +355,7 @@ $global:LASTEXITCODE = 2
             Remove-IfEmpty $folder
         }
         Remove-Matching $state "^(lustrumd\.(lock|pipe|pipe\.new|sock)|folders\.toml\.new|$unfinished)$"
-        Remove-Matching $state '^app-filter\.json([A-Za-z0-9]{6})?$'
+        Remove-Matching $state '^app-(filter|window)\.json([A-Za-z0-9]{6})?$'
         # Last, because it names the other folders, and this may have to be run again.
         Remove-Matching $state '^folders\.toml$'
         foreach ($folder in $data, $config, $state) { Remove-IfEmpty $folder }
