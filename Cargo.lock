@@ -4806,11 +4806,13 @@ dependencies = [
  "serde",
  "serde_json",
  "similar",
+ "sysinfo 0.40.5",
  "tempfile",
  "thiserror 2.0.24",
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+ "url",
  "windows 0.62.2",
 ]
 

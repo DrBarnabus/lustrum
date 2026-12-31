@@ -22,6 +22,7 @@ pub struct Button {
     is_prominent: bool,
     is_faint: bool,
     is_floating: bool,
+    is_small: bool,
     focus: Option<FocusHandle>,
     is_disabled: bool,
     on_click: OnClick,
@@ -47,6 +48,7 @@ impl Button {
             is_prominent: false,
             is_faint: false,
             is_floating: false,
+            is_small: false,
             focus: None,
             is_disabled: false,
             on_click: Box::new(on_click),
@@ -101,6 +103,12 @@ impl Button {
     /// Lies over what it belongs to.
     pub fn floating(mut self) -> Self {
         self.is_floating = true;
+        self
+    }
+
+    /// For a line of labels.
+    pub fn small(mut self) -> Self {
+        self.is_small = true;
         self
     }
 
@@ -179,6 +187,7 @@ impl RenderOnce for Button {
             .body()
             .whitespace_nowrap()
             .when(self.is_faint, |button| button.text_color(colours.quiet_text))
+            .when(self.is_small, |button| button.h(size::SMALL_CONTROL_HEIGHT).label())
             .when(!self.is_quiet, |button| button.bg(colours.page))
             .border_1()
             .border_color(border)

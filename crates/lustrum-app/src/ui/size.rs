@@ -11,6 +11,7 @@ pub const TABLE_HEAD_HEIGHT: Pixels = px(24.);
 pub const TABLE_ROW_HEIGHT: Pixels = px(24.);
 pub const SESSION_ROW_HEIGHT: Pixels = px(33.);
 pub const CONTROL_HEIGHT: Pixels = px(28.);
+pub const SMALL_CONTROL_HEIGHT: Pixels = px(24.);
 pub const CONTROL_RADIUS: Pixels = px(6.);
 pub const FOCUS_RING_WIDTH: Pixels = px(2.);
 /// Between a control and the ring around it.

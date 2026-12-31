@@ -17,10 +17,12 @@ use lustrum_model::{Remaining, ServiceStatus, SourceState, SourceStatus};
 use crate::{
     data::{Connection, ConnectionState, Content, Data, Trouble},
     panel_view::open_log_folder,
+    problem_report,
     ui::{ActiveColours, Button, Icon, PopUp, TextStyles},
 };
 
 const MOST_NAMED: usize = 3;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct StatusItem {
     data: Data,
@@ -207,7 +209,7 @@ fn coloured(icon: Icon, cx: &App) -> impl IntoElement + use<> {
 fn pop_up(data: &Data, cx: &App) -> impl IntoElement + use<> {
     let content = div().flex().flex_col().px(px(14.)).pt(px(12.)).pb(px(9.));
     let connection = data.connection.read(cx);
-    match (connection.state(), status(data, cx)) {
+    let content = match (connection.state(), status(data, cx)) {
         (ConnectionState::Missing(None), _) | (ConnectionState::Connecting | ConnectionState::Connected, None) => {
             content.child(entry(
                 Icon::Unreachable,
@@ -230,9 +232,8 @@ fn pop_up(data: &Data, cx: &App) -> impl IntoElement + use<> {
                 })
                 .children(sources)
                 .when(!problems.is_empty(), |content| {
-                    let hairline = div().h(px(1.)).mt(px(7.)).mb(px(10.)).bg(cx.colours().hairline);
                     content
-                        .child(hairline.flex_none())
+                        .child(hairline(cx).mb(px(10.)))
                         .child(heading(&counted(problems.len() as u64, "problem"), cx))
                         .children(problems.iter().enumerate().map(|(index, problem)| {
                             let button = open_configuration(problem, index, status);
@@ -240,7 +241,39 @@ fn pop_up(data: &Data, cx: &App) -> impl IntoElement + use<> {
                         }))
                 })
         }
-    }
+    };
+    content.child(hairline(cx).mb(px(6.))).child(about(cx))
+}
+
+fn hairline(cx: &App) -> Div {
+    div().flex_none().h(px(1.)).mt(px(7.)).bg(cx.colours().hairline)
+}
+
+fn about(cx: &App) -> impl IntoElement + use<> {
+    let version = format!("Lustrum {VERSION}");
+    let report = Button::new("report-problem", "Report a problem", |_, _, cx| {
+        cx.open_url(&problem_report::address(VERSION, &problem_report::this_system()));
+    });
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        // The label of the button ends where the lines above do.
+        .mr(px(-8.))
+        .child(
+            div()
+                .id("version")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(version.clone())
+                .min_w_0()
+                .label()
+                .text_color(cx.colours().quiet_text)
+                .child(version),
+        )
+        .child(report.quiet().small())
 }
 
 fn without_service(trouble: &Trouble, data: &Data, cx: &App) -> impl IntoElement + use<> {

@@ -98,7 +98,7 @@ Start Lustrum from the Start menu, from `~/Applications` on macOS, or from the a
 - **The timeline** zooms with `Ctrl` and the wheel, and moves sideways with `Shift` and the wheel. `Ctrl+0` shows the whole session again. A click on a call shows its numbers, and a click on a finding leads to the calls involved.
 - **Keys:** `Ctrl+K` goes to any page, project or session by name, `Ctrl+F` to the filter, and `Esc` back from a session. Hover over a control to see its key. On macOS it is `Cmd` instead of `Ctrl`.
 
-At the bottom left, the app says whether the service is up to date, importing, in trouble or out of reach. A click there names each problem and what to do about it.
+At the bottom left, the app says whether the service is up to date, importing, in trouble or out of reach. A click there names each problem and what to do about it. Below that are the version of the app and "Report a problem", which opens the form for it on GitHub in your browser. Opening it tells GitHub only the version, and your operating system and processor. Nothing is published until you send the form.
 
 ## Sources and prices
 

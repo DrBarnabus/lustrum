@@ -292,6 +292,40 @@ async fn the_keyboard_opens_the_pop_up_and_gets_back(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn every_pop_up_ends_with_the_version_and_a_way_to_report_a_problem(cx: &mut TestAppContext) {
+    let mut app = open_with(unwell(), cx).await;
+    app.click("Status: 2 problems, wsl is out of reach");
+    let version = concat!("Lustrum ", env!("CARGO_PKG_VERSION"));
+    let ends = |app: &mut App| {
+        let versions = app.names_of(Role::Label, |label| label.path().contains(&"version".into()));
+        assert_eq!(versions, [version]);
+        app.cx.update(|window, _| {
+            let mut entries = window.find_all_by_role(Role::Group);
+            entries.retain(|entry| entry.label() != Some("Status") && entry.path().contains(&"pop-up-content".into()));
+            let report = window.find_by_label("Report a problem").bounds();
+            assert!(!entries.is_empty());
+            for entry in entries {
+                assert!(entry.bounds().bottom() <= report.top());
+            }
+        });
+    };
+    ends(&mut app);
+
+    app.tab_to("Report a problem");
+    assert_eq!(app.cx.opened_url(), None);
+    app.press("enter");
+    let address = app.cx.opened_url().unwrap();
+    assert_eq!(
+        address,
+        problem_report::address(env!("CARGO_PKG_VERSION"), &problem_report::this_system())
+    );
+
+    app.service.go_away();
+    app.pass(Duration::from_secs(5));
+    ends(&mut app);
+}
+
+#[gpui_kit::test]
 async fn escape_closes_the_pop_up_before_it_leaves_a_session(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     app.open_session();
