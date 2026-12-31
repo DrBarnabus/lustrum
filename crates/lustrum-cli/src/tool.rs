@@ -405,6 +405,18 @@ mod tests {
 
     /// Of a tool called once with each of these descriptors, of which the service has `total`.
     fn shown(tool: lustrum_model::Tool, called_with: &[Option<&str>], total: u64, limit: usize, first: &str) -> String {
+        shown_with(times(total, total), tool, called_with, limit, first)
+    }
+
+    /// Those that are given are exactly timed, whatever the totals say.
+    fn shown_with(
+        totals: Totals,
+        tool: lustrum_model::Tool,
+        called_with: &[Option<&str>],
+        limit: usize,
+        first: &str,
+    ) -> String {
+        let total = totals.calls;
         let row = |descriptor: &Option<&str>| lustrum_model::DescriptorRow {
             descriptor: descriptor.map(str::to_owned),
             totals: times(1, 1),
@@ -414,7 +426,7 @@ mod tests {
                 first: first.parse().unwrap(),
                 last: "2026-03-05".parse().unwrap(),
             }),
-            totals: times(total, total),
+            totals,
             over_time: ToolSeries {
                 bucket_size: lustrum_model::BucketSize::Day,
                 buckets: Vec::new(),
@@ -536,6 +548,19 @@ mod tests {
                 "no call ran and finished"
             ]
         );
+    }
+
+    #[test]
+    fn a_mark_is_explained_even_if_no_row_that_is_shown_has_one() {
+        let shown = |exactly_timed| {
+            let bash = known("Bash", ToolKind::Shell);
+            shown_with(times(2, exactly_timed), bash, &[Some("git status")], 1, "2026-03-01")
+        };
+
+        let marked = shown(1);
+        assert_eq!(marked.matches("s*").count(), 3, "{marked}");
+        assert!(marked.contains(MAY_INCLUDE_WAITING), "{marked}");
+        assert!(!shown(2).contains(MAY_INCLUDE_WAITING));
     }
 
     #[test]

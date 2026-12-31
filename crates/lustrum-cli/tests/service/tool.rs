@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::{
     commands::shown_in_a_terminal,
+    failure_of,
     fixtures::{self, Main, Subagent},
     installation::Installation,
     report::{at, made_up, moved, run, usual, wait_for_the_import},
@@ -362,6 +363,12 @@ pub fn a_tool_without_calls_says_so_and_names_the_one_that_was_meant() {
     assert!(
         text.ends_with("\nnothing matched: no calls of Bash `cargo biuld`. Check the values, or try --since all.\n"),
         "{text}"
+    );
+
+    let error = failure_of(&run(&installation, &["tool", "Bash", "--source", "barn"]), 4);
+    assert!(
+        error.starts_with("error: no source named barn is configured"),
+        "{error}"
     );
 
     let refused = run(&installation, &["tool", ""]);
