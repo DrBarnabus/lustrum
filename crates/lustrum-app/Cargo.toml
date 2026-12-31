@@ -21,6 +21,7 @@ lustrum-log.workspace = true
 lustrum-model.workspace = true
 lustrum-protocol = { workspace = true, features = ["connection"] }
 lustrum-terminal.workspace = true
+regex = { workspace = true, features = ["std", "unicode-case", "unicode-perl"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 similar.workspace = true

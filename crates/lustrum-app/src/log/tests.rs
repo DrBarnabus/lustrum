@@ -110,3 +110,45 @@ fn a_place_begins_with_its_crate() {
         assert_eq!(without_build_folder(file), place);
     }
 }
+
+#[test]
+fn the_folder_of_the_user_is_not_named_however_it_is_spelt() {
+    for (folder, text, shown) in [
+        ("/home/sam", "in /home/sam/drivers", "in ~/drivers"),
+        ("/home/sam/", "in /home/sam/drivers", "in ~/drivers"),
+        (r"C:\Users\sam", r"in C:\Users/sam\drivers", r"in ~\drivers"),
+        (r"\\server\homes\sam", r"in \\server\homes\sam\drivers", r"in ~\drivers"),
+        (
+            r"\\server\homes\sam",
+            r#"in "\\\\server\\homes\\sam\\drivers""#,
+            r#"in "~\\drivers""#,
+        ),
+        (r"\\server\sam$", r"in \\server\sam$\drivers", r"in ~\drivers"),
+        ("/home/sam", "in /home/sam", "in ~"),
+        ("/home/sam", "in '/home/sam': no", "in '~': no"),
+        ("/home/sam", "in `/home/sam`. No", "in `~`. No"),
+        ("/home/sam", "in /home/sam. No, /home/sam.", "in ~. No, ~."),
+        ("/home/sam", "in /home/sam.old/drivers", "in /home/sam.old/drivers"),
+        ("/home/sam", "in /home/samuel/drivers", "in /home/samuel/drivers"),
+        ("/home/sam", "in /home/sam-old/drivers", "in /home/sam-old/drivers"),
+        ("/home/s.m", "in /home/sam/drivers", "in /home/sam/drivers"),
+    ] {
+        assert_eq!(without_user_folder(text, Some(Path::new(folder))), shown);
+    }
+}
+
+#[test]
+fn the_case_of_the_users_folder_only_counts_where_it_tells_folders_apart() {
+    let text = r"in c:\users\JÖRG\drivers";
+    let shown = if cfg!(windows) { r"in ~\drivers" } else { text };
+    assert_eq!(without_user_folder(text, Some(Path::new(r"C:\Users\Jörg"))), shown);
+}
+
+#[test]
+fn a_user_folder_that_is_only_a_root_changes_nothing() {
+    for root in ["", "/", r"C:\", "C:"] {
+        for text in ["in /usr/lib/drivers", r"in C:\drivers"] {
+            assert_eq!(without_user_folder(text, Some(Path::new(root))), text, "{root}");
+        }
+    }
+}

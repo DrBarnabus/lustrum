@@ -57,6 +57,7 @@ plist = { version = "1.11.0", default-features = false }
 portable-pty = { version = "0.9.0", default-features = false }
 proptest = { version = "1.12.0", default-features = false }
 rand_xoshiro = "0.8.2"
+regex = { version = "1.13.2", default-features = false }
 resvg = { version = "0.49.0", default-features = false }
 rusqlite = { version = "0.43.0", default-features = false }
 rusqlite_migration = "2.9.0"

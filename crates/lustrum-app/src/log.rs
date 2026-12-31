@@ -12,6 +12,7 @@ use std::{
 };
 
 use lustrum_format::one_line;
+use regex::{Regex, RegexBuilder};
 use tracing::{Event, Subscriber, field};
 use tracing_log::NormalizeEvent;
 use tracing_subscriber::{
@@ -92,18 +93,29 @@ impl Drop for Quoting {
 
 /// On one line, and with `~` for this folder, whose name can be that of a person.
 pub fn without_user_folder(text: &str, user_folder: Option<&Path>) -> String {
-    let mut text = text.to_owned();
-    if let Some(folder) = user_folder.and_then(Path::to_str).filter(|folder| !folder.is_empty()) {
-        // The second is how a path is quoted.
-        for spelling in [
-            folder.to_owned(),
-            folder.replace('\\', r"\\"),
-            folder.replace('\\', "/"),
-        ] {
-            text = text.replace(&spelling, "~");
-        }
-    }
+    let folder = user_folder.and_then(any_spelling_of);
+    let text = match &folder {
+        Some(folder) => folder.replace_all(text, "~$end"),
+        None => text.into(),
+    };
     one_line(&text).into_owned()
+}
+
+/// Also finds the path where it is quoted, with its backslashes doubled, but not at the start of a longer name. `None` for
+/// only separators or a drive, which are part of every path and name nobody.
+fn any_spelling_of(folder: &Path) -> Option<Regex> {
+    let separators = ['/', '\\'];
+    let folder = folder.to_str()?.trim_end_matches(separators);
+    let is_drive = folder.len() == 2 && folder.ends_with(':');
+    if folder.is_empty() || is_drive {
+        return None;
+    }
+    let names: Vec<_> = folder.split(separators).map(regex::escape).collect();
+    let names = names.join(r"(?:\\\\|\\|/)");
+    RegexBuilder::new(&format!(r"{names}(?<end>[^\w.-]|\.\W|\.?$)"))
+        .case_insensitive(cfg!(windows))
+        .build()
+        .ok()
 }
 
 /// Writes the lines that have waited, and from now on each one at once. This can take a while, so it isn't for the UI
