@@ -217,7 +217,7 @@ slow-tool: A tool call ran for a long time.
 - **By subagent** has the main thread first and then the most costly. Its costs and tokens add up to the totals, but active time can be more than the total, because threads work at the same time. It is left out if there is no subagent.
 - **Findings** come from fixed rules: calls of one tool with the same descriptor failing several times, a very large result other than an image that was read, a file read several times with results of the same size, a low cache hit rate, repeated compaction and a slow tool call. Only a low cache hit rate has a cost, which is the most that could have been saved. It also says how many of the messages began after the lifetime of the cache, 5 minutes or an hour, counted from the beginning of the message before. The service gives at most 100 findings of a session.
 
-`--limit ROWS` changes how many subagents and findings are shown, and `--json` also lists the calls involved in each finding. Inside WSL the session's ID isn't handed to `lustrum.exe`, so give it: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
+`--limit ROWS` changes how many subagents and findings are shown, and `--json` also lists up to 20 of the calls, messages or compactions involved in each finding. There, a shell command whose program isn't certain has `null` as its `descriptor` and `false` as `is_descriptor_known`. `null` with `true` means only that no descriptor was kept. Inside WSL the session's ID isn't handed to `lustrum.exe`, so give it: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`.
 
 `lustrum findings` lists the findings of many sessions, those with the most to save first:
 

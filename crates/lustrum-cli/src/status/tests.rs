@@ -341,7 +341,7 @@ fn the_json_is_as_it_was() {
     let json = output::json_text("status", &Status::new(unwell(), 1));
 
     let expected = concat!(
-        r#"{"schema_version":1,"status":{"#,
+        r#"{"schema_version":2,"status":{"#,
         r#""service":{"program_version":"0.1.0","protocol_version":1,"database_version":3},"#,
         r#""folders":{"state":"/home/sam/.local/state/lustrum","config":"/home/sam/.config/lustrum","#,
         r#""data":"/home/sam/.local/share/lustrum","default_source":"/home/sam/.claude"},"#,

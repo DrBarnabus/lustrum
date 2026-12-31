@@ -124,7 +124,7 @@ pub fn changes_to_the_skill_as_json_have_these_fields() {
             "{message}"
         );
         let expected = json!({
-            "schema_version": 1,
+            "schema_version": 2,
             name: {"sources": [
                 {"source": "home", "file": home, "outcome": outcome, "problem": null},
                 {

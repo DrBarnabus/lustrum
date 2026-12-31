@@ -9,7 +9,7 @@ use crate::{
     agents, connection,
     dates::{self, LONG_TIME, SHORT_TIME},
     failure::Failure,
-    finding::{self, Descriptor},
+    finding,
     format::{self, MAY_INCLUDE_WAITING},
     output::{self, Block, Column, Format, More, Table, Tone},
     project::Project,
@@ -203,11 +203,10 @@ fn call_blocks(session: &Session, zone: &TimeZone, blocks: &mut Vec<Block>) {
             [
                 shown,
                 call.tool.clone(),
-                match Descriptor::of(&call.tool, call.descriptor.as_deref()) {
-                    Descriptor::Absent => "-".to_owned(),
-                    Descriptor::ShellName => "(not known)".to_owned(),
-                    Descriptor::Telling(descriptor) => descriptor.to_owned(),
-                },
+                call.descriptor.clone().unwrap_or_else(|| {
+                    let none = if call.is_descriptor_known { "-" } else { "(not known)" };
+                    none.to_owned()
+                }),
                 finding::thread_name(call.subagent.as_ref()),
                 dates::local(Some(call.started), zone, SHORT_TIME),
             ]
@@ -450,6 +449,27 @@ mod tests {
             .collect();
 
         assert_eq!(descriptors, ["-", "(not known)", "cargo build"]);
+    }
+
+    #[test]
+    fn a_command_that_is_not_known_is_told_from_none_in_json() {
+        let ran = Some(Outcome::Succeeded);
+        let calls = [None, Some("Bash"), Some("cargo build")]
+            .into_iter()
+            .enumerate()
+            .map(|(index, descriptor)| ToolCallDetail {
+                descriptor: descriptor.map(str::to_owned),
+                ..call(&index.to_string(), "Bash", Some(1), ran)
+            });
+        let session = Session::new(detail(vec![thread(ThreadId::Main, None, calls.collect())]), false, 10);
+
+        let said: Vec<_> = session
+            .slowest_tool_calls
+            .iter()
+            .map(|call| (call.descriptor.as_deref(), call.is_descriptor_known))
+            .collect();
+
+        assert_eq!(said, [(None, true), (None, false), (Some("cargo build"), true)]);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use crate::failure::Failure;
 pub use lustrum_format::one_line;
 
 /// Raised when a field of any object is renamed, removed or given another meaning.
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -428,7 +428,7 @@ mod tests {
 
         assert_eq!(
             text,
-            "{\"schema_version\":1,\"thing\":\"a\\u001bb\\u007fc\\u009bd\\u202ee\\udb40\\udc41f\u{200d}\u{e9}\"}"
+            "{\"schema_version\":2,\"thing\":\"a\\u001bb\\u007fc\\u009bd\\u202ee\\udb40\\udc41f\u{200d}\u{e9}\"}"
         );
         let read: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(read.get("thing").unwrap(), value);
@@ -436,6 +436,6 @@ mod tests {
 
     #[test]
     fn json_is_one_object_with_a_version() {
-        assert_eq!(json_text("thing", &[1, 2]), r#"{"schema_version":1,"thing":[1,2]}"#);
+        assert_eq!(json_text("thing", &[1, 2]), r#"{"schema_version":2,"thing":[1,2]}"#);
     }
 }

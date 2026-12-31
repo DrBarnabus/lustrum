@@ -156,7 +156,7 @@ fn report(installation: &Installation, arguments: &[&str]) -> String {
 fn json_report(installation: &Installation, arguments: &[&str]) -> Value {
     let text = report(installation, &[arguments, &["--json"]].concat());
     let mut object: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(*at(&object, "/schema_version"), 1);
+    assert_eq!(*at(&object, "/schema_version"), 2);
     object.pointer_mut("/report").unwrap().take()
 }
 
@@ -308,7 +308,7 @@ pub fn a_report_as_json_has_these_fields() {
         json,
         format!(
             concat!(
-                r#"{{"schema_version":1,"report":{{"by":"model","period":{{"first":"2026-03-01","last":"2026-03-05"}},"#,
+                r#"{{"schema_version":2,"report":{{"by":"model","period":{{"first":"2026-03-01","last":"2026-03-05"}},"#,
                 r#""time_zone":"UTC","filter":{{"projects":[],"branches":[],"worktrees":[],"models":[],"sources":[]}},"#,
                 r#""is_importing":false,"cost_basis":"api_equivalent","totals":{{{}}},"rows":{{"total":2,"is_complete":true,"items":["#,
                 r#"{{"model":"claude-alder-9",{}}},{{"model":"claude-larch-9",{}}}]}},"omitted_unpriced_tokens":0}}}}"#,

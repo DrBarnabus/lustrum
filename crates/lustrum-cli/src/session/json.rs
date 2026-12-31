@@ -5,12 +5,12 @@
 
 use std::cmp::Reverse;
 
-use lustrum_model::{self as model, Outcome, ThreadDetail, ThreadId, ToolCallDetail};
+use lustrum_model::{self as model, Outcome, ThreadDetail, ThreadId, ToolCallDetail, ToolKind};
 use serde::Serialize;
 
 use crate::{
     dates,
-    finding::{Findings, Subagent},
+    finding::{Descriptor, Findings, Subagent},
     output::List,
     project::Project,
     spent::{self, Spent},
@@ -67,6 +67,8 @@ pub struct Call {
     pub id: String,
     pub tool: String,
     pub descriptor: Option<String>,
+    /// `false` for a shell command whose program isn't certain, which has a `descriptor` of `None`.
+    pub is_descriptor_known: bool,
     /// `None` for the main thread.
     pub subagent: Option<Subagent>,
     pub started_at: Option<String>,
@@ -117,17 +119,27 @@ impl Session {
             .iter()
             .flat_map(|thread| thread.tool_calls.iter().map(|call| (&thread.thread, call)))
             .collect();
-        let call_of = |&(thread, call): &(&ThreadId, &ToolCallDetail)| Call {
-            id: call.id.clone(),
-            tool: call.tool.clone(),
-            descriptor: call.descriptor.clone(),
-            subagent: Subagent::of(thread, kind_of),
-            started_at: dates::utc(call.started_at),
-            outcome: call.outcome.map(outcome_name),
-            elapsed_ms: call.elapsed_ms(),
-            may_include_waiting: !call.has_exact_start,
-            result_bytes: call.result_bytes,
-            started: call.started_at,
+        let is_shell = |name: &str| {
+            tools
+                .iter()
+                .any(|row| row.tool.name == name && row.tool.kind == ToolKind::Shell)
+        };
+        let call_of = |&(thread, call): &(&ThreadId, &ToolCallDetail)| {
+            let descriptor = Descriptor::of(is_shell(&call.tool), &call.tool, call.descriptor.as_deref());
+            let (descriptor, is_descriptor_known) = descriptor.in_json();
+            Call {
+                id: call.id.clone(),
+                tool: call.tool.clone(),
+                descriptor,
+                is_descriptor_known,
+                subagent: Subagent::of(thread, kind_of),
+                started_at: dates::utc(call.started_at),
+                outcome: call.outcome.map(outcome_name),
+                elapsed_ms: call.elapsed_ms(),
+                may_include_waiting: !call.has_exact_start,
+                result_bytes: call.result_bytes,
+                started: call.started_at,
+            }
         };
         let waits_for_others = |name: &str| {
             tools
@@ -181,7 +193,7 @@ impl Session {
             largest_tool_calls,
             threads: List::new(count, threads),
             omitted_unpriced_tokens,
-            findings: Findings::new(findings, limit, |_, thread| kind_of(thread)),
+            findings: Findings::new(findings, limit, is_shell, |_, thread| kind_of(thread)),
             has_subagents,
             started: summary.started_at,
             ended: ended_at,

@@ -3,7 +3,7 @@
 //!
 //! Dates are local to `time_zone`, and times are in UTC, as RFC 3339.
 
-use lustrum_model::{self as model, SessionKey, ThreadId};
+use lustrum_model::{self as model, SessionKey, ThreadId, ToolKind};
 use serde::Serialize;
 
 use crate::{
@@ -105,6 +105,7 @@ impl Report {
             period,
             buckets,
             compactions,
+            tools,
             sessions,
             ..
         } = efficiency;
@@ -113,7 +114,12 @@ impl Report {
             .any(|bucket| bucket.tokens.total() > 0 || bucket.succeeded_tool_calls > 0 || bucket.failed_tool_calls > 0);
         let has_nothing_recorded = !has_usage && compactions.total == 0 && findings.total == 0;
         let named = |key: &SessionKey| sessions.iter().find(|named| named.session == *key);
-        let mut findings = Findings::new(findings, limit, |session, thread| {
+        let is_shell = |name: &str| {
+            tools
+                .iter()
+                .any(|tool| tool.name == name && tool.kind == ToolKind::Shell)
+        };
+        let mut findings = Findings::new(findings, limit, is_shell, |session, thread| {
             let ThreadId::Subagent(id) = thread else {
                 return None;
             };
@@ -152,6 +158,7 @@ impl Report {
         let model::SessionDetail {
             summary,
             is_synced,
+            tools,
             threads,
             findings,
             ..
@@ -160,7 +167,12 @@ impl Report {
             let found = threads.iter().find(|thread| thread.thread == *id);
             found.and_then(|thread| thread.subagent_type.clone())
         };
-        let mut findings = Findings::new(findings, limit, |_, thread| kind_of(thread));
+        let is_shell = |name: &str| {
+            tools
+                .iter()
+                .any(|row| row.tool.name == name && row.tool.kind == ToolKind::Shell)
+        };
+        let mut findings = Findings::new(findings, limit, is_shell, |_, thread| kind_of(thread));
         findings.name_sessions();
         let session = Session {
             agent_type: summary.session.agent_type,

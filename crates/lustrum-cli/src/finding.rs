@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::{
     dates::{self, LONG_TIME, SHORT_TIME},
     format,
-    output::{self, Block, More, Tone},
+    output::{self, Block, List, More, Tone},
     spent,
 };
 
@@ -74,9 +74,11 @@ pub struct Finding {
     /// the whole finding, even where only part of it is in the period or passes the filter.
     pub max_avoidable_cost_usd: Option<f64>,
     /// Those that weigh most, if there are too many to list.
-    pub involved: Vec<Involved>,
+    pub involved: List<Involved>,
     #[serde(skip)]
     found: model::Finding,
+    #[serde(skip)]
+    is_of_shell: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -104,6 +106,7 @@ pub enum Numbers {
     RepeatedFailure {
         tool: String,
         descriptor: Option<String>,
+        is_descriptor_known: bool,
         failures: u64,
     },
     OversizedResult {
@@ -135,6 +138,7 @@ pub enum Numbers {
     SlowTool {
         tool: String,
         descriptor: Option<String>,
+        is_descriptor_known: bool,
         calls: u64,
         longest_ms: u64,
         total_ms: u64,
@@ -146,6 +150,7 @@ impl Findings {
     pub fn new(
         found: model::FirstOf<model::Finding>,
         limit: usize,
+        is_shell: impl Fn(&str) -> bool,
         kind_of: impl Fn(&model::SessionKey, &ThreadId) -> Option<String>,
     ) -> Self {
         let model::FirstOf { total, first } = found;
@@ -162,7 +167,8 @@ impl Findings {
                 .into_iter()
                 .map(|found| {
                     let session = found.session.clone();
-                    Finding::new(found, &|thread| kind_of(&session, thread))
+                    let is_of_shell = found.evidence.tool().is_some_and(&is_shell);
+                    Finding::new(found, is_of_shell, &|thread| kind_of(&session, thread))
                 })
                 .collect(),
             rules: rules
@@ -278,7 +284,7 @@ impl Findings {
 }
 
 impl Finding {
-    fn new(found: model::Finding, kind_of: &impl Fn(&ThreadId) -> Option<String>) -> Self {
+    fn new(found: model::Finding, is_of_shell: bool, kind_of: &impl Fn(&ThreadId) -> Option<String>) -> Self {
         let subagent = |thread: &ThreadId| Subagent::of(thread, kind_of);
         Self {
             session: None,
@@ -288,20 +294,24 @@ impl Finding {
             }),
             first_at: dates::utc(found.first_at),
             last_at: dates::utc(found.last_at),
-            evidence: numbers_of(&found.evidence),
+            evidence: numbers_of(&found.evidence, is_of_shell),
             max_avoidable_cost_usd: found
                 .avoidable_nanodollars
                 .map(|nanodollars| spent::dollars(nanodollars as f64)),
-            involved: found
-                .involved
-                .iter()
-                .map(|involved| Involved {
-                    subagent: subagent(&involved.thread),
-                    id: involved.id.clone(),
-                    occurred_at: dates::utc(involved.occurred_at),
-                })
-                .collect(),
+            involved: List::new(
+                found.evidence.count(),
+                found
+                    .involved
+                    .iter()
+                    .map(|involved| Involved {
+                        subagent: subagent(&involved.thread),
+                        id: involved.id.clone(),
+                        occurred_at: dates::utc(involved.occurred_at),
+                    })
+                    .collect(),
+            ),
             found,
+            is_of_shell,
         }
     }
 
@@ -317,7 +327,11 @@ impl Finding {
         } else {
             format!("{first} to {last}")
         };
-        let mut line = format!("- {}, {place}, {when}: {}", self.rule, in_words(&self.found.evidence));
+        let mut line = format!(
+            "- {}, {place}, {when}: {}",
+            self.rule,
+            in_words(&self.found.evidence, self.is_of_shell)
+        );
         if self.found.evidence.rule() == Rule::LowCacheHit {
             let cost = self.found.avoidable_nanodollars.map_or_else(
                 || "; what could have been saved isn't known".to_owned(),
@@ -340,26 +354,39 @@ pub enum Descriptor<'a> {
 }
 
 impl<'a> Descriptor<'a> {
-    pub fn of(tool: &str, descriptor: Option<&'a str>) -> Self {
+    pub fn of(is_shell: bool, tool: &str, descriptor: Option<&'a str>) -> Self {
         match descriptor {
             None => Self::Absent,
-            Some(descriptor) if descriptor == tool => Self::ShellName,
+            Some(descriptor) if is_shell && descriptor == tool => Self::ShellName,
             Some(descriptor) => Self::Telling(descriptor),
+        }
+    }
+
+    /// The `descriptor` and `is_descriptor_known` of JSON output.
+    pub fn in_json(self) -> (Option<String>, bool) {
+        match self {
+            Self::Absent => (None, true),
+            Self::ShellName => (None, false),
+            Self::Telling(descriptor) => (Some(descriptor.to_owned()), true),
         }
     }
 }
 
-fn numbers_of(evidence: &Evidence) -> Numbers {
+fn numbers_of(evidence: &Evidence, is_of_shell: bool) -> Numbers {
     match evidence.clone() {
         Evidence::RepeatedFailure {
             tool,
             descriptor,
             failures,
-        } => Numbers::RepeatedFailure {
-            tool,
-            descriptor,
-            failures,
-        },
+        } => {
+            let (descriptor, is_descriptor_known) = Descriptor::of(is_of_shell, &tool, descriptor.as_deref()).in_json();
+            Numbers::RepeatedFailure {
+                tool,
+                descriptor,
+                is_descriptor_known,
+                failures,
+            }
+        }
         Evidence::OversizedResult {
             tool,
             results,
@@ -408,18 +435,23 @@ fn numbers_of(evidence: &Evidence) -> Numbers {
             calls,
             longest_ms,
             total_ms,
-        } => Numbers::SlowTool {
-            tool,
-            descriptor,
-            calls,
-            longest_ms,
-            total_ms,
-        },
+        } => {
+            let (descriptor, is_descriptor_known) = Descriptor::of(is_of_shell, &tool, descriptor.as_deref()).in_json();
+            Numbers::SlowTool {
+                tool,
+                descriptor,
+                is_descriptor_known,
+                calls,
+                longest_ms,
+                total_ms,
+            }
+        }
     }
 }
 
-fn in_words(evidence: &Evidence) -> String {
-    let call = |tool: &str, descriptor: &Option<String>| match Descriptor::of(tool, descriptor.as_deref()) {
+fn in_words(evidence: &Evidence, is_of_shell: bool) -> String {
+    let call = |tool: &str, descriptor: &Option<String>| match Descriptor::of(is_of_shell, tool, descriptor.as_deref())
+    {
         Descriptor::Absent => tool.to_owned(),
         Descriptor::ShellName => format!("{tool} (command not known)"),
         Descriptor::Telling(descriptor) => format!("{tool} `{descriptor}`"),
@@ -433,7 +465,10 @@ fn in_words(evidence: &Evidence) -> String {
             let call_of = call(tool, descriptor);
             let failures = format::exact_count(*failures);
             // Those that are only alike in that may have been unlike calls, with other successes of the tool between.
-            if matches!(Descriptor::of(tool, descriptor.as_deref()), Descriptor::Telling(_)) {
+            if matches!(
+                Descriptor::of(is_of_shell, tool, descriptor.as_deref()),
+                Descriptor::Telling(_)
+            ) {
                 format!("{call_of} failed {failures} times in a row")
             } else {
                 format!("{call_of} failed {failures} times, with no success of a call like it in between")
@@ -571,7 +606,7 @@ mod tests {
 
     fn line(evidence: Evidence, avoidable_nanodollars: Option<u64>) -> String {
         let found = found(1, vec![finding(Some(ThreadId::Main), evidence, avoidable_nanodollars)]);
-        let findings = Findings::new(found, 10, |_, _| None);
+        let findings = Findings::new(found, 10, |tool| tool == "Bash", |_, _| None);
         findings.items.first().unwrap().line(&TimeZone::UTC, SHORT_TIME)
     }
 
@@ -762,7 +797,7 @@ mod tests {
                 "1,234 calls of Bash `cargo build` took 5m 10s in all, the longest 3m 2s",
             ),
         ] {
-            assert_eq!(in_words(&evidence), words);
+            assert_eq!(in_words(&evidence, evidence.tool() == Some("Bash")), words);
         }
     }
 
@@ -812,9 +847,12 @@ mod tests {
                 "{} read 0 of 5.4M context tokens from the cache",
                 counted(messages, "message")
             );
-            assert_eq!(in_words(&evidence), format!("{read}{words}"));
             assert_eq!(
-                serde_json::to_value(numbers_of(&evidence)).unwrap(),
+                in_words(&evidence, evidence.tool() == Some("Bash")),
+                format!("{read}{words}")
+            );
+            assert_eq!(
+                serde_json::to_value(numbers_of(&evidence, false)).unwrap(),
                 serde_json::json!({
                     "messages": messages, "cache_read_tokens": 0, "uncached_tokens": 5_400_000,
                     "after_5m_lifetime": after_5m_lifetime, "after_1h_lifetime": after_1h_lifetime,
@@ -831,7 +869,7 @@ mod tests {
             result_bytes: 4_200,
         };
         assert_eq!(
-            serde_json::to_value(numbers_of(&evidence)).unwrap(),
+            serde_json::to_value(numbers_of(&evidence, false)).unwrap(),
             serde_json::json!({ "path": "/srv/pears.rs", "reads": 5, "result_bytes": 4_200 })
         );
     }
@@ -847,6 +885,52 @@ mod tests {
     }
 
     #[test]
+    fn only_a_shells_name_stands_for_a_command_that_is_not_known() {
+        let said = |tool: &str, is_shell| {
+            let descriptor = Some(tool.to_owned());
+            let failed = Evidence::RepeatedFailure {
+                tool: tool.to_owned(),
+                descriptor: descriptor.clone(),
+                failures: 3,
+            };
+            let slow = Evidence::SlowTool {
+                tool: tool.to_owned(),
+                descriptor,
+                calls: 1,
+                longest_ms: 1,
+                total_ms: 1,
+            };
+            [failed, slow].map(|evidence| {
+                let json = serde_json::to_value(numbers_of(&evidence, is_shell)).unwrap();
+                (json["descriptor"].clone(), json["is_descriptor_known"].clone())
+            })
+        };
+
+        let not_known = (serde_json::Value::Null, false.into());
+        assert_eq!(said("Bash", true), [not_known.clone(), not_known]);
+        let kept = ("Agent".into(), true.into());
+        assert_eq!(said("Agent", false), [kept.clone(), kept]);
+    }
+
+    #[test]
+    fn what_is_involved_says_whether_all_of_it_is_listed() {
+        for (compactions, is_complete) in [(1, true), (21, false)] {
+            let evidence = Evidence::ContextPressure {
+                compactions,
+                in_subagents: 0,
+                largest_tokens_before: None,
+            };
+            let found = found(1, vec![finding(None, evidence, None)]);
+            let findings = Findings::new(found, 10, |_| false, |_, _| None);
+
+            let involved = &findings.items[0].involved;
+
+            assert_eq!(involved.items.len(), 1);
+            assert_eq!((involved.total, involved.is_complete), (compactions, is_complete));
+        }
+    }
+
+    #[test]
     fn a_higher_limit_is_only_named_if_it_would_show_more() {
         let pressure = |compactions| {
             let evidence = Evidence::ContextPressure {
@@ -857,14 +941,24 @@ mod tests {
             finding(None, evidence, None)
         };
         let shown = |limit| {
-            let findings = Findings::new(found(120, vec![pressure(2), pressure(3)]), limit, |_, _| None);
+            let findings = Findings::new(
+                found(120, vec![pressure(2), pressure(3)]),
+                limit,
+                |tool| tool == "Bash",
+                |_, _| None,
+            );
             lines(&findings)
         };
 
         assert!(shown(1).contains(&"(119 more; --limit shows up to 100)".to_owned()));
         assert!(shown(2).contains(&"(118 more; the service lists at most 100)".to_owned()));
         for limit in [100, 200] {
-            let findings = Findings::new(found(150, vec![pressure(2); 100]), limit, |_, _| None);
+            let findings = Findings::new(
+                found(150, vec![pressure(2); 100]),
+                limit,
+                |tool| tool == "Bash",
+                |_, _| None,
+            );
             assert_eq!((findings.total, findings.is_complete), (150, false), "{limit}");
         }
     }
@@ -886,7 +980,12 @@ mod tests {
         };
         let shown = vec![read("a"), read("b"), finding(None, pressure, None)];
 
-        let findings = Findings::new(found(103, shown), 10, |_, _| Some("Explore".to_owned()));
+        let findings = Findings::new(
+            found(103, shown),
+            10,
+            |tool| tool == "Bash",
+            |_, _| Some("Explore".to_owned()),
+        );
         let lines = lines(&findings);
 
         assert_eq!(
@@ -921,7 +1020,7 @@ mod tests {
             finding
         };
         let shown = vec![of("a", 4), of("b", 3), of("a", 2)];
-        let findings = Findings::new(found(3, shown), 10, |_, _| None);
+        let findings = Findings::new(found(3, shown), 10, |tool| tool == "Bash", |_, _| None);
 
         let blocks = findings.blocks_by_session(&TimeZone::UTC, false, heading);
 
@@ -956,7 +1055,7 @@ mod tests {
                 largest_tokens_before: None,
             };
             let shown = vec![finding(None, evidence, None); listed];
-            let findings = Findings::new(found(total, shown), limit, |_, _| None);
+            let findings = Findings::new(found(total, shown), limit, |tool| tool == "Bash", |_, _| None);
             let blocks = findings.blocks_by_session(&TimeZone::UTC, is_of_one_session, heading);
             let line = blocks.into_iter().find_map(|block| match block {
                 Block::Line(_, line) if line.starts_with('(') => Some(line),

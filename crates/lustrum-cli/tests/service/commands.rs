@@ -85,7 +85,7 @@ pub fn status_is_one_object_as_json() {
     let object: Value = serde_json::from_str(&status).unwrap();
     assert_eq!(object.as_object().unwrap().len(), 2, "{status}");
     for (place, value) in [
-        ("/schema_version", Value::from(1)),
+        ("/schema_version", Value::from(2)),
         ("/status/sources/0/name", Value::from("home")),
         ("/status/sources/0/unrecognised_files/total", Value::from(1)),
         ("/status/sources/1/state", Value::from("offline")),
@@ -180,7 +180,7 @@ pub fn a_reindex_is_accepted_and_says_how_to_follow_it() {
     let json = success_of(&run(&installation, &["reindex", "--since", "all", "--json"]));
     assert_eq!(
         json,
-        "{\"schema_version\":1,\"reindex\":{\"source\":null,\"since\":null}}\n"
+        "{\"schema_version\":2,\"reindex\":{\"source\":null,\"since\":null}}\n"
     );
 
     let mut today = installation.lustrum(&["reindex", "--since", "today", "--json"]);

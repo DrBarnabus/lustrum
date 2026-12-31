@@ -16,7 +16,7 @@ A cache is kept for 5 minutes or an hour after its last use, depending on how it
 
 ## Commands
 
-A background service answers them, and they start it if needed. Piped output is compact. Add `--json` only to parse it: there, a list's `is_complete` is `false` if `items` has fewer than `total`. Lists show 10 rows, and `--limit` changes that. `--help` after a command explains its options.
+A background service answers them, and they start it if needed. Piped output is compact. Add `--json` only to parse it: there, `is_complete` beside a `total` is `false` if `items` has fewer than that, and a `descriptor` is `null` with `is_descriptor_known` `false` for a shell command that isn't known. Lists show 10 rows, and `--limit` changes that. `--help` after a command explains its options.
 
 Exit codes: 0 success, even if nothing matched; 1 unexpected failure; 2 invalid arguments; 3 the service couldn't be reached or started, for example over a broken `config.toml`; 4 something you named wasn't found. The error's text says what to do.
 

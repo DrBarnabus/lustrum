@@ -64,7 +64,7 @@ fn findings(installation: &Installation, arguments: &[&str]) -> String {
 fn json_findings(installation: &Installation, arguments: &[&str]) -> Value {
     let text = findings(installation, &[arguments, &["--json"]].concat());
     let mut object: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(*at(&object, "/schema_version"), 1);
+    assert_eq!(*at(&object, "/schema_version"), 2);
     object.pointer_mut("/findings").unwrap().take()
 }
 
@@ -121,7 +121,7 @@ pub fn findings_as_json_have_these_fields() {
     assert_eq!(
         text,
         format!(
-            "{{\"schema_version\":1,\"findings\":{{\"period\":{{\"first\":\"2026-03-01\",\"last\":\"2026-03-05\"}},\"time_zone\":\"UTC\",\
+            "{{\"schema_version\":2,\"findings\":{{\"period\":{{\"first\":\"2026-03-01\",\"last\":\"2026-03-05\"}},\"time_zone\":\"UTC\",\
          \"filter\":{{\"projects\":[{{\"name\":\"orchard\",\"path\":{path},\"host\":null}}],\"branches\":[],\"worktrees\":[],\"models\":[],\"sources\":[]}},\
          \"is_importing\":false,\"session\":null,\"is_synced\":null,\"cost_basis\":\"api_equivalent\",\
          \"sessions\":[{{\"agent_type\":\"claude-code\",\"id\":\"{}\",\"title\":\"Prune the orchard\",\
@@ -132,10 +132,10 @@ pub fn findings_as_json_have_these_fields() {
          {{\"rule\":\"context-pressure\",\"findings\":1,\"sessions\":1,\"max_avoidable_cost_usd\":null,\"unpriced_findings\":null}},\
          {{\"rule\":\"slow-tool\",\"findings\":1,\"sessions\":1,\"max_avoidable_cost_usd\":null,\"unpriced_findings\":null}}],\
          \"total\":4,\"is_complete\":true,\"items\":[\
-         {{\"session\":{session},\"rule\":\"low-cache-hit\",\"thread\":{{\"subagent\":null}},\"first_at\":\"2026-03-02T10:13:25.25Z\",\"last_at\":\"2026-03-02T10:13:25.25Z\",\"evidence\":{{\"messages\":1,\"cache_read_tokens\":0,\"uncached_tokens\":200000,\"after_5m_lifetime\":0,\"after_1h_lifetime\":0}},\"max_avoidable_cost_usd\":0.54,\"involved\":[{{\"subagent\":null,\"id\":\"msg_4\",\"occurred_at\":\"2026-03-02T10:13:25.25Z\"}}]}},\
-         {{\"session\":{session},\"rule\":\"context-pressure\",\"thread\":null,\"first_at\":\"2026-03-02T10:13:30.25Z\",\"last_at\":\"2026-03-02T10:13:40.25Z\",\"evidence\":{{\"compactions\":2,\"in_subagents\":0,\"largest_tokens_before\":160000}},\"max_avoidable_cost_usd\":null,\"involved\":[{{\"subagent\":null,\"id\":\"00000000-0000-4000-8000-000000000810\",\"occurred_at\":\"2026-03-02T10:13:30.25Z\"}},{{\"subagent\":null,\"id\":\"00000000-0000-4000-8000-000000000820\",\"occurred_at\":\"2026-03-02T10:13:40.25Z\"}}]}},\
-         {{\"session\":{session},\"rule\":\"oversized-result\",\"thread\":{{\"subagent\":null}},\"first_at\":\"2026-03-02T10:00:02.25Z\",\"last_at\":\"2026-03-02T10:00:02.25Z\",\"evidence\":{{\"tool\":\"Bash\",\"results\":1,\"largest_bytes\":120000,\"total_bytes\":120000}},\"max_avoidable_cost_usd\":null,\"involved\":[{{\"subagent\":null,\"id\":\"toolu_1\",\"occurred_at\":\"2026-03-02T10:00:02.25Z\"}}]}},\
-         {{\"session\":{session},\"rule\":\"slow-tool\",\"thread\":{{\"subagent\":null}},\"first_at\":\"2026-03-02T10:00:02.25Z\",\"last_at\":\"2026-03-02T10:00:02.25Z\",\"evidence\":{{\"tool\":\"Bash\",\"descriptor\":\"cargo build\",\"calls\":1,\"longest_ms\":198000,\"total_ms\":198000}},\"max_avoidable_cost_usd\":null,\"involved\":[{{\"subagent\":null,\"id\":\"toolu_1\",\"occurred_at\":\"2026-03-02T10:00:02.25Z\"}}]}}],\
+         {{\"session\":{session},\"rule\":\"low-cache-hit\",\"thread\":{{\"subagent\":null}},\"first_at\":\"2026-03-02T10:13:25.25Z\",\"last_at\":\"2026-03-02T10:13:25.25Z\",\"evidence\":{{\"messages\":1,\"cache_read_tokens\":0,\"uncached_tokens\":200000,\"after_5m_lifetime\":0,\"after_1h_lifetime\":0}},\"max_avoidable_cost_usd\":0.54,\"involved\":{{\"total\":1,\"is_complete\":true,\"items\":[{{\"subagent\":null,\"id\":\"msg_4\",\"occurred_at\":\"2026-03-02T10:13:25.25Z\"}}]}}}},\
+         {{\"session\":{session},\"rule\":\"context-pressure\",\"thread\":null,\"first_at\":\"2026-03-02T10:13:30.25Z\",\"last_at\":\"2026-03-02T10:13:40.25Z\",\"evidence\":{{\"compactions\":2,\"in_subagents\":0,\"largest_tokens_before\":160000}},\"max_avoidable_cost_usd\":null,\"involved\":{{\"total\":2,\"is_complete\":true,\"items\":[{{\"subagent\":null,\"id\":\"00000000-0000-4000-8000-000000000810\",\"occurred_at\":\"2026-03-02T10:13:30.25Z\"}},{{\"subagent\":null,\"id\":\"00000000-0000-4000-8000-000000000820\",\"occurred_at\":\"2026-03-02T10:13:40.25Z\"}}]}}}},\
+         {{\"session\":{session},\"rule\":\"oversized-result\",\"thread\":{{\"subagent\":null}},\"first_at\":\"2026-03-02T10:00:02.25Z\",\"last_at\":\"2026-03-02T10:00:02.25Z\",\"evidence\":{{\"tool\":\"Bash\",\"results\":1,\"largest_bytes\":120000,\"total_bytes\":120000}},\"max_avoidable_cost_usd\":null,\"involved\":{{\"total\":1,\"is_complete\":true,\"items\":[{{\"subagent\":null,\"id\":\"toolu_1\",\"occurred_at\":\"2026-03-02T10:00:02.25Z\"}}]}}}},\
+         {{\"session\":{session},\"rule\":\"slow-tool\",\"thread\":{{\"subagent\":null}},\"first_at\":\"2026-03-02T10:00:02.25Z\",\"last_at\":\"2026-03-02T10:00:02.25Z\",\"evidence\":{{\"tool\":\"Bash\",\"descriptor\":\"cargo build\",\"is_descriptor_known\":true,\"calls\":1,\"longest_ms\":198000,\"total_ms\":198000}},\"max_avoidable_cost_usd\":null,\"involved\":{{\"total\":1,\"is_complete\":true,\"items\":[{{\"subagent\":null,\"id\":\"toolu_1\",\"occurred_at\":\"2026-03-02T10:00:02.25Z\"}}]}}}}],\
          \"rules\":[\
          {{\"rule\":\"oversized-result\",\"description\":\"A tool returned a very large result. Images that were read don't count.\"}},\
          {{\"rule\":\"low-cache-hit\",\"description\":\"Messages with a large context read little of it from the cache.\"}},\
@@ -174,7 +174,7 @@ pub fn findings_have_the_numbers_of_the_service() {
     let shown: Vec<_> = items(&json)
         .iter()
         .map(|item| {
-            let involved = at(item, "/involved").as_array().unwrap().len();
+            let involved = at(item, "/involved/items").as_array().unwrap().len();
             json!([
                 at(item, "/session/id"),
                 at(item, "/rule"),
