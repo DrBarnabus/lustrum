@@ -3,7 +3,7 @@ mod json;
 use std::collections::HashSet;
 
 use clap::ValueEnum;
-use lustrum_format::branch_name;
+use lustrum_format::{branch_name, counted};
 use lustrum_model::{Dimension, ReportRequest};
 
 use crate::{
@@ -65,6 +65,7 @@ pub fn run(by: By, filters: &FilterArguments, format: Format, limit: u32) -> Res
         answered.chosen,
         answered.answer.freshness.is_importing,
         limit as usize,
+        format == Format::Json,
     );
     filters.check_sources(configured, report.is_empty())?;
     if format == Format::Json {
@@ -101,6 +102,10 @@ fn blocks(report: &Report, conditions: Option<String>, wider_period: Option<Wide
             }
         }
         Numbers::Tools { totals, rows } => tool_blocks(totals, rows, &mut blocks),
+    }
+    if report.days_left_out > 0 {
+        let days = counted(report.days_left_out, "day");
+        blocks.push(Block::Line(Tone::Plain, format!("{days} without usage left out")));
     }
     blocks
 }
@@ -314,7 +319,7 @@ mod tests {
     }
 
     fn importing(by: By, numbers: lustrum_model::Report) -> Report {
-        Report::new(by.name(), numbers, chosen(), true, 10)
+        Report::new(by.name(), numbers, chosen(), true, 10, false)
     }
 
     fn totals(sessions: u64, active_ms: u64, unpriced_tokens: u64) -> Totals {
@@ -329,6 +334,14 @@ mod tests {
         }
     }
 
+    fn totals_of_day(sessions: u64) -> Totals {
+        if sessions == 0 {
+            Totals::ZERO
+        } else {
+            totals(sessions, 1000, 0)
+        }
+    }
+
     fn of_usage(by: By, groups: Vec<Group>, of_each: Totals, total: Totals, limit: usize) -> Report {
         let rows = groups.into_iter().map(|group| UsageRow { group, totals: of_each });
         let usage = lustrum_model::Report::Usage(UsageReport {
@@ -336,7 +349,7 @@ mod tests {
             total,
             rows: rows.collect(),
         });
-        Report::new(by.name(), usage, chosen(), false, limit)
+        Report::new(by.name(), usage, chosen(), false, limit, false)
     }
 
     fn of_tools(tools: usize, limit: usize) -> Report {
@@ -358,7 +371,7 @@ mod tests {
             total: calls,
             rows: (0..tools).map(row).collect(),
         });
-        Report::new(By::Tool.name(), tools, chosen(), false, limit)
+        Report::new(By::Tool.name(), tools, chosen(), false, limit, false)
     }
 
     fn table(report: &Report) -> Table {
@@ -509,6 +522,43 @@ mod tests {
         ] {
             assert_eq!(left_out(&report), expected);
         }
+    }
+
+    #[test]
+    fn days_without_usage_are_counted_in_text_and_kept_in_json() {
+        let day = |number: u32, sessions| UsageRow {
+            group: Group::Day(format!("2026-03-{number:02}").parse().unwrap()),
+            totals: totals_of_day(sessions),
+        };
+        let report = |sessions: &[u64], limit, keeps_empty_days| {
+            let rows = (1..).zip(sessions).map(|(number, &sessions)| day(number, sessions));
+            let usage = lustrum_model::Report::Usage(UsageReport {
+                period: None,
+                total: totals(1, 1000, 0),
+                rows: rows.collect(),
+            });
+            Report::new(By::Day.name(), usage, chosen(), false, limit, keeps_empty_days)
+        };
+        let days = |report: &Report| {
+            let rows = table(report).rows.into_iter();
+            rows.map(|row| row[0].1.clone()).collect::<Vec<_>>()
+        };
+        let last_line = |report: &Report| lines(report).pop();
+        let sentence = |said: &str| Some(format!("{said} without usage left out"));
+
+        let one = report(&[1, 0, 1], 10, false);
+        assert_eq!(days(&one), ["2026-03-01", "2026-03-03", "total"]);
+        assert_eq!(last_line(&one), sentence("1 day"));
+        let limited = report(&[1, 1, 0, 1, 0], 2, false);
+        assert_eq!(days(&limited), ["2026-03-02", "2026-03-04", "total"]);
+        assert!(lines(&limited).contains(&"(1 earlier day, counted in the total; --limit shows more)".to_owned()));
+        assert_eq!(last_line(&limited), sentence("2 days"));
+        assert!(
+            !lines(&report(&[1, 1], 10, false))
+                .iter()
+                .any(|line| line.contains("left out"))
+        );
+        assert_eq!(days(&report(&[1, 0, 1], 10, true)).len(), 4);
     }
 
     #[test]

@@ -198,6 +198,9 @@ pub fn a_report_has_every_dimension_in_all_three_outputs() {
         let total = plain.lines().filter(|line| line.starts_with("total\t")).count();
         assert_eq!(total, 1, "{plain}");
 
+        let empty_days_are_said = plain.ends_with("\n2 days without usage left out\n");
+        assert_eq!(empty_days_are_said, by == "day", "{plain}");
+
         let json = json_report(&installation, &["--by", by]);
         assert_eq!(*at(&json, "/by"), by);
         assert_eq!(*at(&json, "/rows/total"), rows, "{json}");
@@ -218,14 +221,16 @@ pub fn a_report_adds_up_what_was_used() {
         "2026-03-01 to 2026-03-05 (UTC), API-equivalent cost\n\
          by day:\n\
          day\tcost\tinput\toutput\tcache read\tcache write\thit rate\tunpriced\tsessions\tactive\n\
-         2026-03-01\t$0.00\t0\t0\t0\t0\t-\t0\t0\t0s\n\
          2026-03-02\t$0.21\t5K\t10K\t50K\t5K\t83.3%\t0\t1\t46.0s\n\
          2026-03-03\t-\t100\t200\t0\t0\t0.0%\t300\t1\t5.00s\n\
          2026-03-04\t$0.04\t1K\t2K\t10K\t1K\t83.3%\t0\t1\t7.00s\n\
-         2026-03-05\t$0.00\t0\t0\t0\t0\t-\t0\t0\t0s\n\
          total\t$0.25\t6.1K\t12K\t60K\t6K\t83.2%\t300\t3\t58.0s\n\
-         300 tokens have no known price and aren't in any cost. `lustrum prices list` shows the prices\n"
+         300 tokens have no known price and aren't in any cost. `lustrum prices list` shows the prices\n\
+         2 days without usage left out\n"
     );
+    let by_day = json_report(&installation, &["--by", "day"]);
+    assert_eq!(*at(&by_day, "/rows/total"), 5);
+    assert_eq!(*at(&by_day, "/rows/items/0/total_tokens"), 0);
 
     let by_project = json_report(&installation, &["--by", "project"]);
     assert_eq!(
@@ -497,11 +502,12 @@ pub fn a_limit_by_day_keeps_the_latest_days() {
         .filter_map(|line| line.split_once('\t'))
         .map(|(first, _)| first)
         .collect();
-    assert_eq!(days, ["day", "2026-03-04", "2026-03-05", "total"], "{text}");
+    assert_eq!(days, ["day", "2026-03-03", "2026-03-04", "total"], "{text}");
     assert!(
-        text.contains("\n(3 earlier days, counted in the total; --limit shows more)\n"),
+        text.contains("\n(1 earlier day, counted in the total; --limit shows more)\n"),
         "{text}"
     );
+    assert!(text.ends_with("\n2 days without usage left out\n"), "{text}");
 
     let json = json_report(&installation, &["--by", "project", "--limit", "1"]);
     assert_eq!(*at(&json, "/rows/total"), 3);

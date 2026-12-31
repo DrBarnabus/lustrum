@@ -31,7 +31,7 @@ Exit codes: 0 success, even if nothing matched; 1 unexpected failure; 2 invalid 
 
 ## Reports
 
-`lustrum report --by day|project|branch|model|tool|skill|subagent` adds up usage, per row and in total. Tools are ordered by calls, days by date, and the rest by cost. `--limit` cuts off the last rows, or the earliest days. By tool, it shows calls, failures, times and result sizes, but no cost, because one message can call several tools.
+`lustrum report --by day|project|branch|model|tool|skill|subagent` adds up usage, per row and in total. Tools are ordered by calls, days by date, and the rest by cost. `--limit` cuts off the last rows, or the earliest days. By day, only `--json` has the days without usage. By tool, it shows calls, failures, times and result sizes, but no cost, because one message can call several tools.
 
 ```sh
 lustrum report --by day --since 2026-12-21 --until 2026-12-27 --project .   # this project last week

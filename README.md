@@ -271,7 +271,7 @@ Cost is what the same calls would cost through the API, which isn't what a subsc
 | `--model MODEL` | Calls to this model |
 | `--source NAME` | What was collected from this source. A name that isn't configured, such as that of a source that you removed, gives a warning, or exit code 4 if nothing that matches was collected under it in the period. |
 
-An option other than the dates can be given more than once, and any of its values then matches. An empty value, such as `--branch ""`, matches what has none, except for `--source`, where it is refused. A path can be relative to the current folder. One inside WSL can be written as Windows does, `\\wsl.localhost\Ubuntu\...`, so `.` works there with `lustrum.exe`. By day, `--limit` keeps the latest days. `--json` gives exact amounts, such as `cost_usd` and `active_ms`.
+An option other than the dates can be given more than once, and any of its values then matches. An empty value, such as `--branch ""`, matches what has none, except for `--source`, where it is refused. A path can be relative to the current folder. One inside WSL can be written as Windows does, `\\wsl.localhost\Ubuntu\...`, so `.` works there with `lustrum.exe`. By day, days without usage are left out, and a line says how many, while `--json` keeps them. `--limit` keeps the latest of the days that are shown. `--json` gives exact amounts, such as `cost_usd` and `active_ms`.
 
 ## Output and exit codes
 

@@ -20,6 +20,8 @@ pub struct Report {
     /// Names that two projects of the rows share, shown or not.
     #[serde(skip)]
     pub shared_names: HashSet<String>,
+    #[serde(skip)]
+    pub days_left_out: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -120,10 +122,33 @@ pub struct ToolTotals {
 }
 
 impl Report {
-    pub fn new(by: String, report: model::Report, chosen: Chosen, is_importing: bool, limit: usize) -> Self {
+    pub fn new(
+        by: String,
+        report: model::Report,
+        chosen: Chosen,
+        is_importing: bool,
+        limit: usize,
+        keeps_empty_days: bool,
+    ) -> Self {
         let mut shared_names = HashSet::new();
+        let mut days_left_out = 0;
         let (period, numbers) = match report {
-            model::Report::Usage(model::UsageReport { period, total, rows }) => {
+            model::Report::Usage(model::UsageReport {
+                period,
+                total,
+                mut rows,
+            }) => {
+                if by == "day" && !keeps_empty_days {
+                    let all = rows.len();
+                    rows.retain(|row| {
+                        has_usage(
+                            row.totals.usage.tokens.total(),
+                            row.totals.sessions,
+                            row.totals.active_ms,
+                        )
+                    });
+                    days_left_out = (all - rows.len()) as u64;
+                }
                 let count = rows.len();
                 // The latest days are the ones that matter, and the largest of anything else come first.
                 let skipped = if by == "day" { count.saturating_sub(limit) } else { 0 };
@@ -156,17 +181,20 @@ impl Report {
             selection: Selection::new(chosen, period, is_importing),
             numbers,
             shared_names,
+            days_left_out,
         }
     }
 
     pub fn is_empty(&self) -> bool {
         match &self.numbers {
-            Numbers::Usage { totals, .. } => {
-                totals.spent.total_tokens == 0 && totals.sessions == 0 && totals.active_ms == 0
-            }
+            Numbers::Usage { totals, .. } => !has_usage(totals.spent.total_tokens, totals.sessions, totals.active_ms),
             Numbers::Tools { totals, .. } => totals.calls == 0,
         }
     }
+}
+
+fn has_usage(tokens: u64, sessions: u64, active_ms: u64) -> bool {
+    tokens > 0 || sessions > 0 || active_ms > 0
 }
 
 fn shared_names_of(rows: &[model::UsageRow]) -> HashSet<String> {
