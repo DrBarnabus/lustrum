@@ -331,6 +331,8 @@ The icon files for Windows and macOS are made from the drawings of the logo in `
 
 `just check` runs every check, and `just` lists the other commands.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change, and [SECURITY.md](SECURITY.md) how to report a security problem privately.
+
 ## Licence
 
 Licensed under either the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT licence](LICENSE-MIT), at your option.
