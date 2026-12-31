@@ -4879,6 +4879,7 @@ dependencies = [
  "lustrum-collect",
  "lustrum-dataset",
  "lustrum-guide",
+ "lustrum-log",
  "lustrum-model",
  "lustrum-prices",
  "lustrum-programs",
@@ -4954,6 +4955,15 @@ dependencies = [
  "sha2",
  "sysinfo 0.40.5",
  "winreg 0.56.0",
+]
+
+[[package]]
+name = "lustrum-log"
+version = "0.0.0"
+dependencies = [
+ "jiff 1.1.1",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

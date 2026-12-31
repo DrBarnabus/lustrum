@@ -35,6 +35,7 @@ dunce.workspace = true
 jiff = { workspace = true, features = ["std", "tzdb-bundle-always"] }
 lustrum-collect.workspace = true
 lustrum-guide.workspace = true
+lustrum-log.workspace = true
 lustrum-model.workspace = true
 lustrum-prices.workspace = true
 lustrum-protocol = { workspace = true, features = ["connection"] }

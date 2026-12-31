@@ -38,6 +38,7 @@ lustrum-daemon = { path = "crates/lustrum-daemon" }
 lustrum-dataset = { path = "tools/dataset" }
 lustrum-format = { path = "crates/lustrum-format" }
 lustrum-guide = { path = "crates/lustrum-guide" }
+lustrum-log = { path = "crates/lustrum-log" }
 lustrum-model = { path = "crates/lustrum-model" }
 lustrum-prices = { path = "crates/lustrum-prices" }
 lustrum-programs = { path = "tools/programs" }

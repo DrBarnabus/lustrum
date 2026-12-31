@@ -8,9 +8,10 @@ use std::{
 };
 
 use jiff::Timestamp;
+use lustrum_log::DailyLog;
 use tracing_subscriber::{filter::LevelFilter, fmt::writer::MakeWriterExt};
 
-use crate::{log_file::DailyLog, platform};
+use crate::platform;
 
 const LOG_LEVEL: &str = "LUSTRUM_LOG";
 const PANICKED: u8 = 101;

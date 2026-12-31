@@ -11,7 +11,6 @@ mod daemon;
 mod defects;
 mod folder;
 mod live;
-mod log_file;
 mod login_start;
 mod platform;
 mod prices;

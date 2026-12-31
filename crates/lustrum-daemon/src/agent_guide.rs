@@ -7,6 +7,7 @@ use std::{
 };
 
 use lustrum_guide::GUIDE;
+use lustrum_log::create_private_folder;
 
 use crate::platform;
 
@@ -50,7 +51,7 @@ fn write(folder: &Path, file: &Path) -> io::Result<bool> {
     match found(file, &guide)? {
         Found::Current => {}
         Found::Outdated => {
-            platform::create_private_folder(folder)?;
+            create_private_folder(folder)?;
             platform::replace_file(file, &guide)?;
         }
         Found::SomebodyElses => return Ok(false),

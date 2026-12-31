@@ -7,15 +7,6 @@ use std::{
     process::Command,
 };
 
-/// A folder that already exists keeps its permissions.
-pub fn create_private_folder(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(path)
-}
-
 /// The file is always whole, even if this is cut short, and no other file beside it is touched. On macOS and Linux,
 /// nobody else may open it.
 pub fn replace_file(path: &Path, text: &str) -> io::Result<()> {

@@ -1,15 +1,15 @@
+//! Logs in files, one for each day.
+
 #[cfg(test)]
 mod tests;
 
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, ErrorKind, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
-
-use crate::platform;
 
 const KEPT: usize = 7;
 
@@ -68,7 +68,7 @@ impl DailyLog {
     }
 
     fn create(&self, day: Date) -> io::Result<File> {
-        platform::create_private_folder(&self.folder)?;
+        create_private_folder(&self.folder)?;
         OpenOptions::new().append(true).create(true).open(self.path(day))
     }
 
@@ -98,4 +98,13 @@ impl DailyLog {
         let day = file.strip_prefix(&self.name)?.strip_prefix('.')?;
         day.strip_suffix(".log")?.parse().ok()
     }
+}
+
+/// A folder that already exists keeps its permissions.
+pub fn create_private_folder(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
 }

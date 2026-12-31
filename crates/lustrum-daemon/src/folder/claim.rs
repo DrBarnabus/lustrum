@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use lustrum_log::create_private_folder;
 use serde::{Deserialize, Serialize};
 
 use super::{DataFolder, Environment, FolderError, Folders};
@@ -96,7 +97,7 @@ impl NewFolders {
 
 /// `None` means that another process holds the lock.
 fn lock(folder: &Path, name: &str) -> io::Result<Option<File>> {
-    platform::create_private_folder(folder)?;
+    create_private_folder(folder)?;
     let lock = File::create(folder.join(name))?;
     match lock.try_lock() {
         Ok(()) => Ok(Some(lock)),
