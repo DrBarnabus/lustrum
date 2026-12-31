@@ -328,6 +328,7 @@ mod tests {
         assert_eq!(figure.name(2), "Tuesday 29 December so far, 1 call, 1 failed");
         let details = figure.details(2);
         assert_eq!(details.title, "Tue 29 Dec 2026, so far");
+        assert!(details.is_title_strong);
         assert_eq!(details.lines, ["1 call, 1 failed"]);
         assert_eq!(details.note.as_deref(), Some("Click for this day alone"));
 
