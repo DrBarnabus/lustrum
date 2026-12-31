@@ -194,15 +194,33 @@ pub fn a_session_has_the_same_findings_however_they_are_asked_for() {
         fixtures::AGENT
     ));
     let uncached = fixtures::usage(200_000, 1_000, 0, 0, 0, 0);
-    let record = Subagent.reply_with(870, "msg_sub", &fixtures::text(), &uncached);
+    let mut records = vec![Subagent.reply_with(870, "msg_sub", &fixtures::text(), &uncached)];
+    let failing = [
+        ("Bash", fixtures::shell_input()),
+        (
+            "Agent",
+            r#"{"description":"made up","subagent_type":"Agent"}"#.to_owned(),
+        ),
+    ];
+    let failing = failing.iter().flat_map(|call| [call; 3]);
+    for (second, (tool, input)) in (880..).step_by(2).zip(failing) {
+        let id = format!("toolu_{second}");
+        let call = fixtures::tool_use(&id, tool, input);
+        records.push(Subagent.reply_with(second, &format!("msg_{second}"), &call, &usual()));
+        records.push(Subagent.failed_result(second + 1, "p1", &id, ""));
+    }
+    let records: Vec<_> = records
+        .iter()
+        .map(|record| session::here(record, fixtures::SESSION))
+        .collect();
     // Windows reports the change once the file is closed, which the end of this statement does.
     writeln!(
         fs::OpenOptions::new().append(true).open(agent).unwrap(),
         "{}",
-        session::here(&record, fixtures::SESSION)
+        records.join("\n")
     )
     .unwrap();
-    wait_for_findings(&installation, 6);
+    wait_for_findings(&installation, 8);
     let text = success_of(&run(&installation, &["session", fixtures::SESSION, "--json"]));
     let of_session: Value = serde_json::from_str(&text).unwrap();
     let expected = items(at(&of_session, "/session/findings"));
@@ -225,6 +243,17 @@ pub fn a_session_has_the_same_findings_however_they_are_asked_for() {
             .iter()
             .any(|finding| finding.pointer("/thread/subagent/type") == Some(&json!("general-purpose"))),
         "{expected:?}"
+    );
+    let repeated = expected.iter().filter(|finding| finding["rule"] == "repeated-failure");
+    let mut repeated: Vec<_> = repeated.map(|finding| finding["evidence"].clone()).collect();
+    repeated.sort_by_key(|evidence| evidence["tool"].to_string());
+    assert_eq!(
+        repeated,
+        [
+            json!({ "tool": "Agent", "descriptor": "Agent", "is_descriptor_known": true, "failures": 3 }),
+            json!({ "tool": "Bash", "descriptor": null, "is_descriptor_known": false, "failures": 3 }),
+        ],
+        "only the name of a shell stands for a command that isn't known"
     );
     assert_eq!(*at(&by_id, "/rules"), *at(&of_session, "/session/findings/rules"));
     let named = json!([{
