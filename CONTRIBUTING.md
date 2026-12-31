@@ -6,14 +6,23 @@ Report security problems [privately](SECURITY.md).
 
 ## Building
 
-You need what [installing from source](README.md#installing) needs, and for the checks:
+You need what [building from source](docs/installing.md#building-from-source) needs, and for the checks:
 
 - [just](https://github.com/casey/just), [cargo-nextest](https://nexte.st) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny)
 - on Windows, [Git for Windows](https://git-scm.com/download/win) in its default folder, because `just` uses its Bash
 
 If your fork lacks the tags, run `git fetch https://github.com/DrBarnabus/lustrum.git --tags`, because the version comes from them.
 
-[Developing](README.md#developing) says how to run a development copy beside an installed one.
+## A development copy
+
+`just dev` builds a development copy and runs its service until you press Ctrl+C. It keeps everything in `target/dev-home`, so it can run beside an installed copy. It collects from your own `~/.claude`, unless you say otherwise with a `config.toml` in that folder.
+
+To control it from another terminal, set `LUSTRUM_HOME` to that folder, and use `target/debug/lustrum`. A development build doesn't start without that variable. To see the app with the same data, set it as well and run `cargo run --package lustrum-app`.
+
+## Files that are made
+
+- **The icon files for Windows and macOS** come from the drawings of the logo in `crates/lustrum-app/icons/logo`. `just icons` makes them again after a change.
+- **The licences of everything that is linked into the programs** are written to `target/THIRD-PARTY-NOTICES` by `just notices`, and each release carries them. It needs [cargo-about](https://github.com/EmbarkStudios/cargo-about). What that can't find is collected in `tools/notices`. If an update of a dependency leaves a licence unclear, `just notices` or a test says so, and `tools/notices/notices.toml` is the file to change.
 
 ## Checks
 

@@ -70,7 +70,7 @@ Some model calls cost more:
 
 **Prices come from you, from Lustrum itself or from a public list.** `lustrum prices list` shows the present ones, when each starts and where it comes from:
 
-1. **Your own,** from [`config.toml`](../README.md#sources-and-prices), come before all others from the day they start. Such a price replaces all that Lustrum knows about the model: a long context then costs its normal rates, and fast mode or a limit to one region leaves a model call without a price.
+1. **Your own,** from [`config.toml`](configuration.md#your-own-prices), come before all others from the day they start. Such a price replaces all that Lustrum knows about the model: a long context then costs its normal rates, and fast mode or a limit to one region leaves a model call without a price.
 2. **Bundled** ones come with Lustrum. A person has checked each of them.
 3. **Downloaded** ones come from LiteLLM's public price list, which nobody has checked for Lustrum. They are used once you turn that on or run `lustrum prices update`, and stay in use if you turn it off. The list has no dates, so such a price starts on the day it was first downloaded. Model calls between the real change and that day keep the earlier price.
 

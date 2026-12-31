@@ -36,5 +36,5 @@ body:
         - Windows (paste into Explorer's address bar): `%USERPROFILE%\.local\share\lustrum\logs` and `%USERPROFILE%\.local\state\lustrum\logs`
         - macOS and Linux: `~/.local/share/lustrum/logs` and `~/.local/state/lustrum/logs`
 
-        If you have set `XDG_DATA_HOME` or `LUSTRUM_HOME`, the [folders](https://github.com/DrBarnabus/lustrum#folders) can be different.
+        If you have set `XDG_DATA_HOME` or `LUSTRUM_HOME`, the [folders](https://github.com/DrBarnabus/lustrum/blob/main/docs/configuration.md#folders) can be different.
       render: text
