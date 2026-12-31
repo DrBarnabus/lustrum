@@ -202,7 +202,7 @@ impl Status {
             },
             configuration: configuration_of(configuration, limit),
             sources: sources.into_iter().map(|source| source_of(source, limit)).collect(),
-            defects: defects.map(|defects| first_of(defects, limit, defect_of)),
+            defects: defects.map(|defects| List::first_of(defects, limit, defect_of)),
             prices: prices_of(prices, limit),
             update: update.map(update_of),
             storing_failure: storing_failure.map(|model::StoringFailure { since, reason }| StoringFailure {
@@ -211,12 +211,6 @@ impl Status {
             }),
         }
     }
-}
-
-fn first_of<T, U>(list: model::FirstOf<T>, limit: usize, convert: impl FnMut(T) -> U) -> List<U> {
-    let is_cut_by_limit = list.first.len() > limit;
-    let items = list.first.into_iter().take(limit).map(convert).collect();
-    List::with_limit(list.total, items, is_cut_by_limit)
 }
 
 fn configuration_of(configuration: model::ConfigurationStatus, limit: usize) -> Configuration {
@@ -253,7 +247,7 @@ fn configuration_of(configuration: model::ConfigurationStatus, limit: usize) -> 
                 message,
             },
         ),
-        warnings: first_of(
+        warnings: List::first_of(
             warnings,
             limit,
             |model::ConfigurationWarning { kind, place, message }| Warning {
@@ -298,11 +292,11 @@ fn source_of(source: model::SourceStatus, limit: usize) -> Source {
         up_to_date_since: up_to_date_since.and_then(time),
         reindexing_since: reindexing_since.and_then(time),
         remaining: remaining.map(|model::Remaining { files, bytes }| Remaining { files, bytes }),
-        unreadable: first_of(unreadable, limit, |model::Unreadable { path, error }| Unreadable {
+        unreadable: List::first_of(unreadable, limit, |model::Unreadable { path, error }| Unreadable {
             path,
             error: unreadable_error_of(error),
         }),
-        unrecognised_files: first_of(unrecognised_files, limit, |path| path),
+        unrecognised_files: List::first_of(unrecognised_files, limit, |path| path),
         malformed_lines: List::new(
             malformed_lines.len() as u64,
             malformed_lines
@@ -311,7 +305,7 @@ fn source_of(source: model::SourceStatus, limit: usize) -> Source {
                 .map(|model::MalformedLines { error, lines, files }| MalformedLines { error, lines, files })
                 .collect(),
         ),
-        unknown_types: first_of(unknown_types, limit, |model::UnknownType { of, name, times, files }| {
+        unknown_types: List::first_of(unknown_types, limit, |model::UnknownType { of, name, times, files }| {
             UnknownType { of, name, times, files }
         }),
     }
@@ -478,6 +472,6 @@ fn prices_of(prices: model::PricesStatus, limit: usize) -> Prices {
             kind: price_check_problem_of(kind),
             message,
         }),
-        skipped_models: first_of(skipped_models, limit, |model| model),
+        skipped_models: List::first_of(skipped_models, limit, |model| model),
     }
 }

@@ -130,8 +130,14 @@ impl<T> List<T> {
         Self::with_limit(total, items, is_cut_by_limit)
     }
 
-    /// One that the service may have cut before the limit did.
-    pub fn with_limit(total: u64, items: Vec<T>, is_cut_by_limit: bool) -> Self {
+    /// One that the service may have cut before `limit` does.
+    pub fn first_of<L>(list: FirstOf<L>, limit: usize, convert: impl FnMut(L) -> T) -> Self {
+        let is_cut_by_limit = list.first.len() > limit;
+        let items = list.first.into_iter().take(limit).map(convert).collect();
+        Self::with_limit(list.total, items, is_cut_by_limit)
+    }
+
+    fn with_limit(total: u64, items: Vec<T>, is_cut_by_limit: bool) -> Self {
         Self {
             total,
             is_complete: items.len() as u64 >= total,
