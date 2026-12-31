@@ -1,0 +1,40 @@
+name: Problem
+description: Something in Lustrum doesn't work, or shows a wrong number
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. For a security problem, [report it privately](https://github.com/DrBarnabus/lustrum/security/advisories/new) instead.
+
+        Never paste a transcript, or any text from one. Lustrum's own output and pictures of the app can show titles, paths, and names of projects and branches, so remove or cover what is private.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `lustrum --version` says.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Your operating system, its version and the processor, such as Windows 11 on x64. Say if WSL is involved.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The lines from around the time of the problem. Look through them first, and remove anything private, such as names, paths or titles.
+
+        Logs are in these folders. Look in both, where they exist. The date in a file's name is in UTC.
+
+        - Windows (paste into Explorer's address bar): `%USERPROFILE%\.local\share\lustrum\logs` and `%USERPROFILE%\.local\state\lustrum\logs`
+        - macOS and Linux: `~/.local/share/lustrum/logs` and `~/.local/state/lustrum/logs`
+
+        If you have set `XDG_DATA_HOME` or `LUSTRUM_HOME`, the [folders](https://github.com/DrBarnabus/lustrum#folders) can be different.
+      render: text
