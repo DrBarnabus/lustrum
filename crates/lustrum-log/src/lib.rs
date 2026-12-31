@@ -75,7 +75,7 @@ impl DailyLog {
     fn delete_old(&self, today: Date) -> io::Result<()> {
         let mut others = Vec::new();
         for file in self.folder.read_dir()? {
-            let day = file?.file_name().to_str().and_then(|name| self.day_of(name));
+            let day = file?.file_name().to_str().and_then(|file| day_of(file, &self.name));
             others.extend(day.filter(|day| *day != today));
         }
         others.sort_unstable();
@@ -93,11 +93,12 @@ impl DailyLog {
     fn path(&self, day: Date) -> PathBuf {
         self.folder.join(format!("{}.{day}.log", self.name))
     }
+}
 
-    fn day_of(&self, file: &str) -> Option<Date> {
-        let day = file.strip_prefix(&self.name)?.strip_prefix('.')?;
-        day.strip_suffix(".log")?.parse().ok()
-    }
+/// The day of this file if it belongs to the [`DailyLog`] of that name.
+pub fn day_of(file: &str, name: &str) -> Option<Date> {
+    let day = file.strip_prefix(name)?.strip_prefix('.')?;
+    day.strip_suffix(".log")?.parse().ok()
 }
 
 /// A folder that already exists keeps its permissions.

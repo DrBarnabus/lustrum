@@ -13,6 +13,7 @@ futures-lite = { workspace = true, features = ["std"] }
 gpui-kit = { workspace = true, features = ["assets", "component", "gpui-pre", "x11"] }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 lustrum-format.workspace = true
+lustrum-log.workspace = true
 lustrum-model.workspace = true
 lustrum-protocol = { workspace = true, features = ["connection"] }
 lustrum-terminal.workspace = true

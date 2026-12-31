@@ -4791,6 +4791,7 @@ dependencies = [
  "jiff 1.1.1",
  "lustrum-daemon",
  "lustrum-format",
+ "lustrum-log",
  "lustrum-model",
  "lustrum-programs",
  "lustrum-properties",
