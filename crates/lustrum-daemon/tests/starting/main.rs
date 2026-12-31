@@ -457,7 +457,7 @@ fn a_service_that_cannot_start_is_reported_with_its_log() {
 }
 
 fn a_missing_program_is_reported() {
-    let installation = Installation::new();
+    let installation = Installation::new().with_own_programs();
     fs::remove_file(installation.program(installation::SERVICE)).unwrap();
 
     let error = failure_of(installation.client("connect"));
@@ -478,7 +478,7 @@ fn a_client_that_is_kept_from_the_service_is_told_so() {
 }
 
 fn a_client_waits_for_an_upgrade() {
-    let installation = Installation::new();
+    let installation = Installation::new().with_own_programs();
     let marker = installation.program("lustrumd.upgrading");
     fs::write(&marker, "").unwrap();
 
@@ -501,6 +501,7 @@ fn a_client_waits_for_the_upgrade_of_an_older_service() {
         (Installation::new(), false, own),
         (Installation::of_fake("0.0.9 8"), true, "0.0.9"),
     ] {
+        let installation = installation.with_own_programs();
         let older = installation.run_fake("0.0.9 8");
         let marker = installation.program("lustrumd.upgrading");
         fs::write(&marker, "").unwrap();
@@ -523,7 +524,7 @@ fn a_client_waits_for_the_upgrade_of_an_older_service() {
 }
 
 fn a_service_that_is_not_older_is_used_during_an_upgrade() {
-    let installation = Installation::new();
+    let installation = Installation::new().with_own_programs();
     success_of(installation.client("connect"));
     let service = installation.only_service();
     fs::write(installation.program("lustrumd.upgrading"), "").unwrap();
@@ -534,7 +535,7 @@ fn a_service_that_is_not_older_is_used_during_an_upgrade() {
 }
 
 fn a_marker_that_was_left_behind_is_ignored() {
-    let installation = Installation::new();
+    let installation = Installation::new().with_own_programs();
     let marker = fs::File::create(installation.program("lustrumd.upgrading")).unwrap();
     marker.set_modified(SystemTime::now() - Duration::from_mins(6)).unwrap();
 

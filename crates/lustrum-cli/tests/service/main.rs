@@ -12,6 +12,8 @@ mod findings;
 #[path = "../../../lustrum-collect/src/claude_code/tests/fixtures.rs"]
 mod fixtures;
 mod installation;
+#[path = "../../../lustrum-daemon/tests/support/placing.rs"]
+mod placing;
 mod prices;
 mod registration;
 mod report;
@@ -204,7 +206,7 @@ fn the_service_is_started_stopped_and_restarted() {
 }
 
 fn a_service_that_cannot_be_started_is_told_from_other_failures() {
-    let installation = Installation::new();
+    let installation = Installation::new().with_own_programs();
     fs::remove_file(installation.program(installation::SERVICE)).unwrap();
 
     for command in ["start", "restart", "enable", "disable"] {

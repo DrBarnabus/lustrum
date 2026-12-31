@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 mod claude;
+pub mod placing;
 
 use std::{
     ffi::OsStr,

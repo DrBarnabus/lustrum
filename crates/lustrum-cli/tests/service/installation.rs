@@ -1,5 +1,5 @@
 use std::{
-    env::{self, consts::EXE_EXTENSION},
+    env,
     fs::{self, File},
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
@@ -18,10 +18,11 @@ use lustrum_daemon::{
 use lustrum_protocol::{ALREADY_RUNNING, ClientError, connection::ConnectError, stop_service};
 use tempfile::TempDir;
 
-use crate::{fake, registration};
+use crate::{fake, placing::Programs, registration};
 
 pub const CLIENT: &str = "lustrum";
 pub const SERVICE: &str = "lustrumd";
+const BUILT_CLIENT: &str = env!("CARGO_BIN_EXE_lustrum");
 
 /// The folder that the `lustrumd` of these tests registers itself in, instead of the real place.
 const REGISTRY: &str = "TEST_REGISTRY";
@@ -30,7 +31,7 @@ const STARTS: &str = "TEST_STARTS";
 /// The real `lustrum`, beside a `lustrumd` that can't find the real login start.
 pub struct Installation {
     home: TempDir,
-    programs: TempDir,
+    programs: Programs,
     registry: TempDir,
     versions: String,
     pub proxy: DeadEnd,
@@ -141,22 +142,22 @@ impl Installation {
     }
 
     pub fn of_version(versions: &str) -> Self {
-        // Files can only be linked to within one drive.
-        let programs = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let installation = Self {
+        Self {
             home: tempfile::tempdir().unwrap(),
             registry: registration::folder(),
-            programs,
+            programs: Programs::shared(Path::new(BUILT_CLIENT), CLIENT, &env::current_exe().unwrap()),
             versions: versions.to_owned(),
             proxy: DeadEnd::new(),
-        };
-        fs::hard_link(env!("CARGO_BIN_EXE_lustrum"), installation.program(CLIENT)).unwrap();
-        fs::hard_link(env::current_exe().unwrap(), installation.program(SERVICE)).unwrap();
-        installation
+        }
+    }
+
+    pub fn with_own_programs(mut self) -> Self {
+        self.programs = Programs::own(Path::new(BUILT_CLIENT), CLIENT, &env::current_exe().unwrap());
+        self
     }
 
     pub fn program(&self, name: &str) -> PathBuf {
-        self.programs.path().join(name).with_extension(EXE_EXTENSION)
+        self.programs.program(name)
     }
 
     pub fn folder(&self, name: &str) -> PathBuf {

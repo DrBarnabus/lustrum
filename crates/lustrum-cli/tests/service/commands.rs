@@ -225,7 +225,7 @@ pub fn arguments_that_make_no_sense_are_refused() {
 }
 
 pub fn a_service_that_cannot_be_reached_may_be_kept_out_by_a_sandbox() {
-    let installation = Installation::new();
+    let installation = Installation::new().with_own_programs();
     let program = installation.program(SERVICE);
     // It is a link to this test, so it must not be written to.
     fs::remove_file(&program).unwrap();

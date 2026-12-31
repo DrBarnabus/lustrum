@@ -16,11 +16,10 @@ use std::{
 
 use lustrum_protocol::connection::Stream;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
-use tempfile::TempDir;
 
 use crate::{
     fake::VERSIONS,
-    support::{Home, WORKER_PROGRAM, eventually, isolated, kill, with_process},
+    support::{Home, WORKER_PROGRAM, eventually, isolated, kill, placing::Programs, with_process},
 };
 
 pub const CLIENT: &str = "client";
@@ -32,7 +31,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// A folder with a client and a `lustrumd`, and a home for them. Whatever still runs for that home is ended with it.
 pub struct Installation {
     pub home: Home,
-    programs: TempDir,
+    service: PathBuf,
+    programs: Programs,
     fake_versions: Option<&'static str>,
     shared_home: Option<PathBuf>,
 }
@@ -47,16 +47,18 @@ impl Installation {
     }
 
     fn with(service: PathBuf, fake_versions: Option<&'static str>) -> Self {
-        let installation = Self {
+        Self {
             home: Home::new(),
-            // Files can only be linked to within one drive.
-            programs: tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap(),
+            programs: Programs::shared(&env::current_exe().unwrap(), CLIENT, &service),
+            service,
             fake_versions,
             shared_home: None,
-        };
-        fs::hard_link(env::current_exe().unwrap(), installation.program(CLIENT)).unwrap();
-        fs::hard_link(service, installation.program(SERVICE)).unwrap();
-        installation
+        }
+    }
+
+    pub fn with_own_programs(mut self) -> Self {
+        self.programs = Programs::own(&env::current_exe().unwrap(), CLIENT, &self.service);
+        self
     }
 
     pub fn with_home_of(mut self, other: &Self) -> Self {

@@ -11,16 +11,17 @@ use std::{
 };
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-use tempfile::TempDir;
 
 use crate::{
     lustrumd::PATIENCE,
     platform::{Process, is_dead},
-    support::{Home, WORKER_PROGRAM, eventually, isolated},
+    support::{Home, WORKER_PROGRAM, eventually, isolated, placing},
 };
 
+const CLIENT: &str = "client";
+
 pub struct Programs {
-    folder: TempDir,
+    folder: placing::Programs,
     system: System,
 }
 
@@ -35,22 +36,15 @@ impl Drop for Upgrade {
 
 impl Programs {
     pub fn new() -> Self {
-        let programs = Self {
-            // Files can only be linked to within one drive.
-            folder: tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap(),
+        let client = env::current_exe().unwrap();
+        Self {
+            folder: placing::Programs::own(&client, CLIENT, Path::new(WORKER_PROGRAM)),
             system: System::new().unwrap(),
-        };
-        fs::hard_link(env::current_exe().unwrap(), programs.client()).unwrap();
-        fs::hard_link(WORKER_PROGRAM, programs.lustrumd()).unwrap();
-        programs
+        }
     }
 
     fn client(&self) -> PathBuf {
-        self.folder.path().join("client").with_extension(EXE_EXTENSION)
-    }
-
-    fn lustrumd(&self) -> PathBuf {
-        self.folder.path().join("lustrumd").with_extension(EXE_EXTENSION)
+        self.folder.program(CLIENT)
     }
 
     pub fn client_of(&self, home: &Home) -> Command {
