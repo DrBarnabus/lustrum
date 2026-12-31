@@ -54,7 +54,11 @@ fn a_dot_is_at_its_time_and_size() {
     let [
         Shape::Box { colour, corners, .. },
         Shape::Ring {
-            colour: edge, inside, ..
+            colour: edge,
+            inside,
+            x,
+            radius,
+            ..
         },
     ] = shapes
     else {
@@ -62,6 +66,7 @@ fn a_dot_is_at_its_time_and_size() {
     };
     assert_eq!((*colour, *edge, *inside), (LIGHT.slate, LIGHT.slate, Some(LIGHT.page)));
     assert_eq!(corners.top_left, 4.0);
+    assert_eq!(*radius, (x.end - x.start) / 2.0);
 }
 
 #[test]
@@ -81,6 +86,7 @@ fn a_dot_says_what_it_is_and_leads_to_it() {
     );
     let details = figure.details(0);
     assert_eq!(details.title, "304K to 27K, automatic");
+    assert!(details.is_title_strong);
     assert_eq!(details.lines, ["Import buoy readings"]);
     assert_eq!(
         details.note.as_deref(),
@@ -141,15 +147,17 @@ fn without_compactions_only_the_axis_is_there() {
 
 #[test]
 fn the_pointer_means_the_nearest_dot_and_nothing_far_from_all() {
-    let near = compaction("a", TODAY, 200_000);
-    let other = compaction("b", TODAY + 2 * HOUR, 200_000);
-    let picture = chart(1, vec![near, other]).picture(&canvas_of_efficiency(340.0, 1.0));
+    let near = compaction("a", TODAY, 100_000);
+    let other = compaction("b", TODAY + 2 * HOUR, 100_000);
+    let far_above = compaction("c", TODAY + 20 * HOUR, 200_000);
+    let picture = chart(1, vec![near, other, far_above]).picture(&canvas_of_efficiency(340.0, 1.0));
     let [(x, y), (other_x, _)] = [0, 1].map(|dot: usize| middle(&picture.places[dot].area));
     assert_eq!(other_x - x, 25.0);
     assert_eq!(picture.at(x + 11.0, y), Some(0));
     assert_eq!(picture.at(other_x - 11.0, y + 5.0), Some(1));
     assert_eq!(picture.at(x - 13.0, y), None);
-    assert_eq!(picture.at(x, y + 13.0), None);
+    assert_eq!(picture.at(other_x + 13.0, y), None);
+    assert_eq!((picture.at(x, y - 13.0), picture.at(x, y + 13.0)), (None, None));
 }
 
 #[test]

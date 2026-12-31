@@ -269,6 +269,58 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_is_round_at_its_top_alone_and_found_where_it_is_drawn() {
+        let picture = calls(&[(300, 100), (200, 0), (100, 100)]).picture(&canvas_of_tools(340.0, 1.0));
+        let radii = picture.shapes.iter().filter_map(|shape| match shape {
+            Shape::Box { colour, corners, .. } if [LIGHT.failure_mark, LIGHT.slate].contains(colour) => {
+                Some((corners.top_left, corners.top_right, corners.bottom_left))
+            }
+            _ => None,
+        });
+        let round = (RADIUS, RADIUS, 0.0);
+        assert_eq!(radii.collect::<Vec<_>>(), [(0.0, 0.0, 0.0), round, round, round]);
+
+        let places: Vec<_> = picture.places.iter().map(|place| place.area.y.clone()).collect();
+        let (failed, others) = (parts(&picture, LIGHT.failure_mark), parts(&picture, LIGHT.slate));
+        assert_eq!(
+            places,
+            [
+                others[0].1..failed[0].2,
+                others[1].1..others[1].2,
+                failed[1].1..failed[1].2
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failure_can_be_seen_in_a_very_low_bar_too() {
+        let picture = calls(&[(100_000, 0), (2, 1)]).picture(&canvas_of_tools(340.0, 2.0));
+        let heights = [LIGHT.failure_mark, LIGHT.slate].map(|colour| {
+            let parts = parts(&picture, colour);
+            parts.last().map(|(_, top, foot)| foot - top)
+        });
+        assert_eq!(heights, [Some(LOWEST_PART); 2]);
+    }
+
+    #[test]
+    fn the_arrows_go_from_day_to_day_and_a_day_stays_the_same_when_others_come_and_go() {
+        let (before, after) = (calls(&[(5, 0); 30]), calls(&[(7, 1); 7]));
+        let going = [Direction::Before, Direction::After, Direction::First, Direction::Last];
+        assert_eq!(
+            going.map(|direction| after.next(3, direction)),
+            [Some(2), Some(4), Some(0), Some(6)]
+        );
+        assert_eq!(
+            (after.next(0, Direction::Before), after.next(6, Direction::After)),
+            (None, None)
+        );
+
+        assert_eq!((after.same(&before, 25), after.same(&before, 5)), (Some(2), None));
+        assert_eq!(after.id(2), before.id(25));
+        assert_ne!(after.id(2), after.id(3));
+    }
+
+    #[test]
     fn a_day_says_its_calls_and_leads_to_itself() {
         let figure = calls(&[(1200, 0), (0, 0), (1, 1)]);
         assert_eq!(figure.name(0), "Sunday 27 December, 1,200 calls");

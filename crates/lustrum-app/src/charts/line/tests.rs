@@ -275,6 +275,14 @@ fn equal_values_have_no_highest() {
 }
 
 #[test]
+fn a_single_value_that_is_as_good_as_can_be_is_not_named() {
+    for figure in [hit_rate(&[Some(1000)]), failures(&[Some(0)])] {
+        assert_eq!(figure.date_of_named(), None);
+        assert!(figure.summary().contains("It is always "), "{}", figure.summary());
+    }
+}
+
+#[test]
 fn the_first_of_several_equal_ones_is_named() {
     let figure = failures(&[Some(10), Some(36), Some(36), Some(0)]);
     assert_eq!(figure.date_of_named().unwrap(), "highest on 27 Dec");
@@ -321,6 +329,75 @@ fn the_named_value_has_room_for_its_name_at_every_scale_of_the_screen() {
             }
         }
     }
+}
+
+#[test]
+fn a_chart_gives_way_to_the_name_of_a_value_only_as_far_as_that_needs() {
+    let other = |per_mille: u64| Some(if per_mille == 1000 { 999 } else { 1000 });
+    for height in [150.0, 132.0] {
+        let canvas = Canvas {
+            height,
+            ..canvas(357.0, 1.0)
+        };
+        let mut have_given_way = [0; 3];
+        for amount in 1..=1000 {
+            let figures = [
+                hit_rate(&[Some(amount), other(amount)]),
+                failures(&[Some(amount), Some(0)]),
+                times(&[Some(amount * 100), Some(0)]),
+            ];
+            for (figure, have_given_way) in figures.iter().zip(&mut have_given_way) {
+                let Some(name) = figure.named.and_then(|bar| figure.value(bar)) else {
+                    panic!("one value is higher than the other");
+                };
+                let (_, (_, top)) = named_point(&figure.picture(&canvas), &name.written).unwrap();
+                let room_left = match figure.subject.names {
+                    Names::Highest => top + ABOVE_LETTERS,
+                    Names::Lowest => height - trend::DATES_ABOVE_END - (top + LINE_HEIGHT - ABOVE_LETTERS),
+                };
+                let margins = figure.subject.margins;
+                let most = margins.top..margins.foot(&canvas);
+                let heights = figure.heights(&canvas);
+                if heights == most {
+                    assert!(room_left >= -0.01, "{amount} of {}", figure.title());
+                } else {
+                    *have_given_way += 1;
+                    assert!(
+                        (-0.01..=2.0).contains(&room_left),
+                        "{room_left} for {amount} of {}",
+                        figure.title()
+                    );
+                    assert!(
+                        heights.start >= most.start && heights.end <= most.end,
+                        "{heights:?} for {amount} of {}",
+                        figure.title()
+                    );
+                }
+            }
+        }
+        assert!(
+            have_given_way.iter().all(|times| (1..1000).contains(times)),
+            "{have_given_way:?}"
+        );
+    }
+}
+
+#[test]
+fn the_named_point_is_round_with_an_edge_in_the_colour_of_the_page() {
+    let picture = failures(&[Some(10), Some(36)]).picture(&canvas_of_efficiency(357.0, 1.0));
+    let ring = picture.shapes.iter().find_map(|shape| match shape {
+        Shape::Ring {
+            x,
+            radius,
+            colour,
+            inside,
+            ..
+        } => Some((x.end - x.start, *radius, *colour, *inside)),
+        _ => None,
+    });
+    let (width, radius, edge, inside) = ring.unwrap();
+    assert_eq!(radius, width / 2.0);
+    assert_eq!((edge, inside), (LIGHT.page, Some(LIGHT.slate)));
 }
 
 #[test]
@@ -435,6 +512,8 @@ fn the_focus_goes_to_the_nearest_bucket_when_its_own_goes() {
     assert_eq!(after.same(&before, 25), Some(2));
     assert_eq!(after.stop_after(&before, 25), Some(2));
     assert_eq!(after.same(&before, 5), None);
+    assert_eq!(after.id(2), before.id(25));
+    assert_ne!(after.id(2), after.id(3));
     assert_eq!(after.stop_after(&before, 5), Some(0));
     assert_eq!(failures(&[]).stop_after(&before, 5), None);
 }
