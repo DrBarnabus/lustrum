@@ -88,7 +88,7 @@ pub fn surroundings(clock: Clock, notes: Notes) -> Surroundings {
         }),
         clock: Arc::new(move || clock.now()),
         instant: Arc::new(move || of_instant.now().timestamp()),
-        state_folder: own.state_folder,
+        ..own
     }
 }
 

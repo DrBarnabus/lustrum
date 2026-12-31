@@ -93,6 +93,7 @@ pub fn surroundings(arguments: &[String], session: Option<SessionDetail>) -> Sur
         })
     };
     Surroundings {
+        version: "0.2.0",
         connector,
         clock: Arc::new(|| {
             Timestamp::from_millisecond(NOW)

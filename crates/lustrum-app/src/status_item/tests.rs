@@ -8,7 +8,7 @@ use lustrum_protocol::{ClientError, Hello, PROTOCOL_VERSION};
 
 use super::*;
 use crate::{
-    data::stand_in::{StandIn, healthy},
+    data::stand_in::{StandIn, VERSION, healthy},
     test_app::App,
 };
 
@@ -295,10 +295,9 @@ async fn the_keyboard_opens_the_pop_up_and_gets_back(cx: &mut TestAppContext) {
 async fn every_pop_up_ends_with_the_version_and_a_way_to_report_a_problem(cx: &mut TestAppContext) {
     let mut app = open_with(unwell(), cx).await;
     app.click("Status: 2 problems, wsl is out of reach");
-    let version = concat!("Lustrum ", env!("CARGO_PKG_VERSION"));
     let ends = |app: &mut App| {
         let versions = app.names_of(Role::Label, |label| label.path().contains(&"version".into()));
-        assert_eq!(versions, [version]);
+        assert_eq!(versions, [format!("Lustrum {VERSION}")]);
         app.cx.update(|window, _| {
             let mut entries = window.find_all_by_role(Role::Group);
             entries.retain(|entry| entry.label() != Some("Status") && entry.path().contains(&"pop-up-content".into()));
@@ -317,7 +316,7 @@ async fn every_pop_up_ends_with_the_version_and_a_way_to_report_a_problem(cx: &m
     let address = app.cx.opened_url().unwrap();
     assert_eq!(
         address,
-        problem_report::address(env!("CARGO_PKG_VERSION"), &problem_report::this_system())
+        problem_report::address(VERSION, &problem_report::this_system())
     );
 
     app.service.go_away();

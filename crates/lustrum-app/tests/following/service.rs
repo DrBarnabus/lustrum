@@ -182,6 +182,7 @@ impl Service {
         let link = Arc::clone(&self.link);
         let zone = TimeZone::get(ZONE).unwrap();
         Surroundings {
+            version: "0.2.0",
             connector: Arc::new(move || {
                 let link: Arc<dyn Link> = link.clone();
                 Box::pin(std::future::ready(Ok(link)))

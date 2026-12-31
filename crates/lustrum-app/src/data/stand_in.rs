@@ -24,6 +24,8 @@ pub use healthy::healthy;
 /// 2026-12-29, 12:00 in London.
 pub const NOON: &str = "2026-12-29T12:00:00+00:00[Europe/London]";
 
+pub const VERSION: &str = "0.2.0";
+
 /// A service that runs, has nothing to report, and leaves every question but that for its status to the test.
 #[derive(Clone, Default)]
 pub struct StandIn(Arc<Mutex<State>>);
@@ -85,9 +87,10 @@ pub fn as_of(changed_at: i64) -> Freshness {
 }
 
 impl StandIn {
-    /// What the app gets instead of a service, at [`NOON`] and without a folder of its own.
+    /// What the app, which is then of [`VERSION`], gets instead of a service, at [`NOON`] and without a folder of its own.
     pub fn surroundings(&self) -> Surroundings {
         Surroundings {
+            version: VERSION,
             connector: self.connector(),
             clock: Arc::new(|| NOON.parse().unwrap()),
             instant: Arc::new(|| NOON.parse().unwrap()),

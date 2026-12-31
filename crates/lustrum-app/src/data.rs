@@ -42,6 +42,8 @@ pub use trouble::Trouble;
 /// What the data comes from, all of which tests and pictures replace.
 #[derive(Clone)]
 pub struct Surroundings {
+    /// Of this program.
+    pub version: &'static str,
     pub connector: Connector,
     pub clock: Clock,
     /// Only the present moment, which unlike `clock` is for the UI thread too.
@@ -54,6 +56,7 @@ impl Surroundings {
     /// set, so that it can't touch an installed copy.
     pub fn own() -> Self {
         Self {
+            version: env!("CARGO_PKG_VERSION"),
             connector: own_service(),
             clock: Arc::new(ZonedDateTime::now),
             instant: Arc::new(jiff::Timestamp::now),
@@ -72,6 +75,8 @@ pub type Instants = Arc<dyn Fn() -> jiff::Timestamp + Send + Sync>;
 /// What every page shares. A clone is the same data.
 #[derive(Clone)]
 pub struct Data {
+    /// Of this program.
+    pub version: &'static str,
     pub navigation: Entity<Navigation>,
     pub shown: Entity<Shown>,
     pub connection: Entity<Connection>,
@@ -109,6 +114,7 @@ impl Data {
         })
         .detach();
         Self {
+            version: surroundings.version,
             navigation,
             shown,
             connection,

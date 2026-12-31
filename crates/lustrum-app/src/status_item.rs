@@ -22,7 +22,6 @@ use crate::{
 };
 
 const MOST_NAMED: usize = 3;
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct StatusItem {
     data: Data,
@@ -242,18 +241,18 @@ fn pop_up(data: &Data, cx: &App) -> impl IntoElement + use<> {
                 })
         }
     };
-    content.child(hairline(cx).mb(px(6.))).child(about(cx))
+    content.child(hairline(cx).mb(px(6.))).child(about(data.version, cx))
 }
 
 fn hairline(cx: &App) -> Div {
     div().flex_none().h(px(1.)).mt(px(7.)).bg(cx.colours().hairline)
 }
 
-fn about(cx: &App) -> impl IntoElement + use<> {
-    let version = format!("Lustrum {VERSION}");
-    let report = Button::new("report-problem", "Report a problem", |_, _, cx| {
-        cx.open_url(&problem_report::address(VERSION, &problem_report::this_system()));
+fn about(version: &'static str, cx: &App) -> impl IntoElement + use<> {
+    let report = Button::new("report-problem", "Report a problem", move |_, _, cx| {
+        cx.open_url(&problem_report::address(version, &problem_report::this_system()));
     });
+    let version = format!("Lustrum {version}");
     div()
         .flex()
         .flex_none()

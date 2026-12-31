@@ -90,6 +90,7 @@ impl Analytics {
         let noon = noon.with_time_zone(TimeZone::get(zone).unwrap());
         let instant = noon.timestamp();
         Surroundings {
+            version: "0.2.0",
             connector: Arc::new(move || {
                 let link: Arc<dyn Link> = Arc::new(analytics.clone());
                 Box::pin(future::ready(Ok(link)))
