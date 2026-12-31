@@ -588,9 +588,12 @@ install_skill() {
             "To try again, run: \"$lustrum\" skill install --source=$(quoted "$1")"
 }
 
+# Standard input doesn't count, because this script itself can come from there.
+can_ask() { [[ -t 1 && -t 2 ]] && { true </dev/tty; } 2>/dev/null; }
+
 asks_for() {
     local answer=''
-    read -r -p "$1 [y/N] " answer || return 1
+    read -r -p "$1 [y/N] " answer </dev/tty || return 1
     [[ $answer == [yY]* ]]
 }
 
@@ -614,7 +617,7 @@ set_up_skill() {
     local command="\"$lustrum\" skill install" sources source name state path folder
     local how="To install the agent skill, which tells agents when to use Lustrum, run: $command"
     local has_skill=false is_declined=false is_unreachable=false
-    if ! $is_upgrade && ! [[ -t 0 && -t 1 && -t 2 ]]; then
+    if ! $is_upgrade && ! can_ask; then
         say "$how"
         return
     fi

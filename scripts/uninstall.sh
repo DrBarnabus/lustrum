@@ -378,10 +378,13 @@ remove_if_empty() {
     fi
 }
 
+# Standard input doesn't count, because this script itself can come from there.
+can_ask() { [[ -t 1 && -t 2 ]] && { true </dev/tty; } 2>/dev/null; }
+
 asks_for() {
     local answer=''
-    [[ -t 0 && -t 1 && -t 2 ]] || return 1
-    read -r -p "$1 [y/N] " answer || return 1
+    can_ask || return 1
+    read -r -p "$1 [y/N] " answer </dev/tty || return 1
     [[ $answer == [yY]* ]]
 }
 
