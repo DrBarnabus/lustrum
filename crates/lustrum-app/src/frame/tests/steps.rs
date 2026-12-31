@@ -257,6 +257,15 @@ async fn a_session_is_named_by_its_title_on_one_line(cx: &mut TestAppContext) {
 
     assert_eq!(app.shown_page(), "Overview");
     assert_eq!(app.ways(), ["Back", "Forward to Prune the pear trees"]);
+
+    app.press(FORWARD);
+    app.navigation().update(&mut app.cx, |navigation, cx| {
+        navigation.open_session(another_session(), cx);
+    });
+    app.draw();
+    assert_eq!(app.ways()[0], "Back to Prune the pear trees");
+    app.press_with_main_modifier("3");
+    assert_eq!(app.ways()[0], "Back to a session", "not by the title of the one before");
 }
 
 #[gpui_kit::test]

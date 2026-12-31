@@ -159,6 +159,16 @@ async fn the_focus_returns_to_what_opened_the_session(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn another_page_than_the_one_before_the_session_gets_the_focus_itself(cx: &mut TestAppContext) {
+    let mut app = App::open(cx).await;
+    app.tab_to("Go to anything");
+    app.open_session();
+    app.press_with_main_modifier("3");
+    assert_eq!(app.shown_page(), "Sessions");
+    assert_eq!(app.focused().as_deref(), Some("Sessions"));
+}
+
+#[gpui_kit::test]
 async fn the_focus_returns_to_the_row_or_link_that_opened_the_session(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     let navigation = app.navigation();
