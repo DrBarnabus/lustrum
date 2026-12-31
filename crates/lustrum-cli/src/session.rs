@@ -14,8 +14,9 @@ use crate::{
     output::{self, Block, Column, Format, More, Table, Tone},
     project::Project,
     spent,
+    tool_calls::{Call, size, time},
 };
-use json::{Call, Session, Thread};
+use json::{Session, Thread};
 
 pub const EMPTY_ID: &str = "the session ID is empty";
 /// A longer title is cut in text output.
@@ -194,11 +195,9 @@ fn call_blocks(session: &Session, zone: &TimeZone, blocks: &mut Vec<Block>) {
         let is_time = amount == "time";
         let row_of = |call: &Call| {
             let shown = if is_time {
-                let mark = if call.may_include_waiting { "*" } else { "" };
-                call.elapsed_ms
-                    .map_or_else(|| "-".to_owned(), |time| format!("{}{mark}", format::duration(time)))
+                time(call.elapsed_ms, call.may_include_waiting)
             } else {
-                call.result_bytes.map_or_else(|| "-".to_owned(), format::size)
+                size(call.result_bytes)
             };
             [
                 shown,

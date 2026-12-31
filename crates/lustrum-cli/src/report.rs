@@ -15,8 +15,9 @@ use crate::{
     project::Project as ShownProject,
     selection,
     spent::unpriced_warning,
+    tool_calls::{ToolTotals, size, time},
 };
-use json::{Group, Numbers, Report, ToolTotals, Usage};
+use json::{Group, Numbers, Report, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum By {
@@ -256,11 +257,7 @@ fn tool_blocks(totals: &ToolTotals, rows: &List<json::ToolRow>, blocks: &mut Vec
     columns.extend(["p50", "p95", "exact calls", "exact p50", "exact p95"].map(Column::number));
     columns.extend(["time", "results", "largest"].map(Column::number));
     let row_of = |tone, name: &str, totals: &ToolTotals| {
-        let mark = if totals.may_include_waiting { "*" } else { "" };
-        let time =
-            |time: Option<u64>| time.map_or_else(|| "-".to_owned(), |time| format!("{}{mark}", format::duration(time)));
-        let exact = |time: Option<u64>| time.map_or_else(|| "-".to_owned(), format::duration);
-        let size = |bytes: Option<u64>| bytes.map_or_else(|| "-".to_owned(), format::size);
+        let may_wait = totals.may_include_waiting;
         let mut cells = vec![
             name.to_owned(),
             format::exact_count(totals.calls),
@@ -272,14 +269,14 @@ fn tool_blocks(totals: &ToolTotals, rows: &List<json::ToolRow>, blocks: &mut Vec
             cells.push(format::exact_count(totals.unfinished));
         }
         cells.extend([
-            time(totals.p50_ms),
-            time(totals.p95_ms),
+            time(totals.p50_ms, may_wait),
+            time(totals.p95_ms, may_wait),
             totals
                 .exactly_timed_calls
                 .map_or_else(|| "-".to_owned(), format::exact_count),
-            exact(totals.exact_p50_ms),
-            exact(totals.exact_p95_ms),
-            time(totals.total_ms),
+            time(totals.exact_p50_ms, false),
+            time(totals.exact_p95_ms, false),
+            time(totals.total_ms, may_wait),
             size(totals.result_bytes),
             size(totals.largest_result_bytes),
         ]);

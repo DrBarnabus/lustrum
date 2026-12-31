@@ -8,7 +8,14 @@ use std::collections::{HashMap, HashSet};
 use lustrum_model as model;
 use serde::Serialize;
 
-use crate::{filters::Chosen, output::List, project::Project, selection::Selection, spent::Spent};
+use crate::{
+    filters::Chosen,
+    output::List,
+    project::Project,
+    selection::Selection,
+    spent::Spent,
+    tool_calls::{ToolTotals, kind_name},
+};
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -97,30 +104,6 @@ pub struct ToolRow {
     pub totals: ToolTotals,
 }
 
-/// The times and sizes are of the calls that ran and finished.
-#[derive(Debug, Serialize)]
-pub struct ToolTotals {
-    pub calls: u64,
-    pub succeeded: u64,
-    pub failed: u64,
-    pub denied: u64,
-    pub unfinished: u64,
-    /// From 0 to 1, or `None` if no call ran and finished.
-    pub failure_rate: Option<f64>,
-    pub total_ms: Option<u64>,
-    pub p50_ms: Option<u64>,
-    pub p95_ms: Option<u64>,
-    /// How many of the timed calls have an exact start.
-    pub exactly_timed_calls: Option<u64>,
-    /// Of the calls with an exact start alone, as is `exact_p95_ms`.
-    pub exact_p50_ms: Option<u64>,
-    pub exact_p95_ms: Option<u64>,
-    /// Whether some time may include waiting for permission or for earlier calls.
-    pub may_include_waiting: bool,
-    pub result_bytes: Option<u64>,
-    pub largest_result_bytes: Option<u64>,
-}
-
 impl Report {
     pub fn new(
         by: String,
@@ -167,7 +150,7 @@ impl Report {
             }
             model::Report::Tools(model::ToolReport { period, total, rows }) => {
                 let numbers = Numbers::Tools {
-                    totals: tool_totals_of(total),
+                    totals: ToolTotals::of(total),
                     rows: List::new(
                         rows.len() as u64,
                         rows.into_iter().take(limit).map(tool_row_of).collect(),
@@ -256,50 +239,8 @@ fn tool_row_of(row: model::ToolRow) -> ToolRow {
     } = row;
     ToolRow {
         tool: name,
-        kind: tool_kind_of(kind),
+        kind: kind_name(kind),
         mcp_server,
-        totals: tool_totals_of(totals),
-    }
-}
-
-fn tool_kind_of(kind: model::ToolKind) -> &'static str {
-    match kind {
-        model::ToolKind::Shell => "shell",
-        model::ToolKind::FileRead => "file_read",
-        model::ToolKind::FileEdit => "file_edit",
-        model::ToolKind::Search => "search",
-        model::ToolKind::Web => "web",
-        model::ToolKind::Mcp => "mcp",
-        model::ToolKind::Question => "question",
-        model::ToolKind::Subagent => "subagent",
-        model::ToolKind::Other => "other",
-    }
-}
-
-fn tool_totals_of(totals: model::ToolTotals) -> ToolTotals {
-    let model::ToolTotals {
-        calls,
-        succeeded,
-        failed,
-        denied,
-        time,
-        results,
-    } = totals;
-    ToolTotals {
-        calls,
-        succeeded,
-        failed,
-        denied,
-        unfinished: totals.unfinished(),
-        failure_rate: totals.failure_rate(),
-        total_ms: time.map(|time| time.total_ms),
-        p50_ms: time.map(|time| time.p50_ms),
-        p95_ms: time.map(|time| time.p95_ms),
-        exactly_timed_calls: time.map(|time| time.exactly_timed_calls),
-        exact_p50_ms: time.and_then(|time| time.exact_p50_ms),
-        exact_p95_ms: time.and_then(|time| time.exact_p95_ms),
-        may_include_waiting: time.is_some_and(|time| time.exactly_timed_calls < succeeded + failed),
-        result_bytes: results.map(|results| results.total_bytes),
-        largest_result_bytes: results.map(|results| results.largest_bytes),
+        totals: ToolTotals::of(totals),
     }
 }

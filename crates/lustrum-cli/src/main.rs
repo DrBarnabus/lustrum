@@ -19,6 +19,7 @@ mod session;
 mod skill;
 mod spent;
 mod status;
+mod tool_calls;
 
 use std::process::ExitCode;
 

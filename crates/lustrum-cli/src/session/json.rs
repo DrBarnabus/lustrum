@@ -14,6 +14,7 @@ use crate::{
     output::List,
     project::Project,
     spent::{self, Spent},
+    tool_calls::{Call, outcome_name},
 };
 
 /// Of the slowest calls, and of those with the largest results.
@@ -59,26 +60,6 @@ pub struct Session {
     pub ended: Option<i64>,
     #[serde(skip)]
     pub unattributed_nanodollars: Option<i64>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Call {
-    /// The agent's own ID for the call.
-    pub id: String,
-    pub tool: String,
-    pub descriptor: Option<String>,
-    /// `false` for a shell command whose program isn't certain, which has a `descriptor` of `None`.
-    pub is_descriptor_known: bool,
-    /// `None` for the main thread.
-    pub subagent: Option<Subagent>,
-    pub started_at: Option<String>,
-    /// `succeeded`, `failed` or `denied`, or `None` if it hasn't finished.
-    pub outcome: Option<&'static str>,
-    pub elapsed_ms: Option<u64>,
-    pub may_include_waiting: bool,
-    pub result_bytes: Option<u64>,
-    #[serde(skip)]
-    pub started: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -210,14 +191,6 @@ fn largest_by<'a, 'b: 'a>(
     let mut calls: Vec<_> = calls.collect();
     calls.sort_by_key(|(_, call)| (Reverse(amount(call)), call.started_at, &call.id));
     calls.into_iter().take(MOST_CALLS)
-}
-
-fn outcome_name(outcome: Outcome) -> &'static str {
-    match outcome {
-        Outcome::Succeeded => "succeeded",
-        Outcome::Failed => "failed",
-        Outcome::Denied => "denied",
-    }
 }
 
 fn thread_of(thread: ThreadDetail) -> Thread {
