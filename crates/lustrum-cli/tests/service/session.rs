@@ -136,7 +136,7 @@ pub fn a_session_has_every_number_in_all_three_outputs() {
          2026-03-02 10:00 to 2026-03-02 10:14 (UTC)\n\
          cost $0.82, API-equivalent\n\
          300 tokens have no known price and aren't in any cost. `lustrum prices list` shows the prices\n\
-         tokens: 205K input, 11K output, 50K cache read, 5K cache write, cache hit rate 19.2%\n\
+         tokens: 205K input, 11K output, 50K cache read, 0 cache write 5m, 5K cache write 1h, cache hit rate 19.2%\n\
          context size 12K, active 4m 16s, subagents 30.0s combined\n\
          tool calls: 4, of which 1 failed\n\
          slowest, of 4 tool calls:\n\
@@ -366,7 +366,7 @@ pub fn a_session_with_nothing_but_a_prompt_has_no_lists() {
          session 5e550000-0000-4000-8000-000000000002, orchard\n\
          2026-03-02 10:15 to 2026-03-02 10:15 (UTC)\n\
          cost $0.00, API-equivalent\n\
-         tokens: 0 input, 0 output, 0 cache read, 0 cache write, cache hit rate -\n\
+         tokens: 0 input, 0 output, 0 cache read, 0 cache write 5m, 0 cache write 1h, cache hit rate -\n\
          context size -, active 0s, subagents 0s combined\n\
          tool calls: 0, of which 0 failed\n\
          no findings\n"

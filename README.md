@@ -188,7 +188,7 @@ title: Prune the orchard
 session 5e550000-0000-4000-8000-000000000001, orchard
 2026-12-28 10:00 to 2026-12-28 11:14 (Europe/London)
 cost $2.31, API-equivalent
-tokens: 41K input, 30K output, 2.8M cache read, 210K cache write, cache hit rate 91.8%
+tokens: 41K input, 30K output, 2.8M cache read, 20K cache write 5m, 190K cache write 1h, cache hit rate 91.8%
 context size 88K, active 24m 10s, subagents 3m 30s combined
 tool calls: 57, of which 4 failed and 1 denied
 slowest, of 57 tool calls
@@ -253,10 +253,10 @@ It takes the same [options](#reports) as `report`, and each session is listed on
 $ lustrum report --by model --since 7d
 2026-12-22 to 2026-12-28 (Europe/London), API-equivalent cost
 by model
- model             cost  input  output  cache read  cache write  hit rate  sessions   active
- claude-alder-9  $12.40    41K    310K       18.6M         1.1M     94.2%        14    3h 5m
- claude-larch-9   $0.85   9.8K     22K        1.4M         210K     86.4%         6  41m 12s
- total           $13.25    51K    332K       20.0M         1.3M     93.6%        15   3h 31m
+ model             cost  input  output  cache read  write 5m  write 1h  hit rate  sessions   active
+ claude-alder-9  $12.40    41K    310K       18.6M      190K      910K     94.2%        14    3h 5m
+ claude-larch-9   $0.85   9.8K     22K        1.4M      210K         0     86.4%         6  41m 12s
+ total           $13.25    51K    332K       20.0M      400K      910K     93.6%        15   3h 31m
 a session and its time can count in several rows, so these can add up to more than the total
 ```
 

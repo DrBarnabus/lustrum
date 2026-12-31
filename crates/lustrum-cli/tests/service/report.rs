@@ -220,11 +220,11 @@ pub fn a_report_adds_up_what_was_used() {
         by_day,
         "2026-03-01 to 2026-03-05 (UTC), API-equivalent cost\n\
          by day:\n\
-         day\tcost\tinput\toutput\tcache read\tcache write\thit rate\tunpriced\tsessions\tactive\n\
-         2026-03-02\t$0.21\t5K\t10K\t50K\t5K\t83.3%\t0\t1\t46.0s\n\
-         2026-03-03\t-\t100\t200\t0\t0\t0.0%\t300\t1\t5.00s\n\
-         2026-03-04\t$0.04\t1K\t2K\t10K\t1K\t83.3%\t0\t1\t7.00s\n\
-         total\t$0.25\t6.1K\t12K\t60K\t6K\t83.2%\t300\t3\t58.0s\n\
+         day\tcost\tinput\toutput\tcache read\twrite 5m\twrite 1h\thit rate\tunpriced\tsessions\tactive\n\
+         2026-03-02\t$0.21\t5K\t10K\t50K\t0\t5K\t83.3%\t0\t1\t46.0s\n\
+         2026-03-03\t-\t100\t200\t0\t0\t0\t0.0%\t300\t1\t5.00s\n\
+         2026-03-04\t$0.04\t1K\t2K\t10K\t0\t1K\t83.3%\t0\t1\t7.00s\n\
+         total\t$0.25\t6.1K\t12K\t60K\t0\t6K\t83.2%\t300\t3\t58.0s\n\
          300 tokens have no known price and aren't in any cost. `lustrum prices list` shows the prices\n\
          2 days without usage left out\n"
     );

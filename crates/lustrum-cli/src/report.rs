@@ -120,7 +120,18 @@ fn usage_blocks(
     let has_unpriced = totals.spent.unpriced_tokens > 0;
     let names = group_columns(by);
     let mut columns: Vec<_> = names.iter().map(|name| Column::text(name)).collect();
-    columns.extend(["cost", "input", "output", "cache read", "cache write", "hit rate"].map(Column::number));
+    columns.extend(
+        [
+            "cost",
+            "input",
+            "output",
+            "cache read",
+            "write 5m",
+            "write 1h",
+            "hit rate",
+        ]
+        .map(Column::number),
+    );
     if has_unpriced {
         columns.push(Column::number("unpriced"));
     }
@@ -135,7 +146,8 @@ fn usage_blocks(
             format::count(totals.spent.input_tokens),
             format::count(totals.spent.output_tokens),
             format::count(totals.spent.cache_read_tokens),
-            format::count(totals.spent.cache_write_5m_tokens + totals.spent.cache_write_1h_tokens),
+            format::count(totals.spent.cache_write_5m_tokens),
+            format::count(totals.spent.cache_write_1h_tokens),
             format::percentage(totals.spent.cache_hit_rate),
         ];
         if has_unpriced {

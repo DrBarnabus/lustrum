@@ -136,11 +136,12 @@ fn blocks(session: &Session, zone: &dates::LocalZone) -> Vec<Block> {
         ));
     }
     blocks.push(plain(format!(
-        "tokens: {} input, {} output, {} cache read, {} cache write, cache hit rate {}",
+        "tokens: {} input, {} output, {} cache read, {} cache write 5m, {} cache write 1h, cache hit rate {}",
         format::count(spent.input_tokens),
         format::count(spent.output_tokens),
         format::count(spent.cache_read_tokens),
-        format::count(spent.cache_write_5m_tokens + spent.cache_write_1h_tokens),
+        format::count(spent.cache_write_5m_tokens),
+        format::count(spent.cache_write_1h_tokens),
         format::percentage(spent.cache_hit_rate),
     )));
     let context = session.context_tokens.map_or_else(|| "-".to_owned(), format::count);
