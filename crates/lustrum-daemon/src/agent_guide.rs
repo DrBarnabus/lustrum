@@ -195,7 +195,7 @@ mod tests {
         let powershell = include_str!("../../../scripts/uninstall.ps1");
 
         assert!(shell.contains(&format!("\nguide_line='{OWN_FIRST_LINE}'\n")));
-        assert!(powershell.contains(&format!("\n$guideLine = '{OWN_FIRST_LINE}'\n")));
+        assert!(powershell.contains(&format!("\n    $guideLine = '{OWN_FIRST_LINE}'\n")));
     }
 
     #[test]
