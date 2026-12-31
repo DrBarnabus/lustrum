@@ -19,8 +19,6 @@ It runs on Windows, macOS and Linux. Lustrum is an independent project, and isn'
 
 ## Installing
 
-> **Until 0.2.0 is released, only [building from source](docs/installing.md#building-from-source) works.**
-
 | | Install or upgrade |
 |---|---|
 | Windows, in PowerShell | `irm https://github.com/DrBarnabus/lustrum/releases/latest/download/install.ps1 \| iex` |

@@ -2,8 +2,6 @@
 
 Lustrum is installed for one user, by a script. It needs no administrator.
 
-> **Until 0.2.0 is released, only [building from source](#building-from-source) works.**
-
 - [Which systems](#which-systems)
 - [Installing a release](#installing-a-release)
 - [What the script does](#what-the-script-does)
