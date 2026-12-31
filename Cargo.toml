@@ -19,6 +19,7 @@ ctrlc = "3.5.4"
 duckdb = { version = "1.20001.0", default-features = false }
 dunce = "1.0.5"
 embed-resource = "3.0.12"
+flate2 = { version = "1.1.11", default-features = false }
 futures-lite = { version = "2.7.0", default-features = false }
 getrandom = { version = "0.4.4", default-features = false }
 gpui-kit = { version = "=1.2.0", default-features = false }
@@ -67,6 +68,7 @@ sha2 = "0.11.3"
 similar = { version = "2.7.0", default-features = false }
 strum = { version = "0.28.0", default-features = false }
 sysinfo = { version = "0.40.5", default-features = false }
+tar = { version = "0.4.47", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.24"
 toml = { version = "1.2.3", default-features = false }
@@ -74,10 +76,12 @@ tracing = { version = "0.1.45", default-features = false }
 tracing-subscriber = { version = "0.3.24", default-features = false }
 ureq = { version = "3.6.0", default-features = false }
 url = { version = "2.5.9", default-features = false }
+walkdir = "2.5.1"
 widestring = "1.2.1"
 windows = "0.62.2"
 windows-sys = "0.61.2"
 winreg = "0.56.0"
+zip = { version = "9.10.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -1,0 +1,32 @@
+[package]
+name = "lustrum-release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "release-files"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
+flate2 = { workspace = true, features = ["rust_backend"] }
+lustrum-programs.workspace = true
+lustrum-version.workspace = true
+object = { workspace = true, features = ["elf", "macho", "pe", "read_core", "std"] }
+tar.workspace = true
+thiserror.workspace = true
+walkdir.workspace = true
+zip = { workspace = true, features = ["deflate-flate2"] }
+
+[build-dependencies]
+lustrum-version.workspace = true
+
+[dev-dependencies]
+object = { workspace = true, features = ["write_std"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
