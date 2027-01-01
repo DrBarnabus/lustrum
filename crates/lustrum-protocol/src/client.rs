@@ -493,109 +493,37 @@ impl FromAnswer for Answer {
     }
 }
 
-impl FromAnswer for ServiceStatus {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Status(status) => Some(*status),
-            _ => None,
+macro_rules! from_answer {
+    ($($answered:ty: $pattern:pat => $value:expr,)+) => {$(
+        impl FromAnswer for $answered {
+            fn from_answer(answer: Answer) -> Option<Self> {
+                match answer {
+                    $pattern => Some($value),
+                    _ => None,
+                }
+            }
         }
-    }
+    )+};
 }
 
-impl FromAnswer for Overview {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Overview(overview) => Some(*overview),
-            _ => None,
-        }
-    }
-}
-
-impl FromAnswer for Report {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Report(report) => Some(report),
-            _ => None,
-        }
-    }
-}
-
-impl FromAnswer for SessionPage {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Sessions(page) => Some(page),
-            _ => None,
-        }
-    }
-}
-
-impl FromAnswer for SessionDetail {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Session(session) => Some(*session),
-            _ => None,
-        }
-    }
+from_answer! {
+    ServiceStatus: Answer::Status(status) => *status,
+    Overview: Answer::Overview(overview) => *overview,
+    Report: Answer::Report(report) => report,
+    SessionPage: Answer::Sessions(page) => page,
+    SessionDetail: Answer::Session(session) => *session,
+    ToolDetail: Answer::Tool(tool) => *tool,
+    Efficiency: Answer::Efficiency(efficiency) => efficiency,
+    Vec<ListedPrice>: Answer::Prices(prices) => prices,
+    Vec<Project>: Answer::Projects(projects) => projects,
+    Vec<FoundSession>: Answer::FoundSessions(sessions) => sessions,
+    FilterOptions: Answer::FilterOptions(options) => options,
 }
 
 /// Shared, so that a large one isn't copied to be kept.
 impl FromAnswer for Arc<SessionDetail> {
     fn from_answer(answer: Answer) -> Option<Self> {
         SessionDetail::from_answer(answer).map(Arc::new)
-    }
-}
-
-impl FromAnswer for ToolDetail {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Tool(tool) => Some(*tool),
-            _ => None,
-        }
-    }
-}
-
-impl FromAnswer for Efficiency {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Efficiency(efficiency) => Some(efficiency),
-            _ => None,
-        }
-    }
-}
-
-impl FromAnswer for Vec<ListedPrice> {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Prices(prices) => Some(prices),
-            _ => None,
-        }
-    }
-}
-
-impl FromAnswer for Vec<Project> {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::Projects(projects) => Some(projects),
-            _ => None,
-        }
-    }
-}
-
-impl FromAnswer for Vec<FoundSession> {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::FoundSessions(sessions) => Some(sessions),
-            _ => None,
-        }
-    }
-}
-
-impl FromAnswer for FilterOptions {
-    fn from_answer(answer: Answer) -> Option<Self> {
-        match answer {
-            Answer::FilterOptions(options) => Some(options),
-            _ => None,
-        }
     }
 }
 
