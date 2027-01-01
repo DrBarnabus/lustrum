@@ -579,7 +579,7 @@ fn answer_of(outcome: Outcome, is_importing: bool) -> Result<(Answer, Freshness)
         worker::Answer::Sessions(page) => Answer::Sessions(page),
         worker::Answer::Tool(tool) => Answer::Tool(tool),
         worker::Answer::Efficiency(efficiency) => Answer::Efficiency(efficiency),
-        _ => return Err(RequestError::AnalyticsFailed),
+        worker::Answer::CaughtUp(_) => return Err(RequestError::AnalyticsFailed),
     };
     let freshness = Freshness {
         changed_at,
@@ -615,7 +615,6 @@ fn refused(refusal: &Refusal) -> RequestError {
         Refusal::DateOutOfRange => RequestError::DateOutOfRange,
         Refusal::GroupNotFound => RequestError::GroupNotFound,
         Refusal::TotalTooLarge => RequestError::TotalTooLarge,
-        _ => RequestError::AnalyticsFailed,
     }
 }
 

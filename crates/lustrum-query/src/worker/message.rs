@@ -6,7 +6,6 @@ use lustrum_store::Position;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
 pub enum Request {
     /// Says how far the copy has come. Like every other request, it first applies everything committed so far.
     CatchUp,
@@ -18,7 +17,6 @@ pub enum Request {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
 pub enum Answer {
     CaughtUp(CopyPosition),
     Overview(Box<Overview>),
@@ -59,7 +57,6 @@ pub enum Reply {
 
 /// Why a request will never be answered, though the worker can still answer others.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
-#[non_exhaustive]
 pub enum Refusal {
     #[error("the answer is too large to send")]
     AnswerTooLarge,
