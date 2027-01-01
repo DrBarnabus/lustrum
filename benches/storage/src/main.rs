@@ -10,7 +10,6 @@ mod first_import;
 #[path = "../../../crates/lustrum-collect/src/claude_code/tests/fixtures.rs"]
 mod fixtures;
 mod home;
-mod ids;
 mod import;
 mod interruption;
 mod live;
@@ -189,7 +188,6 @@ fn run(spec: Spec, samples: usize) -> Result<(), Error> {
     let questions = requests::questions(spec.end, &events, &everything)?;
 
     let times = phases::running(&home, &workers, spec, samples, &questions)?;
-    ids::print(&home, &scratch.path().join("ids"))?;
     phases::without_a_pause(&home, &workers, spec, &questions)?;
     phases::stopped(&home, &workers, spec, samples, &questions)?;
     phases::rebuilding(&home, &workers, spec, samples)?;

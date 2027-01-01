@@ -5134,7 +5134,6 @@ dependencies = [
  "clap",
  "comfy-table",
  "ctrlc",
- "duckdb",
  "jiff 1.1.1",
  "lustrum-collect",
  "lustrum-daemon",

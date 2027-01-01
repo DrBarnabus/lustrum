@@ -51,11 +51,6 @@ impl Home {
         replace_copy(&self.data(), &saved)
     }
 
-    /// The part that DuckDB opens.
-    pub fn saved_copy(&self, saved: Saved) -> PathBuf {
-        self.saved(saved).copy()
-    }
-
     /// No worker may be running.
     pub fn restore_copy(&self, saved: Saved) -> io::Result<()> {
         replace_copy(&self.saved(saved), &self.data())
