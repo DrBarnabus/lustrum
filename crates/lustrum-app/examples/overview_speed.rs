@@ -14,22 +14,19 @@ mod made_up_charts;
 mod made_up_service;
 
 use std::{
-    process,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use frames::{count, draw, fail, pause, print, print_head, update};
+use frames::{count, draw, fail, measure_app, measure_whole_page, pause, point_at, print, print_head, update};
 use futures_lite::future::yield_now;
 use gpui_kit::{
-    AnyWindowHandle, App, AsyncApp, InputEvent, MouseMoveEvent, Role, Window, WindowOptions,
-    assets::Assets,
-    point, px, size,
+    AnyWindowHandle, AsyncApp, Bounds, Role, Window, point,
     test::{TestQueryExt, TestWindowExt},
 };
 use lustrum_app::{
     data::{Data, Surroundings},
-    init, window,
+    navigation::Page,
 };
 use lustrum_model::ProjectKey;
 
@@ -39,29 +36,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(5);
 const CHARTS: [&str; 3] = ["cost-over-time", "activity-by-hour", "sessions-at-once"];
 
 fn main() {
-    gpui_kit::application().with_assets(Assets).run(|cx| {
-        init(cx);
-        let options = WindowOptions {
-            show: false,
-            focus: false,
-            ..window::options(cx)
-        };
-        let data = Data::new(surroundings(), cx);
-        let opening = window::open(options, data.clone(), || {}, cx);
-        cx.spawn(async move |cx| {
-            let (window, _) = match opening.await {
-                Ok(opened) => opened,
-                Err(error) => fail(&error),
-            };
-            data.shown.update(cx, |shown, cx| shown.set_window_visible(true, cx));
-            // A window that never shows has no size until it is given one, and the system confirms it later.
-            update(window, cx, |window, _| window.resize(size(px(1360.), px(960.))));
-            pause(Duration::from_millis(500), cx).await;
-            measure(window, &data, cx).await;
-            process::exit(0);
-        })
-        .detach();
-    });
+    measure_app(surroundings(), Page::Overview, measure);
 }
 
 /// Those of the made-up service, whose clock stands still, with one that goes on from there.
@@ -75,21 +50,12 @@ fn surroundings() -> Surroundings {
     }
 }
 
-fn point_at(chart: &'static str, share: f32, window: &mut Window, cx: &mut App) {
-    let bounds = window.find(chart).bounds();
-    let event = MouseMoveEvent {
-        position: bounds.origin + point(bounds.size.width * share, bounds.size.height * 0.6),
-        ..MouseMoveEvent::default()
-    };
-    window.dispatch_event(event.to_platform_input(), cx);
-}
-
 fn has_table(name: &str, window: &mut Window) -> bool {
     let tables = window.find_all_by_role(Role::Table);
     tables.iter().any(|table| table.label() == Some(name))
 }
 
-async fn measure(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
+async fn measure(window: AnyWindowHandle, data: Data, cx: &mut AsyncApp) {
     update(window, cx, |window, cx| {
         draw(window, cx);
         if !has_table("By project", window) {
@@ -98,14 +64,7 @@ async fn measure(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
         print_head(window);
     });
 
-    let mut whole = Vec::new();
-    for _ in 0..count(FRAMES) {
-        whole.push(update(window, cx, |window, cx| {
-            window.refresh();
-            draw(window, cx)
-        }));
-    }
-    print("the whole page", whole);
+    measure_whole_page(window, FRAMES, cx);
 
     for chart in CHARTS {
         let mut frames = Vec::new();
@@ -113,7 +72,8 @@ async fn measure(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
             let share = 0.05 + 0.9 * (frame % 97) as f32 / 97.;
             frames.push(update(window, cx, |window, cx| {
                 let started_at = Instant::now();
-                point_at(chart, share, window, cx);
+                let Bounds { origin, size } = window.find(chart).bounds();
+                point_at(origin + point(size.width * share, size.height * 0.6), window, cx);
                 draw(window, cx);
                 started_at.elapsed()
             }));
@@ -121,7 +81,7 @@ async fn measure(window: AnyWindowHandle, data: &Data, cx: &mut AsyncApp) {
         print(&format!("pointing at {chart}"), frames);
     }
 
-    answers(window, data, cx).await;
+    answers(window, &data, cx).await;
 }
 
 /// Goes back and forth between all projects and one, which has its branches.

@@ -16,24 +16,20 @@ mod made_up_service;
 
 use std::{
     cell::Cell,
-    process,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use async_channel::{Receiver, Sender};
-use frames::{count, draw, fail, is_trial, pause, print, print_head, update};
+use frames::{count, draw, fail, is_trial, measure_app, measure_whole_page, pause, print, print_head, update};
 use futures_lite::future::yield_now;
 use gpui_kit::{
-    AnyWindowHandle, App, AsyncApp, InputEvent, ScrollDelta, ScrollEvent, Window, WindowOptions, assets::Assets, point,
-    px, size, test::TestWindowExt,
+    AnyWindowHandle, App, AsyncApp, InputEvent, ScrollDelta, ScrollEvent, Window, point, px, test::TestWindowExt,
 };
 use lustrum_app::{
-    data::{Answering, Data, Link, Surroundings, Told},
-    init,
+    data::{Answering, Link, Surroundings, Told},
     navigation::Page,
-    window,
 };
 use lustrum_model::{
     Cost, FirstOf, LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveState, LiveUpdate,
@@ -52,42 +48,20 @@ const FRAMES: usize = 600;
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 fn main() {
-    gpui_kit::application().with_assets(Assets).run(|cx| {
-        init(cx);
-        let options = WindowOptions {
-            show: false,
-            focus: false,
-            ..window::options(cx)
+    let (updates, coming) = async_channel::unbounded();
+    let surroundings = surroundings(coming);
+    let instant = surroundings.instant.clone();
+    measure_app(surroundings, Page::Live, async move |window, data, cx| {
+        let changes = Rc::new(Cell::new(0));
+        let counted = changes.clone();
+        let _subscription = cx.update(|cx| cx.observe(&data.running, move |_, _| counted.set(counted.get() + 1)));
+        let service = Service {
+            now: Box::new(move || instant().as_millisecond()),
+            updates,
+            changes,
+            events: 0,
         };
-        let (updates, coming) = async_channel::unbounded();
-        let surroundings = surroundings(coming);
-        let instant = surroundings.instant.clone();
-        let data = Data::new(surroundings, cx);
-        let opening = window::open(options, data.clone(), || {}, cx);
-        cx.spawn(async move |cx| {
-            let (window, _) = match opening.await {
-                Ok(opened) => opened,
-                Err(error) => fail(&error),
-            };
-            data.shown.update(cx, |shown, cx| shown.set_window_visible(true, cx));
-            data.navigation
-                .update(cx, |navigation, cx| navigation.open_page(Page::Live, cx));
-            // A window that never shows has no size until it is given one, and the system confirms it later.
-            update(window, cx, |window, _| window.resize(size(px(1360.), px(960.))));
-            pause(Duration::from_millis(500), cx).await;
-            let changes = Rc::new(Cell::new(0));
-            let counted = changes.clone();
-            let _subscription = cx.update(|cx| cx.observe(&data.running, move |_, _| counted.set(counted.get() + 1)));
-            let service = Service {
-                now: Box::new(move || instant().as_millisecond()),
-                updates,
-                changes,
-                events: 0,
-            };
-            measure(window, service, cx).await;
-            process::exit(0);
-        })
-        .detach();
+        measure(window, service, cx).await;
     });
 }
 
@@ -303,14 +277,7 @@ async fn measure(window: AnyWindowHandle, mut service: Service, cx: &mut AsyncAp
         print_head(window);
     });
 
-    let mut whole = Vec::new();
-    for _ in 0..count(FRAMES) {
-        whole.push(update(window, cx, |window, cx| {
-            window.refresh();
-            draw(window, cx)
-        }));
-    }
-    print("the whole page", whole);
+    measure_whole_page(window, FRAMES, cx);
 
     follow(window, &mut service, seconds, "at the end", cx).await;
 

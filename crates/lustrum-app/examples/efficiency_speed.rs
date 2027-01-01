@@ -13,17 +13,13 @@ mod made_up_charts;
 #[expect(dead_code, reason = "shared with the pictures, which use all of it")]
 mod made_up_service;
 
-use std::{
-    process,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use frames::{count, draw, fail, is_trial, pause, print, print_head, update};
-use gpui_kit::{
-    AnyWindowHandle, App, AsyncApp, InputEvent, MouseMoveEvent, Pixels, Point, Window, WindowOptions, assets::Assets,
-    px, size, test::TestWindowExt,
+use frames::{
+    count, draw, fail, is_trial, measure_app, measure_whole_page, pause, point_at, print, print_head, update,
 };
-use lustrum_app::{data::Data, init, navigation::Page, window};
+use gpui_kit::{AnyWindowHandle, AsyncApp, Pixels, Point, Window, px, test::TestWindowExt};
+use lustrum_app::{data::Data, navigation::Page};
 
 const FRAMES: usize = 600;
 /// The smallest is 8 points wide.
@@ -32,36 +28,12 @@ const LEAST_DOT: Pixels = px(7.);
 const UNTIL_THE_TEXT: Duration = Duration::from_millis(500);
 
 fn main() {
-    gpui_kit::application().with_assets(Assets).run(|cx| {
-        init(cx);
-        let options = WindowOptions {
-            show: false,
-            focus: false,
-            ..window::options(cx)
-        };
-        let arguments = ["many-compactions".to_owned()];
-        let surroundings = made_up_service::surroundings(&arguments, Some(made_up::afternoon_page()));
-        let data = Data::new(surroundings, cx);
-        let opening = window::open(options, data.clone(), || {}, cx);
-        cx.spawn(async move |cx| {
-            let (window, _) = match opening.await {
-                Ok(opened) => opened,
-                Err(error) => fail(&error),
-            };
-            data.shown.update(cx, |shown, cx| shown.set_window_visible(true, cx));
-            data.navigation
-                .update(cx, |navigation, cx| navigation.open_page(Page::Efficiency, cx));
-            // A window that never shows has no size until it is given one, and the system confirms it later.
-            update(window, cx, |window, _| window.resize(size(px(1360.), px(960.))));
-            if !is_trial() {
-                eprintln!("This takes about 15 s");
-            }
-            pause(Duration::from_millis(500), cx).await;
-            measure(window, cx).await;
-            process::exit(0);
-        })
-        .detach();
-    });
+    let arguments = ["many-compactions".to_owned()];
+    let surroundings = made_up_service::surroundings(&arguments, Some(made_up::afternoon_page()));
+    if !is_trial() {
+        eprintln!("This takes about 15 s");
+    }
+    measure_app(surroundings, Page::Efficiency, measure);
 }
 
 /// The middle of each dot, in the order of time.
@@ -80,14 +52,6 @@ fn dots(window: &Window) -> Vec<Point<Pixels>> {
     dots
 }
 
-fn point_at(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    let event = MouseMoveEvent {
-        position,
-        ..MouseMoveEvent::default()
-    };
-    window.dispatch_event(event.to_platform_input(), cx);
-}
-
 /// Whether anything has to be drawn again.
 fn is_outdated(cx: &mut AsyncApp) -> bool {
     let state = cx.update(|cx| cx.debug_state());
@@ -98,7 +62,7 @@ fn is_outdated(cx: &mut AsyncApp) -> bool {
     is_outdated
 }
 
-async fn measure(window: AnyWindowHandle, cx: &mut AsyncApp) {
+async fn measure(window: AnyWindowHandle, _: Data, cx: &mut AsyncApp) {
     let (dots, quads) = update(window, cx, |window, cx| {
         draw(window, cx);
         draw(window, cx);
@@ -110,14 +74,7 @@ async fn measure(window: AnyWindowHandle, cx: &mut AsyncApp) {
         (dots(window), window.painted_quads().len())
     });
 
-    let mut whole = Vec::new();
-    for _ in 0..count(FRAMES) {
-        whole.push(update(window, cx, |window, cx| {
-            window.refresh();
-            draw(window, cx)
-        }));
-    }
-    print("the whole page", whole);
+    measure_whole_page(window, FRAMES, cx);
 
     let Some(first) = dots.last() else {
         fail(&"the chart has no dots");

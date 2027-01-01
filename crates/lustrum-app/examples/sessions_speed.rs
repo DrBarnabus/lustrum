@@ -12,50 +12,22 @@ mod made_up_charts;
 #[expect(dead_code, reason = "shared with the pictures, which use all of it")]
 mod made_up_service;
 
-use std::{
-    process,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use frames::{count, draw, fail, pause, print, print_head, update};
+use frames::{count, draw, fail, measure_app, pause, print, print_head, update};
 use gpui_kit::{
-    AnyWindowHandle, App, AsyncApp, InputEvent, ScrollDelta, ScrollEvent, Window, WindowOptions,
-    assets::Assets,
-    point, px, size,
+    AnyWindowHandle, App, AsyncApp, InputEvent, ScrollDelta, ScrollEvent, Window, point, px,
     test::{TestQueryExt, TestWindowExt},
 };
-use lustrum_app::{data::Data, init, navigation::Page, window};
+use lustrum_app::{data::Data, navigation::Page};
 
 const FRAMES: usize = 600;
 /// Long enough for an answer to be taken in between two frames.
 const PAUSE: Duration = Duration::from_millis(2);
 
 fn main() {
-    gpui_kit::application().with_assets(Assets).run(|cx| {
-        init(cx);
-        let options = WindowOptions {
-            show: false,
-            focus: false,
-            ..window::options(cx)
-        };
-        let data = Data::new(made_up_service::surroundings(&["many".to_owned()], None), cx);
-        let opening = window::open(options, data.clone(), || {}, cx);
-        cx.spawn(async move |cx| {
-            let (window, _) = match opening.await {
-                Ok(opened) => opened,
-                Err(error) => fail(&error),
-            };
-            data.shown.update(cx, |shown, cx| shown.set_window_visible(true, cx));
-            data.navigation
-                .update(cx, |navigation, cx| navigation.open_page(Page::Sessions, cx));
-            // A window that never shows has no size until it is given one, and the system confirms it later.
-            update(window, cx, |window, _| window.resize(size(px(1360.), px(960.))));
-            pause(Duration::from_millis(500), cx).await;
-            measure(window, cx).await;
-            process::exit(0);
-        })
-        .detach();
-    });
+    let surroundings = made_up_service::surroundings(&["many".to_owned()], None);
+    measure_app(surroundings, Page::Sessions, measure);
 }
 
 fn draw_all(window: &mut Window, cx: &mut App) {
@@ -78,7 +50,7 @@ fn rows_waited_for(window: &mut Window) -> usize {
     rows.iter().filter(|row| row.label() == Some("Loading")).count()
 }
 
-async fn measure(window: AnyWindowHandle, cx: &mut AsyncApp) {
+async fn measure(window: AnyWindowHandle, _: Data, cx: &mut AsyncApp) {
     update(window, cx, |window, cx| {
         draw_all(window, cx);
         print_head(window);
