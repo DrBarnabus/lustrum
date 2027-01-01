@@ -24,7 +24,7 @@ What you used in a period, against the period before: cost, tokens, active time,
 - when you work, and how many sessions ran at once
 - which sessions run now
 
-**A click leads on:** one on a headline number or a part of a chart opens the sessions behind it, and one on a row of a breakdown narrows the filter to that row. "Show all" beside the running sessions leads to Live.
+**A click leads on:** one on a headline number or a part of a chart opens the sessions behind it, and one on a row of a breakdown narrows the filter to that row. If more than one session runs, "Show all" beside them leads to Live.
 
 ## Live
 
@@ -49,7 +49,7 @@ Every session that the filter lets through, with the most costly first. A click 
 It opens from the list of sessions, a running session, a call, a finding or a compaction. This page always shows the whole session, whatever the filter says:
 
 - **The totals,** with the [unattributed cost](numbers.md#compared-with-what-claude-code-records), which is what Claude Code recorded beyond what Lustrum worked out
-- **The timeline** of its threads, with every turn, tool call and compaction, and the size of the context below
+- **The timeline** of its threads: when they worked, their tool calls and compactions, and the size of the context below. In a very large session it leaves out some of the shorter calls, and says how many.
 - **Its tools and subagents.** A click on a tool opens it on the page of tools.
 - **Its [findings](numbers.md#findings).** A click on one leads to the calls involved.
 
@@ -63,7 +63,7 @@ It opens from the list of sessions, a running session, a call, a finding or a co
 | See the numbers of a call | Click it |
 | Go from call to call | The arrow keys, `Home` and `End` |
 
-On macOS it is `Cmd` instead of `Ctrl`.
+The keys work once the timeline has the focus, for example after a click on a call. `Ctrl+0` works on the whole page. On macOS it is `Cmd` instead of `Ctrl`.
 
 ## Tools
 
@@ -98,7 +98,7 @@ Three charts, and the [findings](numbers.md#findings) of all sessions by rule, w
 
 ## The filter
 
-The filter at the top applies to every page but that of a session: dates, projects, models, branches, worktrees, and sources if there is more than one. Live only uses projects and sources. What is set shows as chips that you can remove, and it is there again at the next start.
+The filter at the top applies to every page but that of a session: dates, projects, models, branches, worktrees, and sources if there is more than one. Live only uses projects and sources. Clicks can also add what the filter itself doesn't offer: one on the chart of active time by weekday and hour adds both, one on an hour of another chart that hour, and one in the breakdown by subagent type that type, or the main thread. What is set shows as chips that you can remove, and it is there again at the next start.
 
 ## Back, Forward and other keys
 
@@ -110,7 +110,7 @@ Back and Forward lead through what you have opened and clicked, each time with i
 | Go to any page, project or session by name | `Ctrl+K` | `Cmd+K` |
 | Go to a page | `Ctrl+1` to `Ctrl+5` | `Cmd+1` to `Cmd+5` |
 | Go to the filter | `Ctrl+F` | `Cmd+F` |
-| Close what is open, or go back from a session | `Esc` | `Esc` |
+| Close what is open, let go of what is selected in the timeline, or of a command, file or the like on Tools, or go back from a session | `Esc` | `Esc` |
 
 Everything else can be reached with `Tab`, the arrow keys and `Enter` too. Hover over a control to see its key.
 

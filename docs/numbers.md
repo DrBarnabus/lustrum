@@ -102,7 +102,7 @@ If Lustrum has over 1% more than Claude Code recorded for a model, in any kind o
 
 **Active time is when the main thread or any subagent was working. Moments when several worked at once count once, also across sessions.** For the main thread, the time between a turn and the next prompt doesn't count.
 
-- **A turn of the main thread** counts for as long as Claude Code recorded that it took. Lustrum can't see what that includes, such as waiting for you. Anything from before the turn's start is left out, and work after the last recorded time is added by the next rule.
+- **A turn of the main thread** counts for as long as Claude Code recorded that it took. Lustrum can't see what that includes, such as waiting for you. Anything from before the turn's start is left out, and work after the last recorded time is added by the next rule, from the first event after it.
 - **A turn without a recorded time,** such as one that was interrupted or still runs, **and all work of subagents** count from one event to the next. Events are a prompt, the records of a message, the start and end of a tool call, and a compaction in a subagent. A gap of over 5 minutes is left out as a whole.
 - **A longer gap counts only if something is known to have run through it:** a message still being written, or a tool call that finished and whose start was recorded. Tool calls that wait for you or for a subagent don't fill one.
 
@@ -185,8 +185,8 @@ The cache expires if it isn't used for 5 minutes, or for an hour if it was writt
 
 **Every finding that touches the period and the filter counts, and the list starts with the highest avoidable cost.**
 
-- **At most 100** are listed, or 10 on the command line unless `--limit` says otherwise. Those without a cost come last, by how many tool calls, messages or compactions they have. The totals by rule count all.
-- **To touch them,** a finding overlaps the period, something involved passes the filter, and its session has a message in the period that passes it too. It is shown whole, so its cost can be more than was spent there.
+- **At most 100** are listed, in the app for each rule as well as for all together, or 10 on the command line unless `--limit` says otherwise. Those without a cost come last, by how many tool calls, messages or compactions they have. The totals by rule count all.
+- **To touch them,** a finding overlaps the period, something involved passes the filter, and its session has a message, or one of Claude Code's own requests, in the period that passes it too. It is shown whole, so its cost can be more than was spent there.
 
 ### Compactions
 

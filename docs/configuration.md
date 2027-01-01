@@ -147,7 +147,7 @@ They are the same on Windows, macOS and Linux. `~` is your user folder, such as 
 
 **Other places:** if `XDG_CONFIG_HOME` or `XDG_DATA_HOME` is set at the first start, the first two are the folder `lustrum` in there. That start saves the folders that it uses in `folders.toml`, with that of Claude Code, and every later one uses the same, even if these variables or `CLAUDE_CONFIG_DIR` have changed. To use the folders that they name now, run `lustrum service enable`, which also restarts a service that runs with others. It doesn't move the database. If a later start finds no database in the saved folder, it warns and creates a new one.
 
-**A separate copy:** with `LUSTRUM_HOME`, Lustrum keeps everything in that folder, with the data in `data` and the state in `state`, and has nothing to do with the usual copy. Such a copy can't be started at login. On macOS and Linux the path can have at most 80 bytes, because a socket is created in it.
+**A separate copy:** with `LUSTRUM_HOME`, Lustrum keeps everything in that folder, separate from the usual copy, with the data in `data` and the state in `state`. It still collects from `~/.claude`, unless `CLAUDE_CONFIG_DIR` names another folder at its first start. A `config.toml` in the copy's own folder can name others at any time. Such a copy can't be started at login. On macOS and Linux the path can have at most 80 bytes, because a socket is created in it.
 
 **Not with `sudo`:** on macOS and Linux, `lustrumd` refuses to start as root if the user folder belongs to somebody else.
 

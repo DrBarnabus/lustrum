@@ -60,7 +60,7 @@ rules:
 - **Findings** come from [fixed rules](numbers.md#findings), which the last lines describe.
 - **If Claude Code recorded another cost,** a line says [how much more or less](numbers.md#compared-with-what-claude-code-records).
 
-`--limit ROWS` changes how many subagents and findings are shown, up to 100 findings.
+`--limit ROWS` changes how many threads and findings are shown, up to 100 findings. The main thread is one of the threads.
 
 In WSL, give the session's ID: `lustrum.exe session "$CLAUDE_CODE_SESSION_ID"`. [Agents in WSL](agents.md#agents-in-wsl) says why.
 
