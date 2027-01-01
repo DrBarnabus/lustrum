@@ -1,12 +1,11 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AppContext, Context, Entity, InputEvent, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render,
-    Role, ScrollDelta, ScrollEvent, ScrollHandle, Styled, Subscription, TestAppContext, VisualTestContext, Window,
-    WindowOptions,
+    AppContext, Context, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, Pixels, Point, Render,
+    Role, ScrollHandle, Styled, Subscription, TestAppContext, VisualTestContext, Window,
     component::{Theme, ThemeMode},
     div, point, px,
-    test::{TestEventExt, TestQueryExt, TestWindowExt},
+    test::{TestQueryExt, TestWindowExt},
 };
 use jiff::{civil::Date, tz::TimeZone};
 use lustrum_model::{
@@ -23,6 +22,7 @@ use super::{
 use crate::{
     data::Slice,
     data_colours::ColourPlaces,
+    test_app::{TestWindow, open_view},
     ui::{
         ActiveColours,
         drawing::{LINE_HEIGHT, Shape},
@@ -150,64 +150,51 @@ struct Page {
     cx: VisualTestContext,
 }
 
+impl TestWindow for Page {
+    fn window(&mut self) -> &mut VisualTestContext {
+        &mut self.cx
+    }
+}
+
 impl Page {
     async fn open(cx: &mut TestAppContext) -> Self {
         Self::open_with(cost(), cx).await
     }
 
     async fn open_with(cost: CostOverTime, cx: &mut TestAppContext) -> Self {
-        cx.update(crate::init);
         let told = Rc::new(RefCell::new(Vec::new()));
         let telling = told.clone();
-        let opening = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
-                let cost = cx.new(|cx| Chart::new(cost, cx));
-                let activity = cx.new(|cx| Chart::new(activity(request(NOW).filter), cx));
-                let sessions = cx.new(|cx| Chart::new(sessions(), cx));
-                let tell = move |Clicked(slice): &Clicked| telling.borrow_mut().push(slice.clone());
-                let subscriptions = [
-                    cx.subscribe(&cost, {
-                        let tell = tell.clone();
-                        move |_, clicked, _| tell(clicked)
-                    }),
-                    cx.subscribe(&activity, {
-                        let tell = tell.clone();
-                        move |_, clicked, _| tell(clicked)
-                    }),
-                    cx.subscribe(&sessions, move |_, clicked, _| tell(clicked)),
-                ];
-                cx.new(|_| Holder {
-                    cost,
-                    activity,
-                    sessions,
-                    width: px(640.),
-                    is_hidden: false,
-                    space: px(0.),
-                    scroll: ScrollHandle::new(),
-                    _subscriptions: subscriptions,
-                })
-            })
-        });
-        let (window, holder) = opening.await.expect("the window opens");
-        let mut page = Self {
-            holder,
-            told,
-            cx: VisualTestContext::from_window(window, cx),
-        };
+        let (holder, cx) = open_view(cx, move |cx: &mut Context<Holder>| {
+            let cost = cx.new(|cx| Chart::new(cost, cx));
+            let activity = cx.new(|cx| Chart::new(activity(request(NOW).filter), cx));
+            let sessions = cx.new(|cx| Chart::new(sessions(), cx));
+            let tell = move |Clicked(slice): &Clicked| telling.borrow_mut().push(slice.clone());
+            let subscriptions = [
+                cx.subscribe(&cost, {
+                    let tell = tell.clone();
+                    move |_, _, clicked, _| tell(clicked)
+                }),
+                cx.subscribe(&activity, {
+                    let tell = tell.clone();
+                    move |_, _, clicked, _| tell(clicked)
+                }),
+                cx.subscribe(&sessions, move |_, _, clicked, _| tell(clicked)),
+            ];
+            Holder {
+                cost,
+                activity,
+                sessions,
+                width: px(640.),
+                is_hidden: false,
+                space: px(0.),
+                scroll: ScrollHandle::new(),
+                _subscriptions: subscriptions,
+            }
+        })
+        .await;
+        let mut page = Self { holder, told, cx };
         page.draw();
         page
-    }
-
-    fn draw(&mut self) {
-        self.cx.run_until_parked();
-        self.cx.update(|window, cx| window.render_frame(cx));
-    }
-
-    fn press(&mut self, keys: &str) {
-        for key in keys.split(' ') {
-            self.cx.update(|window, cx| window.press(key, cx));
-            self.draw();
-        }
     }
 
     fn cost(&self) -> Entity<Chart<CostOverTime>> {
@@ -224,25 +211,8 @@ impl Page {
         self.place(&self.cost(), name)
     }
 
-    fn click_at(&mut self, at: Point<Pixels>) {
-        self.cx.update(|window, cx| window.drag(at, at, cx));
-        self.draw();
-    }
-
-    fn point_at(&mut self, at: Point<Pixels>) {
-        self.cx.update(|window, cx| window.pointer_move(at, None, cx));
-        self.draw();
-    }
-
     fn scroll(&mut self, at: Point<Pixels>, by: f32) {
-        self.cx.update(|window, cx| {
-            let event = ScrollEvent {
-                position: at,
-                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
-                ..ScrollEvent::default()
-            };
-            window.dispatch_event(event.to_platform_input(), cx);
-        });
+        self.turn_wheel(Modifiers::default(), at, point(px(0.), px(by)));
         self.draw();
         self.draw();
     }
@@ -288,16 +258,6 @@ impl Page {
 
     fn told(&self) -> Vec<Slice> {
         self.told.take()
-    }
-
-    fn shows_ring(&mut self) -> bool {
-        self.cx.update(|window, cx| {
-            let ring = cx.colours().accent;
-            let quads = window.painted_quads();
-            quads
-                .iter()
-                .any(|quad| quad.border_color == ring && quad.border_widths.top.0 > 0.0)
-        })
     }
 }
 
@@ -385,7 +345,7 @@ async fn each_chart_is_one_stop_and_the_legend_is_another(cx: &mut TestAppContex
 async fn the_arrows_go_from_mark_to_mark_and_enter_clicks(cx: &mut TestAppContext) {
     let mut page = Page::open(cx).await;
     page.press("tab tab");
-    assert!(page.shows_ring());
+    assert!(page.shows_focus());
     for (key, name) in [
         ("up", "Tuesday 29 December so far, opus, $20.00"),
         ("up", "Tuesday 29 December so far, opus, $20.00"),
@@ -591,18 +551,18 @@ async fn the_mouse_and_the_keyboard_take_turns(cx: &mut TestAppContext) {
     let mut page = Page::open(cx).await;
     page.click_at(below(page.cost_at("Sunday 27 December, opus, $40.00"), 3.0));
     page.rest();
-    assert!(!page.shows_ring());
+    assert!(!page.shows_focus());
 
     page.press("up");
     assert_eq!(page.explained().as_deref(), Some("Sunday 27 December, haiku, $40.00"));
-    assert!(page.shows_ring());
+    assert!(page.shows_focus());
     page.point_at(below(page.cost_at("Tuesday 29 December so far, opus, $20.00"), 3.0));
     page.rest();
     assert_eq!(
         page.explained().as_deref(),
         Some("Tuesday 29 December so far, opus, $20.00")
     );
-    assert!(!page.shows_ring());
+    assert!(!page.shows_focus());
 }
 
 #[gpui_kit::test]
@@ -651,8 +611,7 @@ async fn a_press_that_ends_elsewhere_is_no_click(cx: &mut TestAppContext) {
     let mut page = Page::open(cx).await;
     let from = below(page.cost_at("Sunday 27 December, opus, $40.00"), 3.0);
     let to = below(page.cost_at("Tuesday 29 December so far, opus, $20.00"), 3.0);
-    page.cx.update(|window, cx| window.drag(from, to, cx));
-    page.draw();
+    page.drag(from, to);
     assert_eq!(page.told(), []);
 }
 
@@ -660,25 +619,14 @@ async fn a_press_that_ends_elsewhere_is_no_click(cx: &mut TestAppContext) {
 async fn new_data_during_a_click_does_not_lead_astray(cx: &mut TestAppContext) {
     let mut page = Page::open(cx).await;
     let at = below(page.cost_at("Monday 28 December, haiku, $30.00"), 3.0);
-    let press = |page: &mut Page, is_down: bool| {
-        page.cx.update(|window, cx| {
-            let button = gpui_kit::MouseButton::Left;
-            if is_down {
-                window.pointer_down(at, button, cx);
-            } else {
-                window.pointer_up(at, button, cx);
-            }
-        });
-        page.draw();
-    };
-    press(&mut page, true);
+    page.button(at, true);
     page.set_cost(cost_from(MONDAY - DAY, &[40, 0, 21], &[40, 30, 0]));
-    press(&mut page, false);
+    page.button(at, false);
     assert_eq!(page.told().len(), 1);
 
-    press(&mut page, true);
+    page.button(at, true);
     page.set_cost(cost_from(MONDAY, &[1, 0, 21], &[40, 30, 0]));
-    press(&mut page, false);
+    page.button(at, false);
     assert_eq!(page.told(), []);
 }
 

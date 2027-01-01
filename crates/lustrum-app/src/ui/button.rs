@@ -267,11 +267,12 @@ impl RenderOnce for Button {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext, Context, Render, TestAppContext, VisualTestContext, WindowOptions,
+        Context, Render, TestAppContext,
         test::{TestQueryExt, TestWindowExt},
     };
 
     use super::*;
+    use crate::test_app::open_view;
 
     #[derive(Default)]
     struct Counter {
@@ -290,11 +291,7 @@ mod tests {
 
     #[gpui_kit::test]
     async fn an_icon_has_a_name_and_a_disabled_button_does_nothing(cx: &mut TestAppContext) {
-        cx.update(crate::init);
-        let opening =
-            cx.update(|cx| gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Counter::default())));
-        let (window, counter) = opening.await.expect("the window opens");
-        let mut cx = VisualTestContext::from_window(window, cx);
+        let (counter, mut cx) = open_view(cx, |_| Counter::default()).await;
         for (name, clicks) in [("More", 1), ("Less", 1)] {
             cx.update(|window, cx| {
                 window.render_frame(cx);

@@ -119,12 +119,12 @@ impl WindowButton {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext, Context, InputEvent, MouseDownEvent, Render, TestAppContext, VisualTestContext, WindowOptions,
-        point,
+        Context, InputEvent, MouseDownEvent, Render, TestAppContext, VisualTestContext, point,
         test::{TestQueryExt, TestWindowExt},
     };
 
     use super::*;
+    use crate::test_app::open_view;
 
     struct Buttons;
 
@@ -135,10 +135,7 @@ mod tests {
     }
 
     async fn open(cx: &mut TestAppContext) -> VisualTestContext {
-        cx.update(crate::init);
-        let opening = cx.update(|cx| gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Buttons)));
-        let (window, _) = opening.await.expect("the window opens");
-        let mut cx = VisualTestContext::from_window(window, cx);
+        let (_, mut cx) = open_view(cx, |_| Buttons).await;
         cx.update(|window, cx| window.render_frame(cx));
         cx
     }

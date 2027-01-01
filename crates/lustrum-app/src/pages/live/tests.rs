@@ -26,7 +26,7 @@ use crate::{
     },
     navigation::Page,
     running::testing::{in_call, session},
-    test_app::App as TestApp,
+    test_app::{App as TestApp, TestWindow},
     timeline::{Selection, made_up::afternoon_page},
     ui::ActiveColours,
 };

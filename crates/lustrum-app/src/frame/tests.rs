@@ -12,7 +12,7 @@ use super::*;
 use crate::{
     data::stand_in::StandIn,
     navigation::{ToolColumn, ToolsOpening},
-    test_app::{App, a_session},
+    test_app::{App, TestWindow, a_session},
     ui::{ActiveColours, Button, Column, Link, LinkList, Roving, Row, Table, Tone},
 };
 

@@ -3,8 +3,8 @@ mod trends;
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
-    Bounds, Context, InputEvent, IntoElement, ParentElement, Pixels, Point, Render, Role, ScrollDelta, ScrollEvent,
-    ScrollHandle, Styled, TestAppContext, Window, div, point, px, size,
+    Bounds, Context, IntoElement, Modifiers, ParentElement, Pixels, Point, Render, Role, ScrollHandle, Styled,
+    TestAppContext, Window, div, point, px, size,
     test::{ElementSnapshot, TestEventExt, TestQueryExt},
 };
 use jiff::civil::date;
@@ -25,7 +25,7 @@ use crate::{
         stand_in::{SetClock, as_of, healthy},
     },
     navigation::Page,
-    test_app::{App, a_session},
+    test_app::{App, TestWindow, a_session},
     timeline::{Selection, made_up::afternoon_page},
     ui::{ActiveColours, GAP_BEFORE_NUMBER},
 };
@@ -73,28 +73,14 @@ fn resize(app: &mut App, width: f32, height: f32) {
     draw(app);
 }
 
-fn find(app: &mut App, start: &str) -> Option<ElementSnapshot> {
-    app.cx.update(|window, _| {
-        window
-            .elements()
-            .into_iter()
-            .find(|element| element.label().is_some_and(|label| label.starts_with(start)))
-    })
-}
-
-#[track_caller]
-fn element(app: &mut App, start: &str) -> ElementSnapshot {
-    find(app, start).unwrap_or_else(|| panic!("nothing is called {start}"))
-}
-
 #[track_caller]
 fn bounds(app: &mut App, start: &str) -> Bounds<Pixels> {
-    element(app, start).bounds()
+    app.element(start).bounds()
 }
 
 #[track_caller]
 fn click(app: &mut App, start: &str) {
-    let name = element(app, start).label().unwrap().to_owned();
+    let name = app.element(start).label().unwrap().to_owned();
     app.click(&name);
     draw(app);
 }
@@ -105,7 +91,7 @@ fn focused(app: &mut App) -> String {
 
 #[track_caller]
 fn tab_to(app: &mut App, start: &str) {
-    let name = element(app, start).label().unwrap().to_owned();
+    let name = app.element(start).label().unwrap().to_owned();
     app.tab_to(&name);
     draw(app);
 }
@@ -137,22 +123,15 @@ fn press(app: &mut App, key: &str) {
 }
 
 fn point_at(app: &mut App, at: Point<Pixels>) {
-    app.cx.update(|window, cx| window.pointer_move(at, None, cx));
-    draw(app);
+    app.point_at(at);
+    app.draw();
 }
 
 /// Scrolls down with the pointer over the rules or the head of the list, where it is on no finding.
 fn scroll_down(app: &mut App, by: f32) {
     let at = point(px(180.), px(90.));
-    app.cx.update(|window, cx| {
-        window.pointer_move(at, None, cx);
-        let event = ScrollEvent {
-            position: at,
-            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
-            ..ScrollEvent::default()
-        };
-        window.dispatch_event(event.to_platform_input(), cx);
-    });
+    app.cx.update(|window, cx| window.pointer_move(at, None, cx));
+    app.turn_wheel(Modifiers::default(), at, point(px(0.), px(-by)));
     draw(app);
 }
 
@@ -230,9 +209,9 @@ async fn each_rule_has_its_totals_and_all_findings_are_listed_first(cx: &mut Tes
         "Low cache hit rate in 12 messages, 11 of them over 5 minutes after the one before. Rebuild the search index in \
          the background. general-purpose, 29 Dec, 11:02 to 15:15. at most $21.84. Messages with a large context",
     ] {
-        element(&mut app, name);
+        app.element(name);
     }
-    assert_eq!(element(&mut app, "All. ").selected(), Some(true));
+    assert_eq!(app.element("All. ").selected(), Some(true));
 }
 
 #[test]
@@ -270,12 +249,9 @@ fn a_cost_claims_no_more_than_is_known() {
 #[gpui_kit::test]
 async fn a_finding_without_a_price_says_so(cx: &mut TestAppContext) {
     let mut app = open_with(of([low_cache_hit("a", 1, None)]), cx).await;
-    element(
-        &mut app,
-        "Low cache hit rate in 1 message. Untitled session. Main thread, 22 Dec, 14:00 to 14:01. No price. ",
-    );
-    element(&mut app, "1 finding");
-    element(&mut app, "Each finding is shown whole");
+    app.element("Low cache hit rate in 1 message. Untitled session. Main thread, 22 Dec, 14:00 to 14:01. No price. ");
+    app.element("1 finding");
+    app.element("Each finding is shown whole");
 }
 
 #[gpui_kit::test]
@@ -283,28 +259,26 @@ async fn a_rule_is_chosen_by_mouse_and_by_keyboard_without_another_question(cx: 
     let mut app = open_with(made_up::efficiency(&afternoon_page()), cx).await;
 
     click(&mut app, "Failures in a row. ");
-    assert_eq!(element(&mut app, "Failures in a row. ").selected(), Some(true));
-    assert_eq!(element(&mut app, "All. ").selected(), None);
-    element(&mut app, "3 findings");
-    element(&mut app, "The most failures first");
-    element(
-        &mut app,
+    assert_eq!(app.element("Failures in a row. ").selected(), Some(true));
+    assert_eq!(app.element("All. ").selected(), None);
+    app.element("3 findings");
+    app.element("The most failures first");
+    app.element(
         "cargo test failed 5 times in a row. Find why the nightly import doubles rows. Main thread, 15 Dec, 14:20 to \
          14:41. Calls of one tool",
     );
-    assert!(find(&mut app, "Low cache hit rate in").is_none());
-    assert!(find(&mut app, "The first ").is_none());
+    assert!(app.find("Low cache hit rate in").is_none());
+    assert!(app.find("The first ").is_none());
 
     press(&mut app, "down");
     press(&mut app, "enter");
-    element(
-        &mut app,
+    app.element(
         "4 compactions, 1 in subagents. Rebuild the search index in the background. 23 Dec, 11:00 to 15:38. The \
          largest context before one was 304K. ",
     );
     press(&mut app, "home");
     press(&mut app, "enter");
-    element(&mut app, "184 findings");
+    app.element("184 findings");
     assert!(app.service.is_asked_nothing());
 }
 
@@ -314,11 +288,11 @@ async fn the_chosen_rule_stays_when_it_has_no_findings_any_more(cx: &mut TestApp
     click(&mut app, "Failures in a row. ");
 
     renew(&mut app, of([low_cache_hit("a", 1, Some(DOLLAR))]), 1);
-    assert_eq!(element(&mut app, "Failures in a row. Count: 0").selected(), Some(true));
-    element(&mut app, "No such findings in these 30 days. The other rules have 1.");
+    assert_eq!(app.element("Failures in a row. Count: 0").selected(), Some(true));
+    app.element("No such findings in these 30 days. The other rules have 1.");
 
     renew(&mut app, of([failures(3)]), 2);
-    element(&mut app, &row(3));
+    app.element(&row(3));
 }
 
 /// [`afternoon_page`] with a finding of every rule, each with the place among what it involves that it leads to.
@@ -396,7 +370,7 @@ async fn a_finding_of_each_rule_opens_its_place_in_the_session(cx: &mut TestAppC
         click(&mut app, &format!("{}. Count", name(Some(rule))));
         let zone = jiff::tz::TimeZone::UTC;
         let title = crate::findings::words(finding, &session, &zone).title;
-        let listed = element(&mut app, &title).label().unwrap().to_owned();
+        let listed = app.element(&title).label().unwrap().to_owned();
         reach(&mut app, &listed);
         press(&mut app, "enter");
 
@@ -604,12 +578,9 @@ async fn another_filter_begins_at_the_top(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn nothing_inefficient_is_said_in_words(cx: &mut TestAppContext) {
     let mut app = open_with(made_up::without_findings(), cx).await;
-    element(
-        &mut app,
-        "No findings in these 30 days. Six fixed rules found nothing inefficient.",
-    );
-    element(&mut app, "All. Count: 0. Sessions: 0");
-    assert!(find(&mut app, "Each finding is shown whole").is_none());
+    app.element("No findings in these 30 days. Six fixed rules found nothing inefficient.");
+    app.element("All. Count: 0. Sessions: 0");
+    assert!(app.find("Each finding is shown whole").is_none());
 
     let mut status = healthy();
     for source in &mut status.sources {
@@ -618,7 +589,7 @@ async fn nothing_inefficient_is_said_in_words(cx: &mut TestAppContext) {
     }
     app.service.set_status(status);
     draw(&mut app);
-    element(&mut app, "No findings so far. Your history is still being imported.");
+    app.element("No findings so far. Your history is still being imported.");
 }
 
 #[test]
@@ -638,16 +609,16 @@ fn the_days_without_findings_are_those_that_were_asked_for() {
 #[gpui_kit::test]
 async fn a_filter_that_lets_nothing_through_offers_a_way_out(cx: &mut TestAppContext) {
     let mut app = open_with(made_up::nothing(), cx).await;
-    element(&mut app, "No session in these dates. ");
+    app.element("No session in these dates. ");
     assert!(app.has_button("Show all time"));
-    assert!(find(&mut app, "All. ").is_none());
+    assert!(app.find("All. ").is_none());
 
     let nothing_yet = Efficiency {
         period: None::<Period>,
         ..made_up::nothing()
     };
     renew(&mut app, nothing_yet, 1);
-    element(&mut app, "No session has been recorded. ");
+    app.element("No session has been recorded. ");
 }
 
 #[gpui_kit::test]
@@ -660,7 +631,7 @@ async fn a_failure_is_said_beside_what_is_known(cx: &mut TestAppContext) {
     app.service.next().refuse(RequestError::AnswerTooLarge);
     draw(&mut app);
     assert!(app.has_button("Try again"));
-    assert!(find(&mut app, "All. ").is_none());
+    assert!(app.find("All. ").is_none());
 
     app.click("Try again");
     app.cx.run_until_parked();
@@ -672,7 +643,7 @@ async fn a_failure_is_said_beside_what_is_known(cx: &mut TestAppContext) {
     app.service.next().refuse(RequestError::AnswerTooLarge);
     draw(&mut app);
     assert!(app.has_button("Try again"));
-    element(&mut app, &row(3));
+    app.element(&row(3));
 }
 
 #[gpui_kit::test]
@@ -683,9 +654,9 @@ async fn an_answer_to_older_dates_keeps_its_words_until_the_new_one_comes(cx: &m
         .filter
         .update(&mut app.cx, |filter, cx| filter.change(change, cx));
     app.pass(Duration::from_secs(1));
-    element(&mut app, "No findings in these 30 days");
+    app.element("No findings in these 30 days");
     serve(&mut app, made_up::without_findings(), 0);
-    element(&mut app, "No findings in these 7 days");
+    app.element("No findings in these 7 days");
 }
 
 #[gpui_kit::test]
@@ -767,7 +738,7 @@ async fn names_are_cut_before_times_and_numbers(cx: &mut TestAppContext) {
     let widths = [900., 1360.].map(|width| {
         resize(&mut app, width, 700.);
         ["3 calls of Fetch", "4 calls of Fetch"].map(|title| {
-            let link = element(&mut app, title);
+            let link = app.element(title);
             let name = link.label().unwrap();
             assert!(
                 name.contains("its-tides, 22 Dec, 14:0") && name.contains(", the longest 12"),
@@ -802,7 +773,7 @@ async fn the_findings_keep_the_dates_of_the_question_that_they_answer(cx: &mut T
     });
     app.cx.run_until_parked();
     serve(&mut app, of([failures(3), low_cache_hit("a", 1, None)]), 0);
-    let before = element(&mut app, &row(3)).label().unwrap().to_owned();
+    let before = app.element(&row(3)).label().unwrap().to_owned();
     assert!(before.contains("Main thread, 22 Dec, 14:03 to 14:04"), "{before}");
 
     clock.set("2027-01-01T09:30:00+09:00[Asia/Tokyo]");
@@ -811,7 +782,7 @@ async fn the_findings_keep_the_dates_of_the_question_that_they_answer(cx: &mut T
     let today = filter.read_with(&app.cx, |filter, _| filter.today());
     assert_eq!(today, Some(date(2027, 1, 1)));
     click(&mut app, "Failures in a row. ");
-    assert_eq!(element(&mut app, &row(3)).label(), Some(before.as_str()));
+    assert_eq!(app.element(&row(3)).label(), Some(before.as_str()));
 }
 
 #[test]

@@ -17,7 +17,7 @@ use crate::{
         stand_in::{SetClock, StandIn, as_of, healthy, in_folder},
     },
     running::testing::session,
-    test_app::App,
+    test_app::{App, TestWindow},
 };
 
 fn project(root: &str, name: &str) -> Project {

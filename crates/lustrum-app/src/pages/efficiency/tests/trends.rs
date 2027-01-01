@@ -1,4 +1,4 @@
-use gpui_kit::{Quad, test::TestWindowExt};
+use gpui_kit::Quad;
 use lustrum_model::{
     Compactions, Direction, EfficiencyBucket, Report, SessionColumn, SessionCompaction, Tokens, Tool, ToolKind,
     ToolReport, ToolRow, ToolTotals,
@@ -68,7 +68,7 @@ fn with_compactions(all: impl IntoIterator<Item = SessionCompaction>) -> Efficie
 #[track_caller]
 fn focus(app: &mut App, chart: &str) {
     for _ in 0..30 {
-        if element(app, chart).focused() == Some(true) {
+        if app.element(chart).focused() == Some(true) {
             return;
         }
         app.press("tab");
@@ -99,7 +99,7 @@ async fn each_trend_has_the_value_of_the_whole_period(cx: &mut TestAppContext) {
         COMPACTIONS,
         FAILURE_RATE,
     ] {
-        element(&mut app, name);
+        app.element(name);
     }
     let words = bounds(&mut app, "Cache hit rate: ").center();
     let details = app.hover(words);
@@ -119,9 +119,9 @@ async fn without_any_value_a_trend_says_what_is_missing(cx: &mut TestAppContext)
         "Compactions, by context size: 1",
         "Tool calls that failed: -, No finished calls",
     ] {
-        assert_eq!(element(&mut app, whole).label(), Some(whole));
+        assert_eq!(app.element(whole).label(), Some(whole));
     }
-    element(&mut app, "1 without a known size has no dot");
+    app.element("1 without a known size has no dot");
 }
 
 #[gpui_kit::test]
@@ -186,12 +186,12 @@ async fn a_day_of_failures_leads_to_the_tool_that_failed_most_on_it(cx: &mut Tes
     let chart = bounds(&mut app, FAILURE_RATE);
     let left = chart.left() + px(40.);
     let at = |ago: f32| point(left + (chart.right() - left) * ((29.5 - ago) / 30.), chart.center().y);
-    app.cx.update(|window, cx| window.drag(at(5.), at(5.), cx));
-    draw(&mut app);
+    app.click_at(at(5.));
+    app.draw();
     assert_eq!(app.shown_page(), "Efficiency", "nothing ran on that day");
 
-    app.cx.update(|window, cx| window.drag(at(9.), at(9.), cx));
-    draw(&mut app);
+    app.click_at(at(9.));
+    app.draw();
     assert_eq!(app.shown_page(), "Tools");
     assert_eq!(filter_dates(&app), on(20));
     let report = ToolReport {
@@ -222,7 +222,7 @@ async fn a_day_of_failures_leads_to_the_tool_that_failed_most_on_it(cx: &mut Tes
         other => panic!("{other:?}"),
     });
     assert_eq!(names.collect::<Vec<_>>(), ["Notify"]);
-    assert_eq!(element(&mut app, "Notify. ").selected(), Some(true));
+    assert_eq!(app.element("Notify. ").selected(), Some(true));
     assert!(focused(&mut app).starts_with("Notify. "));
 }
 
@@ -260,7 +260,9 @@ async fn a_compaction_opens_in_its_session_and_leads_back(cx: &mut TestAppContex
     focus(&mut app, COMPACTIONS);
     let mut opened = Vec::new();
     for _ in 0..30 {
-        let is_of_session = find(&mut app, "22 Dec, 14:").is_some_and(|dot| dot.label().unwrap().contains(title));
+        let is_of_session = app
+            .find("22 Dec, 14:")
+            .is_some_and(|dot| dot.label().unwrap().contains(title));
         if is_of_session {
             press(&mut app, "enter");
             assert_eq!(app.shown_page(), "Session");
@@ -281,7 +283,7 @@ async fn a_compaction_opens_in_its_session_and_leads_back(cx: &mut TestAppContex
             press(&mut app, "escape");
             press(&mut app, "escape");
             assert_eq!(app.shown_page(), "Efficiency");
-            assert_eq!(element(&mut app, COMPACTIONS).focused(), Some(true));
+            assert_eq!(app.element(COMPACTIONS).focused(), Some(true));
         }
         press(&mut app, "left");
     }
@@ -314,7 +316,7 @@ async fn a_compaction_of_a_subagent_names_the_type_of_that_one(cx: &mut TestAppC
     };
     let mut app = open_with(efficiency, cx).await;
     focus(&mut app, COMPACTIONS);
-    let dot = element(&mut app, "22 Dec, 14:00");
+    let dot = app.element("22 Dec, 14:00");
     assert!(
         dot.label().unwrap().ends_with(", Tides, code-reviewer"),
         "{:?}",
@@ -356,15 +358,15 @@ async fn an_update_leaves_the_focus_on_the_same_compaction(cx: &mut TestAppConte
     assert!(before.len() == 1 && before[0].contains("107K"), "{before:?}");
     renew(&mut app, with_compactions(dots(1..20)), 1);
     assert_eq!(on_dot(&mut app), before);
-    element(&mut app, "Compactions, by context size: 19, median 110K");
+    app.element("Compactions, by context size: 19, median 110K");
 }
 
 #[gpui_kit::test]
 async fn compactions_without_a_dot_are_said_to_have_none(cx: &mut TestAppContext) {
     let unknown = |number: u64| (!number.is_multiple_of(400)).then_some(150_000);
     let mut app = open_with(made_up::many_compactions(&afternoon_page()), cx).await;
-    element(&mut app, "Compactions, by context size: 1,234, median ");
-    element(&mut app, "Latest 1,000 only, 10 without a size");
+    app.element("Compactions, by context size: 1,234, median ");
+    app.element("Latest 1,000 only, 10 without a size");
 
     let cases = [
         (
@@ -383,7 +385,7 @@ async fn compactions_without_a_dot_are_said_to_have_none(cx: &mut TestAppContext
     for (changed_at, (all, note)) in (1..).zip(cases) {
         renew(&mut app, all, changed_at);
         let notes = ["Only the latest", "2 without", "Latest"];
-        let said = notes.iter().find_map(|start| find(&mut app, start));
+        let said = notes.iter().find_map(|start| app.find(start));
         let said = said.and_then(|said| said.label().map(str::to_owned));
         assert_eq!(said.as_deref(), note);
     }
@@ -423,12 +425,12 @@ async fn the_trends_keep_to_their_columns_at_every_width(cx: &mut TestAppContext
 #[gpui_kit::test]
 async fn the_trends_are_there_without_findings_and_not_without_anything(cx: &mut TestAppContext) {
     let mut app = open_with(two_days(), cx).await;
-    element(&mut app, "Trends");
-    element(&mut app, "No findings in these 30 days");
+    app.element("Trends");
+    app.element("No findings in these 30 days");
     let quiet = Efficiency {
         compactions: Compactions::default(),
         ..made_up::nothing()
     };
     renew(&mut app, quiet, 1);
-    assert!(find(&mut app, "Trends").is_none());
+    assert!(app.find("Trends").is_none());
 }

@@ -18,7 +18,7 @@ use crate::{
         Chosen, Dates,
         stand_in::{Asked, SetClock, as_of, healthy},
     },
-    test_app::App,
+    test_app::{App, TestWindow},
     ui::ActiveColours,
 };
 
@@ -244,11 +244,8 @@ fn click_row(app: &mut App, start: &str) {
 
 /// The switch above the chart of cost, whose buttons are named like columns of the tables below.
 fn stack_by(app: &mut App, name: &str) {
-    app.cx.update(|window, cx| {
-        let centre = window.within("stack-by").find_by_label(name).bounds().center();
-        window.drag(centre, centre, cx);
-    });
-    app.draw();
+    let switch = app.cx.update(|window, _| window.within("stack-by").find_by_label(name));
+    app.click_at(switch.bounds().center());
 }
 
 fn chosen(app: &App) -> Chosen {
@@ -269,8 +266,7 @@ fn on(day: jiff::civil::Date) -> Dates {
 /// At a share of the width of a chart, and this far below its top.
 fn click_chart(app: &mut App, chart: &'static str, share: f32, below: f32) {
     let at = place_in(app, chart, share, below);
-    app.cx.update(|window, cx| window.drag(at, at, cx));
-    app.draw();
+    app.click_at(at);
 }
 
 fn place_in(app: &mut App, chart: &'static str, share: f32, below: f32) -> Point<Pixels> {
@@ -415,8 +411,7 @@ async fn a_part_of_a_chart_leads_to_its_sessions(cx: &mut TestAppContext) {
         .cx
         .update(|window, _| window.find("activity-by-hour").bounds().size.width);
     let cell = cell + point(px(36.) + (width - px(36.)) * (14.4 / 24.), px(0.));
-    app.cx.update(|window, cx| window.drag(cell, cell, cx));
-    app.draw();
+    app.click_at(cell);
     assert_eq!((app.shown_page().as_str(), chosen(app)), ("Sessions", tuesdays_at_14));
 
     change(app, |chosen| *chosen = Chosen::default());

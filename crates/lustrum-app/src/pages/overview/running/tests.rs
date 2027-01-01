@@ -18,7 +18,7 @@ use crate::{
         stand_in::{NOON, SetClock, StandIn},
     },
     running::testing::{in_call, session},
-    test_app::App as TestApp,
+    test_app::{App as TestApp, TestWindow},
 };
 use LiveState::{Background, Busy, Waiting};
 

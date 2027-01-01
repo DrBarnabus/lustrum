@@ -16,7 +16,7 @@ use crate::{
         stand_in::{NOON, SetClock, as_of},
     },
     navigation::{Page, SessionsOrder, Way},
-    test_app::App,
+    test_app::{App, TestWindow},
     timeline::made_up::{session as session_detail, thread},
     ui::ActiveColours,
 };

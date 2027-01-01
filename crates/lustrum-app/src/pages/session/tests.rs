@@ -1,10 +1,9 @@
 use std::{cell::RefCell, fs, ops::Range, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AppContext, Context, Entity, InputEvent, InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement,
-    Pixels, Point, Render, Role, ScrollDelta, ScrollEvent, ScrollHandle, Styled, TestAppContext, VisualTestContext,
-    Window, div, point, px, size,
-    test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
+    AppContext, Context, Entity, InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Pixels, Point,
+    Render, Role, ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    test::{ElementSnapshot, TestEventExt, TestQueryExt},
 };
 use jiff::tz::TimeZone;
 use lustrum_model::{
@@ -23,7 +22,7 @@ use crate::{
     findings,
     frame::Frame,
     navigation::{Navigation, Opening, Page, Way},
-    test_app::App as TestApp,
+    test_app::{App as TestApp, MAIN_MODIFIER, TestWindow},
     timeline::{
         Selection,
         made_up::{
@@ -37,8 +36,6 @@ use crate::{
     },
 };
 
-const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-
 struct App {
     frame: Entity<Frame>,
     data: Data,
@@ -46,6 +43,14 @@ struct App {
     page: Option<Entity<SessionPage>>,
     cx: VisualTestContext,
     told: i64,
+}
+
+impl TestWindow for App {
+    const FRAMES: usize = 2;
+
+    fn window(&mut self) -> &mut VisualTestContext {
+        &mut self.cx
+    }
 }
 
 impl App {
@@ -167,35 +172,9 @@ impl App {
         self.draw();
     }
 
-    fn draw(&mut self) {
-        for _ in 0..2 {
-            self.cx.run_until_parked();
-            self.cx.update(|window, cx| window.render_frame(cx));
-        }
-    }
-
-    fn press(&mut self, key: &str) {
-        self.cx.update(|window, cx| window.press(key, cx));
-        self.draw();
-    }
-
     fn click(&mut self, name: &str) {
         let centre = self.element(name).bounds().center();
-        self.cx.update(|window, cx| window.drag(centre, centre, cx));
-        self.draw();
-    }
-
-    fn find(&mut self, start: &str) -> Option<ElementSnapshot> {
-        self.cx.update(|window, _| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| element.label().is_some_and(|label| label.starts_with(start)))
-        })
-    }
-
-    fn element(&mut self, start: &str) -> ElementSnapshot {
-        self.find(start).unwrap_or_else(|| panic!("nothing is called {start}"))
+        self.click_at(centre);
     }
 
     fn label(&mut self, start: &str) -> String {
@@ -258,16 +237,8 @@ impl App {
     }
 
     fn wheel(&mut self, modifiers: Modifiers, at: Point<Pixels>, down_or_up: f32) {
-        self.cx.update(|window, cx| {
-            window.pointer_move(at, None, cx);
-            let event = ScrollEvent {
-                position: at,
-                delta: ScrollDelta::Pixels(point(px(0.), px(down_or_up))),
-                modifiers,
-                ..ScrollEvent::default()
-            };
-            window.dispatch_event(event.to_platform_input(), cx);
-        });
+        self.cx.update(|window, cx| window.pointer_move(at, None, cx));
+        self.turn_wheel(modifiers, at, point(px(0.), px(down_or_up)));
         self.draw();
     }
 

@@ -14,7 +14,7 @@ use crate::{
         stand_in::{StandIn, as_of, in_folder},
     },
     navigation::{MOST_STEPS, Page, Way},
-    test_app::{App, a_session},
+    test_app::{App, TestWindow, a_session},
     timeline::made_up::afternoon_page,
 };
 

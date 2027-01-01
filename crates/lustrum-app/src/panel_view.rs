@@ -115,7 +115,7 @@ mod tests {
             AskProjects, Place,
             stand_in::{StandIn, as_of},
         },
-        test_app::App as TestApp,
+        test_app::{App as TestApp, TestWindow},
     };
 
     struct Projects {

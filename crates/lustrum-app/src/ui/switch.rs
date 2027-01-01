@@ -87,11 +87,12 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Switch<T> {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext, Context, Render, TestAppContext, VisualTestContext, WindowOptions,
+        Context, Render, TestAppContext, VisualTestContext,
         test::{TestQueryExt, TestWindowExt},
     };
 
     use super::*;
+    use crate::test_app::open_view;
 
     struct Chooser {
         chosen: u8,
@@ -114,14 +115,7 @@ mod tests {
 
     #[gpui_kit::test]
     async fn a_click_or_the_keyboard_chooses_and_what_is_chosen_stays(cx: &mut TestAppContext) {
-        cx.update(crate::init);
-        let opening = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| Chooser { chosen: 1, changes: 0 })
-            })
-        });
-        let (window, chooser) = opening.await.expect("the window opens");
-        let mut cx = VisualTestContext::from_window(window, cx);
+        let (chooser, mut cx) = open_view(cx, |_| Chooser { chosen: 1, changes: 0 }).await;
         let click = |name: &str, cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 window.render_frame(cx);

@@ -2,10 +2,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
     AppContext, Entity, InputEvent, IntoElement, Modifiers, MouseButton, ParentElement, PinchEvent, Render, Role,
-    ScrollDelta, ScrollEvent, Styled, Subscription, TestAppContext, VisualTestContext, Window, WindowOptions,
+    Styled, Subscription, TestAppContext, VisualTestContext, Window,
     component::{Theme, ThemeMode},
     div,
-    test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
+    test::{TestEventExt, TestQueryExt, TestWindowExt},
 };
 use lustrum_model::{Outcome, ThreadDetail, ToolCallDetail};
 
@@ -19,10 +19,9 @@ use super::{
 };
 use crate::{
     navigation::KEY_CONTEXT,
+    test_app::{MAIN_MODIFIER, TestWindow, open_view},
     ui::{ActiveColours, DARK, LIGHT, scroll_area},
 };
-
-const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
 
 struct Holder {
     timeline: Entity<Timeline>,
@@ -59,53 +58,59 @@ struct Page {
     cx: VisualTestContext,
 }
 
+impl TestWindow for Page {
+    fn window(&mut self) -> &mut VisualTestContext {
+        &mut self.cx
+    }
+}
+
 impl Page {
     async fn open(session: SessionDetail, cx: &mut TestAppContext) -> Self {
         Self::open_at(session, None, cx).await
     }
 
     async fn open_at(session: SessionDetail, now: Option<Timestamp>, cx: &mut TestAppContext) -> Self {
-        cx.update(crate::init);
         let told = Rc::new(RefCell::new(Vec::new()));
         let telling = told.clone();
-        let opening = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
-                let model_colours: ModelColours = Rc::new(|_| Some(4));
-                let timeline = cx.new(|cx| Timeline::new(Arc::new(session), now, model_colours, TimeZone::UTC, cx));
-                let subscription = cx.subscribe(&timeline, move |_, change: &SelectionChanged, _| {
-                    let selection = match change {
-                        SelectionChanged::Selected(selection) => Some(selection.clone()),
-                        SelectionChanged::LetGo | SelectionChanged::Lost => None,
-                    };
-                    telling.borrow_mut().push(selection);
-                });
-                cx.new(|cx| Holder {
-                    timeline,
-                    scroll: ScrollHandle::new(),
-                    elsewhere: cx.focus_handle(),
-                    is_hidden: false,
-                    space: px(0.),
-                    _subscription: subscription,
-                })
-            })
+        let (holder, cx) = open_view(cx, move |cx: &mut Context<Holder>| {
+            let model_colours: ModelColours = Rc::new(|_| Some(4));
+            let timeline = cx.new(|cx| Timeline::new(Arc::new(session), now, model_colours, TimeZone::UTC, cx));
+            let subscription = cx.subscribe(&timeline, move |_, _, change: &SelectionChanged, _| {
+                let selection = match change {
+                    SelectionChanged::Selected(selection) => Some(selection.clone()),
+                    SelectionChanged::LetGo | SelectionChanged::Lost => None,
+                };
+                telling.borrow_mut().push(selection);
+            });
+            Holder {
+                timeline,
+                scroll: ScrollHandle::new(),
+                elsewhere: cx.focus_handle(),
+                is_hidden: false,
+                space: px(0.),
+                _subscription: subscription,
+            }
+        })
+        .await;
+        let (timeline, scroll, elsewhere) = holder.read_with(&cx, |holder, _| {
+            let Holder {
+                timeline,
+                scroll,
+                elsewhere,
+                ..
+            } = holder;
+            (timeline.clone(), scroll.clone(), elsewhere.clone())
         });
-        let (window, holder) = opening.await.expect("the window opens");
-        let opened = holder.clone();
-        let mut page = holder.read_with(cx, |holder, _| Self {
-            holder: opened,
-            timeline: holder.timeline.clone(),
-            scroll: holder.scroll.clone(),
-            elsewhere: holder.elsewhere.clone(),
+        let mut page = Self {
+            holder,
+            timeline,
+            scroll,
+            elsewhere,
             told,
-            cx: VisualTestContext::from_window(window, cx),
-        });
+            cx,
+        };
         page.draw();
         page
-    }
-
-    fn draw(&mut self) {
-        self.cx.run_until_parked();
-        self.cx.update(|window, cx| window.render_frame(cx));
     }
 
     fn change_page(&mut self, change: impl FnOnce(&mut Holder)) {
@@ -116,17 +121,6 @@ impl Page {
         self.draw();
     }
 
-    fn press(&mut self, key: &str) {
-        self.cx.update(|window, cx| window.press(key, cx));
-        self.draw();
-    }
-
-    fn press_all(&mut self, keys: &str) {
-        for key in keys.split(' ') {
-            self.press(key);
-        }
-    }
-
     fn focus_lanes(&mut self) {
         let focus = self
             .timeline
@@ -135,26 +129,9 @@ impl Page {
         self.draw();
     }
 
-    fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
-        self.cx.update(|window, cx| window.drag(from, to, cx));
-        self.draw();
-    }
-
-    fn click_at(&mut self, at: Point<Pixels>) {
-        self.drag(at, at);
-    }
-
     fn click(&mut self, name: &str) {
         let centre = self.element(name).bounds().center();
         self.click_at(centre);
-    }
-
-    fn element(&mut self, name: &str) -> ElementSnapshot {
-        self.cx.update(|window, _| {
-            let mut elements = window.elements().into_iter();
-            let found = elements.find(|element| element.label().is_some_and(|label| label.starts_with(name)));
-            found.unwrap_or_else(|| panic!("nothing is called {name}"))
-        })
     }
 
     fn scroll(&mut self, at: Point<Pixels>, by: Point<Pixels>) {
@@ -167,16 +144,8 @@ impl Page {
     }
 
     fn scroll_with(&mut self, modifiers: Modifiers, at: Point<Pixels>, by: Point<Pixels>) {
-        self.cx.update(|window, cx| {
-            window.pointer_move(at, None, cx);
-            let event = ScrollEvent {
-                position: at,
-                delta: ScrollDelta::Pixels(by),
-                modifiers,
-                ..ScrollEvent::default()
-            };
-            window.dispatch_event(event.to_platform_input(), cx);
-        });
+        self.cx.update(|window, cx| window.pointer_move(at, None, cx));
+        self.turn_wheel(modifiers, at, by);
         self.draw();
     }
 
@@ -222,11 +191,6 @@ impl Page {
 
     fn scrolled(&self) -> Pixels {
         -self.scroll.offset().y
-    }
-
-    fn point_at(&mut self, at: Point<Pixels>) {
-        self.cx.update(|window, cx| window.pointer_move(at, None, cx));
-        self.draw();
     }
 
     fn rest(&mut self) {
@@ -313,7 +277,7 @@ async fn the_arrows_move_in_time_and_between_lanes(cx: &mut TestAppContext) {
         ("enter", Some("main-0")),
         ("escape", None),
     ] {
-        page.press_all(keys);
+        page.press(keys);
         assert_eq!(page.selected_call().as_deref(), expected, "{keys}");
     }
     assert_eq!(page.read(|timeline| timeline.selection().cloned()), None);
@@ -324,7 +288,7 @@ async fn the_keyboard_brings_what_it_selects_into_view(cx: &mut TestAppContext) 
     let mut page = Page::open(small(), cx).await;
     page.focus_lanes();
     page.press("home");
-    page.press_all("+ + + +");
+    page.press("+ + + +");
     let before = page.shown();
     assert!(before.end < second(40), "{before:?}");
 
@@ -1103,17 +1067,11 @@ async fn the_label_of_a_group_drops_a_word_before_a_number(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn the_lanes_show_the_keyboard_focus(cx: &mut TestAppContext) {
     let mut page = Page::open(small(), cx).await;
-    let shows_ring = |page: &mut Page| {
-        page.cx.update(|window, cx| {
-            let ring = cx.colours().accent;
-            window.painted_quads().iter().any(|quad| quad.border_color == ring)
-        })
-    };
     page.click_at(page.place(second(17), 30.0));
     page.press("escape");
     assert!(!page.read(|timeline| timeline.selection().is_some()));
     page.focus_lanes();
-    assert!(shows_ring(&mut page));
+    assert!(page.shows_focus());
 }
 
 #[gpui_kit::test]
@@ -1214,7 +1172,7 @@ async fn odd_sessions_can_be_looked_at_from_everywhere(cx: &mut TestAppContext) 
     for (detail, now) in odd {
         let mut page = Page::open_at(detail, now, cx).await;
         page.focus_lanes();
-        page.press_all("right down up left end home enter enter + + + shift-right shift-left - escape down");
+        page.press("right down up left end home enter enter + + + shift-right shift-left - escape down");
         let lanes = page.read(|timeline| timeline.lanes_bounds);
         for share in [0.0, 0.3, 0.999] {
             page.click_at(lanes.origin + point(lanes.size.width * share, px(30.)));

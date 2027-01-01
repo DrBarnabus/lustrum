@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    AppContext, Context, Entity, Hsla, Pixels, Point, Render, Role, TestAppContext, VisualTestContext,
+    AppContext, Context, Entity, Hsla, InputEvent, Modifiers, MouseButton, Pixels, Point, Render, Role, ScrollDelta,
+    ScrollEvent, TestAppContext, VisualTestContext, WindowOptions,
     test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
 };
 use lustrum_model::SessionKey;
@@ -18,7 +19,99 @@ use crate::{
     window,
 };
 
-const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+pub const MAIN_MODIFIER: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+
+pub trait TestWindow {
+    /// How many frames are drawn after everything that is done to it.
+    const FRAMES: usize = 1;
+
+    fn window(&mut self) -> &mut VisualTestContext;
+
+    fn draw(&mut self) {
+        for _ in 0..Self::FRAMES {
+            self.window().run_until_parked();
+            self.window().update(|window, cx| window.render_frame(cx));
+        }
+    }
+
+    fn press(&mut self, keys: &str) {
+        for key in keys.split(' ') {
+            self.window().update(|window, cx| window.press(key, cx));
+            self.draw();
+        }
+    }
+
+    fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.window().update(|window, cx| window.drag(from, to, cx));
+        self.draw();
+    }
+
+    fn click_at(&mut self, at: Point<Pixels>) {
+        self.drag(at, at);
+    }
+
+    fn button(&mut self, at: Point<Pixels>, is_down: bool) {
+        self.window().update(|window, cx| {
+            if is_down {
+                window.pointer_down(at, MouseButton::Left, cx);
+            } else {
+                window.pointer_up(at, MouseButton::Left, cx);
+            }
+        });
+        self.draw();
+    }
+
+    fn point_at(&mut self, at: Point<Pixels>) {
+        self.window().update(|window, cx| window.pointer_move(at, None, cx));
+        self.draw();
+    }
+
+    /// Neither moves the pointer there nor draws, because not every test wants both.
+    fn turn_wheel(&mut self, modifiers: Modifiers, at: Point<Pixels>, by: Point<Pixels>) {
+        self.window().update(|window, cx| {
+            let event = ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(by),
+                modifiers,
+                ..ScrollEvent::default()
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+        });
+    }
+
+    fn find(&mut self, start: &str) -> Option<ElementSnapshot> {
+        self.window().update(|window, _| {
+            let mut elements = window.elements().into_iter();
+            elements.find(|element| element.label().is_some_and(|name| name.starts_with(start)))
+        })
+    }
+
+    #[track_caller]
+    fn element(&mut self, start: &str) -> ElementSnapshot {
+        self.find(start).unwrap_or_else(|| panic!("nothing is called {start}"))
+    }
+
+    fn shows_focus(&mut self) -> bool {
+        self.window().update(|window, cx| {
+            let ring = cx.colours().accent;
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.border_color == ring && quad.border_widths.top.0 > 0.0)
+        })
+    }
+}
+
+/// The view isn't drawn yet.
+pub async fn open_view<V: Render>(
+    cx: &mut TestAppContext,
+    view: impl FnOnce(&mut Context<V>) -> V + 'static,
+) -> (Entity<V>, VisualTestContext) {
+    cx.update(crate::init);
+    let opening = cx.update(|cx| gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(view)));
+    let (window, view) = opening.await.expect("the window opens");
+    (view, VisualTestContext::from_window(window, cx))
+}
 
 /// The app in a window that nobody sees, with a stand-in for the service.
 pub struct App {
@@ -28,6 +121,12 @@ pub struct App {
     /// What the filter bar asked as the app connected. Tests of the bar answer it.
     pub for_names: Vec<Asked>,
     pub cx: VisualTestContext,
+}
+
+impl TestWindow for App {
+    fn window(&mut self) -> &mut VisualTestContext {
+        &mut self.cx
+    }
 }
 
 impl App {
@@ -89,16 +188,6 @@ impl App {
         app
     }
 
-    pub fn draw(&mut self) {
-        self.cx.run_until_parked();
-        self.cx.update(|window, cx| window.render_frame(cx));
-    }
-
-    pub fn press(&mut self, key: &str) {
-        self.cx.update(|window, cx| window.press(key, cx));
-        self.draw();
-    }
-
     /// Presses `Tab` until what has this name has the focus.
     pub fn tab_to(&mut self, name: &str) {
         for _ in 0..60 {
@@ -115,20 +204,14 @@ impl App {
     }
 
     pub fn click(&mut self, name: &str) {
-        self.cx.update(|window, cx| {
-            let center = window.find_by_label(name).bounds().center();
-            window.drag(center, center, cx);
-        });
-        self.draw();
+        let centre = self.cx.update(|window, _| window.find_by_label(name).bounds().center());
+        self.click_at(centre);
     }
 
     /// For what shares its name with something else.
     pub fn click_on(&mut self, id: &'static str) {
-        self.cx.update(|window, cx| {
-            let center = window.find(id).bounds().center();
-            window.drag(center, center, cx);
-        });
-        self.draw();
+        let centre = self.cx.update(|window, _| window.find(id).bounds().center());
+        self.click_at(centre);
     }
 
     pub fn open_session(&mut self) {
@@ -225,16 +308,6 @@ impl App {
                 .filter(|element| is_wanted(element))
                 .map(|element| element.label().unwrap_or_default().to_owned())
                 .collect()
-        })
-    }
-
-    pub fn shows_focus(&mut self) -> bool {
-        self.cx.update(|window, cx| {
-            let ring = cx.colours().accent;
-            window
-                .painted_quads()
-                .iter()
-                .any(|quad| quad.border_color == ring && quad.border_widths.top.0 > 0.0)
         })
     }
 

@@ -666,11 +666,12 @@ fn row_element(
 #[cfg(test)]
 mod tests {
     use gpui_kit::{
-        AppContext, Bounds, Context, Render, TestAppContext, VisualTestContext, WindowOptions,
+        Bounds, Context, Render, TestAppContext,
         test::{TestQueryExt, TestWindowExt},
     };
 
     use super::*;
+    use crate::test_app::{App, TestWindow, open_view};
 
     const EDGE: Pixels = px(6.);
 
@@ -745,8 +746,8 @@ mod tests {
         }
     }
 
-    async fn open_fleets(cx: &mut TestAppContext) -> crate::test_app::App {
-        let mut app = crate::test_app::App::open(cx).await;
+    async fn open_fleets(cx: &mut TestAppContext) -> App {
+        let mut app = App::open(cx).await;
         app.show_as_overview(|_| Fleets {
             scroll: ScrollHandle::new(),
             order: ("Boats", Direction::Descending),
@@ -754,11 +755,11 @@ mod tests {
         app
     }
 
-    fn heads(app: &mut crate::test_app::App) -> Vec<String> {
+    fn heads(app: &mut App) -> Vec<String> {
         app.names_of(Role::ColumnHeader, |_| true)
     }
 
-    fn first_row(app: &mut crate::test_app::App) -> String {
+    fn first_row(app: &mut App) -> String {
         app.cx.update(|window, _| {
             let rows = window.find_all_by_role(Role::Row);
             let named = rows
@@ -862,7 +863,7 @@ mod tests {
 
     #[gpui_kit::test]
     async fn the_heads_of_numbers_end_where_the_numbers_do(cx: &mut TestAppContext) {
-        let mut app = crate::test_app::App::open(cx).await;
+        let mut app = App::open(cx).await;
         app.show_as_overview(|_| Underlined {
             scroll: ScrollHandle::new(),
         });
@@ -899,7 +900,7 @@ mod tests {
 
     #[gpui_kit::test]
     async fn the_text_beside_a_name_gives_way_to_it(cx: &mut TestAppContext) {
-        let mut app = crate::test_app::App::open(cx).await;
+        let mut app = App::open(cx).await;
         let mut lengths = |width: f32| {
             app.show_as_overview(|_| Moorings {
                 scroll: ScrollHandle::new(),
@@ -951,7 +952,7 @@ mod tests {
 
     #[gpui_kit::test]
     async fn texts_share_the_room_by_their_parts_and_heads_are_only_read_out(cx: &mut TestAppContext) {
-        let mut app = crate::test_app::App::open(cx).await;
+        let mut app = App::open(cx).await;
         app.show_as_overview(|_| Voyages {
             scroll: ScrollHandle::new(),
             reveals: false,
@@ -974,7 +975,7 @@ mod tests {
 
     #[gpui_kit::test]
     async fn a_row_comes_into_view_only_if_that_is_wanted(cx: &mut TestAppContext) {
-        let mut app = crate::test_app::App::open(cx).await;
+        let mut app = App::open(cx).await;
         for reveals in [false, true] {
             let scroll = ScrollHandle::new();
             app.show_as_overview(|_| Voyages {
@@ -988,16 +989,10 @@ mod tests {
 
     #[gpui_kit::test]
     async fn bars_are_as_long_as_their_shares_and_rows_reach_beyond_the_text(cx: &mut TestAppContext) {
-        cx.update(crate::init);
-        let opening = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| Harbours {
-                    scroll: ScrollHandle::new(),
-                })
-            })
-        });
-        let (window, _) = opening.await.expect("the window opens");
-        let mut cx = VisualTestContext::from_window(window, cx);
+        let (_, mut cx) = open_view(cx, |_| Harbours {
+            scroll: ScrollHandle::new(),
+        })
+        .await;
         cx.update(|window, cx| {
             window.render_frame(cx);
             let slate = cx.colours().slate;

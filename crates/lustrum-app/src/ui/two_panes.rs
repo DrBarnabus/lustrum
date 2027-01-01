@@ -167,7 +167,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        test_app::App as TestApp,
+        test_app::{App as TestApp, TestWindow},
         ui::{
             Column, Row, Table, Tone,
             size::{NAVIGATION_WIDTH, TABLE_HEAD_HEIGHT},

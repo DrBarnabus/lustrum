@@ -13,7 +13,7 @@ use crate::{
         stand_in::{Asked, as_of},
     },
     navigation::GoToAnything,
-    test_app::App,
+    test_app::{App, TestWindow},
 };
 
 fn found(id: &str, title: &str) -> FoundSession {
@@ -428,11 +428,8 @@ async fn the_title_bar_stays_usable_while_the_search_is_open(cx: &mut TestAppCon
 
     app.click("Go to anything");
     assert!(app.is_go_to_open());
-    app.cx.update(|window, cx| {
-        let beside_the_search = point(px(40.), px(600.));
-        window.drag(beside_the_search, beside_the_search, cx);
-    });
-    app.draw();
+    let beside_the_search = point(px(40.), px(600.));
+    app.click_at(beside_the_search);
     assert!(!app.is_go_to_open());
 }
 

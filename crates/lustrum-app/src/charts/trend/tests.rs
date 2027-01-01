@@ -3,9 +3,8 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AppContext, Context, Entity, IntoElement, MouseButton, ParentElement, Pixels, Point, Render, Role, Styled,
-    Subscription, TestAppContext, VisualTestContext, Window, WindowOptions, div, point, px,
-    test::{TestEventExt, TestWindowExt},
+    AppContext, Context, Entity, IntoElement, ParentElement, Pixels, Point, Render, Role, Styled, Subscription,
+    TestAppContext, VisualTestContext, Window, div, point, px, test::TestWindowExt,
 };
 use lustrum_model::{BucketSize, Timestamp};
 
@@ -14,7 +13,10 @@ use super::super::{
     testing::{compaction, days},
     view::Figure,
 };
-use crate::{data::Slice, ui::ActiveColours};
+use crate::{
+    data::Slice,
+    test_app::{TestWindow, open_view},
+};
 
 const HOUR: Timestamp = 3_600_000;
 /// Tuesday 29 December 2026.
@@ -45,25 +47,27 @@ struct Page<F: Figure> {
     cx: VisualTestContext,
 }
 
+impl<F: Figure> TestWindow for Page<F> {
+    fn window(&mut self) -> &mut VisualTestContext {
+        &mut self.cx
+    }
+}
+
 impl<F: Figure<Click: Clone>> Page<F> {
     async fn open(figure: F, scale_factor: f32, cx: &mut TestAppContext) -> Self {
-        cx.update(crate::init);
         let told = Rc::new(RefCell::new(Vec::new()));
         let telling = told.clone();
-        let opening = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
-                let chart = cx.new(|cx| Chart::new(figure, cx));
-                let subscription = cx.subscribe(&chart, move |_, Clicked(click): &Clicked<F::Click>, _| {
-                    telling.borrow_mut().push(click.clone());
-                });
-                cx.new(|_| Holder {
-                    chart,
-                    _subscription: subscription,
-                })
-            })
-        });
-        let (window, holder) = opening.await.expect("the window opens");
-        let cx = VisualTestContext::from_window(window, cx);
+        let (holder, cx) = open_view(cx, move |cx: &mut Context<Holder<F>>| {
+            let chart = cx.new(|cx| Chart::new(figure, cx));
+            let subscription = cx.subscribe(&chart, move |_, _, Clicked(click): &Clicked<F::Click>, _| {
+                telling.borrow_mut().push(click.clone());
+            });
+            Holder {
+                chart,
+                _subscription: subscription,
+            }
+        })
+        .await;
         cx.simulate_scale_factor_change(scale_factor);
         let mut page = Self {
             chart: holder.read_with(&cx, |holder, _| holder.chart.clone()),
@@ -72,18 +76,6 @@ impl<F: Figure<Click: Clone>> Page<F> {
         };
         page.draw();
         page
-    }
-
-    fn draw(&mut self) {
-        self.cx.run_until_parked();
-        self.cx.update(|window, cx| window.render_frame(cx));
-    }
-
-    fn press(&mut self, keys: &str) {
-        for key in keys.split(' ') {
-            self.cx.update(|window, cx| window.press(key, cx));
-            self.draw();
-        }
     }
 
     fn set(&mut self, figure: F) {
@@ -99,27 +91,10 @@ impl<F: Figure<Click: Clone>> Page<F> {
             .unwrap_or_else(|| panic!("nothing is called {name}"))
     }
 
-    fn point_at(&mut self, at: Point<Pixels>) {
-        self.cx.update(|window, cx| window.pointer_move(at, None, cx));
-        self.draw();
+    fn rest_at(&mut self, at: Point<Pixels>) {
+        self.point_at(at);
         self.cx.executor().advance_clock(Duration::from_secs(1));
         self.draw();
-    }
-
-    fn button(&mut self, at: Point<Pixels>, is_down: bool) {
-        self.cx.update(|window, cx| {
-            if is_down {
-                window.pointer_down(at, MouseButton::Left, cx);
-            } else {
-                window.pointer_up(at, MouseButton::Left, cx);
-            }
-        });
-        self.draw();
-    }
-
-    fn click_at(&mut self, at: Point<Pixels>) {
-        self.button(at, true);
-        self.button(at, false);
     }
 
     fn explained(&self) -> Option<String> {
@@ -137,16 +112,6 @@ impl<F: Figure<Click: Clone>> Page<F> {
             };
             let button = of_role(Role::Button).map(|name| (name, true));
             button.or_else(|| of_role(Role::Label).map(|name| (name, false)))
-        })
-    }
-
-    fn shows_ring(&mut self) -> bool {
-        self.cx.update(|window, cx| {
-            let ring = cx.colours().accent;
-            let quads = window.painted_quads();
-            quads
-                .iter()
-                .any(|quad| quad.border_color == ring && quad.border_widths.top.0 > 0.0)
         })
     }
 
@@ -189,9 +154,10 @@ async fn a_dot_is_explained_and_clicked_at_every_scale_of_the_screen(cx: &mut Te
         for (id, hour, size) in [("one", 2, "300K"), ("two", 3, "300K"), ("three", 20, "100K")] {
             let name = name_of(id, hour, size);
             let middle = page.at(&name) + point(px(4.), px(4.));
-            page.point_at(middle);
+            page.rest_at(middle);
             assert_eq!(page.explained().as_ref(), Some(&name), "at {scale_factor}");
-            page.click_at(middle);
+            page.button(middle, true);
+            page.button(middle, false);
             let told = page.told();
             let [InSession { at, .. }] = told.as_slice() else {
                 panic!("one click at {scale_factor}: {told:?}");
@@ -202,7 +168,7 @@ async fn a_dot_is_explained_and_clicked_at_every_scale_of_the_screen(cx: &mut Te
             );
         }
         let far_from_all = page.at(&name_of("three", 20, "100K")) - point(px(60.), px(0.));
-        page.point_at(far_from_all);
+        page.rest_at(far_from_all);
         page.click_at(far_from_all);
         assert_eq!((page.explained(), page.told()), (None, Vec::new()));
     }
@@ -213,7 +179,7 @@ async fn the_arrows_reach_each_dot_even_if_others_cover_it(cx: &mut TestAppConte
     let same_place = [("a", 5, 200_000), ("b", 5, 200_000), ("c", 5, 200_000)];
     let mut page = Page::open(compactions(&same_place), 1.0, cx).await;
     page.press("tab");
-    assert!(page.shows_ring());
+    assert!(page.shows_focus());
     for (key, id) in [
         ("end", "c"),
         ("left", "b"),
@@ -237,7 +203,7 @@ async fn what_is_pointed_at_pressed_or_focused_stays_when_others_come_and_go(cx:
     assert_eq!(page.focused(), focused);
 
     let on_b = page.at(&name_of("b", 10, "200K")) + point(px(4.), px(4.));
-    page.point_at(on_b);
+    page.rest_at(on_b);
     page.button(on_b, true);
     page.set(compactions(&[
         ("new", 1, 100_000),
@@ -270,7 +236,7 @@ async fn a_gap_in_a_line_can_be_reached_but_not_clicked(cx: &mut TestAppContext)
         ] {
             page.press(key);
             assert_eq!(page.focused(), Some((name.to_owned(), is_button)), "{key}");
-            assert!(page.shows_ring());
+            assert!(page.shows_focus());
         }
         page.click_at(page.at("Monday 28 December, no finished tool calls") - point(px(0.), px(30.)));
         assert_eq!(page.told(), []);

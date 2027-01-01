@@ -11,7 +11,7 @@ use lustrum_protocol::{ClientError, Hello, PROTOCOL_VERSION};
 use super::*;
 use crate::{
     data::stand_in::{StandIn, VERSION, healthy},
-    test_app::App,
+    test_app::{App, TestWindow},
 };
 
 /// 2026-12-29, 11:20 in London.

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    Bounds, InputEvent, Pixels, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px,
+    Bounds, Modifiers, Pixels, Role, ScrollDelta, TestAppContext, point, px,
     test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt},
 };
 use jiff::{ToSpan, tz::TimeZone};
@@ -17,7 +17,7 @@ use super::WIDTH_OF_TABLE;
 use crate::{
     data::{Dates, Slice, stand_in::as_of},
     navigation::{Page, ToolColumn, ToolsOpening, Way},
-    test_app::App,
+    test_app::{App, TestWindow},
     timeline::{Selection, made_up},
     ui::{
         ActiveColours, GAP_BEFORE_NUMBER,
@@ -336,20 +336,10 @@ fn open_with(app: &mut App, opening: ToolsOpening) {
     app.draw();
 }
 
-fn find(app: &mut App, start: &str) -> Option<ElementSnapshot> {
-    app.cx.update(|window, _| {
-        let elements = window.elements();
-        let is_wanted = |element: &&ElementSnapshot| element.label().is_some_and(|name| name.starts_with(start));
-        elements.iter().find(is_wanted).cloned()
-    })
-}
-
 #[track_caller]
 fn click(app: &mut App, start: &str) {
-    let element = find(app, start).unwrap_or_else(|| panic!("nothing is called {start}"));
-    let centre = element.bounds().center();
-    app.cx.update(|window, cx| window.drag(centre, centre, cx));
-    app.draw();
+    let centre = app.element(start).bounds().center();
+    app.click_at(centre);
 }
 
 fn headings(app: &mut App) -> Vec<String> {
@@ -385,8 +375,8 @@ fn is_in_view(app: &mut App, start: &str) -> bool {
 
 #[track_caller]
 fn top_and_bottom(app: &mut App, start: &str) -> (Pixels, Pixels) {
-    let element = find(app, start).unwrap_or_else(|| panic!("nothing is called {start}"));
-    (element.bounds().top(), element.bounds().bottom())
+    let bounds = app.element(start).bounds();
+    (bounds.top(), bounds.bottom())
 }
 
 /// Over the heading of the page, where the pointer is on no row.
@@ -397,15 +387,8 @@ fn scroll(app: &mut App, pane: &'static str, down: f32) {
         let left = elements.iter().find(is_wanted).map(|element| element.bounds().left());
         point(left.unwrap_or_default() - px(2.), px(500.))
     });
-    app.cx.update(|window, cx| {
-        window.pointer_move(at, None, cx);
-        let event = ScrollEvent {
-            position: at,
-            delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
-            ..ScrollEvent::default()
-        };
-        window.dispatch_event(event.to_platform_input(), cx);
-    });
+    app.cx.update(|window, cx| window.pointer_move(at, None, cx));
+    app.turn_wheel(Modifiers::default(), at, point(px(0.), px(-down)));
     app.draw();
     app.draw();
 }
@@ -442,9 +425,12 @@ async fn at_first_the_most_called_tool_is_chosen(cx: &mut TestAppContext) {
     );
     assert_eq!(selected(&mut app), ["Bash"]);
     assert_eq!(headings(&mut app), ["Bash", "Per day", "Calls"]);
-    assert!(find(&mut app, "200 calls, 40 failed, 10 denied").is_some());
-    assert!(find(&mut app, "Of 30 calls that were timed exactly: p50 1.00s, p95 1.00s").is_some());
-    let bash = find(&mut app, "Bash. Calls").unwrap().label().unwrap().to_owned();
+    assert!(app.find("200 calls, 40 failed, 10 denied").is_some());
+    assert!(
+        app.find("Of 30 calls that were timed exactly: p50 1.00s, p95 1.00s")
+            .is_some()
+    );
+    let bash = app.find("Bash. Calls").unwrap().label().unwrap().to_owned();
     assert_eq!(
         bash,
         "Bash. Calls: 200. Failure rate: 21.1%. p50: 2.00s. p95: 6.00s. Total time: 6m 20s. Results: 190 KB"
@@ -460,7 +446,7 @@ async fn the_failures_of_a_day_lead_to_the_top_of_the_table_whatever_it_showed_b
         click(&mut app, "Read. ");
         serve(&mut app, &made);
         for _ in 0..2 {
-            if find(&mut app, "Failure rate, sorted, lowest first").is_none() {
+            if app.find("Failure rate, sorted, lowest first").is_none() {
                 click(&mut app, "Failure rate");
             }
         }
@@ -468,7 +454,7 @@ async fn the_failures_of_a_day_lead_to_the_top_of_the_table_whatever_it_showed_b
             window.scroll("by-tool", ScrollDelta::Pixels(point(px(0.), px(-400.))), cx);
         });
         app.draw();
-        assert!(find(&mut app, "Failure rate, sorted").unwrap().bounds().top() < px(0.));
+        assert!(app.find("Failure rate, sorted").unwrap().bounds().top() < px(0.));
 
         let navigation = app.navigation();
         navigation.update(&mut app.cx, |navigation, cx| navigation.open_page(page, cx));
@@ -491,7 +477,7 @@ async fn the_failures_of_a_day_lead_to_the_top_of_the_table_whatever_it_showed_b
             last: Some(day),
         };
         assert_eq!((last.name.as_str(), last.filter.dates), ("Bash", the_day));
-        let head = find(&mut app, "Failure rate, sorted, highest first").unwrap().bounds();
+        let head = app.find("Failure rate, sorted, highest first").unwrap().bounds();
         assert!(head.top() > px(78.), "{head:?} from {page:?}");
         let rows = rows_of(&mut app, "by-tool");
         assert_eq!(
@@ -519,7 +505,7 @@ async fn the_chosen_tool_stays_when_another_is_called_more(cx: &mut TestAppConte
     assert_eq!(rows_of(&mut app, "by-tool")[0], "Read");
     assert_eq!(selected(&mut app), ["Read"]);
     assert_eq!(headings(&mut app)[0], "Read");
-    assert!(find(&mut app, "5,000 calls").is_some());
+    assert!(app.find("5,000 calls").is_some());
 }
 
 #[gpui_kit::test]
@@ -596,7 +582,7 @@ async fn a_tool_that_no_report_had_is_named_as_its_opening_says(cx: &mut TestApp
     let asked = serve(&mut app, &Made::default().without(LONG_NAME));
     assert_eq!(asked.len(), 1, "nothing else is chosen instead");
     assert_eq!(headings(&mut app), ["browser_network_requests"]);
-    assert!(find(&mut app, "plugin_playwright_playwright").is_some());
+    assert!(app.find("plugin_playwright_playwright").is_some());
     assert!(
         status(&mut app)[0]
             .starts_with("browser_network_requests wasn't called in these dates. No such call started from "),
@@ -670,10 +656,7 @@ async fn a_descriptor_narrows_the_trend_and_the_calls_and_the_name_leads_back(cx
         rows_of(&mut app, "descriptors"),
         ["cargo test", "Command not known", "git push", "No command recorded"]
     );
-    assert!(
-        find(&mut app, "The first 4 of 4").is_none(),
-        "none is missing from the list"
-    );
+    assert!(app.find("The first 4 of 4").is_none(), "none is missing from the list");
     let name = |app: &mut App| app.cx.update(|window, _| window.find("tool-name").bounds().center());
     let name_of_whole = name(&mut app);
     click(&mut app, "cargo test. Calls");
@@ -682,7 +665,7 @@ async fn a_descriptor_narrows_the_trend_and_the_calls_and_the_name_leads_back(cx
     assert_eq!(asked[0].descriptor, DescriptorChoice::Only("cargo test".to_owned()));
     assert_eq!(selected(&mut app), ["Bash", "cargo test"]);
     assert_eq!(headings(&mut app), ["cargo test", "Per day", "Calls"]);
-    assert!(find(&mut app, "Calls of cargo test per day").is_some());
+    assert!(app.find("Calls of cargo test per day").is_some());
     assert_eq!(rows_of(&mut app, "descriptors").len(), 4);
 
     app.tab_to("All calls of Bash");
@@ -745,7 +728,7 @@ async fn escape_lets_go_of_a_descriptor_but_not_of_the_tool(cx: &mut TestAppCont
     let asked = serve(&mut app, &Made::default());
     assert_eq!(asked[0].descriptor, DescriptorChoice::Without);
     assert_eq!(headings(&mut app)[0], "No command recorded");
-    assert!(find(&mut app, "Calls of Bash (no command recorded) per day").is_some());
+    assert!(app.find("Calls of Bash (no command recorded) per day").is_some());
 
     app.press("escape");
     assert_eq!(serve(&mut app, &Made::default())[0].descriptor, DescriptorChoice::Any);
@@ -869,18 +852,15 @@ async fn a_chosen_descriptor_is_listed_wherever_it_is(cx: &mut TestAppContext) {
 async fn of_more_than_a_hundred_descriptors_and_calls_the_page_says_how_many_there_are(cx: &mut TestAppContext) {
     let made = Made::with_commands(1729);
     let mut app = open(&made, cx).await;
-    assert!(find(&mut app, "The first 100 of 1,729").is_none(), "only 8 are listed");
+    assert!(app.find("The first 100 of 1,729").is_none(), "only 8 are listed");
     click(&mut app, "Show the first 100 of 1,729");
     let rows = rows_of(&mut app, "descriptors");
     assert_eq!((rows.len(), rows[100].as_str()), (101, "Show fewer"));
     assert!(
-        find(
-            &mut app,
-            "The first 100 of 1,729. Narrow the dates or the filter for the rest."
-        )
-        .is_some()
+        app.find("The first 100 of 1,729. Narrow the dates or the filter for the rest.")
+            .is_some()
     );
-    assert!(find(&mut app, "The first 100 of 190 calls").is_some());
+    assert!(app.find("The first 100 of 190 calls").is_some());
     assert_eq!(rows_of(&mut app, "calls").len(), 100);
 }
 
@@ -903,7 +883,7 @@ async fn the_lists_add_up_to_the_totals_and_say_of_each_call_only_what_is_true(c
          * May include waiting for permission or for earlier calls"
     );
     assert!(slowest[4].contains("Outcome: Failed. Time: 4m 56s"), "{}", slowest[4]);
-    let first = find(&mut app, &slowest[0]).unwrap().bounds().center();
+    let first = app.find(&slowest[0]).unwrap().bounds().center();
     let details = app.hover(first);
     let started = ["Started", "Tue 22 Dec 2026, 14:00:00"];
     assert!(details.windows(2).any(|pair| pair == started), "{details:?}");
@@ -923,12 +903,11 @@ async fn the_lists_add_up_to_the_totals_and_say_of_each_call_only_what_is_true(c
             choice.map(|choice| choice.bounds().center())
         });
         let switch = switch.expect("there is such a choice");
-        app.cx.update(|window, cx| window.drag(switch, switch, cx));
-        app.draw();
+        app.click_at(switch);
         assert_eq!(serve(&mut app, &Made::default())[0].calls, asked_for);
-        assert!(find(&mut app, count).is_some(), "{list}");
+        assert!(app.find(count).is_some(), "{list}");
         let is_result = asked_for == CallList::LargestResults;
-        assert_eq!(find(&mut app, "The sizes of ").is_some(), is_result, "{list}");
+        assert_eq!(app.find("The sizes of ").is_some(), is_result, "{list}");
         let first = names(&mut app).remove(0);
         match asked_for {
             CallList::Failed => assert!(first.ends_with("trees. Time: 5m 0s. Main thread"), "{first}"),
@@ -936,13 +915,13 @@ async fn the_lists_add_up_to_the_totals_and_say_of_each_call_only_what_is_true(c
             _ => assert!(first.contains("Result: 90 KB"), "{first}"),
         }
     }
-    assert!(find(&mut app, "The sizes of 2 more results aren't known").is_some());
+    assert!(app.find("The sizes of 2 more results aren't known").is_some());
 
     click(&mut app, "Glob. ");
     serve(&mut app, &Made::default());
-    assert!(find(&mut app, "No size of a result is known").is_some());
-    assert!(find(&mut app, "No call ran and finished, so there are no times").is_some());
-    assert!(find(&mut app, "0 calls").is_none());
+    assert!(app.find("No size of a result is known").is_some());
+    assert!(app.find("No call ran and finished, so there are no times").is_some());
+    assert!(app.find("0 calls").is_none());
 }
 
 #[gpui_kit::test]
@@ -960,11 +939,8 @@ async fn only_sizes_that_arent_known_are_said_to_be_missing(cx: &mut TestAppCont
     for (changed_at, made, are_all_missing) in [(1, all_known, false), (2, none_known, true)] {
         serve(&mut app, &made);
         renew(&mut app, &made, changed_at);
-        assert_eq!(
-            find(&mut app, "No size of a result is known").is_some(),
-            are_all_missing
-        );
-        assert!(find(&mut app, "The size").is_none());
+        assert_eq!(app.find("No size of a result is known").is_some(), are_all_missing);
+        assert!(app.find("The size").is_none());
     }
 }
 
@@ -1001,7 +977,7 @@ async fn a_call_opens_its_session_and_the_way_back_leads_to_its_row(cx: &mut Tes
     app.draw();
     app.draw();
     let row = "22 Dec, 14:20. Session: Prune the pear trees. Time: 4m 40s. Explore";
-    let place = find(&mut app, row).unwrap().bounds();
+    let place = app.find(row).unwrap().bounds();
     assert!(place.top() > px(100.) && place.bottom() < px(960.), "{place:?}");
 
     let navigation = app.navigation();
@@ -1013,7 +989,7 @@ async fn a_call_opens_its_session_and_the_way_back_leads_to_its_row(cx: &mut Tes
 
     assert_eq!(app.shown_page(), "Tools");
     assert_eq!(app.focused().as_deref(), Some(row));
-    assert_eq!(find(&mut app, row).unwrap().bounds(), place);
+    assert_eq!(app.find(row).unwrap().bounds(), place);
     assert_eq!(headings(&mut app)[0], "cargo test");
 }
 
@@ -1033,7 +1009,7 @@ async fn the_way_back_leaves_both_panes_where_they_were(cx: &mut TestAppContext)
             }
         }
         let call = "22 Dec, 14:06. ";
-        let places = |app: &mut App| ["Read. ", call].map(|row| find(app, row).unwrap().bounds());
+        let places = |app: &mut App| ["Read. ", call].map(|row| app.find(row).unwrap().bounds());
         let before = places(&mut app);
         assert!(
             before[0].top() < px(78.),
@@ -1045,7 +1021,7 @@ async fn the_way_back_leaves_both_panes_where_they_were(cx: &mut TestAppContext)
         );
 
         click(&mut app, call);
-        assert!(find(&mut app, call).is_none(), "the session is open");
+        assert!(app.find(call).is_none(), "the session is open");
         app.press("escape");
         assert_eq!(places(&mut app), before, "at {width}");
         assert!(app.focused().unwrap().starts_with(call), "{:?}", app.focused());
@@ -1068,7 +1044,7 @@ async fn the_tab_key_goes_through_both_panes(cx: &mut TestAppContext) {
     serve(&mut app, &Made::default());
     for width in [1360., 900.] {
         resize(&mut app, width);
-        let bash = find(&mut app, "Bash. Calls").unwrap().label().unwrap().to_owned();
+        let bash = app.find("Bash. Calls").unwrap().label().unwrap().to_owned();
         app.tab_to(&bash);
         let mut stops = vec![bash];
         for _ in 0..7 {
@@ -1089,7 +1065,7 @@ async fn the_tab_key_goes_through_both_panes(cx: &mut TestAppContext) {
             assert!(stop.starts_with(expected), "{stops:?} at {width}");
         }
         let call = app.focused().unwrap();
-        let bounds = find(&mut app, &call).unwrap().bounds();
+        let bounds = app.find(&call).unwrap().bounds();
         assert!(
             bounds.top() > px(78.) && bounds.bottom() <= px(960.),
             "{bounds:?} at {width}"
@@ -1129,7 +1105,8 @@ async fn a_day_of_the_trend_narrows_the_dates_and_nothing_else(cx: &mut TestAppC
     app.click("p95 time");
     click(&mut app, "Read. ");
     serve(&mut app, &Made::default());
-    let chart = find(&mut app, "p95 time of Read per day")
+    let chart = app
+        .find("p95 time of Read per day")
         .unwrap()
         .label()
         .unwrap()
@@ -1159,7 +1136,7 @@ async fn a_tool_that_is_out_of_sight_comes_into_view_when_it_is_opened(cx: &mut 
     open_with(&mut app, ToolsOpening::Tool(tool_called("Tool 50")));
     serve(&mut app, &made);
     app.draw();
-    let shown = find(&mut app, "Tool 50. ").unwrap().bounds();
+    let shown = app.find("Tool 50. ").unwrap().bounds();
     assert!(shown.top() > px(78.) && shown.bottom() <= px(960.), "{shown:?}");
 
     app.cx.update(|window, cx| {
@@ -1167,7 +1144,7 @@ async fn a_tool_that_is_out_of_sight_comes_into_view_when_it_is_opened(cx: &mut 
     });
     app.draw();
     renew(&mut app, &made, 1);
-    let left = find(&mut app, "Tool 50. ").unwrap().bounds();
+    let left = app.find("Tool 50. ").unwrap().bounds();
     assert!(left.top() > px(960.), "an answer doesn't scroll: {left:?}");
 }
 
@@ -1182,7 +1159,7 @@ async fn in_a_narrow_window_the_first_tools_and_the_chosen_one_are_above_it(cx: 
     resize(&mut app, 900.);
     let rows = rows_of(&mut app, "by-tool");
     assert_eq!(rows[8..], ["Tool 4", "Tool 12", "Show all 24"]);
-    let table = find(&mut app, "Show all 24").unwrap().bounds();
+    let table = app.find("Show all 24").unwrap().bounds();
     let heading = app.cx.update(|window, _| window.find("tool-name").bounds());
     assert!(heading.top() > table.bottom() && heading.left() < px(200.));
 
@@ -1198,7 +1175,7 @@ async fn a_tool_in_the_table_of_a_session_opens_here(cx: &mut TestAppContext) {
     let mut app = App::open(cx).await;
     app.open_session();
     answer_session(&mut app);
-    let read = find(&mut app, "Read. Calls").unwrap().label().unwrap().to_owned();
+    let read = app.find("Read. Calls").unwrap().label().unwrap().to_owned();
     app.tab_to(&read);
     app.press("enter");
 
@@ -1319,7 +1296,7 @@ async fn numbers_never_touch_and_nothing_leaves_its_pane(cx: &mut TestAppContext
             let end = edge_of_pane - size::PAGE_PADDING;
             assert!(cell.right() <= end + px(0.7), "{cell:?} at {width} and {scale}");
         }
-        let head = find(&mut app, "123,456 calls").unwrap().bounds();
+        let head = app.find("123,456 calls").unwrap().bounds();
         assert!(head.right() <= px(width - 24.) + px(0.7), "{head:?}");
     }
 }
@@ -1330,13 +1307,13 @@ async fn a_tool_that_a_session_leads_to_has_the_focus_instead_of_the_call_before
     for is_by_keyboard in [true, false] {
         click(&mut app, "Bash. ");
         serve(&mut app, &Made::default());
-        let first = find(&mut app, "22 Dec, 14:00. ").unwrap().label().unwrap().to_owned();
+        let first = app.find("22 Dec, 14:00. ").unwrap().label().unwrap().to_owned();
         app.tab_to(&first);
         app.press("end");
         app.press("enter");
         assert_eq!(app.shown_page(), "Session");
         answer_session(&mut app);
-        let read = find(&mut app, "Read. Calls").unwrap().label().unwrap().to_owned();
+        let read = app.find("Read. Calls").unwrap().label().unwrap().to_owned();
         if is_by_keyboard {
             app.tab_to(&read);
             app.press("enter");
@@ -1416,7 +1393,7 @@ async fn without_a_finished_call_words_take_the_place_of_the_p95_chart(cx: &mut 
     serve(&mut app, &Made::default());
     let below = top_and_bottom(&mut app, "Slowest");
     app.click("p95 time");
-    assert!(find(&mut app, "p95 time of Glob per day").is_none());
+    assert!(app.find("p95 time of Glob per day").is_none());
     let words = app
         .cx
         .update(|window, _| window.find("no-times").label().map(str::to_owned));
@@ -1425,7 +1402,7 @@ async fn without_a_finished_call_words_take_the_place_of_the_p95_chart(cx: &mut 
     app.click("p95 time");
     click(&mut app, "Read. ");
     serve(&mut app, &Made::default());
-    assert!(find(&mut app, "p95 time of Read per day").is_some());
+    assert!(app.find("p95 time of Read per day").is_some());
 }
 
 #[gpui_kit::test]
@@ -1517,7 +1494,7 @@ async fn what_is_read_stays_where_it_is_when_calls_and_commands_come_above_it(cx
             changed_at += 1;
             renew(&mut app, made, changed_at);
             app.draw();
-            let news = ["just check. Calls", "22 Dec, 13:58. "].map(|row| find(&mut app, row).is_some());
+            let news = ["just check. Calls", "22 Dec, 13:58. "].map(|row| app.find(row).is_some());
             assert_eq!(news, [made.new_calls > 0; 2]);
             for (call, before) in calls.iter().zip(before) {
                 let now = top_and_bottom(&mut app, call);
@@ -1548,22 +1525,21 @@ async fn new_calls_and_commands_come_into_view_while_nobody_has_scrolled(cx: &mu
 async fn the_call_with_the_focus_or_the_pointer_stays_where_it_is(cx: &mut TestAppContext) {
     let made = Made::default();
     let mut app = open(&made, cx).await;
-    let call = find(&mut app, "22 Dec, 14:03. ").unwrap();
-    let first = find(&mut app, "22 Dec, 14:00. ").unwrap();
+    let call = app.find("22 Dec, 14:03. ").unwrap();
+    let first = app.find("22 Dec, 14:00. ").unwrap();
     app.tab_to(first.label().unwrap());
     for _ in 0..3 {
         app.press("down");
     }
     renew(&mut app, &with_news(&made), 1);
-    assert_eq!(find(&mut app, "22 Dec, 14:03. ").unwrap().bounds(), call.bounds());
+    assert_eq!(app.find("22 Dec, 14:03. ").unwrap().bounds(), call.bounds());
     assert_eq!(app.focused().as_deref(), call.label());
 
     renew(&mut app, &made, 2);
     app.press_with_main_modifier("f");
     app.press("escape");
     let centre = call.bounds().center();
-    app.cx.update(|window, cx| window.pointer_move(centre, None, cx));
-    app.draw();
+    app.point_at(centre);
     let under = top_and_bottom(&mut app, "22 Dec, 14:03. ");
     assert!(under.0 < centre.y && under.1 > centre.y, "{under:?}");
     renew(&mut app, &with_news(&made), 3);
@@ -1605,9 +1581,8 @@ async fn calls_stay_where_they_are_when_the_list_above_them_has_to_fold(cx: &mut
 }
 
 fn point_at(app: &mut App, start: &str) {
-    let centre = find(app, start).unwrap().bounds().center();
-    app.cx.update(|window, cx| window.pointer_move(centre, None, cx));
-    app.draw();
+    let centre = app.element(start).bounds().center();
+    app.point_at(centre);
 }
 
 #[gpui_kit::test]
@@ -1619,7 +1594,7 @@ async fn the_call_under_the_pointer_stays_there_after_a_click_elsewhere(cx: &mut
     point_at(&mut app, "22 Dec, 14:03. ");
     let before = top_and_bottom(&mut app, "22 Dec, 14:03. ");
     renew(&mut app, &with_news(&made), 1);
-    assert!(find(&mut app, "just check. Calls").is_some());
+    assert!(app.find("just check. Calls").is_some());
     assert_eq!(top_and_bottom(&mut app, "22 Dec, 14:03. "), before);
 
     // The keyboard was used since, so its row is the one that is read.
@@ -1785,8 +1760,7 @@ async fn while_the_first_tool_is_awaited_nothing_asks_for_the_one_before(cx: &mu
             };
             elements.iter().find(is_wanted).expect(name).bounds().center()
         });
-        app.cx.update(|window, cx| window.drag(at, at, cx));
-        app.draw();
+        app.click_at(at);
         let asked = app.service.take(|request| matches!(request, Request::Tool(_)));
         assert!(asked.is_empty(), "{name}: {:?}", asked[0].request);
     }
@@ -1868,12 +1842,12 @@ async fn a_step_brings_back_the_order_the_tool_and_the_command(cx: &mut TestAppC
     step(&mut app, Way::Back);
     assert_eq!(serve(&mut app, &made), [of_the_command]);
     assert_eq!(selected(&mut app), ["Bash", "cargo test"]);
-    assert!(find(&mut app, "Failure rate, sorted, highest first").is_some());
+    assert!(app.find("Failure rate, sorted, highest first").is_some());
 
     step(&mut app, Way::Forward);
     assert_eq!(serve(&mut app, &made), [of_the_day], "with what was chosen since");
     assert_eq!(selected(&mut app), ["Read"]);
-    assert!(find(&mut app, "p95, sorted").is_some());
+    assert!(app.find("p95, sorted").is_some());
 }
 
 #[gpui_kit::test]

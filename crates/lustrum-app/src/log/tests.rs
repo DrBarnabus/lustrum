@@ -5,7 +5,11 @@ use lustrum_model::TranscriptLocation;
 use lustrum_protocol::{Answer, Request};
 
 use super::*;
-use crate::{data::stand_in::as_of, test_app::App, timeline::made_up::afternoon_page};
+use crate::{
+    data::stand_in::as_of,
+    test_app::{App, TestWindow},
+    timeline::made_up::afternoon_page,
+};
 
 const SECRET: &str = "Zebra";
 
