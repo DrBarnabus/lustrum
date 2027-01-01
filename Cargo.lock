@@ -5044,7 +5044,6 @@ dependencies = [
 name = "lustrum-programs"
 version = "0.0.0"
 dependencies = [
- "clap",
  "object",
  "tempfile",
  "thiserror 2.0.24",

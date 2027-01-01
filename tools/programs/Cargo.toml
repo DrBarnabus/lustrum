@@ -6,12 +6,7 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[[bin]]
-name = "check-programs"
-path = "src/main.rs"
-
 [dependencies]
-clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
 object = { workspace = true, features = ["pe", "read_core", "std"] }
 thiserror.workspace = true
 
