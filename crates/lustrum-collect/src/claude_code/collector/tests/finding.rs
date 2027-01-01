@@ -186,6 +186,21 @@ fn looking_for_recent_changes_lists_only_main_threads_and_active_sessions() {
 }
 
 #[test]
+fn looking_for_recent_changes_finds_a_quiet_main_thread_that_goes_on() {
+    let home = Home::with(MAIN, &conversation()[..5]);
+    home.touch(MAIN, 5);
+    let mut database = home.database();
+    let mut collector = database.collector();
+    database.look(&mut collector, Scope::Everything);
+    let since = Scope::ChangedSince(milliseconds(hours_before_now(1)));
+
+    home.append(MAIN, text_of(&conversation()[5..]));
+    home.touch(MAIN, 4);
+
+    assert_eq!(database.look(&mut collector, since).names(), [MAIN]);
+}
+
+#[test]
 fn a_look_that_lists_only_main_threads_expires_no_client_requests() {
     let home = Home::with(MAIN, &conversation());
     home.write(CLIENT_REQUESTS, text_of(&every_request_record()));
