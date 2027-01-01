@@ -15,6 +15,8 @@ mod installation;
 #[path = "../../../lustrum-daemon/tests/support/placing.rs"]
 mod placing;
 mod prices;
+#[path = "../../../lustrum-daemon/tests/support/pseudo_terminal.rs"]
+mod pseudo_terminal;
 mod registration;
 mod report;
 mod session;

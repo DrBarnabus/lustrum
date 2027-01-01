@@ -291,16 +291,3 @@ pub fn output_of(mut client: impl BorrowMut<Command>) -> Output {
     let status = process.wait().unwrap();
     Output { status, stdout, stderr }
 }
-
-pub fn in_terminal(client: Command) -> portable_pty::CommandBuilder {
-    let mut command = portable_pty::CommandBuilder::new(client.get_program());
-    command.args(client.get_args());
-    command.cwd(env::temp_dir());
-    for (name, value) in client.get_envs() {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        }
-    }
-    command
-}

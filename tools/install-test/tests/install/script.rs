@@ -6,7 +6,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Arc, Mutex,
         atomic::{AtomicU32, Ordering},
         mpsc::{self, Sender},
     },
@@ -14,9 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-
-use super::{checkout, releases::number};
+use super::{checkout, pseudo_terminal, releases::number};
 
 /// Far more than a build takes.
 const TIME_FOR_A_SCRIPT: Duration = Duration::from_secs(30 * 60);
@@ -399,41 +396,15 @@ impl Start {
 }
 
 fn in_terminal(command: &Command, answer: &str) -> Run {
-    let size = PtySize {
-        rows: 100,
-        cols: 400,
-        ..PtySize::default()
-    };
-    let terminal = native_pty_system().openpty(size).unwrap();
-    let mut input = terminal.master.take_writer().unwrap();
-    // Windows starts nothing in a new terminal until that has said where its cursor is.
-    if cfg!(windows) {
-        input.write_all(b"\x1b[1;1R").unwrap();
-    }
-    let mut output = terminal.master.try_clone_reader().unwrap();
-    let shown = Arc::new(Mutex::new(Vec::new()));
-    let reading = Arc::clone(&shown);
-    thread::spawn(move || {
-        let mut part = [0; 1024];
-        while let Ok(count @ 1..) = output.read(&mut part) {
-            reading.lock().unwrap().extend(part.iter().take(count));
+    let (terminal, mut input, shown) = pseudo_terminal::open();
+
+    let builder = pseudo_terminal::command_for(command, |builder| {
+        // Its own idea of the environment can differ from that of this process.
+        builder.env_clear();
+        for (name, value) in env::vars_os().filter(|(name, _)| !name.to_string_lossy().starts_with('=')) {
+            builder.env(name, value);
         }
     });
-
-    let mut builder = CommandBuilder::new(command.get_program());
-    builder.args(command.get_args());
-    builder.cwd(env::temp_dir());
-    // Its own idea of the environment can differ from that of this process.
-    builder.env_clear();
-    for (name, value) in env::vars_os().filter(|(name, _)| !name.to_string_lossy().starts_with('=')) {
-        builder.env(name, value);
-    }
-    for (name, value) in command.get_envs() {
-        match value {
-            Some(value) => builder.env(name, value),
-            None => builder.env_remove(name),
-        }
-    }
     println!("{command:?}, in a terminal");
     let mut process = terminal.slave.spawn_command(builder).unwrap();
     drop(terminal.slave);

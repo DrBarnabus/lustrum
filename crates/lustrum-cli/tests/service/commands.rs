@@ -1,19 +1,16 @@
 use std::{
-    env, fs,
-    io::{Read, Write},
+    fs,
     process::{Output, Stdio},
-    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::Value;
 
 use crate::{
     assert_does_not_run, failure_of, fake,
     installation::{Installation, SERVICE},
-    success_of,
+    pseudo_terminal, success_of,
 };
 
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -109,39 +106,9 @@ pub fn status_is_a_table_with_colour_in_a_terminal() {
 
 /// Everything that the terminal is sent, until it has been sent `last`.
 pub fn shown_in_a_terminal(installation: &Installation, arguments: &[&str], last: &str) -> String {
-    const CURSOR_POSITION: &[u8] = b"\x1b[1;1R";
+    let (terminal, _input, shown) = pseudo_terminal::open();
 
-    let size = PtySize {
-        rows: 100,
-        cols: 400,
-        ..PtySize::default()
-    };
-    let terminal = native_pty_system().openpty(size).unwrap();
-    let mut input = terminal.master.take_writer().unwrap();
-    // Windows starts nothing in a new terminal until that has said where its cursor is.
-    if cfg!(windows) {
-        input.write_all(CURSOR_POSITION).unwrap();
-    }
-    let mut output = terminal.master.try_clone_reader().unwrap();
-    let shown = Arc::new(Mutex::new(Vec::new()));
-    let reading = Arc::clone(&shown);
-    thread::spawn(move || {
-        let mut part = [0; 1024];
-        while let Ok(count @ 1..) = output.read(&mut part) {
-            reading.lock().unwrap().extend(part.iter().take(count));
-        }
-    });
-
-    let lustrum = installation.lustrum(arguments);
-    let mut command = CommandBuilder::new(lustrum.get_program());
-    command.args(lustrum.get_args());
-    command.cwd(env::temp_dir());
-    for (name, value) in lustrum.get_envs() {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        }
-    }
+    let mut command = pseudo_terminal::command_for(&installation.lustrum(arguments), |_| {});
     for variable in ["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", fake::VERSIONS] {
         command.env_remove(variable);
     }

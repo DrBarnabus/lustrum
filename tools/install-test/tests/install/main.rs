@@ -13,6 +13,8 @@ mod machine;
 #[cfg_attr(windows, path = "path_of_windows.rs")]
 #[cfg_attr(unix, path = "path_of_unix.rs")]
 mod path;
+#[path = "../../../../crates/lustrum-daemon/tests/support/pseudo_terminal.rs"]
+mod pseudo_terminal;
 mod releases;
 mod script;
 #[path = "../../../../crates/lustrum-cli/tests/support/mod.rs"]

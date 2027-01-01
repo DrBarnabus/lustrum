@@ -1,12 +1,6 @@
 #![cfg_attr(windows, allow(unsafe_code))]
 
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-};
-
-#[cfg(windows)]
-const CURSOR_POSITION: &[u8] = b"\x1b[1;1R";
+use std::path::Path;
 
 /// Does to clients what a sandbox would.
 #[cfg(unix)]
@@ -52,28 +46,12 @@ pub fn take_pipe_name(state_folder: &Path) -> interprocess::local_socket::Listen
         .unwrap()
 }
 
-/// Everything that the terminal shows, from now on.
-pub fn read(terminal: &dyn portable_pty::MasterPty, input: &mut dyn std::io::Write) -> Arc<Mutex<Vec<u8>>> {
-    #[cfg(windows)]
-    input.write_all(CURSOR_POSITION).unwrap();
-    #[cfg(unix)]
-    let _ = input;
-    let mut output = terminal.try_clone_reader().unwrap();
-    let shown = Arc::new(Mutex::new(Vec::new()));
-    let reading = Arc::clone(&shown);
-    std::thread::spawn(move || {
-        let mut part = [0; 1024];
-        while let Ok(count @ 1..) = output.read(&mut part) {
-            reading.lock().unwrap().extend_from_slice(&part[..count]);
-        }
-    });
-    shown
-}
-
 /// Windows starts nothing in a new terminal until that has said where its cursor is, and waits until its output is read.
 #[cfg(windows)]
 pub fn serve(terminal: &dyn portable_pty::MasterPty) {
-    use std::{io, thread};
+    use std::{io, io::Write, thread};
+
+    use crate::pseudo_terminal::CURSOR_POSITION;
 
     let mut input = terminal.take_writer().unwrap();
     let mut output = terminal.try_clone_reader().unwrap();

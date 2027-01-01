@@ -9,6 +9,8 @@ mod client;
 mod fake;
 mod installation;
 mod platform;
+#[path = "../support/pseudo_terminal.rs"]
+mod pseudo_terminal;
 #[path = "../support/mod.rs"]
 mod support;
 #[macro_use]
@@ -198,7 +200,7 @@ fn closing_the_terminal_of_a_client_does_not_stop_the_service() {
     let terminal = native_pty_system().openpty(PtySize::default()).unwrap();
     #[cfg(windows)]
     platform::serve(&*terminal.master);
-    let client = installation::in_terminal(installation.client("stay"));
+    let client = pseudo_terminal::command_for(&installation.client("stay"), |_| {});
     let mut client = terminal.slave.spawn_command(client).unwrap();
     drop(terminal.slave);
     eventually("the service answers", || {
@@ -214,8 +216,6 @@ fn closing_the_terminal_of_a_client_does_not_stop_the_service() {
 }
 
 fn a_service_that_is_run_in_a_terminal_logs_there_and_stops_with_ctrl_c() {
-    use portable_pty::{PtySize, native_pty_system};
-
     #[cfg(windows)]
     platform::let_children_receive_ctrl_c();
     let installation = Installation::new();
@@ -238,12 +238,10 @@ fn a_service_that_is_run_in_a_terminal_logs_there_and_stops_with_ctrl_c() {
         shell(installation.program(installation::CLIENT), &["run-service"]),
     ];
     for command in commands {
-        let terminal = native_pty_system().openpty(PtySize::default()).unwrap();
-        let mut input = terminal.master.take_writer().unwrap();
-        let shown = platform::read(&*terminal.master, &mut input);
+        let (terminal, mut input, shown) = pseudo_terminal::open();
         let mut process = terminal
             .slave
-            .spawn_command(installation::in_terminal(command))
+            .spawn_command(pseudo_terminal::command_for(&command, |_| {}))
             .unwrap();
         drop(terminal.slave);
         let shows = |text: &str| String::from_utf8_lossy(&shown.lock().unwrap()).contains(text);
