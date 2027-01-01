@@ -780,7 +780,7 @@ fn requests_never_fail_because_the_worker_is_about_to_exit() {
 fn a_worker_that_is_still_opening_is_stopped_with_its_supervisor() {
     let home = home_where_workers(&["hang while opening"]);
     let limits = Limits {
-        answer: SOON,
+        answer: BRIEF,
         ..patient()
     };
     let supervisor = supervise(&home, limits);
