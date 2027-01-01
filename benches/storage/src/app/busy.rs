@@ -369,9 +369,9 @@ fn print(all: &[Measured], windows: Windows, is_polled: bool) {
     if is_polled {
         let polls = all.iter().map(|measured| measured.elapsed.as_secs() / 2).sum::<u64>();
         println!(
-            "\nThe source is polled, and this only holds for files that changed in the last 10 minutes, which are looked \
-             at every 2 s. Everything else is looked at every 30 s, so what a session does after it was idle for longer \
-             can take up to 30 s to show. There were about {polls} polls, and the samples of one poll aren't independent.\n"
+            "\nThe source is polled, every 2 s. Only a subagent that goes on after its whole session was idle for over 10 \
+             minutes can take up to 30 s to show. There were about {polls} polls, and the samples of one poll aren't \
+             independent.\n"
         );
     } else {
         println!(
