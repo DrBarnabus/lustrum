@@ -52,7 +52,7 @@ enum Command {
         list: ListArguments,
     },
     /// Show what one session cost, what it did and what was inefficient in it.
-    #[command(mut_arg("limit", |limit| limit.help("How many subagents and findings to show, at most 100 findings")))]
+    #[command(mut_arg("limit", |limit| limit.help("How many threads, including the main one, and findings to show. 100 findings is the most")))]
     Session {
         /// The session's ID. Without one, the session that this runs in.
         #[arg(value_name = "ID")]
