@@ -3,6 +3,7 @@
 use std::{
     collections::VecDeque,
     error::Error,
+    f64::consts::GOLDEN_RATIO,
     time::{Duration, Instant},
 };
 
@@ -20,6 +21,8 @@ use crate::watched::{Answered, Event, Notes, What};
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// Long enough for whatever follows an answer to be over.
 const PAUSE: Duration = Duration::from_millis(50);
+/// Of a screen with 60 Hz.
+const TIME_BETWEEN_REFRESHES: Duration = Duration::from_micros(16_667);
 
 pub struct App<'a> {
     pub window: AnyWindowHandle,
@@ -29,6 +32,7 @@ pub struct App<'a> {
     pub events: Receiver<Event>,
     /// What happened while a frame was waited for.
     pub missed: VecDeque<Event>,
+    pub clicks: u32,
     pub cx: &'a mut AsyncApp,
 }
 
@@ -186,6 +190,9 @@ impl App<'_> {
         self.dispatch(moved)?;
         self.dispatch(pressed)?;
         self.pause().await;
+        if self.is_visible {
+            self.wait_into_refresh().await;
+        }
         let at = Instant::now();
         self.dispatch(released)?;
         Ok(at)
@@ -194,6 +201,25 @@ impl App<'_> {
     fn dispatch(&mut self, event: impl InputEvent) -> Result<(), Box<dyn Error>> {
         self.update(|window, cx| window.dispatch_event(event.to_platform_input(), cx))?;
         self.draw()
+    }
+
+    /// Each click follows a frame, so without this all of them would come at the same point between two refreshes.
+    async fn wait_into_refresh(&mut self) {
+        self.clicks += 1;
+        let part = (f64::from(self.clicks) * GOLDEN_RATIO).fract();
+        let timer = self
+            .cx
+            .background_executor()
+            .timer(TIME_BETWEEN_REFRESHES.mul_f64(part));
+        timer.await;
+    }
+
+    /// Fails if the window shows without the focus, because it gets fewer frames then.
+    pub fn check_focus(&mut self) -> Result<(), Box<dyn Error>> {
+        if self.is_visible && !self.update(|window, _| window.is_window_active())? {
+            return Err("the window doesn't have the focus, so it gets fewer frames".into());
+        }
+        Ok(())
     }
 
     pub async fn pause(&mut self) {

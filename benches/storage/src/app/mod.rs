@@ -44,9 +44,9 @@ const LONGEST_WAIT: Duration = Duration::from_mins(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Windows {
-    /// Launches and changes, without what only happens to a window that shows.
+    /// Without what only happens to a window that shows.
     Hidden,
-    /// Launches only. Their windows show and take the focus.
+    /// The windows show and take the focus.
     Visible,
 }
 
@@ -60,11 +60,11 @@ struct Launches {
 pub fn run(windows: Windows, is_trial: bool, spec: Spec) -> Result<(), Error> {
     let launches = if is_trial { LAUNCHES_IN_A_TRIAL } else { LAUNCHES };
     let consent = Consent {
-        windows: 3 * launches + 1,
-        minutes: 1,
+        windows: 3 * launches + 2,
+        minutes: if is_trial { 1 } else { 5 },
     };
     if !is_trial {
-        let minutes = if windows == Windows::Visible { 2 } else { 5 };
+        let minutes = if windows == Windows::Visible { 6 } else { 5 };
         eprintln!("This takes about {minutes} min");
     }
     with_service(windows, SourceMode::Auto, consent, spec, |bench| {
@@ -126,17 +126,17 @@ fn measure(bench: &Bench<'_>, launches: usize, is_trial: bool, spec: Spec) -> Re
     let warm = (0..launches).map(|_| bench.launch()).collect::<Result<_, _>>()?;
     let measured = Launches { warm, cold };
 
+    eprintln!("Changes of page and filter");
+    let changes = bench.changes(is_trial)?;
+
     println!("# Desktop app\n");
     machine::describe(&format!("{} events, seed {}", spec.events, spec.seed))?;
     match bench.windows {
-        Windows::Hidden => {
-            eprintln!("Changes of page and filter");
-            report::hidden(&measured, &bench.changes(is_trial)?);
-        }
+        Windows::Hidden => report::hidden(&measured, &changes),
         Windows::Visible => {
             eprintln!("Launches of lustrum-app itself");
             let first_frames = (0..launches).map(|_| bench.first_frame_of_program());
-            report::visible(&measured, first_frames.collect::<Result<_, _>>()?);
+            report::visible(&measured, &changes, first_frames.collect::<Result<_, _>>()?);
         }
     }
     bench.stop(service)
@@ -155,7 +155,7 @@ fn home_in(folder: &Path) -> PathBuf {
 fn wait_for_consent(Consent { windows, minutes }: &Consent, interruption: &Interruption) -> Result<(), Error> {
     eprintln!(
         "\nIn a moment, {windows} windows of Lustrum open one after another. Each takes the focus and closes by itself, for \
-         about {minutes} min altogether. Please don't type or click until it is over.\n\n\
+         about {minutes} min altogether. Please don't type, click or move the mouse until it is over.\n\n\
          Press Enter to begin, or type anything else before it to leave."
     );
     let mut line = String::new();
@@ -268,7 +268,9 @@ impl<'a> Bench<'a> {
 
     fn changes(&self, is_trial: bool) -> Result<Vec<Change>, Error> {
         let mut command = self.end_to_end("changes");
-        printed_by(command.args(is_trial.then_some("--trial")))
+        command.args(is_trial.then_some("--trial"));
+        command.args((self.windows == Windows::Visible).then_some("--visible"));
+        printed_by(&mut command)
     }
 
     fn end_to_end(&self, mode: &str) -> Command {

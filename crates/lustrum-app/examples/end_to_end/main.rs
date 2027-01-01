@@ -52,6 +52,8 @@ enum Mode {
         /// Each change only once, to see whether everything works.
         #[arg(long)]
         trial: bool,
+        #[arg(long)]
+        visible: bool,
     },
     /// Shows a page while sessions go on, until its input ends.
     Follow {
@@ -89,7 +91,9 @@ fn main() {
         let begun_at = Instant::now();
         let is_visible = matches!(
             arguments.mode,
-            Mode::Launch { visible: true, .. } | Mode::Follow { visible: true, .. }
+            Mode::Launch { visible: true, .. }
+                | Mode::Changes { visible: true, .. }
+                | Mode::Follow { visible: true, .. }
         );
         let data = Data::with_early_connection(surroundings, early, cx);
         init(cx);
@@ -113,6 +117,7 @@ fn main() {
                     notes,
                     events,
                     missed: VecDeque::new(),
+                    clicks: 0,
                     cx,
                 };
                 if !is_visible {
@@ -130,7 +135,7 @@ fn main() {
                         let launch = launch::measure(&mut app, beginning, window_at).await?;
                         serde_json::to_writer(io::stdout(), &launch)?;
                     }
-                    Mode::Changes { trial } => {
+                    Mode::Changes { trial, .. } => {
                         let changes = changes::measure(&mut app, trial).await?;
                         serde_json::to_writer(io::stdout(), &changes)?;
                     }

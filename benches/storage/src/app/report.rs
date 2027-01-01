@@ -37,29 +37,25 @@ const STEPS: [Step; 8] = [
 ];
 
 pub fn hidden(launches: &Launches, changes: &[Change]) {
-    let mut rows = launch_rows(launches, REFRESH);
-    rows.extend(RANGES.iter().filter_map(|&(dates, range, limit)| {
-        let (name, times) = kinds_of(changes, dates).max_by_key(|(_, changes)| drawn(changes).median())?;
-        let times = drawn(&times);
-        let name = format!("Page or filter change, {range}. The slowest is {name}");
-        Some(target_row(name, limit, &times, REFRESH))
-    }));
-    print_targets(rows);
+    print_targets(target_rows(launches, changes, REFRESH));
     println!(
         "In this table, every number but the measured median has {} ms on top. That is the longest wait for the next \
          refresh of a screen with 60 Hz, which a hidden window doesn't have. The average wait is half of it. Showing \
          the window and the work of the graphics card are in no number.\n\n\
          This isn't `lustrum-app` itself, but a program with the same window and data. It also records elements for \
          tests at every frame, its clock stands still, and it has no log and no terminal. Only `just bench-app visible` \
-         settles whether the target for the launch is met.\n",
+         settles whether the target for the launch is met. It also times the changes on the screen.\n",
         milliseconds(REFRESH)
     );
     print_conditions();
-    print_steps(launches);
+    print_steps(launches, "without a refresh, ");
+    print_changes(changes, "without a refresh, ");
+}
 
+fn print_changes(changes: &[Change], left_out: &str) {
     println!("## Changes of page and filter\n");
     println!(
-        "Times in ms from the click, without a refresh, with the worker running. A page is opened when it has only \
+        "Times in ms from the click, {left_out}with the worker running. A page is opened when it has only \
          seen other dates. Tools is there once both its table and the chosen tool are. Everything was asked once \
          before. No other part of the filter is changed, and no session is opened.\n"
     );
@@ -75,16 +71,18 @@ pub fn hidden(launches: &Launches, changes: &[Change]) {
     print_table(2, &header, rows);
 }
 
-pub fn visible(launches: &Launches, first_frame_of_program: Timings) {
-    print_targets(launch_rows(launches, Duration::ZERO));
+pub fn visible(launches: &Launches, changes: &[Change], first_frame_of_program: Timings) {
+    print_targets(target_rows(launches, changes, Duration::ZERO));
     println!("The windows showed, so nothing is added: a frame counts once it was handed to the system.\n");
     print_conditions();
-    print_steps(launches);
+    print_steps(launches, "");
+    print_changes(changes, "");
 
     println!("## First frame of the program itself\n");
     println!(
         "Times in ms from the start of the process. The numbers above come from a program with the same window and \
-         data as `lustrum-app`, which also has what tests need. If both are alike here, they hold for `lustrum-app`.\n"
+         data as `lustrum-app`, which also has what tests need. If both are alike here, its launches hold for \
+         `lustrum-app`. Its changes also include recording the elements of a page with numbers, which isn't compared.\n"
     );
     let rows = [
         ("`lustrum-app`", first_frame_of_program),
@@ -107,6 +105,17 @@ fn kinds_of<'a>(changes: &'a [Change], dates: &'a str) -> impl Iterator<Item = (
 
 fn drawn(changes: &[&Change]) -> Timings {
     changes.iter().map(|change| change.drawn).collect()
+}
+
+/// Of the changes to each range, only the slowest kind.
+fn target_rows(launches: &Launches, changes: &[Change], added: Duration) -> Vec<Vec<String>> {
+    let mut rows = launch_rows(launches, added);
+    rows.extend(RANGES.iter().filter_map(|&(dates, range, limit)| {
+        let (name, times) = kinds_of(changes, dates).max_by_key(|(_, changes)| drawn(changes).median())?;
+        let name = format!("Page or filter change, {range}. The slowest is {name}");
+        Some(target_row(name, limit, &drawn(&times), added))
+    }));
+    rows
 }
 
 fn launch_rows(launches: &Launches, added: Duration) -> Vec<Vec<String>> {
@@ -165,10 +174,10 @@ fn print_conditions() {
     );
 }
 
-fn print_steps(launches: &Launches) {
+fn print_steps(launches: &Launches, left_out: &str) {
     println!("## Where the time of a launch goes\n");
     println!(
-        "Medians in ms from the start of the process until each step, without a refresh, for an Overview of 30 days. The \
+        "Medians in ms from the start of the process until each step, {left_out}for an Overview of 30 days. The \
          app connects while GPUI starts, so the steps don't add up.\n"
     );
     let rows = STEPS.map(|(name, step)| {

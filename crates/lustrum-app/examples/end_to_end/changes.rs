@@ -101,6 +101,7 @@ async fn follow(
         }
     };
     let drawn_at = app.show(&answers).await?;
+    app.check_focus()?;
     app.pause().await;
     Ok(Change {
         page: page.name().to_string(),
