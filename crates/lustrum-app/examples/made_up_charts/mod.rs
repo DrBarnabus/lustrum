@@ -2,7 +2,6 @@
 #![allow(clippy::expect_used, reason = "it only ever runs with the same made-up numbers")]
 
 mod page;
-pub mod trends;
 
 use std::cmp::Reverse;
 
@@ -340,45 +339,6 @@ pub fn many_projects(projects: usize, days: i64, size: BucketSize) -> Answer {
         (project(&name), costs.collect())
     });
     Answer::new(days, size, stacks.collect())
-}
-
-pub fn hours() -> Answer {
-    let shares = [0.6, 0.35, 0.05];
-    let stacks = MODELS.iter().skip(3).zip(shares).enumerate();
-    let stacks = stacks.map(|(place, ((name, _), share))| {
-        let costs = (0..48).map(|hour| {
-            let is_work = (8..19).contains(&(hour % 24)) && hour < 41;
-            if is_work {
-                dollars(9.0 * share * noise(place, hour))
-            } else {
-                Cost::ZERO
-            }
-        });
-        (model(name), costs.collect())
-    });
-    Answer::new(2, BucketSize::Hour, stacks.collect())
-}
-
-pub fn without_prices() -> Answer {
-    let costs = (0..14).map(|day| {
-        if day % 5 == 3 {
-            Cost::ZERO
-        } else {
-            unpriced(40_000 * (day + 1))
-        }
-    });
-    let stacks = vec![(model("somebody-elses-model"), costs.collect())];
-    Answer::new(14, BucketSize::Day, stacks)
-}
-
-pub fn single_day() -> Answer {
-    let long = "a-very-long-name-".repeat(12);
-    let stacks = vec![
-        (project("tidewater"), vec![dollars(1843.5)]),
-        (project("lantern-api"), vec![dollars(0.01)]),
-        (project(&long), vec![dollars(0.02)]),
-    ];
-    Answer::new(1, BucketSize::Day, stacks)
 }
 
 pub fn nothing() -> Answer {

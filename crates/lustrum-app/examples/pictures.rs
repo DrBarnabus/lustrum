@@ -1,9 +1,6 @@
 //! Draws the app in a window that never shows, and takes pictures of it as GPUI Kit's driver is told to on standard
 //! input. With `timeline`, `timeline-running`, `timeline-large` or `timeline-largest` as its argument, it draws only the
-//! timeline of a made-up session. With `charts-` and one of `by-model`, `by-project`, `many`, `year`, `hours`,
-//! `without-prices`, `single-day` or `nothing`, it draws only the charts of the Overview, with made-up numbers. With
-//! `trends` alone or with `-most`, `-hours`, `-extremes`, `-single-day` or `-nothing` after it, it draws only the trends
-//! of Efficiency and Tools.
+//! timeline of a made-up session.
 //!
 //! Otherwise, a made-up service answers. `live`, `sessions`, `tools` and `efficiency` begin on these pages. `session`,
 //! `session-large`, `session-unpriced` and `session-unknown` begin on the page of a session, and `importing`, `unwell`,
@@ -44,11 +41,7 @@ use lustrum_app::{
     timeline::{ModelColours, Timeline, with_keys_of},
     window,
 };
-use lustrum_model::{BucketSize, SessionDetail, Timestamp};
-use made_up_charts::{
-    Answer, ChartsPage,
-    trends::{self, Trends, TrendsPage},
-};
+use lustrum_model::{SessionDetail, Timestamp};
 
 const NAVIGATION_WIDTH: f32 = 168.;
 
@@ -69,20 +62,6 @@ fn main() {
             }
             "timeline-large" => open_timeline(options, made_up::many_subagents(), None, cx),
             "timeline-largest" => open_timeline(options, made_up::largest(), None, cx),
-            "charts-by-model" => open_charts(options, made_up_charts::by_model(), cx),
-            "charts-by-project" => open_charts(options, made_up_charts::by_project(), cx),
-            "charts-many" => open_charts(options, made_up_charts::many_projects(40, 90, BucketSize::Day), cx),
-            "charts-year" => open_charts(options, made_up_charts::many_projects(40, 365, BucketSize::Week), cx),
-            "charts-hours" => open_charts(options, made_up_charts::hours(), cx),
-            "charts-without-prices" => open_charts(options, made_up_charts::without_prices(), cx),
-            "charts-single-day" => open_charts(options, made_up_charts::single_day(), cx),
-            "charts-nothing" => open_charts(options, made_up_charts::nothing(), cx),
-            "trends" => open_trends(options, trends::thirty_days(), cx),
-            "trends-most" => open_trends(options, trends::most(), cx),
-            "trends-hours" => open_trends(options, trends::of_two_days(), cx),
-            "trends-extremes" => open_trends(options, trends::extremes(), cx),
-            "trends-single-day" => open_trends(options, trends::single_day(), cx),
-            "trends-nothing" => open_trends(options, trends::nothing(), cx),
             _ => open_app(options, &arguments, cx),
         }
     });
@@ -170,28 +149,6 @@ fn open_timeline(options: WindowOptions, session: SessionDetail, now: Option<Tim
             timeline,
             _subscription: subscription,
         })
-    })
-    .detach();
-}
-
-fn open_trends(options: WindowOptions, trends: Trends, cx: &mut App) {
-    gpui_kit::open_window(options, cx, move |window, cx| {
-        Theme::sync_system_appearance(Some(window), cx);
-        window
-            .observe_window_appearance(|window, cx| Theme::sync_system_appearance(Some(window), cx))
-            .detach();
-        cx.new(|cx| TrendsPage::new(&trends, cx))
-    })
-    .detach();
-}
-
-fn open_charts(options: WindowOptions, answer: Answer, cx: &mut App) {
-    gpui_kit::open_window(options, cx, move |window, cx| {
-        Theme::sync_system_appearance(Some(window), cx);
-        window
-            .observe_window_appearance(|window, cx| Theme::sync_system_appearance(Some(window), cx))
-            .detach();
-        cx.new(|cx| ChartsPage::new(&answer, cx))
     })
     .detach();
 }
