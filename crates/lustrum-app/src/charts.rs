@@ -48,7 +48,6 @@ actions!(
 );
 
 const CONTEXT: &str = "Chart";
-const LEGEND_CONTEXT: &str = "ChartLegend";
 
 #[derive(Debug, thiserror::Error)]
 #[error("the time zone of the filter isn't known on this system")]
@@ -64,7 +63,6 @@ fn if_within(filter: &Filter, slice: Slice) -> Option<Slice> {
 
 pub(crate) fn bind_keys(cx: &mut App) {
     let context = Some(CONTEXT);
-    let legend = Some(LEGEND_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("left", MarkBefore, context),
         KeyBinding::new("right", MarkAfter, context),
@@ -74,9 +72,5 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", LastMark, context),
         KeyBinding::new("enter", ClickMark, context),
         KeyBinding::new("space", ClickMark, context),
-        KeyBinding::new("left", MarkBefore, legend),
-        KeyBinding::new("right", MarkAfter, legend),
-        KeyBinding::new("home", FirstMark, legend),
-        KeyBinding::new("end", LastMark, legend),
     ]);
 }

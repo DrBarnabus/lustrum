@@ -1,16 +1,16 @@
 use gpui_kit::{
-    App, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::Button, div,
+    App, Axis, Div, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::Button, div,
     prelude::FluentBuilder, px,
 };
 
 use super::{
-    ActivityByHour, Chart, Clicked, CostOverTime, FirstMark, LEGEND_CONTEXT, LastMark, MarkAfter, MarkBefore,
+    ActivityByHour, Chart, Clicked, CostOverTime,
     compactions::{FILLED, HOLLOW, WIDTH_OF_HOLLOW},
     cost::Entry,
 };
 use crate::ui::{
-    ActiveColours, FocusRingInside, HoverText, TextStyles,
+    ActiveColours, FocusRingInside, HoverText, Roving, TextStyles,
     drawing::{data_colour, square},
     size,
 };
@@ -28,54 +28,25 @@ struct CostLegend {
     chart: Entity<Chart<CostOverTime>>,
 }
 
-#[derive(Default)]
-struct Stops {
-    entries: Vec<FocusHandle>,
-    current: usize,
-}
-
 impl RenderOnce for CostLegend {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let count = self.chart.read(cx).figure().legend().count();
-        let stops = window.use_keyed_state("cost-legend-stops", cx, |_, _| Stops::default());
-        stops.update(cx, |stops, cx| {
-            while stops.entries.len() < count {
-                stops.entries.push(cx.focus_handle());
-            }
-            let focused = stops.entries.iter().position(|entry| entry.is_focused(window));
-            stops.current = focused.unwrap_or(stops.current).min(count.saturating_sub(1));
-        });
-        let go = |to: fn(usize, usize) -> usize| {
-            let stops = stops.clone();
-            move |window: &mut Window, cx: &mut App| {
-                let next = to(stops.read(cx).current, count.saturating_sub(1));
-                if let Some(entry) = stops.read(cx).entries.get(next).cloned() {
-                    entry.focus(window, cx);
-                }
-            }
-        };
-        let [before, after, first, last] = [
-            go(|current, _| current.saturating_sub(1)),
-            go(|current, last| (current + 1).min(last)),
-            go(|_, _| 0),
-            go(|_, last| last),
-        ];
-        let Stops { entries, current } = stops.read(cx);
+        let entries = self.chart.read(cx).figure().legend();
+        let stops: Vec<_> = entries.map(|entry| stop_of(&entry)).collect();
+        let roving = Roving::of("cost-legend-stops".into(), &stops, window, cx);
         let figure = self.chart.read(cx).figure();
-        let buttons = figure.legend().zip(entries).map(|(entry, focus)| {
-            let is_stop = entry.kind == *current;
-            self.button(&entry, focus, is_stop, cx)
+        let buttons = figure.legend().zip(&stops).filter_map(|(entry, stop)| {
+            let roving = roving.read(cx);
+            Some(self.button(&entry, stop, &roving.stop(stop)?, roving.is_current(stop), cx))
         });
+        let buttons: Vec<_> = buttons.collect();
         div()
             .id("cost-legend")
             .test_support()
             .role(Role::Group)
             .aria_label(if figure.is_by_model() { "Models" } else { "Projects" })
-            .key_context(LEGEND_CONTEXT)
-            .on_action(move |_: &MarkBefore, window, cx| before(window, cx))
-            .on_action(move |_: &MarkAfter, window, cx| after(window, cx))
-            .on_action(move |_: &FirstMark, window, cx| first(window, cx))
-            .on_action(move |_: &LastMark, window, cx| last(window, cx))
+            .on_key_down(move |event, window, cx| {
+                Roving::follow_key(&roving, &stops, Axis::Horizontal, event, window, cx);
+            })
             .flex()
             .flex_wrap()
             .justify_end()
@@ -87,14 +58,21 @@ impl RenderOnce for CostLegend {
 }
 
 impl CostLegend {
-    fn button(&self, entry: &Entry, focus: &FocusHandle, is_stop: bool, cx: &App) -> impl IntoElement + use<> {
+    fn button(
+        &self,
+        entry: &Entry,
+        stop: &ElementId,
+        focus: &FocusHandle,
+        is_stop: bool,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let colours = cx.colours();
         let chart = self.chart.clone();
         let kind = entry.kind;
         let name: Div = div().min_w_0().truncate().child(entry.name.to_owned());
         let is_by_model = chart.read(cx).figure().is_by_model();
         let sentence = SharedString::from(format!("{}, {}", entry.name, entry.amount));
-        Button::new(("kind", kind))
+        Button::new(stop.clone())
             .track_focus(focus)
             .tab_stop(is_stop)
             .accessibility_label(sentence.clone())
@@ -113,6 +91,13 @@ impl CostLegend {
             .child(if is_by_model { name.distinct_letters() } else { name })
             .hover_text(sentence)
     }
+}
+
+fn stop_of(entry: &Entry) -> ElementId {
+    let id = entry
+        .group
+        .map_or_else(|| "others".to_owned(), |group| format!("{group:?}"));
+    SharedString::from(id).into()
 }
 
 pub fn heatmap_legend(chart: &Entity<Chart<ActivityByHour>>, cx: &App) -> impl IntoElement + use<> {

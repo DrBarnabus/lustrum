@@ -86,6 +86,8 @@ pub struct CostMark {
 
 pub(super) struct Entry<'a> {
     pub kind: usize,
+    /// `None` for all others.
+    pub group: Option<&'a Group>,
     pub name: &'a str,
     pub colour: Option<usize>,
     pub amount: String,
@@ -155,6 +157,10 @@ impl CostOverTime {
     pub(super) fn legend(&self) -> impl Iterator<Item = Entry<'_>> {
         self.kinds.iter().enumerate().map(|(place, kind)| Entry {
             kind: place,
+            group: kind
+                .colour
+                .and_then(|_| self.rows.get(kind.rows.start))
+                .map(|row| &row.group),
             name: &kind.name,
             colour: kind.colour,
             amount: amount(&kind.total),

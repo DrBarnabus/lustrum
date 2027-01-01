@@ -325,6 +325,42 @@ async fn an_entry_of_the_legend_is_everything_of_a_model(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn the_keyboard_goes_from_entry_to_entry_of_the_legend(cx: &mut TestAppContext) {
+    let mut page = Page::open(cx).await;
+    let [opus, haiku] = ["opus, $60.00", "haiku, $70.00"];
+    for (keys, name) in [
+        ("tab", opus),
+        ("left", opus),
+        ("right", haiku),
+        ("right", haiku),
+        ("home", opus),
+        ("end", haiku),
+        ("shift-left", haiku),
+        ("tab shift-tab", haiku),
+    ] {
+        page.press(keys);
+        assert_eq!(page.element(name).focused(), Some(true), "{keys}");
+    }
+}
+
+#[gpui_kit::test]
+async fn the_neighbour_of_an_entry_that_goes_from_the_legend_gets_its_focus(cx: &mut TestAppContext) {
+    let mut page = Page::open(cx).await;
+    page.press("tab right");
+    page.set_cost(cost_from(MONDAY - DAY, &[40, 0, 20], &[0; 3]));
+    assert_eq!(page.element("opus, $60.00").focused(), Some(true));
+}
+
+#[gpui_kit::test]
+async fn the_focus_in_the_legend_stays_when_another_entry_appears_before_it(cx: &mut TestAppContext) {
+    let mut page = Page::open_with(cost_from(MONDAY - DAY, &[0; 3], &[40, 30, 0]), cx).await;
+    page.press("tab");
+    assert_eq!(page.element("haiku, $70.00").focused(), Some(true));
+    page.set_cost(cost());
+    assert_eq!(page.element("haiku, $70.00").focused(), Some(true));
+}
+
+#[gpui_kit::test]
 async fn each_chart_is_one_stop_and_the_legend_is_another(cx: &mut TestAppContext) {
     let mut page = Page::open(cx).await;
     let mut marks = Vec::new();
