@@ -382,6 +382,7 @@ impl Threads {
         Ok(rows)
     }
 
+    /// The messages have to be there already.
     fn add_compactions(
         &mut self,
         snapshot: &Snapshot<'_>,
@@ -402,6 +403,10 @@ impl Threads {
                 tokens_before: row.compaction.tokens_before,
                 passes_filter: true,
             });
+            let latest_message_at = thread.detail.context_over_time.last().map(|size| size.occurred_at);
+            if row.compaction.tokens_after.is_some() && latest_message_at < Some(occurred_at) {
+                thread.detail.context_tokens = row.compaction.tokens_after;
+            }
             thread.detail.compactions.push(row.compaction);
             Ok(())
         })

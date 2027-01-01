@@ -500,6 +500,7 @@ fn expected_threads() -> [ThreadDetail; 4] {
             ..listed("long", "Shell", ("12:06", Some("12:20")), Some(Outcome::Succeeded))
         }],
         compactions: vec![compacted("compaction-2", "12:22")],
+        context_tokens: Some(400),
         ..thread(subagent(2), "12:04", "12:22", 18, used(5, 0, 5, 0, 0))
     };
     let lost = thread(subagent(3), "12:30", "12:32", 2, used(1, 0, 1, 0, 0));

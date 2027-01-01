@@ -671,6 +671,49 @@ fn the_model_of_a_thread_is_the_last_known_one_that_wrote_its_messages() {
 }
 
 #[test]
+fn the_context_has_the_size_that_the_latest_compaction_left_until_the_next_message() {
+    let context_tokens = |messages: &[(Timestamp, Option<u64>)], compactions: &[(Timestamp, Option<u64>)]| {
+        let messages = messages.iter().map(|&(occurred_at, context_tokens)| Message {
+            context_tokens,
+            ..message(&format!("at {occurred_at}"), ThreadId::Main, occurred_at)
+        });
+        let of_subagent = Message {
+            context_tokens: Some(70_000),
+            ..message("of subagent", subagent(1), 10)
+        };
+        let compactions = compactions.iter().map(|&(occurred_at, tokens_after)| Compaction {
+            thread: key(ThreadId::Main),
+            id: format!("compaction at {occurred_at}"),
+            occurred_at,
+            triggered_by: None,
+            tokens_before: Some(160_000),
+            tokens_after,
+            duration_ms: None,
+        });
+        let session = Database::with([Batch {
+            messages: messages.chain([of_subagent]).collect(),
+            compactions: compactions.collect(),
+            ..batch("home", "session")
+        }])
+        .session();
+        let of_threads = session.threads.iter().map(|thread| thread.context_tokens);
+        assert_eq!(of_threads.collect::<Vec<_>>(), [session.context_tokens, Some(70_000)]);
+        session.context_tokens
+    };
+    let full = (10, Some(160_000));
+    let compacted = (20, Some(30_000));
+
+    assert_eq!(context_tokens(&[full], &[compacted]), Some(30_000));
+    assert_eq!(context_tokens(&[full], &[compacted, (30, Some(25_000))]), Some(25_000));
+    assert_eq!(context_tokens(&[full, (30, Some(45_000))], &[compacted]), Some(45_000));
+    assert_eq!(context_tokens(&[full], &[(10, Some(30_000))]), Some(160_000));
+    assert_eq!(context_tokens(&[(10, None)], &[compacted]), Some(30_000));
+
+    assert_eq!(context_tokens(&[full], &[(20, None)]), Some(160_000));
+    assert_eq!(context_tokens(&[full], &[compacted, (30, None)]), Some(30_000));
+}
+
+#[test]
 fn subagents_that_are_each_others_parent_are_counted_once() {
     let mut database = Database::with([Batch {
         threads: vec![

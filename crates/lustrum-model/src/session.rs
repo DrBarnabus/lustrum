@@ -79,6 +79,7 @@ pub struct ThreadDetail {
     pub usage: Usage,
     /// Includes every subagent that it is known to have started, and those that they started.
     pub usage_with_subagents: Usage,
+    /// That of the latest message, or what a later compaction left if that is known.
     pub context_tokens: Option<u64>,
     pub turns: Vec<TurnDetail>,
     /// If a session has too many for one answer, only those that aren't finished, took longest or had the largest results.

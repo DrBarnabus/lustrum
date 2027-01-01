@@ -36,7 +36,7 @@ On this page:
 | Output | Everything that the model wrote, thinking included |
 | Total | All four added up |
 | Cache hit rate | Cache read / (input + cache read + cache write) |
-| Context size | Input + cache read + cache write of the latest message of a thread. For a session, that of its main thread. |
+| Context size | Input + cache read + cache write of the latest message of a thread, or what Claude Code recorded for a compaction after it, which is [too low](#compactions). For a session, that of its main thread. |
 
 - **Repeated records.** Claude Code often writes one message as several records, and repeats the same counts in each. Lustrum knows a message by its ID, so it counts once. A message in the files of two sessions counts for one only, normally the one that has it earliest.
 - **Several steps.** Each step of a message sends the context again. All steps count as tokens, but the context size is only that of the last one.
@@ -191,6 +191,8 @@ The cache expires if it isn't used for 5 minutes, or for an hour if it was writt
 ### Compactions
 
 The Efficiency page counts the compactions in the period and has a dot for each, at the size of the context just before it. The **median size** is the one in the middle, always that of a real compaction. Only the latest 1,000 have a dot, and none whose size isn't known.
+
+**The size after a compaction is too low.** It is the figure that Claude Code records, and we don't know what that leaves out: in the 70 compactions that we checked, the next message had about twice as much or more. Lustrum shows it as the context size until the next message, usually for a few seconds. In the graph of a session's timeline, the context falls to it and then rises again.
 
 ## Days and time zones
 
