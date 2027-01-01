@@ -641,15 +641,12 @@ fn every_number_of_a_small_session_is_right() {
     assert_eq!(session, expected);
     assert_adds_up(&session, &sessions(&replica, all_time()).rows[0]);
 
-    let shares = session.threads.iter().map(|thread| {
-        let usage = &session.summary.usage;
-        (
-            thread.share_of_cost(usage).unwrap(),
-            thread.share_of_tokens(usage).unwrap(),
-        )
-    });
-    let expected = [(388, 1_195), (25, 15), (5, 5), (1, 1)];
-    let expected = expected.map(|(cost, tokens)| (f64::from(cost) / 389.0, f64::from(tokens) / 1_196.0));
+    let usage = &session.summary.usage;
+    let shares = session
+        .threads
+        .iter()
+        .map(|thread| thread.share_of_cost(usage).unwrap());
+    let expected = [388, 25, 5, 1].map(|cost| f64::from(cost) / 389.0);
     assert_eq!(shares.collect::<Vec<_>>(), expected);
 }
 

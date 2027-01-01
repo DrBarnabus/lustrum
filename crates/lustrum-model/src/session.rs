@@ -102,11 +102,6 @@ impl ThreadDetail {
     pub fn share_of_cost(&self, session: &Usage) -> Option<f64> {
         share(self.usage_with_subagents.cost.nanodollars?, session.cost.nanodollars?)
     }
-
-    /// `None` if the session used no tokens.
-    pub fn share_of_tokens(&self, session: &Usage) -> Option<f64> {
-        share(self.usage_with_subagents.tokens.total(), session.tokens.total())
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
