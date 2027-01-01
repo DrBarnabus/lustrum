@@ -54,7 +54,7 @@ Keep `README.md` and the pages in `docs/` true to what the project does today. A
 - **Fixtures must be realistic and based on evidence.** Copy the structure of real records, including their types, fields, order and quirks, and replace every value with made-up content. Never invent a record shape you haven't seen in a real file.
 - **A fix for a serious fault comes with a test that failed without it.** If it only fails on macOS or Linux, one CI run with the test alone proves that, beside the run with the fix.
 - Never commit a real transcript, or any text taken from one.
-- Never touch the real `~/.claude` or an installed Lustrum. Set `LUSTRUM_HOME` to a temporary folder.
+- Never touch the real `~/.claude` or an installed Lustrum. From its first start, give a copy for tests a temporary folder as `LUSTRUM_HOME` and an empty one as `CLAUDE_CONFIG_DIR`. Without the second, it still collects from the real `~/.claude`, unless its `config.toml` names other sources.
 
 ## Git
 
