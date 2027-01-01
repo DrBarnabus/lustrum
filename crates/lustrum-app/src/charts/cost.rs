@@ -23,6 +23,7 @@ use crate::{
     data::Slice,
     data_colours::ColourPlaces,
     ui::drawing::{LINE_HEIGHT, Shape, data_colour},
+    wording,
 };
 
 const TOP: f32 = 12.0;
@@ -244,7 +245,7 @@ impl CostOverTime {
         let highest = self.highest();
         let amount = highest
             .and_then(|bar| self.bars.get(bar))
-            .map(|bar| at_least(&bar.cost, "≥ ", money));
+            .map(|bar| wording::cost(bar.cost, money));
         let above = |bar: usize, text: String| Label::new(text, bar, bands, tops, canvas);
         let labels = match (highest.zip(amount), running) {
             (Some((highest, amount)), Some(running)) if highest == running => {
@@ -589,22 +590,14 @@ pub fn sum(costs: &[Cost]) -> Cost {
     }
 }
 
-fn at_least(cost: &Cost, sign: &str, write: fn(u64) -> String) -> String {
-    match cost.nanodollars {
-        None => "No price".to_owned(),
-        Some(nanodollars) if cost.unpriced_tokens > 0 => format!("{sign}{}", write(nanodollars)),
-        Some(nanodollars) => write(nanodollars),
-    }
-}
-
 fn amount(cost: &Cost) -> String {
-    at_least(cost, "≥ ", money_with_cents)
+    wording::cost(*cost, money_with_cents)
 }
 
 fn amount_in_words(cost: &Cost) -> String {
     match cost.nanodollars {
         None => format!("{} tokens without a known price", count(cost.unpriced_tokens)),
-        Some(_) => at_least(cost, "at least ", money_with_cents),
+        Some(_) => amount(cost).replace('≥', "at least"),
     }
 }
 

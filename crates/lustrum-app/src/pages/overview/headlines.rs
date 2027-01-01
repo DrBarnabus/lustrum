@@ -240,7 +240,7 @@ fn amount(amount: Amount, now: &Totals, before: Option<&Before>) -> Headline {
         spoken: SharedString::default(),
         order: (by, Direction::Descending),
     };
-    spoken(headline, before)
+    spoken(headline, None, before)
 }
 
 fn total_cost(now: Cost, before: Option<&Before>) -> Headline {
@@ -277,7 +277,7 @@ fn total_cost(now: Cost, before: Option<&Before>) -> Headline {
         spoken: SharedString::default(),
         order: (SessionColumn::Cost, Direction::Descending),
     };
-    spoken(headline, before)
+    spoken(headline, Some(now), before)
 }
 
 fn cache_hit_rate(now: &Totals, before: Option<&Before>) -> Headline {
@@ -308,7 +308,7 @@ fn cache_hit_rate(now: &Totals, before: Option<&Before>) -> Headline {
         spoken: SharedString::default(),
         order: (SessionColumn::CacheHitRate, Direction::Ascending),
     };
-    spoken(headline, before)
+    spoken(headline, None, before)
 }
 
 fn exact_against(now: String, before: Option<&Before>, write: impl Fn(&Totals) -> String) -> Exact {
@@ -320,7 +320,7 @@ fn exact_against(now: String, before: Option<&Before>, write: impl Fn(&Totals) -
 }
 
 /// Puts the headline into sentences, as a screen reader says it.
-fn spoken(headline: Headline, before: Option<&Before>) -> Headline {
+fn spoken(headline: Headline, spent: Option<Cost>, before: Option<&Before>) -> Headline {
     let Headline {
         label,
         value,
@@ -330,12 +330,13 @@ fn spoken(headline: Headline, before: Option<&Before>) -> Headline {
         exact,
         ..
     } = &headline;
-    let is_cost = headline.order.0 == SessionColumn::Cost;
-    let (at_least, exactly) = match exact.now.strip_prefix(AT_LEAST) {
-        Some(amount) => ("at least ", format!("Exactly {amount}")),
-        None if is_cost && exact.now.contains(' ') => ("", exact.now.to_string()),
-        None if exact.now.split(' ').next() == Some(value) => ("", String::new()),
-        None => ("", format!("Exactly {}", exact.now)),
+    let is_cost = spent.is_some();
+    let amount = spent.map_or_else(|| value.clone(), |spent| cost(spent, money_with_cents));
+    let exactly = match exact.now.strip_prefix(AT_LEAST) {
+        Some(amount) => format!("Exactly {amount}"),
+        None if is_cost && exact.now.contains(' ') => exact.now.to_string(),
+        None if exact.now.split(' ').next() == Some(value) => String::new(),
+        None => format!("Exactly {}", exact.now),
     };
     let comparison = match (change, before) {
         (Some(change), Some(before)) if !is_cost => {
@@ -346,7 +347,7 @@ fn spoken(headline: Headline, before: Option<&Before>) -> Headline {
         (None, _) => below.clone(),
     };
     let sentences = [
-        format!("{label}: {at_least}{value}"),
+        format!("{label}: {}", amount.replace(AT_LEAST, "at least ")),
         exactly,
         comparison.replace(AT_LEAST, "at least "),
         before.map_or_else(String::new, |before| format!("Compared with {}", before.dates)),
@@ -471,6 +472,12 @@ mod tests {
         assert_eq!(
             first(priced, Some(unpriced)),
             ["$5.00", "No known price in the 30 days before", ""]
+        );
+        let tiny = totals(Some(1_000_000), 7, tokens(1, 1), 1);
+        assert_eq!(
+            of(tiny, None, None)[0].spoken,
+            "Cost, API-equivalent US dollars: at least $0.00. Exactly $0.001, without 7 tokens that have no price. No \
+             earlier data to compare with"
         );
         let without_input = totals(Some(0), 0, tokens(0, 0), 1);
         assert_eq!(lines(&of(without_input, None, None)[4]), ["-", "", "No input"]);

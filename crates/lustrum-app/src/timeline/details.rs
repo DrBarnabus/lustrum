@@ -2,9 +2,10 @@ use std::borrow::Cow;
 
 use jiff::{Timestamp as Moment, tz::TimeZone};
 use lustrum_format::{count, duration, exact_count, money, one_line, percentage, size};
-use lustrum_model::{CompactionDetail, Outcome, ThreadDetail, ThreadId, Timestamp, ToolCallDetail};
+use lustrum_model::{CompactionDetail, Cost, Outcome, ThreadDetail, ThreadId, Timestamp, ToolCallDetail};
 
 use super::layout::{Group, Item, Layout, Unlisted};
+use crate::wording;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Details {
@@ -146,8 +147,11 @@ pub fn type_name(subagent_type: Option<&str>) -> Cow<'_, str> {
 
 /// Of a lane's label. Starts with "≥" if some of what was used has no price.
 pub fn cost(nanodollars: Option<u64>, unpriced_tokens: u64) -> String {
-    let at_least = if unpriced_tokens > 0 { "≥ " } else { "" };
-    nanodollars.map_or_else(|| "-".to_owned(), |known| format!("{at_least}{}", money(known)))
+    let cost = Cost {
+        nanodollars,
+        unpriced_tokens,
+    };
+    nanodollars.map_or_else(|| "-".to_owned(), |_| wording::cost(cost, money))
 }
 
 fn known_cost(nanodollars: Option<u64>) -> String {
@@ -478,6 +482,7 @@ mod tests {
     fn the_cost_in_a_lane_label_says_that_a_part_of_it_is_unknown() {
         assert_eq!(cost(Some(1_000_000_000), 0), "$1.00");
         assert_eq!(cost(Some(1_000_000_000), 7), "≥ $1.00");
+        assert_eq!(cost(Some(1_000_000), 7), "≥ $0.00");
         assert_eq!(cost(None, 7), "-");
     }
 }

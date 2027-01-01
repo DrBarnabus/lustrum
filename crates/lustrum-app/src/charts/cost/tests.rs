@@ -249,6 +249,19 @@ fn usage_without_a_price_is_neither_nothing_nor_a_cost() {
 }
 
 #[test]
+fn a_partly_known_cost_below_a_cent_is_at_least_nothing() {
+    let tiny = Cost {
+        unpriced_tokens: 5000,
+        ..dollars(0.001)
+    };
+    let figure = days(&[("own-1", &[tiny])]);
+    let picture = figure.picture(&canvas(1144.0, 1.0));
+    assert!(texts(&picture).contains(&"≥ $0.00 so far"), "{:?}", texts(&picture));
+    assert_eq!(figure.details(mark(0, None)).amount, "≥ $0.00");
+    assert_eq!(figure.name(mark(0, None)), "Tuesday 29 December so far, at least $0.00");
+}
+
+#[test]
 fn only_usage_without_a_price_has_an_axis_without_amounts() {
     let figure = days(&[("unlisted", &[UNPRICED, UNPRICED])]);
     let picture = figure.picture(&canvas(1144.0, 1.0));
