@@ -9,9 +9,9 @@ use std::{
 use lustrum_model::{
     Batch, Cost, DateRange, Dimension, Filter, FilterOptions, FindSessionsRequest, FirstOf, ListedPrice, LiveEvent,
     LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, Location, LongContext, Message,
-    OverviewRequest, Positions, Price, PriceOrigin, PricesRequest, Project, Report, ReportRequest, SessionDetail,
-    SessionKey, SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool,
-    ToolCallDetail, ToolKind, ToolReport, ToolRow, ToolTotals,
+    OverviewRequest, Price, PriceOrigin, PricesRequest, Project, Report, ReportRequest, SessionDetail, SessionKey,
+    SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool, ToolCallDetail,
+    ToolKind, ToolReport, ToolRow, ToolTotals,
 };
 use lustrum_protocol::{
     Answer, Client, ClientError, ClientMessage, Freshness, Hello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
@@ -228,15 +228,9 @@ fn batch(source: &str, session: &str) -> Batch {
         sessions: vec![lustrum_model::Session {
             id: session.to_owned(),
             holds_main_thread: true,
-            last_position: 0,
             first_event_at: Some(1),
             last_event_at: Some(1),
-            project: None,
-            guessed_project: None,
-            start_directory: None,
-            entrypoint: None,
-            title: None,
-            client_version: None,
+            ..lustrum_model::Session::default()
         }],
         messages: vec![Message {
             id: format!("{source}-{session}"),
@@ -244,17 +238,10 @@ fn batch(source: &str, session: &str) -> Batch {
                 session: session.to_owned(),
                 thread: ThreadId::Main,
             },
-            positions: Positions { first: 0, last: 0 },
             occurred_at: 1,
             ended_at: 1,
-            turn: None,
-            location: None,
-            stop_reason: None,
-            skill: None,
-            effort: None,
             context_tokens: Some(5),
-            model_calls: Vec::new(),
-            tool_calls: Vec::new(),
+            ..Message::default()
         }],
         ..Batch::default()
     }
@@ -1126,11 +1113,9 @@ fn what_a_filter_can_choose_from_is_answered_through_a_client() {
     let mut with_branch = batch("home", "session-2");
     for message in &mut with_branch.messages {
         message.location = Some(Location {
-            host: None,
             directory: "/home/sam/orchard".to_owned(),
             branch: Some("pears".to_owned()),
-            worktree: None,
-            guessed_worktree: None,
+            ..Location::default()
         });
     }
     open_store(&service.folder).apply(&with_branch).unwrap();

@@ -224,14 +224,7 @@ fn session(id: &str, last_position: u64) -> Session {
         id: id.to_owned(),
         holds_main_thread: true,
         last_position,
-        first_event_at: None,
-        last_event_at: None,
-        project: None,
-        guessed_project: None,
-        start_directory: None,
-        entrypoint: None,
-        title: None,
-        client_version: None,
+        ..Session::default()
     }
 }
 
@@ -241,12 +234,7 @@ fn thread(session: &str, id: &str) -> Thread {
             session: session.to_owned(),
             thread: ThreadId::Subagent(id.to_owned()),
         },
-        subagent_type: None,
-        model: None,
-        effort: None,
-        depth: None,
-        parent: None,
-        spawning_tool_call: None,
+        ..Thread::default()
     }
 }
 
@@ -267,14 +255,7 @@ fn message(id: &str, position: u64, occurred_at: i64) -> Message {
         positions: at(position),
         occurred_at,
         ended_at: occurred_at,
-        turn: None,
-        location: None,
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: None,
-        model_calls: Vec::new(),
-        tool_calls: Vec::new(),
+        ..Message::default()
     }
 }
 
@@ -295,16 +276,13 @@ fn client_request(id: &str, position: u64, started_at: i64) -> ClientRequest {
 
 fn model_call(model: &str, input: u64, output: u64) -> ModelCall {
     ModelCall {
-        kind: ModelCallKind::Message,
         model: Some(model.to_owned()),
-        speed: None,
-        inference_region: None,
-        web_searches: 0,
         tokens: Tokens {
             input,
             output,
             ..Tokens::default()
         },
+        ..ModelCall::default()
     }
 }
 
@@ -325,11 +303,9 @@ fn tool_call(id: &str, position: u64, called_at: i64) -> ToolCall {
 
 fn location(directory: &str, branch: &str) -> Location {
     Location {
-        host: None,
         directory: directory.to_owned(),
         branch: Some(branch.to_owned()),
-        worktree: None,
-        guessed_worktree: None,
+        ..Location::default()
     }
 }
 

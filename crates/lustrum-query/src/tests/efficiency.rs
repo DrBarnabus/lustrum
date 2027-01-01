@@ -17,10 +17,8 @@ fn compaction(thread: ThreadKey, occurred_at: &str, tokens_before: Option<u64>) 
         thread,
         id: format!("compaction-{occurred_at}"),
         occurred_at: at(occurred_at),
-        triggered_by: None,
         tokens_before,
-        tokens_after: None,
-        duration_ms: None,
+        ..Compaction::default()
     }
 }
 

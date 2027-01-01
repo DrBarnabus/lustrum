@@ -4,7 +4,7 @@ use std::{
     process::Command,
 };
 
-use lustrum_model::{ClientRequest, Location, Message, Positions, RequestPurpose, Session, ThreadId, ThreadKey};
+use lustrum_model::{ClientRequest, Location, Message, RequestPurpose, Session, ThreadId, ThreadKey};
 use tempfile::TempDir;
 
 use super::*;
@@ -120,11 +120,8 @@ fn other() -> Resolver {
 /// A session with a message and a client request, all in one place.
 fn batch(directory: &str) -> Batch {
     let location = Location {
-        host: None,
         directory: directory.to_owned(),
-        branch: None,
-        worktree: None,
-        guessed_worktree: None,
+        ..Location::default()
     };
     let thread = ThreadKey {
         session: "session-1".to_owned(),
@@ -134,15 +131,8 @@ fn batch(directory: &str) -> Batch {
         sessions: vec![Session {
             id: thread.session.clone(),
             holds_main_thread: true,
-            last_position: 0,
-            first_event_at: None,
-            last_event_at: None,
-            project: None,
-            guessed_project: None,
             start_directory: Some(directory.to_owned()),
-            entrypoint: None,
-            title: None,
-            client_version: None,
+            ..Session::default()
         }],
         client_requests: vec![ClientRequest {
             id: "request-1".to_owned(),
@@ -159,17 +149,8 @@ fn batch(directory: &str) -> Batch {
         messages: vec![Message {
             id: "message-1".to_owned(),
             thread,
-            positions: Positions { first: 0, last: 0 },
-            occurred_at: 0,
-            ended_at: 0,
-            turn: None,
             location: Some(location.clone()),
-            stop_reason: None,
-            skill: None,
-            effort: None,
-            context_tokens: None,
-            model_calls: Vec::new(),
-            tool_calls: Vec::new(),
+            ..Message::default()
         }],
         ..Batch::default()
     }

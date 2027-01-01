@@ -86,15 +86,8 @@ pub fn session(id: &str, project_name: Option<&str>) -> Session {
     Session {
         id: id.to_owned(),
         holds_main_thread: true,
-        last_position: 0,
-        first_event_at: None,
-        last_event_at: None,
         project: project_name.map(project),
-        guessed_project: None,
-        start_directory: None,
-        entrypoint: None,
-        title: None,
-        client_version: None,
+        ..Session::default()
     }
 }
 
@@ -109,11 +102,7 @@ pub fn subagent(key: ThreadKey, subagent_type: Option<&str>) -> Thread {
     Thread {
         key,
         subagent_type: subagent_type.map(str::to_owned),
-        model: None,
-        effort: None,
-        depth: None,
-        parent: None,
-        spawning_tool_call: None,
+        ..Thread::default()
     }
 }
 
@@ -168,11 +157,10 @@ pub fn on_branch(branch: &str, message: Message) -> Message {
 
 pub fn location(branch: Option<&str>, worktree: Option<&str>) -> Location {
     Location {
-        host: None,
         directory: worktree.unwrap_or("/home/sam/shop").to_owned(),
         branch: branch.map(str::to_owned),
         worktree: worktree.map(str::to_owned),
-        guessed_worktree: None,
+        ..Location::default()
     }
 }
 

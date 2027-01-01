@@ -717,10 +717,7 @@ fn a_rule_with_very_many_findings_hides_no_other_and_the_totals_have_all_of_them
         thread: main_thread("session-0"),
         id: id.to_owned(),
         occurred_at: at(occurred_at),
-        triggered_by: None,
-        tokens_before: None,
-        tokens_after: None,
-        duration_ms: None,
+        ..Compaction::default()
     };
     let tool = Tool {
         name: "mcp__trees__prune".to_owned(),
@@ -990,10 +987,8 @@ fn a_session_with_nothing_but_compactions_and_a_request_has_its_finding() {
         thread: main_thread(SESSION),
         id: id.to_owned(),
         occurred_at: at(occurred_at),
-        triggered_by: None,
         tokens_before: Some(150_000),
-        tokens_after: None,
-        duration_ms: None,
+        ..Compaction::default()
     };
     let (fixture, replica) = copy_of([Batch {
         compactions: vec![

@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 use lustrum_model::{
     Batch, ClientRequest, FilterOptions, Location, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin,
     RecordedTotal, RecordedUsage, RequestPurpose, Session, Source, SourceMode, SourceState, StartedBy, ThreadId,
-    ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolStart, Turn, WorktreeOption,
+    ThreadKey, TokenRates, Tool, ToolCall, ToolKind, ToolStart, Turn, WorktreeOption,
 };
 use rusqlite::{params_from_iter, types::Null};
 use tempfile::TempDir;
@@ -77,14 +77,8 @@ fn name_session(store: &mut Store, title: &str) {
         id: "session-1".to_owned(),
         holds_main_thread: true,
         last_position: last_change(store),
-        first_event_at: None,
-        last_event_at: None,
-        project: None,
-        guessed_project: None,
-        start_directory: None,
-        entrypoint: None,
         title: Some(title.to_owned()),
-        client_version: None,
+        ..Session::default()
     };
     apply(
         store,
@@ -105,12 +99,8 @@ fn last_change(store: &Store) -> u64 {
 
 fn message(id: &str, position: u64, calls: &[&str]) -> Message {
     let model_call = ModelCall {
-        kind: ModelCallKind::Message,
         model: Some("model-a".to_owned()),
-        speed: None,
-        inference_region: None,
-        web_searches: 0,
-        tokens: Tokens::default(),
+        ..ModelCall::default()
     };
     Message {
         id: id.to_owned(),
@@ -124,12 +114,6 @@ fn message(id: &str, position: u64, calls: &[&str]) -> Message {
         },
         occurred_at: 100,
         ended_at: 100,
-        turn: None,
-        location: None,
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: None,
         model_calls: vec![model_call; calls.len()],
         tool_calls: calls
             .iter()
@@ -146,6 +130,7 @@ fn message(id: &str, position: u64, calls: &[&str]) -> Message {
                 input_bytes: None,
             })
             .collect(),
+        ..Message::default()
     }
 }
 
@@ -605,12 +590,8 @@ fn session_in(id: &str, places: &[(Option<&str>, Option<&str>, Option<&str>)], m
         message.model_calls = models
             .iter()
             .map(|model| ModelCall {
-                kind: ModelCallKind::Message,
                 model: model.map(str::to_owned),
-                speed: None,
-                inference_region: None,
-                web_searches: 0,
-                tokens: Tokens::default(),
+                ..ModelCall::default()
             })
             .collect();
         message
@@ -620,15 +601,9 @@ fn session_in(id: &str, places: &[(Option<&str>, Option<&str>, Option<&str>)], m
         sessions: vec![Session {
             id: id.to_owned(),
             holds_main_thread: true,
-            last_position: 0,
             first_event_at: Some(100),
             last_event_at: Some(100),
-            project: None,
-            guessed_project: None,
-            start_directory: None,
-            entrypoint: None,
-            title: None,
-            client_version: None,
+            ..Session::default()
         }],
         messages: messages.collect(),
         ..batch()

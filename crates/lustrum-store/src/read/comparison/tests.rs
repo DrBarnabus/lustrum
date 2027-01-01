@@ -1,6 +1,6 @@
 use lustrum_model::{
-    Batch, ClientRequest, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, RecordedTotal,
-    RecordedUsage as Usage, RequestPurpose, Source, SourceMode, SourceState, ThreadId, ThreadKey, TokenRates, Tokens,
+    Batch, ClientRequest, Message, ModelCall, Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage as Usage,
+    RequestPurpose, Source, SourceMode, SourceState, ThreadId, ThreadKey, TokenRates, Tokens,
 };
 use tempfile::TempDir;
 
@@ -98,16 +98,13 @@ fn price(model: &str, nanodollars: u64) -> Price {
 
 fn call(model: &str, input: u64, output: u64) -> ModelCall {
     ModelCall {
-        kind: ModelCallKind::Message,
         model: Some(model.to_owned()),
-        speed: None,
-        inference_region: None,
-        web_searches: 0,
         tokens: Tokens {
             input,
             output,
             ..Tokens::default()
         },
+        ..ModelCall::default()
     }
 }
 
@@ -125,14 +122,8 @@ fn message(session: &str, ended_at: Timestamp, model_calls: Vec<ModelCall>) -> M
         positions: Positions { first: 0, last: 1 },
         occurred_at: ended_at - 10,
         ended_at,
-        turn: None,
-        location: None,
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: None,
         model_calls,
-        tool_calls: Vec::new(),
+        ..Message::default()
     }
 }
 
@@ -154,15 +145,10 @@ fn request(session: &str, started_at: Timestamp, ended_at: Timestamp, model_call
 fn usage(model: Option<&str>, input: u64, output: u64) -> Usage {
     Usage {
         model: model.map(str::to_owned),
-        web_searches: 0,
         input_tokens: input,
         output_tokens: output,
-        thinking_tokens: None,
-        cache_read_tokens: 0,
-        cache_write_tokens: 0,
-        cache_write_5m_tokens: None,
-        cache_write_1h_tokens: None,
         cost_nanodollars: Some(2 * (input + output)),
+        ..Usage::default()
     }
 }
 

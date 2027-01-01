@@ -1,7 +1,7 @@
 use lustrum_collect::claude_code::{Finished, Launch};
 use lustrum_model::{
-    Batch, LivePicture, LiveSession, LiveState, LiveUpdate, Message, ModelCall, ModelCallKind, Outcome, Positions,
-    Price, PriceOrigin, SourceMode, SourceState, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolResult,
+    Batch, LivePicture, LiveSession, LiveState, LiveUpdate, Message, ModelCall, Outcome, Price, PriceOrigin,
+    SourceMode, SourceState, ThreadKey, TokenRates, Tokens, Tool, ToolCall, ToolKind, ToolResult,
 };
 use lustrum_protocol::connection::{Listener, Stream};
 use lustrum_store::Store;
@@ -73,41 +73,27 @@ fn message(id: &str, thread: ThreadKey, at: Timestamp) -> Item {
         sessions: vec![lustrum_model::Session {
             id: thread.session.clone(),
             holds_main_thread: thread.thread == ThreadId::Main,
-            last_position: 0,
             first_event_at: Some(at),
             last_event_at: Some(at),
-            project: None,
-            guessed_project: None,
-            start_directory: None,
-            entrypoint: None,
             title: Some("Pears".to_owned()),
-            client_version: None,
+            ..lustrum_model::Session::default()
         }],
         messages: vec![Message {
             id: id.to_owned(),
             thread,
-            positions: Positions { first: 0, last: 0 },
             occurred_at: at,
             ended_at: at,
-            turn: None,
-            location: None,
-            stop_reason: None,
-            skill: None,
-            effort: None,
             context_tokens: Some(1_250),
             model_calls: vec![ModelCall {
-                kind: ModelCallKind::Message,
                 model: Some("model-a".to_owned()),
-                speed: None,
-                inference_region: None,
-                web_searches: 0,
                 tokens: Tokens {
                     input: 1_250,
                     output: 50,
                     ..Tokens::default()
                 },
+                ..ModelCall::default()
             }],
-            tool_calls: Vec::new(),
+            ..Message::default()
         }],
         ..Batch::default()
     };
@@ -642,12 +628,9 @@ fn an_agent_that_was_only_launched_is_at_work() {
     let mut agent = message("msg_2", thread_of("session-1", Some("pear")), at - 10);
     agent.batch.threads.push(lustrum_model::Thread {
         key: thread_of("session-1", Some("pear")),
-        subagent_type: None,
-        model: None,
-        effort: None,
-        depth: None,
         parent: Some(ThreadId::Main),
         spawning_tool_call: Some("toolu_1".to_owned()),
+        ..lustrum_model::Thread::default()
     });
     let mut answer = message("msg_3", thread_of("session-1", None), at - 5);
     answer.batch.tool_results.push(ToolResult {
@@ -767,11 +750,7 @@ fn a_type_that_becomes_known_later_is_told_with_every_event_of_its_thread() {
     described.batch.threads.push(lustrum_model::Thread {
         key: pear(),
         subagent_type: Some("picker".to_owned()),
-        model: None,
-        effort: None,
-        depth: None,
-        parent: None,
-        spawning_tool_call: None,
+        ..lustrum_model::Thread::default()
     });
     desk.collect(&[described]);
     desk.shown();

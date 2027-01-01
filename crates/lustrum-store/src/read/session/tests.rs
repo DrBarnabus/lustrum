@@ -98,15 +98,9 @@ fn session(last_event_at: Timestamp) -> Session {
     Session {
         id: SESSION.to_owned(),
         holds_main_thread: true,
-        last_position: 0,
         first_event_at: Some(0),
         last_event_at: Some(last_event_at),
-        project: None,
-        guessed_project: None,
-        start_directory: None,
-        entrypoint: None,
-        title: None,
-        client_version: None,
+        ..Session::default()
     }
 }
 
@@ -126,54 +120,33 @@ fn message(id: &str, thread: ThreadId, occurred_at: Timestamp) -> Message {
     Message {
         id: id.to_owned(),
         thread: key(thread),
-        positions: Positions { first: 0, last: 0 },
         occurred_at,
         ended_at: occurred_at,
-        turn: None,
-        location: None,
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: None,
         model_calls: vec![ModelCall {
-            kind: ModelCallKind::Message,
             model: Some("model-a".to_owned()),
-            speed: None,
-            inference_region: None,
-            web_searches: 0,
             tokens: Tokens {
                 input: 10,
                 ..Tokens::default()
             },
+            ..ModelCall::default()
         }],
-        tool_calls: Vec::new(),
+        ..Message::default()
     }
 }
 
 fn started_by(number: u32, parent: ThreadId) -> DescribedThread {
     DescribedThread {
         key: key(subagent(number)),
-        subagent_type: None,
-        model: None,
-        effort: None,
-        depth: None,
         parent: Some(parent),
-        spawning_tool_call: None,
+        ..DescribedThread::default()
     }
 }
 
 fn recorded(position: u64, latest_message_at: Option<Timestamp>, costs: &[(&str, Option<u64>)]) -> RecordedTotal {
     let usage = costs.iter().map(|(model, cost_nanodollars)| RecordedUsage {
         model: Some((*model).to_owned()),
-        web_searches: 0,
-        input_tokens: 0,
-        output_tokens: 0,
-        thinking_tokens: None,
-        cache_read_tokens: 0,
-        cache_write_tokens: 0,
-        cache_write_5m_tokens: None,
-        cache_write_1h_tokens: None,
         cost_nanodollars: *cost_nanodollars,
+        ..RecordedUsage::default()
     });
     RecordedTotal {
         session: SESSION.to_owned(),
@@ -644,10 +617,7 @@ fn the_model_of_a_thread_is_the_last_known_one_that_wrote_its_messages() {
     let call = |kind, model: Option<&str>| ModelCall {
         kind,
         model: model.map(str::to_owned),
-        speed: None,
-        inference_region: None,
-        web_searches: 0,
-        tokens: Tokens::default(),
+        ..ModelCall::default()
     };
     let with_calls = |id, occurred_at, model_calls| Message {
         model_calls,
@@ -685,10 +655,9 @@ fn the_context_has_the_size_that_the_latest_compaction_left_until_the_next_messa
             thread: key(ThreadId::Main),
             id: format!("compaction at {occurred_at}"),
             occurred_at,
-            triggered_by: None,
             tokens_before: Some(160_000),
             tokens_after,
-            duration_ms: None,
+            ..Compaction::default()
         });
         let session = Database::with([Batch {
             messages: messages.chain([of_subagent]).collect(),
@@ -873,10 +842,7 @@ fn cached_price() -> Price {
 /// A step with a context of 160,000 tokens, of which a quarter was read from the cache.
 fn missed_step() -> ModelCall {
     ModelCall {
-        kind: ModelCallKind::Message,
         model: Some("model-a".to_owned()),
-        speed: None,
-        inference_region: None,
         web_searches: 1,
         tokens: Tokens {
             input: 20_000,
@@ -886,6 +852,7 @@ fn missed_step() -> ModelCall {
             cache_write_5m: 80_000,
             cache_write_1h: 20_000,
         },
+        ..ModelCall::default()
     }
 }
 
@@ -1135,10 +1102,8 @@ fn a_session_has_what_every_rule_finds_in_it() {
         thread: key(thread),
         id: id.to_owned(),
         occurred_at,
-        triggered_by: None,
         tokens_before: Some(160_000),
-        tokens_after: None,
-        duration_ms: None,
+        ..Compaction::default()
     };
     let missed = |id: &str, occurred_at| Message {
         model_calls: vec![missed_step()],

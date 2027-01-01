@@ -31,12 +31,10 @@ fn recorded(position: u64, latest_message_at: i64, models: &[(&str, u64)]) -> Re
                 web_searches: 1,
                 input_tokens: *input_tokens,
                 output_tokens: 5,
-                thinking_tokens: None,
                 cache_read_tokens: 6,
                 cache_write_tokens: 7,
-                cache_write_5m_tokens: None,
-                cache_write_1h_tokens: None,
                 cost_nanodollars: Some(8),
+                ..RecordedUsage::default()
             })
             .collect(),
     }

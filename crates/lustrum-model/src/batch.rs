@@ -71,21 +71,22 @@ pub struct SkippedCount {
 ///
 /// A record that was changed in place needs a higher `last` when it is described again in the same reading. With an
 /// equal one, its new values only fill in what is missing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Positions {
     pub first: u64,
     pub last: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadId {
+    #[default]
     Main,
     /// Never empty.
     Subagent(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ThreadKey {
     pub session: String,
     pub thread: ThreadId,
@@ -93,7 +94,7 @@ pub struct ThreadKey {
 
 /// Where records disagree, the first known directory and entrypoint count, and the last known project, title and client
 /// version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
     /// Whether what the batch was read from holds the main thread, and not only a part such as a subagent.
@@ -126,7 +127,7 @@ pub struct Project {
 ///
 /// A parent and a call that are described together stay together. Whatever the parser versions, they count before a
 /// parent or a call that is described alone, which only fills in what is missing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
     pub key: ThreadKey,
     pub subagent_type: Option<String>,
@@ -173,7 +174,7 @@ pub struct TurnSpan {
 }
 
 /// One or more records of a message. Where records disagree, the last one that knows a value counts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub thread: ThreadKey,
@@ -226,7 +227,7 @@ pub enum RequestPurpose {
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Location {
     /// `None` for this machine.
     pub host: Option<String>,
@@ -238,7 +239,7 @@ pub struct Location {
     pub guessed_worktree: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCall {
     pub kind: ModelCallKind,
     pub model: Option<String>,
@@ -250,10 +251,11 @@ pub struct ModelCall {
     pub tokens: Tokens,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum ModelCallKind {
+    #[default]
     Message,
     Advisor,
 }
@@ -386,7 +388,7 @@ impl Outcome {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compaction {
     pub thread: ThreadKey,
     pub id: String,
@@ -413,7 +415,7 @@ pub struct RecordedTotal {
     pub usage: Vec<RecordedUsage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordedUsage {
     pub model: Option<String>,
     pub web_searches: u64,

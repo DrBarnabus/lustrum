@@ -213,8 +213,8 @@ mod tests {
     use std::{fs, path::Path};
 
     use lustrum_model::{
-        Batch, Measure, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage,
-        ThreadId, ThreadKey, Timestamp, TokenRates, Tokens,
+        Batch, Measure, Message, ModelCall, Price, PriceOrigin, RecordedTotal, RecordedUsage, ThreadId, ThreadKey,
+        Timestamp, TokenRates, Tokens,
     };
     use lustrum_store::Store;
     use tempfile::TempDir;
@@ -288,15 +288,12 @@ mod tests {
 
     fn message(session: &str, ended_at: Timestamp, output: u64) -> Message {
         let call = ModelCall {
-            kind: ModelCallKind::Message,
             model: Some("model-a".to_owned()),
-            speed: None,
-            inference_region: None,
-            web_searches: 0,
             tokens: Tokens {
                 output,
                 ..Tokens::default()
             },
+            ..ModelCall::default()
         };
         Message {
             id: format!("{session} {ended_at}"),
@@ -304,32 +301,18 @@ mod tests {
                 session: session.to_owned(),
                 thread: ThreadId::Main,
             },
-            positions: Positions { first: 0, last: 0 },
             occurred_at: ended_at,
             ended_at,
-            turn: None,
-            location: None,
-            stop_reason: None,
-            skill: None,
-            effort: None,
-            context_tokens: None,
             model_calls: vec![call],
-            tool_calls: Vec::new(),
+            ..Message::default()
         }
     }
 
     fn total(session: &str, latest_message_at: Timestamp, output: u64) -> RecordedTotal {
         let usage = RecordedUsage {
             model: Some("model-a".to_owned()),
-            web_searches: 0,
-            input_tokens: 0,
             output_tokens: output,
-            thinking_tokens: None,
-            cache_read_tokens: 0,
-            cache_write_tokens: 0,
-            cache_write_5m_tokens: None,
-            cache_write_1h_tokens: None,
-            cost_nanodollars: None,
+            ..RecordedUsage::default()
         };
         RecordedTotal {
             session: session.to_owned(),

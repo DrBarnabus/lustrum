@@ -56,10 +56,7 @@ fn compaction(thread: ThreadKey, occurred_at: &str) -> Compaction {
         thread,
         id: "compaction-1".to_owned(),
         occurred_at: at(occurred_at),
-        triggered_by: None,
-        tokens_before: None,
-        tokens_after: None,
-        duration_ms: None,
+        ..Compaction::default()
     }
 }
 

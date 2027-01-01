@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use lustrum_model::{
-    Batch, ClientRequest, Compaction, Location, Message, ModelCall, ModelCallKind, Outcome, Positions, Price, Project,
-    RecordedTotal, RecordedUsage, RequestPurpose, Session, StartedBy, Thread, ThreadId, ThreadKey, TokenRates, Tokens,
-    Tool, ToolCall, ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
+    Batch, ClientRequest, Compaction, Location, Message, ModelCall, Outcome, Positions, Price, Project, RecordedTotal,
+    RecordedUsage, RequestPurpose, Session, StartedBy, Thread, ThreadId, ThreadKey, TokenRates, Tokens, Tool, ToolCall,
+    ToolKind, ToolResult, ToolStart, Turn, TurnSpan,
 };
 
 pub const AGENT: &str = "agent-a";
@@ -30,11 +30,7 @@ pub fn batch(item: &str) -> Batch {
 
 pub fn model_call(input: u64) -> ModelCall {
     ModelCall {
-        kind: ModelCallKind::Message,
         model: Some("model-a".to_owned()),
-        speed: None,
-        inference_region: None,
-        web_searches: 0,
         tokens: Tokens {
             input,
             output: 20,
@@ -43,6 +39,7 @@ pub fn model_call(input: u64) -> ModelCall {
             cache_write_5m: 30,
             cache_write_1h: 40,
         },
+        ..ModelCall::default()
     }
 }
 
@@ -71,14 +68,7 @@ pub fn message(id: &str, position: u64) -> Message {
         },
         occurred_at: 100,
         ended_at: 200,
-        turn: None,
-        location: None,
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: None,
-        model_calls: Vec::new(),
-        tool_calls: Vec::new(),
+        ..Message::default()
     }
 }
 
@@ -213,15 +203,12 @@ pub fn busy_batch() -> Batch {
             starts_at: Some(100),
             usage: vec![RecordedUsage {
                 model: Some("model-a".to_owned()),
-                web_searches: 0,
                 input_tokens: 60,
                 output_tokens: 60,
-                thinking_tokens: None,
                 cache_read_tokens: 3_000,
                 cache_write_tokens: 210,
-                cache_write_5m_tokens: None,
-                cache_write_1h_tokens: None,
                 cost_nanodollars: Some(1_000),
+                ..RecordedUsage::default()
             }],
         }],
         ..batch("item-1")

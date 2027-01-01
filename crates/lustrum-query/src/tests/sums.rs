@@ -296,10 +296,8 @@ impl Work {
                 thread: thread.clone(),
                 id: format!("compaction-{number}-{index}"),
                 occurred_at: self.time(minute),
-                triggered_by: None,
                 tokens_before,
-                tokens_after: None,
-                duration_ms: None,
+                ..Compaction::default()
             });
         }
         for (index, said) in scene.said.iter().enumerate() {

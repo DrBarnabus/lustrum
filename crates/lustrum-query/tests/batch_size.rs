@@ -3,7 +3,7 @@
 
 use duckdb::{Config, Connection};
 use lustrum_model::{
-    Batch, Message, ModelCall, ModelCallKind, Positions, Source, SourceMode, SourceState, ThreadId, ThreadKey, Tokens,
+    Batch, Message, ModelCall, Positions, Source, SourceMode, SourceState, ThreadId, ThreadKey, Tokens,
 };
 use lustrum_query::Replica;
 use lustrum_store::{ReadOnlyStore, Store};
@@ -20,24 +20,15 @@ fn messages(numbers: std::ops::Range<u64>) -> Batch {
         positions: Positions { first: n, last: n },
         occurred_at: 100,
         ended_at: 200,
-        turn: None,
-        location: None,
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: None,
         model_calls: vec![ModelCall {
-            kind: ModelCallKind::Message,
             model: Some("model-a".to_owned()),
-            speed: None,
-            inference_region: None,
-            web_searches: 0,
             tokens: Tokens {
                 input: n,
                 ..Tokens::default()
             },
+            ..ModelCall::default()
         }],
-        tool_calls: Vec::new(),
+        ..Message::default()
     };
     Batch {
         source: "home".to_owned(),

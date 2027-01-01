@@ -77,12 +77,9 @@ fn prices() -> Vec<Price> {
 
 fn call(model: &str, tokens: Tokens) -> ModelCall {
     ModelCall {
-        kind: ModelCallKind::Message,
         model: Some(model.to_owned()),
-        speed: None,
-        inference_region: None,
-        web_searches: 0,
         tokens,
+        ..ModelCall::default()
     }
 }
 
@@ -108,29 +105,20 @@ fn message(session: &str, thread: ThreadId, ended_at: Timestamp, model_calls: Ve
         },
         occurred_at: ended_at,
         ended_at,
-        turn: None,
-        location: None,
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: None,
         model_calls,
-        tool_calls: Vec::new(),
+        ..Message::default()
     }
 }
 
 fn usage(model: &str, input: u64, output: u64) -> RecordedUsage {
     RecordedUsage {
         model: Some(model.to_owned()),
-        web_searches: 0,
         input_tokens: input,
         output_tokens: output,
-        thinking_tokens: None,
-        cache_read_tokens: 0,
-        cache_write_tokens: 0,
         cache_write_5m_tokens: Some(0),
         cache_write_1h_tokens: Some(0),
         cost_nanodollars: Some(input * 4_000 + output * 20_000),
+        ..RecordedUsage::default()
     }
 }
 

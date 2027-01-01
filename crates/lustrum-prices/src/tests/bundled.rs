@@ -1,7 +1,6 @@
 use jiff::Timestamp;
 use lustrum_model::{
-    Batch, Message, ModelCall, ModelCallKind, Positions, PriceOrigin, Source, SourceMode, SourceState, ThreadId,
-    ThreadKey, Tokens,
+    Batch, Message, ModelCall, PriceOrigin, Source, SourceMode, SourceState, ThreadId, ThreadKey, Tokens,
 };
 use lustrum_store::{ReadError, ReadOnlyStore, Store, rows};
 use toml::{Table, Value};
@@ -49,12 +48,9 @@ fn dollars(rates: &Value) -> f64 {
 
 fn call(model: &str, tokens: Tokens) -> ModelCall {
     ModelCall {
-        kind: ModelCallKind::Message,
         model: Some(model.to_owned()),
-        speed: None,
-        inference_region: None,
-        web_searches: 0,
         tokens,
+        ..ModelCall::default()
     }
 }
 
@@ -80,17 +76,10 @@ fn cost(call: ModelCall, time: &str) -> Option<i64> {
             session: "session-1".to_owned(),
             thread: ThreadId::Main,
         },
-        positions: Positions { first: 0, last: 0 },
         occurred_at: at(time),
         ended_at: at(time),
-        turn: None,
-        location: None,
-        stop_reason: None,
-        skill: None,
-        effort: None,
-        context_tokens: None,
         model_calls: vec![call],
-        tool_calls: Vec::new(),
+        ..Message::default()
     };
     store
         .apply(&Batch {

@@ -132,11 +132,9 @@ fn a_message_that_moves_takes_its_calls_along() {
     let moved = Batch {
         messages: vec![Message {
             location: Some(Location {
-                host: None,
                 directory: "/home/sam/shop".to_owned(),
                 branch: Some("till".to_owned()),
-                worktree: None,
-                guessed_worktree: None,
+                ..Location::default()
             }),
             ..message("message-1", 5)
         }],
