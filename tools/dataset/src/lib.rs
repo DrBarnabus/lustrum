@@ -12,6 +12,7 @@ mod project;
 mod proportions;
 mod sample;
 mod session;
+#[cfg(test)]
 mod tally;
 #[cfg(test)]
 mod tests;
@@ -23,7 +24,6 @@ use lustrum_model::{Batch, Price, PriceOrigin, Source, SourceMode, SourceState, 
 use lustrum_store::{OpenError, Store, WriteError};
 
 pub use live::Live;
-pub use tally::{Comparison, Summary, Tally};
 
 use crate::{plan::Plan, project::LOCAL_SOURCE, project::SECOND_SOURCE, session::Item};
 
@@ -34,7 +34,7 @@ const BATCHES_IN_A_COMMIT: usize = 100;
 
 pub const DEFAULT_EVENTS: u64 = 2_000_000;
 /// The start of 2027, in UTC.
-pub const DEFAULT_END: Timestamp = 1_798_761_600_000;
+const DEFAULT_END: Timestamp = 1_798_761_600_000;
 
 /// What to generate. An event is one message or one tool call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,12 +140,11 @@ pub fn live(spec: Spec) -> Live {
 }
 
 /// Stores the whole dataset, with its sources and prices.
-pub fn load(store: &mut Store, spec: Spec) -> Result<Summary, Error> {
+pub fn load(store: &mut Store, spec: Spec) -> Result<(), Error> {
     store.replace_prices(PriceOrigin::Bundled, &prices(&spec))?;
     for source in sources() {
         store.register_source(&source)?;
     }
-    let mut tally = Tally::default();
     let mut batches = batches(spec);
     loop {
         let commit: Vec<_> = batches.by_ref().take(BATCHES_IN_A_COMMIT).collect();
@@ -153,13 +152,12 @@ pub fn load(store: &mut Store, spec: Spec) -> Result<Summary, Error> {
             break;
         }
         store.apply_all(&commit)?;
-        commit.iter().for_each(|batch| tally.add(batch));
     }
-    Ok(tally.summary())
+    Ok(())
 }
 
 /// Writes the dataset to a new database, and leaves any existing file alone.
-pub fn write(path: &Path, spec: Spec) -> Result<Summary, Error> {
+pub fn write(path: &Path, spec: Spec) -> Result<(), Error> {
     File::create_new(path).map_err(Error::Create)?;
     load(&mut Store::open(path)?, spec)
 }

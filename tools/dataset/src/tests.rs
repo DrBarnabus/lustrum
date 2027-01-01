@@ -9,7 +9,7 @@ use rusqlite::{Connection, types::Value};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-use crate::{Batches, Error, Spec, Summary, Tally, plan::Plan, prices, proportions};
+use crate::{Batches, Error, Spec, plan::Plan, prices, proportions, tally::Tally};
 
 const EVENTS: u64 = 20_000;
 const WRITTEN_EVENTS: u64 = 1_000;
@@ -19,18 +19,16 @@ const WRITTEN_LIVE_BATCHES: usize = 100;
 
 struct Written {
     connection: Connection,
-    summary: Summary,
     _folder: TempDir,
 }
 
 fn write(spec: Spec) -> Written {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("dataset.db");
-    let summary = crate::write(&path, spec).unwrap();
+    crate::write(&path, spec).unwrap();
     let connection = Connection::open(&path).unwrap();
     Written {
         connection,
-        summary,
         _folder: folder,
     }
 }
@@ -77,15 +75,10 @@ fn contents(connection: &Connection) -> BTreeMap<String, Vec<Vec<Value>>> {
         .collect()
 }
 
-fn tally(spec: Spec) -> Summary {
+fn tally(spec: Spec) -> Tally {
     let mut tally = Tally::default();
-    crate::batches(spec).for_each(|batch| tally.add(&batch));
-    tally.summary()
-}
-
-fn generated(summary: &Summary, name: &str) -> f64 {
-    let row = summary.comparisons.iter().find(|row| row.name == name);
-    row.unwrap_or_else(|| panic!("no row named {name}")).generated
+    crate::batches(spec).for_each(|batch| tally.add(batch));
+    tally
 }
 
 fn rows_in(spec: Spec) -> BTreeMap<&'static str, usize> {
@@ -165,8 +158,6 @@ fn a_written_dataset_is_whole_and_the_same_again() {
     let again = write(spec);
 
     assert!(contents(&first.connection) == contents(&again.connection));
-    assert_eq!(first.summary, again.summary);
-    assert_eq!(first.summary, tally(spec));
     assert_eq!(
         number(&first.connection, "SELECT count(*) FROM pragma_foreign_key_check"),
         0
@@ -209,12 +200,12 @@ fn the_event_count_is_met() {
     for events in [1, 500, EVENTS] {
         let spec = Spec::new(3, events);
         let rows = rows_in(spec);
-        let summary = tally(spec);
+        let tally = tally(spec);
 
-        let made = summary.messages + summary.tool_calls;
+        let made = tally.messages + tally.tool_calls;
         assert_eq!(
             (rows["message"] + rows["tool_call"]) as u64,
-            made + summary.client_requests
+            made + tally.client_requests
         );
         assert!(made.abs_diff(events) <= events / 1_000, "{made} of {events}");
     }
@@ -222,7 +213,7 @@ fn the_event_count_is_met() {
 
 #[test]
 fn proportions_are_within_bounds() {
-    let summary = tally(Spec::new(4, EVENTS));
+    let proportions = tally(Spec::new(4, EVENTS)).proportions();
     for (name, low, high) in [
         ("client requests per 1,000 messages", 1.0, 20.0),
         ("messages per main thread, mean", 30.0, 90.0),
@@ -241,7 +232,7 @@ fn proportions_are_within_bounds() {
         ("repeated paths in a session %", 35.0, 55.0),
         ("message gaps 1-5 s %", 30.0, 55.0),
     ] {
-        let value = generated(&summary, name);
+        let value = proportions[name];
         assert!((low..=high).contains(&value), "{name}: {value}");
     }
 }
