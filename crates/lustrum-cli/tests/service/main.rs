@@ -20,6 +20,9 @@ mod report;
 mod session;
 mod skill;
 mod tool;
+#[macro_use]
+#[path = "../../../lustrum-daemon/tests/support/trials.rs"]
+mod trials;
 
 use std::{
     env,
@@ -33,7 +36,7 @@ use std::{
 use commands::*;
 use findings::*;
 use installation::Installation;
-use libtest_mimic::{Arguments, Trial};
+use libtest_mimic::Arguments;
 use lustrum_protocol::{Client, ClientError, connection::ConnectError};
 use prices::*;
 use report::*;
@@ -51,17 +54,6 @@ fn main() -> ExitCode {
         Some(registration::SYSTEMCTL) => registration::run_systemctl(),
         _ => libtest_mimic::run(&Arguments::from_args(), tests()).exit_code(),
     }
-}
-
-macro_rules! tests {
-    ($($(#[$attribute:meta])* $name:ident),* $(,)?) => {
-        fn tests() -> Vec<Trial> {
-            vec![$($(#[$attribute])* Trial::test(stringify!($name), || {
-                $name();
-                Ok(())
-            })),*]
-        }
-    };
 }
 
 tests![

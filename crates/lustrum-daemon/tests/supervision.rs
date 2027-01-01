@@ -8,6 +8,9 @@
 #[path = "../../lustrum-query/src/tests/facts.rs"]
 mod facts;
 mod support;
+#[macro_use]
+#[path = "support/trials.rs"]
+mod trials;
 
 use std::{
     env, fs, io,
@@ -20,7 +23,7 @@ use std::{
 };
 
 use clap::Parser;
-use libtest_mimic::{Arguments, Trial};
+use libtest_mimic::Arguments;
 use lustrum_daemon::{
     Claim, Config, Daemon, DataFolder, Environment, Inbox, Limits, RequestError, Supervisor, WorkerMode, log_to_files,
     set_up_process,
@@ -52,17 +55,6 @@ fn main() {
         [mode, folder] if Path::new(folder).is_absolute() && mode == ASKER => ask_lustrumd(folder.into()),
         _ => libtest_mimic::run(&Arguments::from_args(), tests()).exit(),
     }
-}
-
-macro_rules! tests {
-    ($($name:ident),* $(,)?) => {
-        fn tests() -> Vec<Trial> {
-            vec![$(Trial::test(stringify!($name), || {
-                $name();
-                Ok(())
-            })),*]
-        }
-    };
 }
 
 tests![

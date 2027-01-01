@@ -4,6 +4,10 @@
     reason = "clippy.toml allows them only in test functions, not in their helpers"
 )]
 
+#[macro_use]
+#[path = "../../lustrum-daemon/tests/support/trials.rs"]
+mod trials;
+
 use std::{
     env, fs,
     path::{MAIN_SEPARATOR, Path},
@@ -12,7 +16,7 @@ use std::{
 };
 
 use gpui_kit::FontFeatures;
-use libtest_mimic::{Arguments, Trial};
+use libtest_mimic::Arguments;
 use lustrum_app::log;
 use tempfile::TempDir;
 
@@ -31,40 +35,17 @@ fn main() {
         Some(QUOTING) => return have_gpui_quote(),
         _ => {}
     }
-    let tests: [(_, fn()); 6] = [
-        (
-            "a_panic_of_the_app_and_of_a_thread_is_logged_without_being_quoted",
-            a_panic_of_the_app_and_of_a_thread_is_logged_without_being_quoted,
-        ),
-        (
-            "why_the_app_cannot_start_is_logged_but_no_other_thread_is_quoted",
-            why_the_app_cannot_start_is_logged_but_no_other_thread_is_quoted,
-        ),
-        (
-            "once_the_app_has_started_its_panic_is_not_quoted",
-            once_the_app_has_started_its_panic_is_not_quoted,
-        ),
-        (
-            "what_gpui_quotes_is_only_logged_at_debug_level",
-            what_gpui_quotes_is_only_logged_at_debug_level,
-        ),
-        (
-            "a_folder_that_cannot_be_created_changes_nothing_else",
-            a_folder_that_cannot_be_created_changes_nothing_else,
-        ),
-        (
-            "a_debug_build_without_a_home_of_its_own_has_no_file",
-            a_debug_build_without_a_home_of_its_own_has_no_file,
-        ),
-    ];
-    let trials = tests.map(|(name, test)| {
-        Trial::test(name, move || {
-            test();
-            Ok(())
-        })
-    });
-    libtest_mimic::run(&Arguments::from_args(), trials.into()).exit()
+    libtest_mimic::run(&Arguments::from_args(), tests()).exit()
 }
+
+tests![
+    a_panic_of_the_app_and_of_a_thread_is_logged_without_being_quoted,
+    why_the_app_cannot_start_is_logged_but_no_other_thread_is_quoted,
+    once_the_app_has_started_its_panic_is_not_quoted,
+    what_gpui_quotes_is_only_logged_at_debug_level,
+    a_folder_that_cannot_be_created_changes_nothing_else,
+    a_debug_build_without_a_home_of_its_own_has_no_file,
+];
 
 fn log_and_panic() {
     log::set_up();

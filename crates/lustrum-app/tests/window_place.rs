@@ -1,6 +1,10 @@
 //! Opens real windows again and again, on a desktop of their own that nobody sees.
 
 #[cfg(windows)]
+#[macro_use]
+#[path = "../../lustrum-daemon/tests/support/trials.rs"]
+mod trials;
+#[cfg(windows)]
 #[path = "window_place/on_windows.rs"]
 mod on_windows;
 

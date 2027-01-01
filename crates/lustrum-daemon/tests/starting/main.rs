@@ -11,6 +11,9 @@ mod installation;
 mod platform;
 #[path = "../support/mod.rs"]
 mod support;
+#[macro_use]
+#[path = "../support/trials.rs"]
+mod trials;
 
 use std::{
     env, fs,
@@ -21,7 +24,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use libtest_mimic::{Arguments, Trial};
+use libtest_mimic::Arguments;
 
 #[cfg(windows)]
 use lustrum_protocol::connection::{ConnectError, Listener, Stream};
@@ -40,17 +43,6 @@ fn main() {
         Some(installation::SERVICE) => fake::run(),
         _ => libtest_mimic::run(&Arguments::from_args(), tests()).exit(),
     }
-}
-
-macro_rules! tests {
-    ($($(#[$attribute:meta])* $name:ident),* $(,)?) => {
-        fn tests() -> Vec<Trial> {
-            vec![$($(#[$attribute])* Trial::test(stringify!($name), || {
-                $name();
-                Ok(())
-            })),*]
-        }
-    };
 }
 
 tests![

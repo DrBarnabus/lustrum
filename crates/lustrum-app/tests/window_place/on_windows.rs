@@ -17,7 +17,7 @@ use std::{
 
 use gpui_kit::{QuitMode, Window};
 use jiff::ZonedDateTime;
-use libtest_mimic::{Arguments, Trial};
+use libtest_mimic::Arguments;
 use lustrum_app::{
     data::{Data, Surroundings},
     log,
@@ -54,38 +54,18 @@ pub fn main() {
         let folder = PathBuf::from(arguments.next().unwrap());
         return start_app(folder, serde_json::from_str(&arguments.next().unwrap()).unwrap());
     }
-    let tests: [(_, fn()); 7] = [
-        (
-            "the_first_window_has_the_size_that_it_is_meant_to",
-            the_first_window_has_the_size_that_it_is_meant_to,
-        ),
-        (
-            "a_snapped_window_opens_where_it_was_snapped",
-            a_snapped_window_opens_where_it_was_snapped,
-        ),
-        ("a_window_that_nobody_touches_stays", a_window_that_nobody_touches_stays),
-        (
-            "a_window_opens_where_the_last_one_was_moved",
-            a_window_opens_where_the_last_one_was_moved,
-        ),
-        (
-            "a_window_that_was_on_every_screen_opens_where_it_was",
-            a_window_that_was_on_every_screen_opens_where_it_was,
-        ),
-        (
-            "a_maximised_window_becomes_as_large_as_before",
-            a_maximised_window_becomes_as_large_as_before,
-        ),
-        ("a_minimised_window_changes_nothing", a_minimised_window_changes_nothing),
-    ];
-    let trials = tests.map(|(name, test)| {
-        Trial::test(name, move || {
-            test();
-            Ok(())
-        })
-    });
-    libtest_mimic::run(&Arguments::from_args(), trials.into()).exit()
+    libtest_mimic::run(&Arguments::from_args(), tests()).exit()
 }
+
+tests![
+    the_first_window_has_the_size_that_it_is_meant_to,
+    a_snapped_window_opens_where_it_was_snapped,
+    a_window_that_nobody_touches_stays,
+    a_window_opens_where_the_last_one_was_moved,
+    a_window_that_was_on_every_screen_opens_where_it_was,
+    a_maximised_window_becomes_as_large_as_before,
+    a_minimised_window_changes_nothing,
+];
 
 /// In pixels of the screen, without the taskbar.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
