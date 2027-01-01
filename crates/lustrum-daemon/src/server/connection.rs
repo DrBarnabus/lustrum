@@ -1,7 +1,7 @@
 use std::{
     collections::VecDeque,
     io, mem,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use super::{ChangeFeed, Desk, LiveFeed, Services, live::Known};
 use crate::{
     collecting::Canceller,
-    prices, reindex,
+    lock, prices, reindex,
     supervisor::{self, JobId, Outcome},
 };
 
@@ -132,7 +132,7 @@ impl Connection {
     }
 
     pub fn is_greeted(&self) -> bool {
-        self.lock().is_greeted
+        lock(&self.state).is_greeted
     }
 
     /// Ends the connection, whatever its threads are doing.
@@ -145,19 +145,19 @@ impl Connection {
         let Ok(client) = Hello::exchange(&self.stream) else {
             return Ok(());
         };
-        self.lock().is_greeted = true;
+        lock(&self.state).is_greeted = true;
         let (writing, needed) = (Arc::clone(self), Arc::clone(services));
         let writer = thread::Builder::new()
             .name("answers".to_owned())
             .spawn(move || writing.write_messages(&needed))?;
         self.read_requests(&client, services);
-        let waiting = mem::take(&mut self.lock().waiting);
+        let waiting = mem::take(&mut lock(&self.state).waiting);
         for waiting in waiting {
             waiting.work.cancel(waiting.job, services);
         }
         self.end();
         let _ = writer.join();
-        if self.lock().must_stop {
+        if lock(&self.state).must_stop {
             services.stopper.stop();
         }
         Ok(())
@@ -239,12 +239,12 @@ impl Connection {
                 return self.confirm(id, begun, Answer::UpdatingPrices, &services.changes);
             }
             Request::Stop => {
-                self.lock().must_stop = true;
+                lock(&self.state).must_stop = true;
                 return self.send(ServiceMessage::Stopping { id });
             }
         };
         let job = JobId::new();
-        self.lock().waiting.push(Waiting {
+        lock(&self.state).waiting.push(Waiting {
             job,
             id,
             slot,
@@ -282,7 +282,7 @@ impl Connection {
         look_up: impl FnOnce(&Desk, &dyn Fn() -> bool) -> Result<(Answer, Freshness), RequestError> + Send + 'static,
     ) {
         let job = JobId::new();
-        self.lock().waiting.push(Waiting {
+        lock(&self.state).waiting.push(Waiting {
             job,
             id,
             slot,
@@ -307,14 +307,14 @@ impl Connection {
     }
 
     fn is_waiting_for(&self, job: JobId) -> bool {
-        let state = self.lock();
+        let state = lock(&self.state);
         let waiting = state.waiting.iter().find(|waiting| waiting.job == job);
         waiting.is_some_and(|waiting| !matches!(waiting.work, Work::Superseded))
     }
 
     /// Ends what was asked in the slot before, and returns what isn't needed for it any more.
     fn free(&self, slot: &str) -> Option<(JobId, Work)> {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         if let Some(old) = state.subscription.take_if(|old| old.slot.as_deref() == Some(slot)) {
             self.add(&mut state, superseded(old.id));
         }
@@ -335,7 +335,7 @@ impl Connection {
     }
 
     fn finish(&self, job: JobId, outcome: Result<(Answer, Freshness), RequestError>) {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         let Some(index) = state.waiting.iter().position(|waiting| waiting.job == job) else {
             return;
         };
@@ -352,7 +352,7 @@ impl Connection {
     }
 
     pub fn begin_subscription(&self, id: u64, slot: Option<String>, freshness: Freshness) {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         let subscription = Subscription {
             id,
             slot,
@@ -367,7 +367,7 @@ impl Connection {
     }
 
     pub fn note_change(&self, freshness: Freshness) {
-        if let Some(subscription) = &mut self.lock().subscription {
+        if let Some(subscription) = &mut lock(&self.state).subscription {
             subscription.news = Some(freshness);
             self.has_message.notify_one();
         }
@@ -375,7 +375,7 @@ impl Connection {
 
     /// It is answered with everything there is by the time that it can begin.
     pub fn begin_live_subscription(&self, id: u64, slot: Option<String>) {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         let subscription = LiveSubscription {
             id,
             slot,
@@ -402,16 +402,16 @@ impl Connection {
 
     #[cfg(test)]
     pub fn is_waiting_for_live(&self) -> bool {
-        self.lock().live.as_ref().is_some_and(|live| !live.can_begin)
+        lock(&self.state).live.as_ref().is_some_and(|live| !live.can_begin)
     }
 
     pub fn is_subscribed_to_live(&self) -> bool {
-        let state = self.lock();
+        let state = lock(&self.state);
         !state.has_ended && state.live.is_some()
     }
 
     fn change_live(&self, change: impl FnOnce(&mut LiveSubscription)) -> bool {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         let live = state.live.as_mut();
         let is_subscribed = live.map(change).is_some();
         if is_subscribed {
@@ -434,7 +434,7 @@ impl Connection {
     }
 
     fn send(&self, message: ServiceMessage) {
-        self.add(&mut self.lock(), message);
+        self.add(&mut lock(&self.state), message);
     }
 
     fn add(&self, state: &mut State, message: ServiceMessage) {
@@ -445,7 +445,7 @@ impl Connection {
     }
 
     fn end(&self) {
-        self.lock().has_ended = true;
+        lock(&self.state).has_ended = true;
         self.has_message.notify_one();
         self.has_room.notify_one();
     }
@@ -454,7 +454,7 @@ impl Connection {
     fn wait_for_room(&self) -> bool {
         let is_full =
             |state: &mut State| !state.has_ended && state.waiting.len() + state.messages.len() >= MOST_UNFINISHED;
-        let state = self.has_room.wait_while(self.lock(), is_full);
+        let state = self.has_room.wait_while(lock(&self.state), is_full);
         !state.unwrap_or_else(PoisonError::into_inner).has_ended
     }
 
@@ -488,7 +488,7 @@ impl Connection {
     fn live_message(&self, id: u64, mut known: Known, feed: &LiveFeed) -> Option<ServiceMessage> {
         let is_first = !known.has_begun();
         let update = feed.update(&mut known);
-        if let Some(live) = self.lock().live.as_mut().filter(|live| live.id == id) {
+        if let Some(live) = lock(&self.state).live.as_mut().filter(|live| live.id == id) {
             live.known = known;
         }
         let has_news = is_first || update != LiveUpdate::default();
@@ -497,7 +497,7 @@ impl Connection {
 
     /// Waits for something to tell the client, or returns `None` once the connection has ended.
     fn next(&self) -> Option<Next> {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         loop {
             if let Some(message) = state.messages.pop_front() {
                 self.has_room.notify_one();
@@ -527,10 +527,6 @@ impl Connection {
                 None => self.has_message.wait(state).unwrap_or_else(PoisonError::into_inner),
             };
         }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -636,7 +632,7 @@ mod tests {
         let _client = Stream::connect(folder.path()).unwrap();
         let connection = Connection::new(1, listener.accept().unwrap());
         let job = JobId::new();
-        connection.lock().waiting.push(Waiting {
+        lock(&connection.state).waiting.push(Waiting {
             job,
             id: 1,
             slot: Some("page".to_owned()),

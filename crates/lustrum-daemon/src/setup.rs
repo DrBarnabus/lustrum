@@ -3,7 +3,7 @@ use std::{
     io::{self, Write},
     panic,
     path::PathBuf,
-    sync::{Mutex, OnceLock, PoisonError},
+    sync::{Mutex, OnceLock},
     thread,
 };
 
@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use lustrum_log::DailyLog;
 use tracing_subscriber::{filter::LevelFilter, fmt::writer::MakeWriterExt};
 
-use crate::{contained::is_contained, platform};
+use crate::{contained::is_contained, lock, platform};
 
 const LOG_LEVEL: &str = "LUSTRUM_LOG";
 const PANICKED: u8 = 101;
@@ -59,7 +59,7 @@ impl Write for LogFile {
         };
         let now = Timestamp::now();
         // The lock must be released before the problem is logged, because that comes back here.
-        let (written, problem) = log.lock().unwrap_or_else(PoisonError::into_inner).write(text, now);
+        let (written, problem) = lock(log).write(text, now);
         if let Some(problem) = problem {
             tracing::warn!("{problem}");
         }

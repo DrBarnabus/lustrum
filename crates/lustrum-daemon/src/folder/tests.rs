@@ -1,6 +1,5 @@
 use std::{ffi::OsString, fs, thread};
 
-use lustrum_model::{Source, SourceMode, SourceState};
 use lustrum_protocol::Home;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -9,7 +8,7 @@ use super::{
     claim::{NewFolders, SavedFolders},
     *,
 };
-use crate::{Daemon, Limits};
+use crate::{Daemon, Limits, fixtures::source};
 
 fn in_folder(folder: &TempDir, path: &str) -> PathBuf {
     let mut full = folder.path().to_owned();
@@ -140,24 +139,12 @@ fn a_second_start_with_other_variables_opens_the_same_database() {
         Daemon::start(claim, "no-worker".into(), Limits::default()).unwrap()
     };
     let mut first = start(&sam(&folder));
-    let source = Source {
-        name: "orchard".to_owned(),
-        path: "/home/sam/orchard".to_owned(),
-        agent_type: "claude-code".to_owned(),
-        mode: SourceMode::Auto,
-        state: SourceState::Online,
-    };
-    first.store.register_source(&source).unwrap();
+    first.store.register_source(&source("orchard")).unwrap();
     drop(first);
 
     let mut second = start(&sam_elsewhere(&folder, "else"));
 
-    let another = Source {
-        name: "hedge".to_owned(),
-        path: "/home/sam/hedge".to_owned(),
-        ..source
-    };
-    second.store.register_source(&another).unwrap();
+    second.store.register_source(&source("hedge")).unwrap();
     drop(second);
     let database = folders(&folder, USUAL).data.database();
     let sources: i64 = Connection::open(database)

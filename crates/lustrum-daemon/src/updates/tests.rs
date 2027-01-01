@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::*;
-use crate::{Config, DataFolder, Folders};
+use crate::{Config, fixtures::folders};
 
 /// As GitHub answers for a public repository, with made-up values.
 pub fn release(tag: &str) -> Vec<u8> {
@@ -125,11 +125,7 @@ fn only_an_installed_copy_that_knows_its_version_asks() {
 fn after_the_machine_has_slept_github_is_asked_one_round_later() {
     const DAY: i64 = 24 * 60 * 60 * 1_000;
     let patience = Duration::from_secs(60);
-    let folders = Folders {
-        config: "/config".into(),
-        data: DataFolder::new("/data"),
-        default_source: "/claude".into(),
-    };
+    let folders = folders("/data");
     // The clock is read twice before the first round, and then before and after each wait.
     for first_read_awake in [3, 4] {
         let status = StatusBoard::new(Path::new("/state"), &folders, 1);

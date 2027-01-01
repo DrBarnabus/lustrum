@@ -6,40 +6,18 @@ use lustrum_model::{
 };
 
 use super::*;
-use crate::{DataFolder, UnknownKey};
+use crate::{
+    UnknownKey,
+    fixtures::{folders, online, source},
+};
 
 const HOME: &str = "home";
 
-fn source(name: &str) -> Source {
-    Source {
-        name: name.to_owned(),
-        path: format!("/home/sam/{name}"),
-        agent_type: "claude-code".to_owned(),
-        mode: SourceMode::Auto,
-        state: SourceState::Online,
-    }
-}
-
 fn board(sources: &[&str]) -> StatusBoard {
-    let folders = Folders {
-        config: "/config".into(),
-        data: DataFolder::new("/data"),
-        default_source: "/claude".into(),
-    };
-    let board = StatusBoard::new(Path::new("/state"), &folders, 7);
+    let board = StatusBoard::new(Path::new("/state"), &folders("/data"), 7);
     let sources: Vec<_> = sources.iter().map(|name| source(name)).collect();
     board.list(&sources);
     board
-}
-
-fn online(is_complete: bool) -> Online {
-    Online {
-        following: Following::Watching,
-        failures: Vec::new(),
-        unread_files: Vec::new(),
-        has_sessions_folder: true,
-        is_complete,
-    }
 }
 
 fn only(board: &StatusBoard) -> SourceStatus {

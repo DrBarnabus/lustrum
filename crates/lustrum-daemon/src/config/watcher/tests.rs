@@ -4,7 +4,7 @@ use lustrum_model::{ConfigurationProblem, ConfigurationProblemKind, Place, Waiti
 use tempfile::TempDir;
 
 use super::*;
-use crate::{DataFolder, Folders};
+use crate::{Folders, fixtures::folders};
 
 /// Only a broken test waits for this long.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -24,9 +24,8 @@ fn source(name: &str) -> String {
 
 fn status(default_source: &Path) -> Arc<StatusBoard> {
     let folders = Folders {
-        config: "/config".into(),
-        data: DataFolder::new("/data"),
         default_source: default_source.to_owned(),
+        ..folders("/data")
     };
     Arc::new(StatusBoard::new(Path::new("/state"), &folders, 1))
 }

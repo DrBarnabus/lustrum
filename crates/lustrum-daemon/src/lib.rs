@@ -10,6 +10,8 @@ mod config;
 mod contained;
 mod daemon;
 mod defects;
+#[cfg(test)]
+mod fixtures;
 mod folder;
 mod live;
 mod login_start;
@@ -26,6 +28,8 @@ mod supervisor;
 mod updates;
 mod worker;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 pub use agent_guide::write_agent_guide;
 pub use collecting::{CollectError, Inbox, Stopper};
 pub use config::{Config, ConfigError, UnknownKey, Warning};
@@ -36,3 +40,7 @@ pub use platform::use_terminal_of_parent;
 pub use setup::{log_to_files, set_up_process};
 pub use supervisor::{Limits, RequestError, Supervisor};
 pub use worker::WorkerMode;
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}

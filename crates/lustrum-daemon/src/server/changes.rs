@@ -1,6 +1,6 @@
 use std::{
     fmt,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, Weak},
 };
 
 use lustrum_model::ServiceStatus;
@@ -8,7 +8,7 @@ use lustrum_protocol::Freshness;
 use lustrum_store::LastChange;
 
 use super::connection::Connection;
-use crate::status::StatusBoard;
+use crate::{lock, status::StatusBoard};
 
 /// Tells subscribed clients that stored data or anything in the status has changed, apart from progress.
 #[derive(Default)]
@@ -26,7 +26,7 @@ struct Feed {
 impl ChangeFeed {
     /// Never waits for a client. The same change can be told of any number of times.
     pub fn tell(&self, last_change: Option<LastChange>, status: &StatusBoard) {
-        let mut feed = self.lock();
+        let mut feed = lock(&self.0);
         let is_importing = status.is_importing();
         let has_changed = (feed.last_change, feed.is_importing) != (last_change, is_importing);
         (feed.last_change, feed.is_importing) = (last_change, is_importing);
@@ -37,34 +37,30 @@ impl ChangeFeed {
 
     /// As [`Self::tell`], for something that could not be stored.
     pub fn tell_of_failure(&self, status: &StatusBoard) {
-        let last_change = self.lock().last_change;
+        let last_change = lock(&self.0).last_change;
         self.tell(last_change, status);
     }
 
     /// Tells of news in the status, even though the data is as fresh as before. Never waits for a client.
     pub fn tell_of_status(&self, status: &StatusBoard) {
-        let mut feed = self.lock();
+        let mut feed = lock(&self.0);
         if feed.has_news(status) {
             feed.notify();
         }
     }
 
     pub fn freshness(&self) -> Freshness {
-        self.lock().freshness()
+        lock(&self.0).freshness()
     }
 
     /// Everything that is told of later than this reaches the connection.
     pub fn subscribe(&self, connection: &Arc<Connection>, id: u64, slot: Option<String>) {
-        let mut feed = self.lock();
+        let mut feed = lock(&self.0);
         connection.begin_subscription(id, slot, feed.freshness());
         let subscriber = Arc::downgrade(connection);
         if !feed.subscribers.iter().any(|other| other.ptr_eq(&subscriber)) {
             feed.subscribers.push(subscriber);
         }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Feed> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -108,37 +104,20 @@ mod tests {
     use lustrum_collect::{Online, claude_code::Failure};
     use lustrum_model::{
         Defect, Following, Measure, PollReason, PriceCheckFailure, PriceCheckProblem, SessionKey, SkipReason,
-        SkippedCount, Source, SourceMode, SourceState, StoringFailureReason, UpdateCheckProblem, UpdateProblem,
+        SkippedCount, StoringFailureReason, UpdateCheckProblem, UpdateProblem,
     };
 
     use super::*;
-    use crate::{Config, ConfigError, DataFolder, Folders, status::Understood};
-
-    fn online() -> Online {
-        Online {
-            following: Following::Watching,
-            failures: Vec::new(),
-            unread_files: Vec::new(),
-            has_sessions_folder: true,
-            is_complete: true,
-        }
-    }
+    use crate::{
+        Config, ConfigError,
+        fixtures::{folders, home, online},
+        status::Understood,
+    };
 
     #[test]
     fn whatever_the_status_says_differently_is_news_once() {
-        let folders = Folders {
-            config: "/config".into(),
-            data: DataFolder::new("/data"),
-            default_source: "/claude".into(),
-        };
-        let status = StatusBoard::new(Path::new("/state"), &folders, 1);
-        status.list(&[Source {
-            name: "home".to_owned(),
-            path: "/home/sam/.claude".to_owned(),
-            agent_type: "claude-code".to_owned(),
-            mode: SourceMode::Auto,
-            state: SourceState::Online,
-        }]);
+        let status = StatusBoard::new(Path::new("/state"), &folders("/data"), 1);
+        status.list(&[home()]);
         let told = |online| drop(status.note_online("home", online, 1));
         let unreadable = || Failure {
             path: "projects/orchard".to_owned(),
@@ -161,28 +140,28 @@ mod tests {
             recorded: 100,
         };
         let feed = ChangeFeed::default();
-        let has_news = || feed.lock().has_news(&status);
+        let has_news = || lock(&feed.0).has_news(&status);
         assert!(has_news());
 
         let happenings: [(&str, &dyn Fn()); 27] = [
-            ("online", &|| told(online())),
+            ("online", &|| told(online(true))),
             ("unreadable", &|| {
                 told(Online {
                     failures: vec![unreadable()],
-                    ..online()
+                    ..online(true)
                 });
             }),
-            ("readable again", &|| told(online())),
+            ("readable again", &|| told(online(true))),
             ("unrecognised", &|| {
                 told(Online {
                     unread_files: vec!["pears.bin".to_owned()],
-                    ..online()
+                    ..online(true)
                 });
             }),
             ("polling", &|| {
                 told(Online {
                     following: Following::Polling(PollReason::MissedChange),
-                    ..online()
+                    ..online(true)
                 });
             }),
             ("malformed", &|| {

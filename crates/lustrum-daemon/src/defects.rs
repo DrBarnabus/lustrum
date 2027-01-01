@@ -212,16 +212,18 @@ fn rest(woken: &Receiver<()>) -> bool {
 mod tests {
     use std::{fs, path::Path};
 
-    use lustrum_collect::Online;
     use lustrum_model::{
-        Batch, Following, Measure, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, RecordedTotal,
-        RecordedUsage, Source, SourceMode, SourceState, ThreadId, ThreadKey, Timestamp, TokenRates, Tokens,
+        Batch, Measure, Message, ModelCall, ModelCallKind, Positions, Price, PriceOrigin, RecordedTotal, RecordedUsage,
+        ThreadId, ThreadKey, Timestamp, TokenRates, Tokens,
     };
     use lustrum_store::Store;
     use tempfile::TempDir;
 
     use super::*;
-    use crate::{DataFolder, Folders, captured_log::CapturedLog};
+    use crate::{
+        captured_log::CapturedLog,
+        fixtures::{folders, home, online},
+    };
 
     const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -235,20 +237,9 @@ mod tests {
         fn new() -> Self {
             let folder = tempfile::tempdir().unwrap();
             let mut store = Store::open(folder.path().join("lustrum.db")).unwrap();
-            let source = Source {
-                name: "home".to_owned(),
-                path: "/home/sam/.claude".to_owned(),
-                agent_type: "claude-code".to_owned(),
-                mode: SourceMode::Auto,
-                state: SourceState::Online,
-            };
+            let source = home();
             store.register_source(&source).unwrap();
-            let folders = Folders {
-                config: "/config".into(),
-                data: DataFolder::new(folder.path()),
-                default_source: "/claude".into(),
-            };
-            let status = Arc::new(StatusBoard::new(Path::new("/state"), &folders, 1));
+            let status = Arc::new(StatusBoard::new(Path::new("/state"), &folders(folder.path()), 1));
             status.list(&[source]);
             Self { folder, store, status }
         }
@@ -263,14 +254,7 @@ mod tests {
         }
 
         fn is_complete(&self, is_complete: bool) {
-            let online = Online {
-                following: Following::Watching,
-                failures: Vec::new(),
-                unread_files: Vec::new(),
-                has_sessions_folder: true,
-                is_complete,
-            };
-            self.status.note_online("home", online, 1);
+            self.status.note_online("home", online(is_complete), 1);
         }
 
         /// The sessions with a defect, or `None` before they have been looked for.

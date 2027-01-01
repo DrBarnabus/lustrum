@@ -1,12 +1,13 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, Weak},
 };
 
 use lustrum_model::{LiveEvent, LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, SessionKey};
 
 use super::connection::Connection;
+use crate::lock;
 
 /// Raised with each change.
 type Revision = u64;
@@ -51,7 +52,7 @@ struct Entry {
 impl LiveFeed {
     /// `events` are the last ones, in the order they began. Never waits for a client.
     pub fn set(&self, session: LiveSession, events: Vec<LiveEvent>) {
-        let mut picture = self.lock();
+        let mut picture = lock(&self.0);
         let revision = picture.revision + 1;
         let has_changed = match picture.sessions.get_mut(&session.session) {
             Some(entry) => entry.replace(session, events, revision),
@@ -73,7 +74,7 @@ impl LiveFeed {
 
     /// Never waits for a client.
     pub fn remove(&self, session: &SessionKey) {
-        let mut picture = self.lock();
+        let mut picture = lock(&self.0);
         if picture.sessions.remove(session).is_some() {
             picture.advance();
         }
@@ -82,7 +83,7 @@ impl LiveFeed {
     /// From now on, whoever keeps the picture up to date is told of each new subscriber, and at once if there are any
     /// already.
     pub fn attach(&self, tell_of_subscriber: impl Fn() + Send + 'static) {
-        let mut picture = self.lock();
+        let mut picture = lock(&self.0);
         if !picture.subscribers.is_empty() {
             tell_of_subscriber();
         }
@@ -90,18 +91,18 @@ impl LiveFeed {
     }
 
     pub fn let_subscribers_begin(&self) {
-        self.lock().tell(|connection| connection.let_live_begin());
+        lock(&self.0).tell(|connection| connection.let_live_begin());
     }
 
     pub fn is_wanted(&self) -> bool {
-        let mut picture = self.lock();
+        let mut picture = lock(&self.0);
         picture.tell(|connection| connection.is_subscribed_to_live());
         !picture.subscribers.is_empty()
     }
 
     /// The connection is told nothing until [`Self::let_subscribers_begin`], and of everything that changes from then on.
     pub fn subscribe(&self, connection: &Arc<Connection>, id: u64, slot: Option<String>) {
-        let mut picture = self.lock();
+        let mut picture = lock(&self.0);
         connection.begin_live_subscription(id, slot);
         let subscriber = Arc::downgrade(connection);
         if !picture.subscribers.iter().any(|other| other.ptr_eq(&subscriber)) {
@@ -114,7 +115,7 @@ impl LiveFeed {
 
     /// Everything that isn't known yet, which then is.
     pub fn update(&self, known: &mut Known) -> LiveUpdate {
-        let picture = self.lock();
+        let picture = lock(&self.0);
         let (now, before) = (picture.revision, known.revision.unwrap_or(0));
         let mut update = LiveUpdate::default();
         for (key, entry) in &picture.sessions {
@@ -135,10 +136,6 @@ impl LiveFeed {
         known.sessions.retain(|key| picture.sessions.contains_key(key));
         known.revision = Some(now);
         update
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Picture> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

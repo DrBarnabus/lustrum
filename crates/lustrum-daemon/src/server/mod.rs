@@ -11,7 +11,7 @@ use std::{
     io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
     },
     thread::{self, JoinHandle},
@@ -23,6 +23,7 @@ use lustrum_protocol::connection::{ListenError, Listener, Stream};
 use crate::{
     Stopper,
     collecting::{PriceChecker, Rereader},
+    lock,
     status::StatusBoard,
     supervisor::Asker,
 };
@@ -171,8 +172,4 @@ impl Drop for Served {
     fn drop(&mut self) {
         lock(&self.connections).retain(|other| !Arc::ptr_eq(other, &self.connection));
     }
-}
-
-fn lock(connections: &Mutex<Vec<Arc<Connection>>>) -> MutexGuard<'_, Vec<Arc<Connection>>> {
-    connections.lock().unwrap_or_else(PoisonError::into_inner)
 }

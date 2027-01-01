@@ -6,10 +6,9 @@ use std::{
     time::Instant,
 };
 
-use lustrum_collect::Online;
 use lustrum_model::{
-    Batch, Cost, DateRange, Dimension, Filter, FilterOptions, FindSessionsRequest, FirstOf, Following, ListedPrice,
-    LiveEvent, LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, Location, LongContext, Message,
+    Batch, Cost, DateRange, Dimension, Filter, FilterOptions, FindSessionsRequest, FirstOf, ListedPrice, LiveEvent,
+    LiveEventKind, LivePicture, LiveSession, LiveSessionUpdate, LiveUpdate, Location, LongContext, Message,
     OverviewRequest, Positions, Price, PriceOrigin, PricesRequest, Project, Report, ReportRequest, SessionDetail,
     SessionKey, SessionRequest, Source, SourceMode, SourceState, StackBy, ThreadId, ThreadKey, TokenRates, Tool,
     ToolCallDetail, ToolKind, ToolReport, ToolRow, ToolTotals,
@@ -26,9 +25,10 @@ use tempfile::TempDir;
 
 use super::{connection::*, *};
 use crate::{
-    DataFolder, Folders, Inbox,
+    Inbox,
     captured_log::CapturedLog,
     collecting::{SyncNews, Waiter},
+    fixtures::{folders, home, online},
     supervisor::{self, Answered, Event, Job, JobId, Outcome},
 };
 
@@ -73,19 +73,8 @@ impl Service {
         let changes = Arc::<ChangeFeed>::default();
         let live = Arc::<LiveFeed>::default();
         let_subscribers_begin_at_once(&live);
-        let folders = Folders {
-            config: "/config".into(),
-            data: DataFolder::new("/data"),
-            default_source: "/claude".into(),
-        };
-        let status = Arc::new(StatusBoard::new(folder.path(), &folders, 1));
-        status.list(&[Source {
-            name: "home".to_owned(),
-            path: "/home/sam/.claude".to_owned(),
-            agent_type: "claude-code".to_owned(),
-            mode: SourceMode::Auto,
-            state: SourceState::Online,
-        }]);
+        let status = Arc::new(StatusBoard::new(folder.path(), &folders("/data"), 1));
+        status.list(&[home()]);
         status.note_online("home", online(true), 1);
         status.note_prices_stored();
         changes.tell(None, &status);
@@ -303,16 +292,6 @@ impl RawClient {
             } => (id, *session),
             other => panic!("{other:?}"),
         }
-    }
-}
-
-fn online(is_complete: bool) -> Online {
-    Online {
-        following: Following::Watching,
-        failures: Vec::new(),
-        unread_files: Vec::new(),
-        has_sessions_folder: true,
-        is_complete,
     }
 }
 

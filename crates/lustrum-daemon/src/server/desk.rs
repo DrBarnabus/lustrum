@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::RecvTimeoutError},
+    sync::{Arc, Mutex, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
 
@@ -14,6 +14,7 @@ use lustrum_store::{OpenError, ReadError, ReadOnlyStore, Snapshot};
 
 use super::ChangeFeed;
 use crate::collecting::{Canceller, SyncNews, Syncer, Syncing};
+use crate::lock;
 
 /// How long an answer waits for a sync. Reading what is new takes far less, unless files are being imported or their
 /// source hangs.
@@ -229,8 +230,4 @@ fn failure_of(error: ReadError) -> RequestError {
             RequestError::DatabaseFailed
         }
     }
-}
-
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }

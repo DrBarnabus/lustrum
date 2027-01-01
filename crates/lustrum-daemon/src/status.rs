@@ -8,7 +8,7 @@ use std::{
     mem,
     path::Path,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
     },
     time::{Duration, Instant},
@@ -24,7 +24,7 @@ use lustrum_model::{
 use lustrum_protocol::PROTOCOL_VERSION;
 
 use crate::{
-    Config, ConfigError, Folders, Warning, prices,
+    Config, ConfigError, Folders, Warning, lock, prices,
     schedule::{LONGEST_WAIT, TIME_AFTER_FAILURE, TIME_AFTER_SUCCESS, time_left},
     updates::TIME_AFTER_START,
 };
@@ -217,13 +217,13 @@ impl StatusBoard {
     /// different.
     pub fn configure(&self, config: &Config) {
         self.list(&config.sources);
-        self.lock_configuration().warnings = config.warnings.iter().map(Warning::describe).collect();
-        self.lock_prices().auto_update = config.auto_update_prices;
-        self.lock_updates().is_on = config.check_updates;
+        lock(&self.configuration).warnings = config.warnings.iter().map(Warning::describe).collect();
+        lock(&self.prices).auto_update = config.auto_update_prices;
+        lock(&self.updates).is_on = config.check_updates;
     }
 
     pub fn list(&self, sources: &[Source]) {
-        let mut entries = self.lock();
+        let mut entries = lock(&self.sources);
         let mut known = mem::take(&mut *entries);
         entries.extend(sources.iter().map(|source| {
             let index = known.iter().position(|entry| entry.source == *source);
@@ -232,7 +232,7 @@ impl StatusBoard {
     }
 
     pub fn note_configuration_problem(&self, error: &ConfigError, now: Timestamp) {
-        let mut configuration = self.lock_configuration();
+        let mut configuration = lock(&self.configuration);
         let since = configuration.problem.as_ref().map_or(now, |problem| problem.since);
         configuration.problem = Some(ConfigurationProblem {
             since,
@@ -245,7 +245,7 @@ impl StatusBoard {
 
     /// Returns whether it had a problem until now.
     pub fn note_configuration_understood(&self, understood: Understood, now: Timestamp) -> bool {
-        let mut configuration = self.lock_configuration();
+        let mut configuration = lock(&self.configuration);
         configuration.without_source = match understood {
             Understood::NamesNoSource { takes_effect_at } => {
                 Some(configuration.without_source.unwrap_or((now, takes_effect_at)))
@@ -260,14 +260,14 @@ impl StatusBoard {
     }
 
     pub fn note_configuration_not_stored(&self, reason: StoringFailureReason, now: Timestamp) {
-        let failure = &mut self.lock_configuration().storing_failure;
+        let failure = &mut lock(&self.configuration).storing_failure;
         let since = failure.map_or(now, |failure| failure.since);
         *failure = Some(StoringFailure { since, reason });
     }
 
     /// `change` says which of the changes was stored, counted from 1. It is then in use, unless there is a newer one.
     pub fn note_configuration_stored(&self, change: u64) {
-        let mut configuration = self.lock_configuration();
+        let mut configuration = lock(&self.configuration);
         configuration.storing_failure = None;
         if change == configuration.changes {
             configuration.taking_up_since = None;
@@ -338,7 +338,7 @@ impl StatusBoard {
     /// Returns whether any source that is meant wasn't waiting for one already, or `None` if there is no source of that
     /// name. Without a name, every source is meant.
     pub fn note_reindex(&self, source: Option<&str>, now: Timestamp) -> Option<bool> {
-        let mut entries = self.lock();
+        let mut entries = lock(&self.sources);
         let is_meant = |entry: &&mut Entry| source.is_none_or(|source| entry.source.name == source);
         let mut is_first = source.is_none().then_some(false);
         for entry in entries.iter_mut().filter(is_meant) {
@@ -359,14 +359,14 @@ impl StatusBoard {
     }
 
     pub fn note_defects(&self, defects: impl ExactSizeIterator<Item = Defect>) {
-        *self.lock_defects() = Some(FirstOf::new(defects));
+        *lock(&self.defects) = Some(FirstOf::new(defects));
     }
 
     /// How long until newer prices may have to be looked for without anyone asking. `None` if that is turned off, or if it
     /// is happening already. It is never due while the user may have turned it off in a file that isn't in use.
     pub fn time_until_price_check(&self, now: Timestamp) -> Option<Duration> {
-        let is_paused = !self.lock_configuration().is_in_use();
-        let prices = self.lock_prices();
+        let is_paused = !lock(&self.configuration).is_in_use();
+        let prices = lock(&self.prices);
         if !prices.auto_update || prices.checking_since.is_some() {
             return None;
         }
@@ -377,7 +377,7 @@ impl StatusBoard {
     /// Returns whether nobody was looking for newer prices already. Whoever gets `true` must see to it that this ends with
     /// one of the notes below.
     pub fn note_price_check_begun(&self, now: Timestamp) -> bool {
-        let mut prices = self.lock_prices();
+        let mut prices = lock(&self.prices);
         let is_first = prices.checking_since.is_none();
         prices.checking_since.get_or_insert(now);
         is_first
@@ -385,11 +385,11 @@ impl StatusBoard {
 
     /// How an earlier one went.
     pub fn note_last_price_check(&self, check: PriceCheck) {
-        self.lock_prices().last_check = check;
+        lock(&self.prices).last_check = check;
     }
 
     pub fn note_prices_checked(&self, skipped: Vec<String>, has_changed: bool, now: Timestamp) {
-        let mut prices = self.lock_prices();
+        let mut prices = lock(&self.prices);
         prices.checking_since = None;
         prices.last_check = PriceCheck {
             checked_at: Some(now),
@@ -404,27 +404,27 @@ impl StatusBoard {
     }
 
     pub fn note_price_check_failed(&self, failure: PriceCheckFailure) {
-        let mut prices = self.lock_prices();
+        let mut prices = lock(&self.prices);
         prices.checking_since = None;
         prices.last_check.failure = Some(failure);
     }
 
     /// This service looks for newer releases from now on, whenever the configuration allows it.
     pub fn note_updates_begun(&self, now: Timestamp) {
-        self.lock_updates().began_at = Some(now);
+        lock(&self.updates).began_at = Some(now);
     }
 
     /// How long until a newer release may have to be looked for. `None` if nobody wants that. It is never due while the user
     /// may have turned it off in a file that isn't in use.
     pub fn time_until_update_check(&self, now: Timestamp) -> Option<Duration> {
-        let is_paused = !self.lock_configuration().is_in_use();
-        let time = self.lock_updates().time_until_next(now)?;
+        let is_paused = !lock(&self.configuration).is_in_use();
+        let time = lock(&self.updates).time_until_next(now)?;
         Some(if is_paused { time.max(LONGEST_WAIT) } else { time })
     }
 
     /// `newer` is the version of the latest release if that is newer than this service.
     pub fn note_update_checked(&self, newer: Option<String>, now: Timestamp) {
-        self.lock_updates().last = UpdateStatus {
+        lock(&self.updates).last = UpdateStatus {
             version: newer,
             checked_at: Some(now),
             problem: None,
@@ -432,15 +432,15 @@ impl StatusBoard {
     }
 
     pub fn note_update_check_failed(&self, problem: UpdateProblem) {
-        self.lock_updates().last.problem = Some(problem);
+        lock(&self.updates).last.problem = Some(problem);
     }
 
     pub fn is_importing(&self) -> bool {
-        self.lock().iter().any(Entry::is_importing)
+        lock(&self.sources).iter().any(Entry::is_importing)
     }
 
     pub fn is_reindexing(&self, source: &str) -> bool {
-        let entries = self.lock();
+        let entries = lock(&self.sources);
         let mut of_source = entries.iter().filter(|entry| entry.source.name == source);
         of_source.any(|entry| entry.reindex.is_some())
     }
@@ -448,14 +448,14 @@ impl StatusBoard {
     /// Whether something is being imported right now. A source that has never answered, or no longer does, may never go
     /// on.
     pub fn is_reading_import(&self) -> bool {
-        let entries = self.lock();
+        let entries = lock(&self.sources);
         let is_answering = |entry: &&Entry| entry.state.is_some() && entry.heard_at.elapsed() < LONGEST_SILENCE;
         entries.iter().filter(is_answering).any(Entry::is_importing)
     }
 
     pub fn describe(&self) -> ServiceStatus {
-        let entries = self.lock();
-        let configuration = self.lock_configuration();
+        let entries = lock(&self.sources);
+        let configuration = lock(&self.configuration);
         ServiceStatus {
             program_version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol_version: PROTOCOL_VERSION,
@@ -467,9 +467,9 @@ impl StatusBoard {
                 warnings: FirstOf::new(configuration.warnings.iter().cloned()),
             },
             sources: entries.iter().map(Entry::describe).collect(),
-            defects: self.lock_defects().clone(),
-            prices: self.lock_prices().describe(&configuration),
-            update: self.lock_updates().describe(),
+            defects: lock(&self.defects).clone(),
+            prices: lock(&self.prices).describe(&configuration),
+            update: lock(&self.updates).describe(),
             storing_failure: longest_failure(&entries, &configuration),
         }
     }
@@ -484,32 +484,12 @@ impl StatusBoard {
     }
 
     fn change<T>(&self, source: &str, change: impl FnOnce(&mut Entry) -> T) -> Option<T> {
-        let mut entries = self.lock();
+        let mut entries = lock(&self.sources);
         let entry = entries.iter_mut().find(|entry| entry.source.name == source);
         entry.map(|entry| {
             entry.heard_at = Instant::now();
             change(entry)
         })
-    }
-
-    fn lock_configuration(&self) -> MutexGuard<'_, Configuration> {
-        self.configuration.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn lock_defects(&self) -> MutexGuard<'_, Option<FirstOf<Defect>>> {
-        self.defects.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn lock_prices(&self) -> MutexGuard<'_, Prices> {
-        self.prices.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn lock_updates(&self) -> MutexGuard<'_, Updates> {
-        self.updates.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Vec<Entry>> {
-        self.sources.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

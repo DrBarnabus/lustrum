@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -30,6 +30,7 @@ use crate::{
     config::ConfigWatcher,
     defects::DefectFinder,
     live::{LiveSource, LiveTracker},
+    lock,
     prices::{CheckError, PriceList},
     reindex::During,
     same_folder::{find_same, is_spelled_alike},
@@ -186,19 +187,15 @@ struct NumberedConfig {
 
 impl NextConfig {
     fn replace(&self, config: Config) {
-        let mut changed = self.lock();
+        let mut changed = lock(&self.0);
         changed.config = Some(config);
         changed.count += 1;
     }
 
     fn take(&self) -> Option<NumberedConfig> {
-        let mut changed = self.lock();
+        let mut changed = lock(&self.0);
         let number = changed.count;
         changed.config.take().map(|config| NumberedConfig { config, number })
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Changed> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
