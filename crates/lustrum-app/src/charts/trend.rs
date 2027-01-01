@@ -107,14 +107,9 @@ pub fn details(calendar: &Calendar, bar: usize, lines: Vec<String>, leads_to: Op
     let Some(span) = calendar.spans.get(bar) else {
         return Details::default();
     };
-    let title = span.title();
     let is_to_come = span.phase == Phase::ToCome;
     Details {
-        title: if span.phase == Phase::Running {
-            format!("{title}, so far")
-        } else {
-            title
-        },
+        title: span.title(),
         is_title_strong: true,
         lines: if is_to_come { Vec::new() } else { lines },
         note: if is_to_come {

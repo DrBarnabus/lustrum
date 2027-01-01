@@ -1,7 +1,7 @@
 //! Words that every page writes in one way.
 
 use lustrum_format::{exact_count, exact_money};
-use lustrum_model::Cost;
+use lustrum_model::{Cost, Weekday};
 
 pub const NOT_KNOWN: &str = "Not known";
 pub const UNTITLED: &str = "Untitled session";
@@ -32,6 +32,18 @@ pub fn exact_cost(spent: Cost) -> String {
             )
         }
         Some(_) => cost(spent, exact_money),
+    }
+}
+
+pub fn weekday(weekday: Weekday) -> &'static str {
+    match weekday {
+        Weekday::Monday => "Monday",
+        Weekday::Tuesday => "Tuesday",
+        Weekday::Wednesday => "Wednesday",
+        Weekday::Thursday => "Thursday",
+        Weekday::Friday => "Friday",
+        Weekday::Saturday => "Saturday",
+        Weekday::Sunday => "Sunday",
     }
 }
 

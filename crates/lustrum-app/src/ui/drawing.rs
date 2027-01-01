@@ -50,6 +50,13 @@ pub enum Shape {
     },
 }
 
+impl Shape {
+    pub fn plain(x: Range<f32>, y: Range<f32>, colour: Hsla) -> Self {
+        let corners = Corners::default();
+        Self::Box { x, y, colour, corners }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Left,

@@ -148,12 +148,14 @@ impl Figure for CallsOverTime {
     }
 
     fn picture(&self, canvas: &Canvas) -> Picture<usize> {
-        let numbers = self.scale.amounts();
-        let numbers: Vec<_> = numbers
-            .map(|number| (self.scale.share(number), exact_count(number)))
-            .collect();
         let Margins { left, top, .. } = Margins::OF_TOOLS;
-        let grid = Grid::new(canvas, left, top..Margins::OF_TOOLS.foot(canvas), &numbers);
+        let grid = Grid::new(
+            canvas,
+            left,
+            top..Margins::OF_TOOLS.foot(canvas),
+            &self.scale,
+            exact_count,
+        );
         let mut picture = Picture {
             shapes: grid.shapes,
             ..Picture::default()

@@ -361,12 +361,7 @@ impl Figure for CostOverTime {
     }
 
     fn picture(&self, canvas: &Canvas) -> Picture<CostMark> {
-        let amounts: Vec<_> = self
-            .scale
-            .amounts()
-            .map(|amount| (self.scale.share(amount), round_money(amount)))
-            .collect();
-        let grid = Grid::new(canvas, LEFT, TOP..foot_of(canvas), &amounts);
+        let grid = Grid::new(canvas, LEFT, TOP..foot_of(canvas), &self.scale, round_money);
         let mut picture = Picture {
             shapes: grid.shapes,
             ..Picture::default()
@@ -470,11 +465,7 @@ impl Figure for CostOverTime {
             };
         }
         Details {
-            title: if span.phase == Phase::Running {
-                format!("{title}, so far")
-            } else {
-                title
-            },
+            title,
             amount: amount(&bar.cost),
             parts: self.parts_of(mark),
             is_by_model: self.is_by_model,

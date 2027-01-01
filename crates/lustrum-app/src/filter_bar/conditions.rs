@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use lustrum_format::{branch_name, one_line};
 use lustrum_model::{FilterOptions, Project, ProjectKey, ThreadKind, Weekday};
 
-use crate::{data::Chosen, navigation::Page};
+use crate::{data::Chosen, navigation::Page, wording};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Condition {
@@ -244,7 +244,7 @@ pub fn name_of(value: &Value, known: &[Named]) -> Named {
         Value::Worktree(Some(path)) => (last_part(path).to_owned(), Some(path.clone())),
         Value::Worktree(None) => ("Worktree not known".to_owned(), None),
         Value::Source(source) => (source.clone(), None),
-        Value::Weekday(weekday) => (weekday_name(*weekday).to_owned(), None),
+        Value::Weekday(weekday) => (wording::weekday(*weekday).to_owned(), None),
         Value::Hour(hour) => {
             let from = u8::from(*hour);
             (format!("{from:02}:00 to {:02}:00", (from + 1) % 24), None)
@@ -258,18 +258,6 @@ pub fn name_of(value: &Value, known: &[Named]) -> Named {
         value: value.clone(),
         label: one_line(&label).into_owned(),
         detail: detail.map(|detail| one_line(&detail).into_owned()),
-    }
-}
-
-fn weekday_name(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-        Weekday::Sunday => "Sunday",
     }
 }
 

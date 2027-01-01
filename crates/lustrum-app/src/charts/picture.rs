@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use gpui_kit::{Bounds, Corners, Hsla, Pixels, Point, SharedString};
 
+use super::scale::Scale;
 use crate::ui::{
     Colours,
     drawing::{ASCENT, Align, Shape, bounds_of},
@@ -171,23 +172,30 @@ pub struct Grid {
 impl Grid {
     const GAP: f32 = 8.0;
 
-    /// `heights` has the top and the foot of the bars, and `amounts` how far up each amount is, from 0 to 1.
-    pub fn new(canvas: &Canvas, least_left: f32, heights: Range<f32>, amounts: &[(f64, String)]) -> Self {
+    pub fn new(
+        canvas: &Canvas,
+        least_left: f32,
+        heights: Range<f32>,
+        scale: &Scale,
+        write: impl Fn(u64) -> String,
+    ) -> Self {
+        let amounts = scale.amounts().map(|amount| (scale.share(amount), write(amount)));
+        let amounts: Vec<_> = amounts.collect();
         let widths: Vec<_> = amounts.iter().map(|(_, text)| (canvas.measure)(text)).collect();
         let left = widths
             .iter()
             .fold(least_left, |left, width| left.max((width + Self::GAP).ceil()));
         let mut shapes = Vec::new();
-        for ((share, text), width) in amounts.iter().zip(widths) {
-            let y = heights.end - (heights.end - heights.start) * *share as f32;
-            let colour = if *share == 0.0 {
+        for ((share, text), width) in amounts.into_iter().zip(widths) {
+            let y = heights.end - (heights.end - heights.start) * share as f32;
+            let colour = if share == 0.0 {
                 canvas.colours.strong_line
             } else {
                 canvas.colours.hairline
             };
             shapes.push(canvas.line(left..canvas.width, y, colour));
             let x = left - Self::GAP - width;
-            shapes.push(canvas.text(text.clone(), x, y + 4.0 - ASCENT, canvas.colours.quiet_text));
+            shapes.push(canvas.text(text, x, y + 4.0 - ASCENT, canvas.colours.quiet_text));
         }
         Self { left, shapes }
     }
@@ -260,14 +268,7 @@ mod tests {
     #[test]
     fn long_amounts_get_more_room() {
         let canvas = canvas(600.0, 1.0);
-        let grid = |amount: &str| {
-            Grid::new(
-                &canvas,
-                40.0,
-                12.0..180.0,
-                &[(0.0, "$0".to_owned()), (1.0, amount.to_owned())],
-            )
-        };
+        let grid = |amount: &str| Grid::new(&canvas, 40.0, 12.0..180.0, &Scale::of_counts(1), |_| amount.to_owned());
         assert_eq!(grid("$120").left, 40.0);
         assert_eq!(grid("$120,000").left, 56.0);
     }

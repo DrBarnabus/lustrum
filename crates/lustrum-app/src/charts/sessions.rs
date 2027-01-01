@@ -11,6 +11,7 @@ use super::{
     if_within,
     picture::{Canvas, Grid, Picture, Place, round_at_top},
     scale::Scale,
+    trend,
     view::{Direction, Figure},
     zone_of,
 };
@@ -89,12 +90,7 @@ impl Figure for SessionsAtOnce {
     }
 
     fn picture(&self, canvas: &Canvas) -> Picture<usize> {
-        let numbers: Vec<_> = self
-            .scale
-            .amounts()
-            .map(|number| (self.scale.share(number), exact_count(number)))
-            .collect();
-        let grid = Grid::new(canvas, LEFT, TOP..FOOT, &numbers);
+        let grid = Grid::new(canvas, LEFT, TOP..FOOT, &self.scale, exact_count);
         let mut picture = Picture {
             shapes: grid.shapes,
             ..Picture::default()
@@ -138,31 +134,22 @@ impl Figure for SessionsAtOnce {
     }
 
     fn name(&self, bar: usize) -> String {
-        let Some((peak, span)) = self.peaks.get(bar).zip(self.calendar.spans.get(bar)) else {
-            return String::new();
-        };
-        let date = self.calendar.words(span);
-        match span.phase {
-            Phase::Over => format!("{date}, {}", at_once(*peak)),
-            Phase::Running => format!("{date} so far, {}", at_once(*peak)),
-            Phase::ToCome => format!("{date}, still to come"),
-        }
+        let peak = self.peaks.get(bar).copied().unwrap_or(0);
+        trend::name(&self.calendar, bar, &at_once(peak))
     }
 
     fn details(&self, bar: usize) -> Details {
         let Some((peak, span)) = self.peaks.get(bar).zip(self.calendar.spans.get(bar)) else {
             return Details::default();
         };
-        let title = span.title();
-        let (title, note) = match span.phase {
-            Phase::Over => (title, at_once(*peak)),
-            Phase::Running => (format!("{title}, so far"), at_once(*peak)),
-            Phase::ToCome => (title, "still to come".to_owned()),
+        let note = match span.phase {
+            Phase::ToCome => "still to come".to_owned(),
+            Phase::Over | Phase::Running => at_once(*peak),
         };
         let mut letters = note.chars();
         let first = letters.next().map(|first| first.to_ascii_uppercase());
         Details {
-            title,
+            title: span.title(),
             note: Some(first.into_iter().chain(letters).collect()),
             ..Details::default()
         }

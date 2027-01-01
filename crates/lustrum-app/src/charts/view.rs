@@ -34,6 +34,19 @@ pub enum Direction {
     Last,
 }
 
+impl Direction {
+    pub fn next(self, from: usize, count: usize) -> Option<usize> {
+        let last = count.checked_sub(1)?;
+        match self {
+            Self::Before => from.checked_sub(1),
+            Self::After => Some(from + 1).filter(|next| *next <= last),
+            Self::First => Some(0),
+            Self::Last => Some(last),
+            Self::Above | Self::Below => None,
+        }
+    }
+}
+
 /// What a chart shows, worked out from an answer of the service. It knows nothing of windows.
 pub trait Figure: 'static {
     /// One of the marks, which only means something to the figure that it came from.

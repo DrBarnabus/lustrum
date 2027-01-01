@@ -142,14 +142,7 @@ impl Calendar {
     }
 
     pub fn next(&self, bar: usize, direction: Direction) -> Option<usize> {
-        let last = self.spans.len().checked_sub(1)?;
-        match direction {
-            Direction::Before => bar.checked_sub(1),
-            Direction::After => Some(bar + 1).filter(|bar| *bar <= last),
-            Direction::First => Some(0),
-            Direction::Last => Some(last),
-            Direction::Above | Direction::Below => None,
-        }
+        direction.next(bar, self.spans.len())
     }
 
     pub fn slice(&self, bar: usize) -> Slice {
@@ -228,7 +221,8 @@ impl Calendar {
 
 impl Span {
     pub fn title(&self) -> String {
-        name(self, &Style::SHORT, true)
+        let so_far = if self.phase == Phase::Running { ", so far" } else { "" };
+        name(self, &Style::SHORT, true) + so_far
     }
 }
 
@@ -509,7 +503,7 @@ mod tests {
     fn a_day_has_a_short_and_a_long_name() {
         let calendar = thirty_days();
         let last = calendar.spans.last().unwrap();
-        assert_eq!(last.title(), "Tue 29 Dec 2026");
+        assert_eq!(last.title(), "Tue 29 Dec 2026, so far");
         assert_eq!(calendar.words(last), "Tuesday 29 December");
         assert_eq!(calendar.period().unwrap(), "30 November to 29 December 2026");
         assert_eq!(calendar.step.unit(), "day");
@@ -541,14 +535,14 @@ mod tests {
         assert_eq!(titles[0], "2 to 6 Sep 2026");
         assert_eq!(titles[1], "7 to 13 Sep 2026");
         assert_eq!(titles[4], "28 Sep to 4 Oct 2026");
-        assert_eq!(titles.last().unwrap(), "28 to 29 Dec 2026");
+        assert_eq!(titles.last().unwrap(), "28 to 29 Dec 2026, so far");
         assert_eq!(weeks.words(&weeks.spans[4]), "28 September to 4 October");
 
         let months = calendar(BucketSize::Month, date(2024, 6, 15), now.0, now, "UTC");
         let titles: Vec<_> = months.spans.iter().map(Span::title).collect();
         assert_eq!(titles[0], "15 to 30 Jun 2024");
         assert_eq!(titles[1], "July 2024");
-        assert_eq!(titles.last().unwrap(), "1 to 29 Dec 2026");
+        assert_eq!(titles.last().unwrap(), "1 to 29 Dec 2026, so far");
         assert_eq!(months.words(&months.spans[1]), "July 2024");
         assert_eq!(months.words(&months.spans[28]), "October");
     }
@@ -620,7 +614,7 @@ mod tests {
         let long = calendar(BucketSize::Month, date(1970, 1, 1), last, (last, 16), "UTC");
         assert_eq!((long.step, long.spans.len()), (Step::Years(1), 57));
         assert_eq!(long.spans[0].title(), "1970");
-        assert_eq!(long.spans[56].title(), "1 Jan to 29 Dec 2026");
+        assert_eq!(long.spans[56].title(), "1 Jan to 29 Dec 2026, so far");
         assert_eq!(labels(&long, 12.0)[..3], ["1970", "1975", "1980"]);
         assert_eq!(labels(&long, 3.0), ["1980", "2000", "2020"]);
     }

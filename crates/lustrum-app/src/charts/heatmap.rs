@@ -9,7 +9,7 @@ use super::{
     picture::{Canvas, Picture, Place},
     view::{Direction, Figure},
 };
-use crate::data::Slice;
+use crate::{data::Slice, wording};
 
 const LEFT: f32 = 36.0;
 const ROW_DISTANCE: f32 = 19.0;
@@ -89,21 +89,9 @@ impl Cell {
     }
 
     fn name(self) -> String {
-        let weekday = self.weekday().map_or("", weekday_name);
+        let weekday = self.weekday().map_or("", wording::weekday);
         let hours = self.hour().map(hours).unwrap_or_default();
         format!("{weekday}s, {hours}")
-    }
-}
-
-fn weekday_name(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-        Weekday::Sunday => "Sunday",
     }
 }
 
@@ -136,7 +124,7 @@ impl Figure for ActivityByHour {
 
         let mut picture = Picture::default();
         for (weekday, day) in Weekday::ALL.iter().enumerate() {
-            let name: String = weekday_name(*day).chars().take(3).collect();
+            let name: String = wording::weekday(*day).chars().take(3).collect();
             let top = weekday as f32 * ROW_DISTANCE + 2.0;
             picture
                 .shapes

@@ -87,12 +87,7 @@ impl Drawing {
     }
 
     pub fn compaction_sign(colours: &Colours) -> Self {
-        let line = Shape::Box {
-            x: 6.0..8.0,
-            y: 2.0..14.0,
-            colour: colours.text,
-            corners: Corners::default(),
-        };
+        let line = Shape::plain(6.0..8.0, 2.0..14.0, colours.text);
         let head = Shape::Polygon {
             points: vec![(3.0, 1.0), (11.0, 1.0), (7.0, 6.0)],
             colour: colours.text,
@@ -117,12 +112,7 @@ impl Drawing {
     }
 
     pub fn unfinished_sign(colours: &Colours) -> Self {
-        let part = |x, colour| Shape::Box {
-            x,
-            y: 3.0..11.0,
-            colour,
-            corners: Corners::default(),
-        };
+        let part = |x, colour| Shape::plain(x, 3.0..11.0, colour);
         let weak = shade(colours.slate, WEAK, colours);
         Self {
             layers: vec![vec![part(1.0..3.0, colours.slate), part(3.0..13.0, weak)]],
@@ -242,12 +232,11 @@ impl Artist<'_> {
         let lines = self.ticks.iter().filter_map(|tick| {
             let pixel = self.scale.pixel(tick.at).min(self.scale.width() - 1);
             let width = physical_pixels(1.0, self.scale_factor);
-            Some(Shape::Box {
-                x: self.x_of(&(pixel..pixel + width))?,
-                y: y.clone(),
-                colour: self.colours.hairline,
-                corners: Corners::default(),
-            })
+            Some(Shape::plain(
+                self.x_of(&(pixel..pixel + width))?,
+                y.clone(),
+                self.colours.hairline,
+            ))
         });
         drawing.add(Layer::Back, lines);
     }
@@ -317,12 +306,10 @@ impl Artist<'_> {
         let outside = [0.0..shown.start, shown.end..width];
         drawing.add(
             Layer::Failures,
-            outside.into_iter().filter(|x| x.end > x.start).map(|x| Shape::Box {
-                x,
-                y: 0.0..STRIP_HEIGHT,
-                colour: colours.page.opacity(0.65),
-                corners: Corners::default(),
-            }),
+            outside
+                .into_iter()
+                .filter(|x| x.end > x.start)
+                .map(|x| Shape::plain(x, 0.0..STRIP_HEIGHT, colours.page.opacity(0.65))),
         );
         let frame = |x: Range<f32>, y: Range<f32>, radius, inside| Shape::Ring {
             x,
@@ -355,12 +342,11 @@ impl Artist<'_> {
             if lane.group().is_some() {
                 drawing.add(
                     Layer::Back,
-                    [Shape::Box {
-                        x: 0.0..self.width(),
-                        y: lane.top..lane.top + self.line_width(1.0),
-                        colour: self.colours.hairline,
-                        corners: Corners::default(),
-                    }],
+                    [Shape::plain(
+                        0.0..self.width(),
+                        lane.top..lane.top + self.line_width(1.0),
+                        self.colours.hairline,
+                    )],
                 );
             }
             if let Content::ClosedGroup(group) = lane.content {
@@ -556,12 +542,7 @@ impl Artist<'_> {
             drawing.add(
                 Layer::Front,
                 [
-                    Shape::Box {
-                        x,
-                        y: heights.clone(),
-                        colour: self.colours.text,
-                        corners: Corners::default(),
-                    },
+                    Shape::plain(x, heights.clone(), self.colours.text),
                     Shape::Polygon {
                         points: vec![(centre - half, top), (centre + half, top), (centre, top + height)],
                         colour: self.colours.text,
@@ -595,15 +576,7 @@ impl Artist<'_> {
             };
             let y = top.max(heights.start)..(bottom + 5.0).min(heights.end);
             if y.start < y.end {
-                drawing.add(
-                    Layer::Lines,
-                    [Shape::Box {
-                        x,
-                        y,
-                        colour: self.colours.strong_line,
-                        corners: Corners::default(),
-                    }],
-                );
+                drawing.add(Layer::Lines, [Shape::plain(x, y, self.colours.strong_line)]);
             }
         }
     }
@@ -698,24 +671,15 @@ impl Artist<'_> {
                 continue;
             };
             if column.values.most > 0 {
-                drawing.add(
-                    Layer::Work,
-                    [Shape::Box {
-                        x: below,
-                        y: top..base,
-                        colour: fill,
-                        corners: Corners::default(),
-                    }],
-                );
+                drawing.add(Layer::Work, [Shape::plain(below, top..base, fill)]);
             }
             drawing.add(
                 Layer::Calls,
-                [Shape::Box {
-                    x: along,
-                    y: top - thickness / 2.0..bottom + thickness / 2.0,
-                    colour: line,
-                    corners: Corners::default(),
-                }],
+                [Shape::plain(
+                    along,
+                    top - thickness / 2.0..bottom + thickness / 2.0,
+                    line,
+                )],
             );
         }
     }
@@ -724,12 +688,7 @@ impl Artist<'_> {
         let mut drawing = Drawing::default();
         self.grid(&mut drawing, 0.0..CONTEXT_BASE);
         let colours = self.colours;
-        let line = |y: f32, colour| Shape::Box {
-            x: 0.0..self.width(),
-            y: y..y + self.line_width(1.0),
-            colour,
-            corners: Corners::default(),
-        };
+        let line = |y: f32, colour| Shape::plain(0.0..self.width(), y..y + self.line_width(1.0), colour);
         let middle = f32::midpoint(CONTEXT_TOP, CONTEXT_BASE);
         drawing.add(
             Layer::Back,
@@ -764,15 +723,7 @@ impl Artist<'_> {
                 continue;
             };
             let (left, right) = (x.start - 6.0, x.end + 6.0);
-            drawing.add(
-                Layer::Front,
-                [Shape::Box {
-                    x,
-                    y: 4.0..CONTEXT_BASE,
-                    colour: colours.text,
-                    corners: Corners::default(),
-                }],
-            );
+            drawing.add(Layer::Front, [Shape::plain(x, 4.0..CONTEXT_BASE, colours.text)]);
             let Some(compaction) = mark.only.and_then(|place| detail.compactions.get(place)) else {
                 continue;
             };

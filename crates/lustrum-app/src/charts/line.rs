@@ -396,11 +396,13 @@ impl Figure for LineOverTime {
 
     fn picture(&self, canvas: &Canvas) -> Picture<usize> {
         let heights = self.heights(canvas);
-        let amounts = self.scale.amounts();
-        let amounts: Vec<_> = amounts
-            .map(|amount| (self.scale.share(amount), (self.subject.write)(amount)))
-            .collect();
-        let grid = Grid::new(canvas, self.subject.margins.left, heights.clone(), &amounts);
+        let grid = Grid::new(
+            canvas,
+            self.subject.margins.left,
+            heights.clone(),
+            &self.scale,
+            self.subject.write,
+        );
         let room = canvas.physical(grid.left)..canvas.physical_width();
         let bands = Bands::new(room, self.points.len(), 1.0, i32::MAX);
         let x = |bar: usize| bands.position(bar as f32 + 0.5) / canvas.scale_factor;

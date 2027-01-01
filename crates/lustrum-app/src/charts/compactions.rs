@@ -196,11 +196,9 @@ impl Figure for CompactionsOverTime {
     }
 
     fn picture(&self, canvas: &Canvas) -> Picture<usize> {
-        let sizes = self.scale.amounts();
-        let sizes: Vec<_> = sizes.map(|size| (self.scale.share(size), count(size))).collect();
         let Margins { left, top, .. } = Margins::OF_EFFICIENCY;
         let foot = Margins::OF_EFFICIENCY.foot(canvas);
-        let grid = Grid::new(canvas, left, top..foot, &sizes);
+        let grid = Grid::new(canvas, left, top..foot, &self.scale, count);
         let room = canvas.physical(grid.left)..canvas.physical_width();
         let bands = Bands::new(room, self.calendar.spans.len(), 1.0, i32::MAX);
         let mut picture = Picture {
@@ -232,14 +230,7 @@ impl Figure for CompactionsOverTime {
     }
 
     fn next(&self, dot: usize, direction: Direction) -> Option<usize> {
-        let last = self.first_stop()?;
-        match direction {
-            Direction::Before => dot.checked_sub(1),
-            Direction::After => Some(dot + 1).filter(|dot| *dot <= last),
-            Direction::First => Some(0),
-            Direction::Last => Some(last),
-            Direction::Above | Direction::Below => None,
-        }
+        direction.next(dot, self.dots.len())
     }
 
     fn same(&self, earlier: &Self, dot: usize) -> Option<usize> {
