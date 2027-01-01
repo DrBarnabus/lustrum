@@ -348,7 +348,8 @@ impl Parser {
         message.turn = turn.or(message.turn.take());
         message.location = location_of(record.cwd.as_deref(), record.git_branch.as_deref()).or(message.location.take());
         keep_last(&mut message.stop_reason, reply.stop_reason.as_deref());
-        keep_last(&mut message.skill, record.attribution_skill.as_deref());
+        let skill = record.attribution_skill.as_deref().and_then(tool::label);
+        keep_last(&mut message.skill, skill.as_deref());
         keep_last(&mut message.effort, record.effort.as_deref());
         if let Some(Calls { calls, context_tokens }) = calls {
             message.model_calls = calls;

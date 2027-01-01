@@ -70,8 +70,8 @@ fn descriptor(name: &str, input: &RawValue) -> Option<String> {
         "PowerShell" => |input| Some(Shell::PowerShell.describe(&input.command?)),
         "Edit" | "Read" | "Write" => |input| path(input.file_path?),
         "NotebookEdit" => |input| path(input.notebook_path?),
-        "Skill" => |input| label(input.skill?),
-        "Agent" | "Task" => |input| label(input.subagent_type?),
+        "Skill" => |input| label(&input.skill?),
+        "Agent" | "Task" => |input| label(&input.subagent_type?),
         "WebFetch" => |input| host(&input.url?),
         _ => return None,
     };
@@ -85,11 +85,11 @@ fn path(path: Cow<'_, str>) -> Option<String> {
 }
 
 /// The name of a skill or of a type of subagent, which may start with that of a plugin or folder.
-fn label(name: Cow<'_, str>) -> Option<String> {
+pub fn label(name: &str) -> Option<String> {
     let is_plausible = name.len() <= 128
         && (name.chars()).all(|character| character.is_alphanumeric() || "-_.:/".contains(character))
         && !name.split([':', '/']).any(looks_like_secret);
-    is_plausible.then(|| name.into_owned())
+    is_plausible.then(|| name.to_owned())
 }
 
 /// A user name or password that isn't escaped can be taken for the host. Gives up if the URL shows that, which it doesn't

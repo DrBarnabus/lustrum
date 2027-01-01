@@ -102,6 +102,18 @@ fn the_last_record_that_knows_a_value_counts() {
 }
 
 #[test]
+fn a_skill_that_does_not_look_like_a_name_is_left_out() {
+    for name in ["prune the pears", "orchard:sk-ant-api03-a1B2c3D4e5F6"] {
+        let named = Main.reply(1, "msg_1", &text()).but(
+            r#""attributionSkill":"prune-trees""#,
+            &format!(r#""attributionSkill":"{name}""#),
+        );
+
+        assert_eq!(only_message(Main, &[named]).skill, None, "{name}");
+    }
+}
+
+#[test]
 fn each_step_and_each_advisor_call_is_a_model_call_of_its_own() {
     let message = only_message(Main, &[Main.reply_with(1, "msg_1", &advisor_call(), &advised_usage())]);
 
