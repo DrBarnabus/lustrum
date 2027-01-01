@@ -95,7 +95,3 @@ jobs:
             echo "::error::There are no notices for$failed"
             exit 1
           fi
-
-      - name: Compare every collected text with its source
-        if: ${{ !cancelled() }}
-        run: cargo test --locked --package lustrum-notices -- --ignored

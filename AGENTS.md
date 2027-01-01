@@ -23,6 +23,7 @@ A fast, native, local analytics tool for Claude Code sessions, written in Rust. 
 - **Don't hand-roll what a good crate already does.** Use a well-maintained one that is likely to do it better than we would. No need to ask first.
 - Its licence must pass `just deny`.
 - Turn on only the features you need.
+- **After an update of DuckDB, Rust or a crate that `tools/notices/notices.toml` names,** check that its licence texts in `tools/notices/texts` are still right for the new version, and that each `source` is of that version. Tests notice only some of these updates. Then compare the texts with their sources, as `CONTRIBUTING.md` says.
 
 ## Code
 
