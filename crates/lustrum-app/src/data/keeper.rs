@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::NamedTempFile;
 
 use super::StateFolder;
+use crate::replace::replace;
 
 /// How long the end of the app waits for a last write. A busy drive can take more than half a second.
 const LAST_WRITE: Duration = Duration::from_secs(2);
@@ -109,8 +110,7 @@ impl<T: Serialize + DeserializeOwned> Keeper<T> {
         serde_json::to_writer(&mut file, &Versioned { version, content })?;
         file.flush()?;
         file.as_file().sync_all()?;
-        file.persist(folder.join(name))?;
-        Ok(())
+        replace(&folder.join(name), file.into_temp_path())
     }
 }
 
@@ -164,6 +164,30 @@ mod tests {
         assert_eq!(logged.lines().count(), 1, "{logged}");
         assert!(logged.contains("the number can't be kept"), "{logged}");
         assert!(!logged.contains("missing"), "{logged}");
+    }
+
+    #[test]
+    fn a_file_that_somebody_reads_is_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_owned();
+        let file = KeptFile {
+            name: "a-file.json",
+            version: 1,
+            what: "the number",
+        };
+        let keeper = Keeper::new(file, Arc::new(move || Some(path.clone())));
+        let number = |number| HashMap::from([("number".to_owned(), number)]);
+        keeper.keep(number(1));
+        keeper.write();
+        let _reader = fs::File::open(folder.path().join(file.name)).unwrap();
+        keeper.keep(number(2));
+        keeper.write();
+        assert_eq!(keeper.read(), Some(number(2)));
+        assert_eq!(
+            fs::read_dir(folder.path()).unwrap().count(),
+            1,
+            "something else is left"
+        );
     }
 
     #[test]

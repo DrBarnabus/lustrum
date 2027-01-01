@@ -16,6 +16,7 @@ pub mod navigation;
 mod pages;
 mod panel_view;
 mod problem_report;
+mod replace;
 mod running;
 #[cfg(windows)]
 pub mod shortcut;

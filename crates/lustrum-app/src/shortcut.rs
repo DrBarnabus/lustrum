@@ -16,6 +16,8 @@ use windows::{
     core::{HSTRING, Interface, w},
 };
 
+use crate::replace::replace;
+
 /// Writes a shortcut to a program, over one that is there already, and never leaves half of one. The icon is the
 /// program's own.
 pub fn write(shortcut: &Path, program: &Path) -> io::Result<()> {
@@ -32,8 +34,7 @@ pub fn write(shortcut: &Path, program: &Path) -> io::Result<()> {
         link.SetDescription(w!("Local analytics for Claude Code"))?;
         link.cast::<IPersistFile>()?.Save(&new_name, true)?;
     }
-    new.persist(shortcut)?;
-    Ok(())
+    replace(&shortcut, new)
 }
 
 #[cfg(test)]
@@ -73,5 +74,16 @@ mod tests {
             assert_eq!(program_of(&shortcut), program);
         }
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3, "something else is left");
+    }
+
+    #[test]
+    fn a_shortcut_that_somebody_reads_is_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let shortcut = folder.path().join("Lustrum.lnk");
+        write(&shortcut, &folder.path().join("first.exe")).unwrap();
+        let _reader = std::fs::File::open(&shortcut).unwrap();
+        let program = folder.path().join("second.exe");
+        write(&shortcut, &program).unwrap();
+        assert_eq!(program_of(&shortcut), program);
     }
 }
