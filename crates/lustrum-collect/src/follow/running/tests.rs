@@ -240,7 +240,7 @@ fn domain_of_this_machine() -> String {
 }
 
 #[test]
-fn a_killed_session_of_this_machine_is_gone_at_the_next_look() {
+fn a_killed_session_of_this_machine_is_soon_gone() {
     let home = Home::new();
     let mut agent = Agent::start();
     let domain = domain_of_this_machine();
@@ -263,6 +263,11 @@ fn a_killed_session_of_this_machine_is_gone_at_the_next_look() {
     if cfg!(target_os = "linux") && machine_id().is_none() {
         assert!(matches!(look()[0].sign_of_life, SignOfLife::File { .. }));
     } else {
+        // Windows can list a killed process for a moment longer.
+        let gives_up_at = Instant::now() + LIMIT;
+        while cfg!(windows) && !look().is_empty() && Instant::now() < gives_up_at {
+            thread::sleep(SHORT);
+        }
         assert_eq!(look(), []);
     }
 }
