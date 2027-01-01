@@ -97,10 +97,7 @@ pub fn status_is_a_table_with_colour_in_a_terminal() {
 
     let shown = shown_in_a_terminal(&installation, &["status"], "default source folder");
 
-    assert!(
-        shown.contains("\u{1b}[31m") || shown.contains("\u{1b}[38;5;1m"),
-        "{shown:?}"
-    );
+    assert!(shown.contains("\u{1b}[31m"), "{shown:?}");
     assert!(shown.contains("followed by") && !shown.contains('\t'), "{shown:?}");
 }
 

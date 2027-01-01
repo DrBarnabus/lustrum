@@ -19,7 +19,6 @@ harness = false
 anstream.workspace = true
 anstyle.workspace = true
 clap = { workspace = true, features = ["derive", "error-context", "help", "std", "usage"] }
-comfy-table = { workspace = true, features = ["tty"] }
 jiff = { workspace = true, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 lustrum-format.workspace = true
 lustrum-guide.workspace = true
@@ -29,6 +28,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
+unicode-width.workspace = true
 
 [build-dependencies]
 lustrum-properties.workspace = true

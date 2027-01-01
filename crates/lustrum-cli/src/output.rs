@@ -7,12 +7,13 @@
 use std::{
     fmt::Write as _,
     io::{self, ErrorKind, IsTerminal, Write},
+    iter,
 };
 
-use comfy_table::{Attribute, Cell, CellAlignment, Color, Table as ComfyTable, presets::NOTHING};
 use lustrum_format::is_hidden;
 use lustrum_model::FirstOf;
 use serde::{Serialize, Serializer, ser::SerializeMap};
+use unicode_width::UnicodeWidthStr;
 
 use crate::{failure::Failure, format};
 pub use lustrum_format::one_line;
@@ -251,9 +252,7 @@ fn terminal_text(blocks: &[Block]) -> String {
             }
             Block::Table(table) => {
                 let _ = writeln!(text, "{}", painted(Tone::Heading, &one_line(&table.title)));
-                for line in aligned(table).lines() {
-                    let _ = writeln!(text, "{}", line.trim_end());
-                }
+                write_aligned(&mut text, table);
                 write_omitted(&mut text, table);
             }
         }
@@ -279,49 +278,53 @@ pub fn left_out(omitted: u64, more: More) -> String {
     format!("({} more; {})", format::exact_count(omitted), more.hint())
 }
 
-fn colours_of(tone: Tone) -> Option<(anstyle::AnsiColor, Color)> {
-    match tone {
-        Tone::Plain | Tone::Heading => None,
-        Tone::Good => Some((anstyle::AnsiColor::Green, Color::DarkGreen)),
-        Tone::Warning => Some((anstyle::AnsiColor::Yellow, Color::DarkYellow)),
-        Tone::Bad => Some((anstyle::AnsiColor::Red, Color::DarkRed)),
-    }
-}
-
 fn painted(tone: Tone, text: &str) -> String {
-    let style = match colours_of(tone) {
-        Some((colour, _)) => colour.on_default(),
-        None if tone == Tone::Heading => anstyle::Style::new().bold(),
-        None => return text.to_owned(),
+    let style = match tone {
+        Tone::Plain => return text.to_owned(),
+        Tone::Heading => anstyle::Style::new().bold(),
+        Tone::Good => anstyle::AnsiColor::Green.on_default(),
+        Tone::Warning => anstyle::AnsiColor::Yellow.on_default(),
+        Tone::Bad => anstyle::AnsiColor::Red.on_default(),
     };
     format!("{style}{text}{style:#}")
 }
 
-fn aligned(table: &Table) -> String {
-    let mut aligned = ComfyTable::new();
-    aligned.load_style(NOTHING).enforce_styling().style_text_only();
-    aligned.set_header(
-        table
-            .columns
-            .iter()
-            .map(|column| Cell::new(column.name).add_attribute(Attribute::Bold)),
-    );
-    for row in &table.rows {
-        aligned.add_row(row.iter().map(|(tone, text)| {
-            let cell = Cell::new(one_line(text));
-            match colours_of(*tone) {
-                Some((_, colour)) => cell.fg(colour),
-                None if *tone == Tone::Heading => cell.add_attribute(Attribute::Bold),
-                None => cell,
-            }
-        }));
-    }
-    for (column, shown) in table.columns.iter().zip(aligned.column_iter_mut()) {
-        if column.is_number {
-            shown.set_cell_alignment(CellAlignment::Right);
+fn write_aligned(text: &mut String, table: &Table) {
+    let header: Vec<_> = table
+        .columns
+        .iter()
+        .map(|column| (Tone::Heading, column.name.into()))
+        .collect();
+    let rows = table
+        .rows
+        .iter()
+        .map(|row| row.iter().map(|(tone, cell)| (*tone, one_line(cell))).collect());
+    let rows: Vec<Vec<_>> = iter::once(header).chain(rows).collect();
+    let widths: Vec<_> = (0..table.columns.len())
+        .map(|at| {
+            let cells = rows.iter().filter_map(|row| row.get(at));
+            cells.map(|(_, cell)| cell.width()).max().unwrap_or(0)
+        })
+        .collect();
+    for row in &rows {
+        let mut line = String::new();
+        for ((column, width), (tone, cell)) in table.columns.iter().zip(&widths).zip(row) {
+            let padding = " ".repeat(width - cell.width());
+            // Colour codes around nothing would keep the spaces before them from being trimmed.
+            let cell = if cell.is_empty() {
+                String::new()
+            } else {
+                painted(*tone, cell)
+            };
+            let (before, after) = if column.is_number {
+                (padding.as_str(), "")
+            } else {
+                ("", padding.as_str())
+            };
+            line.extend([" ", before, &cell, after, " "]);
         }
+        let _ = writeln!(text, "{}", line.trim_end());
     }
-    aligned.to_string()
 }
 
 #[cfg(test)]
@@ -376,6 +379,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn columns_are_as_wide_as_what_a_terminal_shows_in_them() {
+        let row = |tone, name: &str, size: &str, note: &str| {
+            vec![
+                (tone, name.to_owned()),
+                (Tone::Plain, size.to_owned()),
+                (tone, note.to_owned()),
+            ]
+        };
+
+        let text = terminal_text(&[Block::Table(Table {
+            title: "trees".to_owned(),
+            columns: vec![Column::text("name"), Column::number("size"), Column::text("note")],
+            rows: vec![
+                row(Tone::Plain, "\u{679c}\u{6a39}\u{5712}", "7", "ripe"),
+                row(Tone::Good, "pe\u{301}pinie\u{300}re", "1204", ""),
+                row(Tone::Bad, "", "", "\u{1f342} fallen"),
+                row(Tone::Warning, "", "", ""),
+                row(Tone::Heading, "plum", "36", "\u{9752}"),
+            ],
+            omitted: 0,
+            more: More::ByLimit,
+        })]);
+
+        let without_colour = anstream::adapter::strip_str(&text).to_string();
+        let lines: Vec<_> = without_colour.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "trees",
+                " name       size  note",
+                " \u{679c}\u{6a39}\u{5712}        7  ripe",
+                " pe\u{301}pinie\u{300}re  1204",
+                "                  \u{1f342} fallen",
+                "",
+                " plum         36  \u{9752}",
+            ]
+        );
+    }
+
     struct Failing {
         on_write: Option<ErrorKind>,
         on_flush: Option<ErrorKind>,
@@ -408,22 +451,22 @@ mod tests {
     }
 
     #[test]
-    fn a_tone_has_one_colour_in_lines_and_in_tables() {
-        for (tone, number) in [(Tone::Good, 2), (Tone::Warning, 3), (Tone::Bad, 1)] {
-            let text = terminal_text(&[
-                Block::Line(tone, "line".to_owned()),
-                Block::Table(Table {
-                    title: "table".to_owned(),
-                    columns: vec![Column::text("name")],
-                    rows: vec![vec![(tone, "cell".to_owned())]],
-                    omitted: 0,
-                    more: More::ByLimit,
-                }),
-            ]);
+    fn a_cell_is_painted_without_its_padding() {
+        let text = terminal_text(&[Block::Table(Table {
+            title: "table".to_owned(),
+            columns: vec![Column::text("name"), Column::number("lines")],
+            rows: vec![
+                vec![(Tone::Good, "ok".to_owned()), (Tone::Bad, "7".to_owned())],
+                vec![(Tone::Warning, "late".to_owned()), (Tone::Plain, "12".to_owned())],
+            ],
+            omitted: 0,
+            more: More::ByLimit,
+        })]);
 
-            assert!(text.contains(&format!("\u{1b}[3{number}mline")), "{text:?}");
-            assert!(text.contains(&format!("\u{1b}[38;5;{number}mcell")), "{text:?}");
-        }
+        assert_eq!(
+            text,
+            "\u{1b}[1mtable\u{1b}[0m\n \u{1b}[1mname\u{1b}[0m  \u{1b}[1mlines\u{1b}[0m\n \u{1b}[32mok\u{1b}[0m        \u{1b}[31m7\u{1b}[0m\n \u{1b}[33mlate\u{1b}[0m     12\n"
+        );
     }
 
     #[test]
