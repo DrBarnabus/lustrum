@@ -9,14 +9,8 @@ use lustrum_model as model;
 use serde::Serialize;
 
 use crate::{
-    dates,
-    filters::Chosen,
-    finding::Session,
-    output::List,
-    project::Project,
-    selection::Selection,
-    spent::Spent,
-    tool_calls::{ToolTotals, kind_name},
+    dates, filters::Chosen, finding::Session, output::List, project::Project, selection::Selection, spent::Spent,
+    tool_calls::ToolTotals,
 };
 
 const COST_BASIS: &str = "api_equivalent";
@@ -317,7 +311,7 @@ fn tool_row_of(row: model::ToolRow) -> ToolRow {
     } = row;
     ToolRow {
         tool: name,
-        kind: kind_name(kind),
+        kind: kind.name(),
         mcp_server,
         totals: ToolTotals::of(totals),
     }

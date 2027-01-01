@@ -329,6 +329,11 @@ fn write_aligned(text: &mut String, table: &Table) {
 
 #[cfg(test)]
 mod tests {
+    use lustrum_model::{
+        ConfigurationProblemKind, ConfigurationWarningKind, Outcome, PriceCheckProblem, PriceOrigin, Rule, SourceMode,
+        SourceState, StoringFailureReason, ToolKind, UnreadableError, UpdateCheckProblem, WaitingReason,
+    };
+
     use super::*;
 
     fn blocks() -> Vec<Block> {
@@ -486,5 +491,38 @@ mod tests {
     #[test]
     fn json_is_one_object_with_a_version() {
         assert_eq!(json_text("thing", &[1, 2]), r#"{"schema_version":2,"thing":[1,2]}"#);
+    }
+
+    #[test]
+    fn the_names_that_json_takes_from_the_model_stay_as_they_are() {
+        macro_rules! assert_names {
+            ($($type:ident: $names:expr,)*) => {$(
+                let names: Vec<_> = $type::ALL.iter().map(|value| value.name()).collect();
+                assert_eq!(names, $names, stringify!($type));
+            )*};
+        }
+        assert_names! {
+            ConfigurationProblemKind: [
+                "unreadable", "syntax", "wrong_type", "unknown_key", "invalid_source", "invalid_price", "other",
+            ],
+            ConfigurationWarningKind: ["unknown_key", "unknown_rates", "hidden_prices"],
+            Outcome: ["succeeded", "failed", "denied"],
+            PriceCheckProblem: [
+                "unreachable", "not_secure", "refused", "timed_out", "not_a_list", "too_few_models", "interrupted",
+                "not_stored", "other",
+            ],
+            PriceOrigin: ["bundled", "downloaded", "override"],
+            Rule: [
+                "repeated-failure", "oversized-result", "repeated-read", "low-cache-hit", "context-pressure",
+                "slow-tool",
+            ],
+            SourceMode: ["auto", "watch", "poll"],
+            SourceState: ["online", "offline"],
+            StoringFailureReason: ["disk_full", "database_locked", "database_read_only", "disk_error", "other"],
+            ToolKind: ["shell", "file_read", "file_edit", "search", "web", "mcp", "question", "subagent", "other"],
+            UnreadableError: ["permission_denied", "busy", "timed_out", "other"],
+            UpdateCheckProblem: ["unreachable", "not_secure", "refused", "timed_out", "invalid_answer", "other"],
+            WaitingReason: ["names_no_source", "taking_up", "not_stored"],
+        }
     }
 }

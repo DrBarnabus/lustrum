@@ -14,7 +14,7 @@ use crate::{
     output::List,
     project::Project,
     spent::{self, Spent},
-    tool_calls::{Call, outcome_name},
+    tool_calls::Call,
 };
 
 /// Of the slowest calls, and of those with the largest results.
@@ -115,7 +115,7 @@ impl Session {
                 is_descriptor_known,
                 subagent: Subagent::of(thread, kind_of),
                 started_at: dates::utc(call.started_at),
-                outcome: call.outcome.map(outcome_name),
+                outcome: call.outcome.map(Outcome::name),
                 elapsed_ms: call.elapsed_ms(),
                 may_include_waiting: !call.has_exact_start,
                 result_bytes: call.result_bytes,

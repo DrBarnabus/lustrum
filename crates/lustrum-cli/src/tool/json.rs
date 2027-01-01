@@ -12,7 +12,7 @@ use crate::{
     finding::{self, Session, Subagent},
     output::List,
     selection::Selection,
-    tool_calls::{Call, ToolTotals, kind_name, outcome_name},
+    tool_calls::{Call, ToolTotals},
 };
 
 #[derive(Debug, Serialize)]
@@ -108,7 +108,7 @@ impl Tool {
                     is_descriptor_known,
                     subagent,
                     started_at: dates::utc(call.started_at),
-                    outcome: Some(outcome_name(call.outcome)),
+                    outcome: Some(call.outcome.name()),
                     elapsed_ms: call.elapsed_ms,
                     may_include_waiting: !call.has_exact_start,
                     result_bytes: call.result_bytes,
@@ -133,7 +133,7 @@ impl Tool {
         let descriptors = List::first_of(descriptors, limit, row_of);
         let calls = List::first_of(calls, limit, call_of);
         Self {
-            kind: tool.as_ref().map(|tool| kind_name(tool.kind)),
+            kind: tool.as_ref().map(|tool| tool.kind.name()),
             mcp_server: tool.and_then(|tool| tool.mcp_server),
             other_case,
             selection,

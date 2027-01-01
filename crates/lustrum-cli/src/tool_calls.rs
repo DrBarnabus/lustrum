@@ -1,6 +1,6 @@
 //! Tool calls as they are in the output of every command that shows them.
 
-use lustrum_model::{self as model, Outcome, ToolKind};
+use lustrum_model as model;
 use serde::Serialize;
 
 use crate::{finding::Subagent, format};
@@ -77,28 +77,6 @@ pub struct Call {
     pub result_bytes: Option<u64>,
     #[serde(skip)]
     pub started: i64,
-}
-
-pub fn outcome_name(outcome: Outcome) -> &'static str {
-    match outcome {
-        Outcome::Succeeded => "succeeded",
-        Outcome::Failed => "failed",
-        Outcome::Denied => "denied",
-    }
-}
-
-pub fn kind_name(kind: ToolKind) -> &'static str {
-    match kind {
-        ToolKind::Shell => "shell",
-        ToolKind::FileRead => "file_read",
-        ToolKind::FileEdit => "file_edit",
-        ToolKind::Search => "search",
-        ToolKind::Web => "web",
-        ToolKind::Mcp => "mcp",
-        ToolKind::Question => "question",
-        ToolKind::Subagent => "subagent",
-        ToolKind::Other => "other",
-    }
 }
 
 /// A time in text output, with the mark that [`format::MAY_INCLUDE_WAITING`] explains.

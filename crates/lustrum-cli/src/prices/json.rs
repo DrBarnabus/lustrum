@@ -104,7 +104,7 @@ fn price_of(listed: model::ListedPrice) -> Price {
     } = price;
     Price {
         model,
-        origin: origin_of(origin),
+        origin: origin.name(),
         starts_at: Some(starts_at)
             .filter(|at| *at != 0)
             .and_then(|at| Timestamp::from_millisecond(at).ok())
@@ -122,14 +122,6 @@ fn price_of(listed: model::ListedPrice) -> Price {
         ),
         speed_multipliers: multipliers_of(speed_multipliers),
         inference_region_multipliers: multipliers_of(inference_region_multipliers),
-    }
-}
-
-fn origin_of(origin: model::PriceOrigin) -> &'static str {
-    match origin {
-        model::PriceOrigin::Bundled => "bundled",
-        model::PriceOrigin::Downloaded => "downloaded",
-        model::PriceOrigin::Override => "override",
     }
 }
 

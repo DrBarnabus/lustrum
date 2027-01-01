@@ -207,7 +207,7 @@ impl Status {
             update: update.map(update_of),
             storing_failure: storing_failure.map(|model::StoringFailure { since, reason }| StoringFailure {
                 since: time(since),
-                reason: storing_failure_reason_of(reason),
+                reason: reason.name(),
             }),
         }
     }
@@ -228,7 +228,7 @@ fn configuration_of(configuration: model::ConfigurationStatus, limit: usize) -> 
                  message,
              }| ConfigurationProblem {
                 since: time(since),
-                kind: configuration_problem_of(kind),
+                kind: kind.name(),
                 line: place.map(|place| place.line),
                 column: place.map(|place| place.column),
                 message,
@@ -242,7 +242,7 @@ fn configuration_of(configuration: model::ConfigurationStatus, limit: usize) -> 
                  message,
              }| Waiting {
                 since: time(since),
-                reason: waiting_reason_of(reason),
+                reason: reason.name(),
                 takes_effect_at: takes_effect_at.and_then(time),
                 message,
             },
@@ -251,7 +251,7 @@ fn configuration_of(configuration: model::ConfigurationStatus, limit: usize) -> 
             warnings,
             limit,
             |model::ConfigurationWarning { kind, place, message }| Warning {
-                kind: configuration_warning_of(kind),
+                kind: kind.name(),
                 line: place.map(|place| place.line),
                 column: place.map(|place| place.column),
                 message,
@@ -284,8 +284,8 @@ fn source_of(source: model::SourceStatus, limit: usize) -> Source {
     Source {
         name,
         path,
-        mode: source_mode_of(mode),
-        state: state.map(source_state_of),
+        mode: mode.name(),
+        state: state.map(model::SourceState::name),
         following,
         poll_reason,
         has_sessions_folder,
@@ -294,7 +294,7 @@ fn source_of(source: model::SourceStatus, limit: usize) -> Source {
         remaining: remaining.map(|model::Remaining { files, bytes }| Remaining { files, bytes }),
         unreadable: List::first_of(unreadable, limit, |model::Unreadable { path, error }| Unreadable {
             path,
-            error: unreadable_error_of(error),
+            error: error.name(),
         }),
         unrecognised_files: List::first_of(unrecognised_files, limit, |path| path),
         malformed_lines: List::new(
@@ -308,93 +308,6 @@ fn source_of(source: model::SourceStatus, limit: usize) -> Source {
         unknown_types: List::first_of(unknown_types, limit, |model::UnknownType { of, name, times, files }| {
             UnknownType { of, name, times, files }
         }),
-    }
-}
-
-fn source_mode_of(value: model::SourceMode) -> &'static str {
-    match value {
-        model::SourceMode::Auto => "auto",
-        model::SourceMode::Watch => "watch",
-        model::SourceMode::Poll => "poll",
-    }
-}
-
-fn source_state_of(value: model::SourceState) -> &'static str {
-    match value {
-        model::SourceState::Online => "online",
-        model::SourceState::Offline => "offline",
-    }
-}
-
-fn unreadable_error_of(value: model::UnreadableError) -> &'static str {
-    match value {
-        model::UnreadableError::PermissionDenied => "permission_denied",
-        model::UnreadableError::Busy => "busy",
-        model::UnreadableError::TimedOut => "timed_out",
-        model::UnreadableError::Other => "other",
-    }
-}
-
-fn waiting_reason_of(value: model::WaitingReason) -> &'static str {
-    match value {
-        model::WaitingReason::NamesNoSource => "names_no_source",
-        model::WaitingReason::TakingUp => "taking_up",
-        model::WaitingReason::NotStored => "not_stored",
-    }
-}
-
-fn configuration_problem_of(value: model::ConfigurationProblemKind) -> &'static str {
-    match value {
-        model::ConfigurationProblemKind::Unreadable => "unreadable",
-        model::ConfigurationProblemKind::Syntax => "syntax",
-        model::ConfigurationProblemKind::WrongType => "wrong_type",
-        model::ConfigurationProblemKind::UnknownKey => "unknown_key",
-        model::ConfigurationProblemKind::InvalidSource => "invalid_source",
-        model::ConfigurationProblemKind::InvalidPrice => "invalid_price",
-        model::ConfigurationProblemKind::Other => "other",
-    }
-}
-
-fn configuration_warning_of(value: model::ConfigurationWarningKind) -> &'static str {
-    match value {
-        model::ConfigurationWarningKind::UnknownKey => "unknown_key",
-        model::ConfigurationWarningKind::UnknownRates => "unknown_rates",
-        model::ConfigurationWarningKind::HiddenPrices => "hidden_prices",
-    }
-}
-
-fn storing_failure_reason_of(value: model::StoringFailureReason) -> &'static str {
-    match value {
-        model::StoringFailureReason::DiskFull => "disk_full",
-        model::StoringFailureReason::DatabaseLocked => "database_locked",
-        model::StoringFailureReason::DatabaseReadOnly => "database_read_only",
-        model::StoringFailureReason::DiskError => "disk_error",
-        model::StoringFailureReason::Other => "other",
-    }
-}
-
-fn price_check_problem_of(value: model::PriceCheckProblem) -> &'static str {
-    match value {
-        model::PriceCheckProblem::Unreachable => "unreachable",
-        model::PriceCheckProblem::NotSecure => "not_secure",
-        model::PriceCheckProblem::Refused => "refused",
-        model::PriceCheckProblem::TimedOut => "timed_out",
-        model::PriceCheckProblem::NotAList => "not_a_list",
-        model::PriceCheckProblem::TooFewModels => "too_few_models",
-        model::PriceCheckProblem::Interrupted => "interrupted",
-        model::PriceCheckProblem::NotStored => "not_stored",
-        model::PriceCheckProblem::Other => "other",
-    }
-}
-
-fn update_check_problem_of(value: model::UpdateCheckProblem) -> &'static str {
-    match value {
-        model::UpdateCheckProblem::Unreachable => "unreachable",
-        model::UpdateCheckProblem::NotSecure => "not_secure",
-        model::UpdateCheckProblem::Refused => "refused",
-        model::UpdateCheckProblem::TimedOut => "timed_out",
-        model::UpdateCheckProblem::InvalidAnswer => "invalid_answer",
-        model::UpdateCheckProblem::Other => "other",
     }
 }
 
@@ -445,7 +358,7 @@ fn update_of(update: model::UpdateStatus) -> Update {
         checked_at: checked_at.and_then(time),
         problem: problem.map(|model::UpdateProblem { at, kind, message }| UpdateProblem {
             at: time(at),
-            kind: update_check_problem_of(kind),
+            kind: kind.name(),
             message,
         }),
     }
@@ -469,7 +382,7 @@ fn prices_of(prices: model::PricesStatus, limit: usize) -> Prices {
         changed_at: changed_at.and_then(time),
         problem: problem.map(|model::PricesProblem { at, kind, message }| PricesProblem {
             at: time(at),
-            kind: price_check_problem_of(kind),
+            kind: kind.name(),
             message,
         }),
         skipped_models: List::first_of(skipped_models, limit, |model| model),
