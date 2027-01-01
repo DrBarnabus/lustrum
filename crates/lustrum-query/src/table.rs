@@ -31,7 +31,6 @@ pub const TABLES: &[Table] = &[
     table::<rows::ModelCall>(),
     table::<rows::ToolCall>(),
     table::<rows::Compaction>(),
-    table::<rows::RecordedTotal>(),
 ];
 
 const fn table<T: CopiedRow>() -> Table {
@@ -80,15 +79,11 @@ copied_rows! {
     Model as "model" by (id) => { id, name }
     Tool as "tool" by (id) => { id, name, kind, mcp_server }
     Descriptor as "descriptor" by (id) => { id, value }
-    Location as "location" by (id) => { id, host, branch, worktree }
-    Session as "session" by (id) => {
-        id, agent_type, external_id, project_id, title, first_event_at, last_event_at,
-    }
-    Thread as "thread" by (id) => { id, session_id, external_id, is_main, subagent_type, parent_thread_id }
-    Turn as "turn" by (id) => { id, session_id, thread_id, started_at }
-    TurnSpan as "turn_span" by (turn_id, external_id) => {
-        turn_id, external_id, session_id, thread_id, ended_at, duration_ms,
-    }
+    Location as "location" by (id) => { id, branch, worktree }
+    Session as "session" by (id) => { id, agent_type, external_id, project_id, title, first_event_at }
+    Thread as "thread" by (id) => { id, session_id, external_id, is_main, subagent_type }
+    Turn as "turn" by (id) => { id, thread_id, started_at }
+    TurnSpan as "turn_span" by (turn_id, external_id) => { turn_id, external_id, thread_id, ended_at, duration_ms }
     Message as "message" by (id) => {
         id, session_id, thread_id, turn_id, location_id, source_id, skill_id, occurred_at, ended_at,
     }
@@ -103,9 +98,6 @@ copied_rows! {
     }
     Compaction as "compaction" by (thread_id, external_id) => {
         thread_id, external_id, session_id, occurred_at, triggered_by, tokens_before, tokens_after,
-    }
-    RecordedTotal as "recorded_total" by (session_id, source_item_id, source_position, model_id) => {
-        session_id, source_item_id, source_position, model_id, latest_message_at, cost_nanodollars,
     }
 }
 

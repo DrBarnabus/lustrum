@@ -24,7 +24,7 @@ CREATE TABLE tool (id BIGINT NOT NULL, name VARCHAR NOT NULL, kind VARCHAR NOT N
 
 CREATE TABLE descriptor (id BIGINT NOT NULL, value VARCHAR NOT NULL);
 
-CREATE TABLE location (id BIGINT NOT NULL, host VARCHAR NOT NULL, branch VARCHAR NOT NULL, worktree VARCHAR);
+CREATE TABLE location (id BIGINT NOT NULL, branch VARCHAR NOT NULL, worktree VARCHAR);
 
 CREATE TABLE session (
     id BIGINT NOT NULL,
@@ -32,8 +32,7 @@ CREATE TABLE session (
     external_id VARCHAR NOT NULL,
     project_id BIGINT,
     title VARCHAR,
-    first_event_at BIGINT,
-    last_event_at BIGINT
+    first_event_at BIGINT
 );
 
 CREATE TABLE thread (
@@ -42,16 +41,14 @@ CREATE TABLE thread (
     -- Empty for the main thread.
     external_id VARCHAR NOT NULL,
     is_main BOOLEAN NOT NULL,
-    subagent_type VARCHAR,
-    parent_thread_id BIGINT
+    subagent_type VARCHAR
 );
 
-CREATE TABLE turn (id BIGINT NOT NULL, session_id BIGINT NOT NULL, thread_id BIGINT NOT NULL, started_at BIGINT);
+CREATE TABLE turn (id BIGINT NOT NULL, thread_id BIGINT NOT NULL, started_at BIGINT);
 
 CREATE TABLE turn_span (
     turn_id BIGINT NOT NULL,
     external_id VARCHAR NOT NULL,
-    session_id BIGINT NOT NULL,
     thread_id BIGINT NOT NULL,
     ended_at BIGINT NOT NULL,
     duration_ms BIGINT NOT NULL
@@ -122,14 +119,4 @@ CREATE TABLE compaction (
     triggered_by VARCHAR,
     tokens_before BIGINT,
     tokens_after BIGINT
-);
-
--- Every record is here. Only the rows of a session's newest record are its current total.
-CREATE TABLE recorded_total (
-    session_id BIGINT NOT NULL,
-    source_item_id BIGINT NOT NULL,
-    source_position BIGINT NOT NULL,
-    model_id BIGINT NOT NULL,
-    latest_message_at BIGINT,
-    cost_nanodollars BIGINT
 );

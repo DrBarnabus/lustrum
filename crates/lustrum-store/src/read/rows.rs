@@ -96,8 +96,6 @@ rows! {
 
     Location from "location" counted by "SELECT max(id) FROM location" {
         id: i64 = "id",
-        /// Empty for this machine.
-        host: String = "host",
         /// Empty when there is none.
         branch: String = "branch",
         worktree: Option<String> = "worktree",
@@ -110,7 +108,6 @@ rows! {
         project_id: Option<i64> = "project_id",
         title: Option<String> = "title",
         first_event_at: Option<Timestamp> = "first_event_at",
-        last_event_at: Option<Timestamp> = "last_event_at",
     }
 
     Thread from "thread" counted by "SELECT max(id) FROM thread" {
@@ -120,7 +117,6 @@ rows! {
         external_id: String = "external_id",
         is_main: bool = "external_id = ''",
         subagent_type: Option<String> = "subagent_type",
-        parent_thread_id: Option<i64> = "parent_thread_id",
     }
 
     Turn from "turn" joined with "JOIN thread ON thread.id = turn.thread_id"
@@ -132,12 +128,10 @@ rows! {
         started_by: Option<String> = "turn.started_by",
     }
 
-    TurnSpan from "turn_span"
-        joined with "JOIN turn ON turn.id = turn_span.turn_id JOIN thread ON thread.id = turn.thread_id"
+    TurnSpan from "turn_span" joined with "JOIN turn ON turn.id = turn_span.turn_id"
         counted by "SELECT count(*) FROM turn_span" {
         turn_id: i64 = "turn_span.turn_id",
         external_id: String = "turn_span.external_id",
-        session_id: i64 = "thread.session_id",
         thread_id: i64 = "turn.thread_id",
         ended_at: Timestamp = "turn_span.ended_at",
         duration_ms: i64 = "turn_span.duration_ms",

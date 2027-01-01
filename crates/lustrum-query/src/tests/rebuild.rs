@@ -95,7 +95,7 @@ fn a_build_that_fails_leaves_no_files_but_the_mark() {
     fs::write(&mark, "").unwrap();
     rusqlite::Connection::open(fixture.database())
         .unwrap()
-        .execute_batch("DROP TABLE recorded_total")
+        .execute_batch("DROP TABLE compaction")
         .unwrap();
 
     let error = fixture.try_open().unwrap_err();
@@ -534,7 +534,6 @@ fn a_copy_that_drifted_is_rebuilt() {
             "INSERT INTO message SELECT * REPLACE (99 AS id) FROM message WHERE id = 1",
         ),
         ("tool_call", "DELETE FROM tool_call WHERE id = 1"),
-        ("recorded_total", "DELETE FROM recorded_total"),
         ("compaction", "DELETE FROM compaction"),
         ("source", "DELETE FROM source WHERE name = 'work'"),
     ] {

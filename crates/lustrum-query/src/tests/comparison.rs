@@ -7,25 +7,19 @@ pub const FACTS: &[(&str, &str)] = &[
     ("model", "SELECT id, nullif(name, '') AS name FROM model"),
     ("tool", "SELECT id, name, kind, mcp_server FROM tool"),
     ("descriptor", "SELECT id, value FROM descriptor"),
-    ("location", "SELECT id, host, branch, worktree FROM location"),
+    ("location", "SELECT id, branch, worktree FROM location"),
     (
         "session",
-        "SELECT id, agent_type, external_id, project_id, title, first_event_at, last_event_at FROM session",
+        "SELECT id, agent_type, external_id, project_id, title, first_event_at FROM session",
     ),
     (
         "thread",
-        "SELECT id, session_id, external_id, length(external_id) = 0 AS is_main, subagent_type, parent_thread_id FROM thread",
+        "SELECT id, session_id, external_id, length(external_id) = 0 AS is_main, subagent_type FROM thread",
     ),
-    (
-        "turn",
-        "SELECT id, thread_id, started_at,
-                (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id
-         FROM turn",
-    ),
+    ("turn", "SELECT id, thread_id, started_at FROM turn"),
     (
         "turn_span",
-        "SELECT turn_id, turn_span.external_id, ended_at, duration_ms, thread_id,
-                (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id
+        "SELECT turn_id, turn_span.external_id, ended_at, duration_ms, thread_id
          FROM turn_span, turn WHERE turn.id = turn_id",
     ),
     (
@@ -58,11 +52,6 @@ pub const FACTS: &[(&str, &str)] = &[
         "SELECT thread_id, external_id, occurred_at, triggered_by, tokens_before, tokens_after,
                 (SELECT session_id FROM thread WHERE thread.id = thread_id) AS session_id
          FROM compaction",
-    ),
-    (
-        "recorded_total",
-        "SELECT session_id, source_item_id, source_position, model_id, latest_message_at, cost_nanodollars
-         FROM recorded_total",
     ),
 ];
 

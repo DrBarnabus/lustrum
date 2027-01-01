@@ -236,12 +236,12 @@ fn a_catch_up_that_fails_partway_applies_nothing() {
     let state = rows_in_copy(&replica.connection, STATE);
     let sessions = "SELECT * FROM session";
     let before = rows_in_copy(&replica.connection, sessions);
-    replica.connection.execute_batch("DROP TABLE recorded_total").unwrap();
+    replica.connection.execute_batch("DROP TABLE compaction").unwrap();
 
     let mut next = busy_batch();
     next.sessions[0].title = Some("Mend the till".to_owned());
     next.sessions[0].last_position = 9;
-    next.recorded_totals[0].position = 9;
+    next.compactions[0].occurred_at -= 1;
     fixture.store.apply(&next).unwrap();
     let mut reader = fixture.reader();
 

@@ -703,7 +703,7 @@ fn a_recorded_total_without_a_model_adds_no_model_with_an_empty_name() {
     work.recorded_totals[0].usage[0].model = None;
     let (_fixture, replica) = copy_of([work]);
 
-    let query = "SELECT count(*) FROM recorded_total JOIN model ON model.id = model_id WHERE name IS NULL";
+    let query = "SELECT count(*) FROM model WHERE name IS NULL";
     let unnamed: i64 = replica.connection.query_row(query, [], |row| row.get(0)).unwrap();
     assert_eq!(unnamed, 1);
     let empty: i64 = replica
