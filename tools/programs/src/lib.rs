@@ -47,6 +47,28 @@ pub enum ProgramError {
     Icon { program: PathBuf, numbers: Vec<u16> },
 }
 
+#[cfg(windows)]
+#[macro_export]
+macro_rules! program_tests {
+    ($program:expr, $description:literal) => {
+        #[test]
+        fn it_runs_on_a_windows_without_the_c_runtime() {
+            $crate::check_c_runtime(::std::path::Path::new($program)).unwrap();
+        }
+
+        #[test]
+        fn its_properties_say_what_it_is_and_its_version() {
+            let program = ::std::path::Path::new($program);
+            $crate::check_properties(program, $description, env!("CARGO_PKG_VERSION")).unwrap();
+        }
+
+        #[test]
+        fn its_icon_is_the_logo() {
+            $crate::check_icon(::std::path::Path::new($program)).unwrap();
+        }
+    };
+}
+
 /// Fails if Windows would have to find a C runtime for the program, at its start or later.
 pub fn check_c_runtime(program: &Path) -> Result<(), ProgramError> {
     let mut libraries = read(program, imported_libraries)?;
