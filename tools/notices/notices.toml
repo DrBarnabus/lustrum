@@ -17,8 +17,8 @@ markup5ever_rcdom = ["0.3.0"]
 qoi = ["0.4.1"]
 wayland-protocols = ["0.32.13"]
 wayland-protocols-plasma = ["0.3.12"]
-zbus = ["5.19.2", "6.10.0"]
-zgvariant = ["2.0.0"]
+zbus = ["5.19.3", "6.12.0"]
+zgvariant = ["2.1.0"]
 zvariant = ["5.15.2"]
 
 # Folders of a crate whose licences need no entry below: that part isn't linked, or an entry covers it.
@@ -934,7 +934,7 @@ text = "crates/lgpl-2.1.txt"
 source = "https://invent.kde.org/libraries/plasma-wayland-protocols/-/raw/v1.16.0/LICENSES/LGPL-2.1-or-later.txt"
 
 [[crates]]
-crates = ["zbus 6.10.0", "zgvariant", "zvariant"]
+crates = ["zbus 6.12.0", "zgvariant", "zvariant"]
 part = "gvariant.c of GLib"
 licence = "LGPL-2.1-or-later"
 text = "crates/lgpl-2.1.txt"
@@ -948,7 +948,7 @@ text = "crates/lgpl-2.1.txt"
 source = "https://invent.kde.org/libraries/plasma-wayland-protocols/-/raw/v1.16.0/LICENSES/LGPL-2.1-or-later.txt"
 
 [[crates]]
-crates = ["zbus 6.10.0", "zgvariant", "zvariant"]
+crates = ["zbus 6.12.0", "zgvariant", "zvariant"]
 part = "gvariant.c of GLib"
 licence = "LGPL-2.1-or-later (notice)"
 note = """
@@ -956,8 +956,8 @@ The text of the licence stands above. These crates declare the MIT licence. Each
 writes a value as text, and says of it: "Implemented based on" gvariant.c of GLib, which begins with
 the notice below. That file is at
 https://gitlab.gnome.org/GNOME/glib/-/blob/e1d47f0b0d0893ac9171e24cc7bf635495376546/glib/gvariant.c.
-The functions are in src/wire/variant.rs of https://crates.io/crates/zbus/6.10.0,
-in src/variant.rs of https://crates.io/crates/zgvariant/2.0.0,
+The functions are in src/wire/variant.rs of https://crates.io/crates/zbus/6.12.0,
+in src/variant.rs of https://crates.io/crates/zgvariant/2.1.0,
 and in src/value.rs of https://crates.io/crates/zvariant/5.15.2.
 The source code of Lustrum is at https://github.com/DrBarnabus/lustrum."""
 text = "crates/gvariant.txt"
