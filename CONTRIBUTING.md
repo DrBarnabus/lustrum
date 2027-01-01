@@ -8,7 +8,7 @@ Report security problems [privately](SECURITY.md).
 
 You need what [building from source](docs/installing.md#building-from-source) needs, and for the checks:
 
-- [just](https://github.com/casey/just), [cargo-nextest](https://nexte.st) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny)
+- [just](https://github.com/casey/just) 1.56 or later, [cargo-nextest](https://nexte.st) and [cargo-deny](https://github.com/EmbarkStudios/cargo-deny)
 - on Windows, [Git for Windows](https://git-scm.com/download/win) in its default folder, because `just` uses its Bash
 
 If your fork lacks the tags, run `git fetch https://github.com/DrBarnabus/lustrum.git --tags`, because the version comes from them.

@@ -180,7 +180,7 @@ cd lustrum
 | Install or upgrade | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -FromSource` | `scripts/install.sh --from-source` |
 | Uninstall | `powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1` | `scripts/uninstall.sh` |
 
-The first build takes several minutes, because it compiles DuckDB and the app. To upgrade, run `git pull` first. `just install` does the same as `scripts/install.sh --from-source`, on Windows too. Without `--from-source`, the scripts get the latest release, also in a checkout.
+The first build takes several minutes, because it compiles DuckDB and the app. To upgrade, run `git pull` first. `just install` does the same as `scripts/install.sh --from-source`, on Windows too. It needs [just](https://github.com/casey/just) 1.56 or later, and on Windows also Git for Windows in its default folder. Without `--from-source`, the scripts get the latest release, also in a checkout.
 
 **The version comes from Git:** `lustrum --version` says `0.1.1-preview.9+b5bcc5f` for the ninth commit after 0.1.0, which leads to 0.1.1. That needs the whole history and its tags, so a clone made with `--depth` only builds after `git fetch --unshallow --tags`. A source archive has no history and builds as 0.0.0, unless you set `LUSTRUM_VERSION` to its version. Uncommitted changes are pointed out, because the version says nothing about them.
 
