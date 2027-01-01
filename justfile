@@ -24,7 +24,7 @@ test: nextest doctest
 
 [doc("Run the tests")]
 nextest:
-    cargo nextest run --workspace --cargo-quiet
+    cargo nextest run --workspace --tests --cargo-quiet
 
 [doc("Run the doctests")]
 doctest:
