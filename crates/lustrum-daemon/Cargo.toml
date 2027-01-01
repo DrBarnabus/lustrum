@@ -16,10 +16,6 @@ path = "tests/kills/main.rs"
 harness = false
 
 [[test]]
-name = "panics"
-harness = false
-
-[[test]]
 name = "starting"
 path = "tests/starting/main.rs"
 harness = false

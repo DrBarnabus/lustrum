@@ -1,20 +1,12 @@
-#![allow(
-    clippy::panic,
-    clippy::unwrap_used,
-    reason = "clippy.toml allows them only in test functions, not in their helpers"
-)]
-
-mod support;
-
 use std::{
     fs,
     io::{Read, Write},
     process::{Child, ChildStdin, ChildStdout, Stdio},
 };
 
+use crate::support::{self, Home, commit, eventually, logged_by};
 use lustrum_protocol::frame::{self, Frame};
 use lustrum_query::worker::{Answer, CopyPosition, Failure, Reply, Request};
-use support::{Home, commit, eventually, logged_by};
 
 /// Enough for copying them to take far longer than noticing that the input has closed.
 const MANY_ROWS: u32 = 1_000_000;

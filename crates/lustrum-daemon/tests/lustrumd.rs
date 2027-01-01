@@ -10,6 +10,8 @@ mod fixtures;
 mod support;
 #[path = "../../lustrum-collect/src/claude_code/collector/tests/unreadable.rs"]
 mod unreadable;
+#[path = "lustrumd/worker.rs"]
+mod worker;
 
 use std::{
     collections::BTreeMap,
@@ -46,7 +48,6 @@ use lustrum_protocol::{
     frame::{self, Frame},
     stop_service,
 };
-use lustrum_query::worker;
 use lustrum_store::ReadOnlyStore;
 use rusqlite::{
     Connection, OpenFlags,
@@ -1836,6 +1837,8 @@ fn clients_hear_of_what_is_collected_and_then_find_it_in_their_answers() {
 
 #[test]
 fn clients_get_what_the_worker_answers_to_each_kind_of_request() {
+    use lustrum_query::worker;
+
     let home = Home::new();
     let session = |second: u32, message: &str, call: &str| {
         text_of(&[

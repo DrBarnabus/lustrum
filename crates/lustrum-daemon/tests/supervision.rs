@@ -21,7 +21,10 @@ use std::{
 
 use clap::Parser;
 use libtest_mimic::{Arguments, Trial};
-use lustrum_daemon::{Config, Daemon, DataFolder, Inbox, Limits, RequestError, Supervisor, WorkerMode};
+use lustrum_daemon::{
+    Claim, Config, Daemon, DataFolder, Environment, Inbox, Limits, RequestError, Supervisor, WorkerMode, log_to_files,
+    set_up_process,
+};
 use lustrum_model::{
     DateRange, Dimension, Filter, Location, Message, Overview, OverviewRequest, Report, ReportRequest, SessionRequest,
     StackBy, ToolReport, ToolTotals, Totals,
@@ -35,12 +38,14 @@ use lustrum_query::{
     worker::{Answer, CopyPosition, Failure, Refusal, Reply, Request},
 };
 use lustrum_store::ReadOnlyStore;
-use support::{Home, WORKER_PROGRAM, claim, commit, eventually, is_running, kill};
+use support::{Home, WORKER_PROGRAM, claim, commit, eventually, is_running, isolated, kill, logged_by};
 
-/// This program is also the worker that its tests start, and the owner of a worker that one of them kills.
+/// This program is also the worker that its tests start, the owner of a worker that one of them kills, and the
+/// `lustrumd` that panics.
 fn main() {
     let arguments: Vec<_> = env::args_os().skip(1).take(2).collect();
     match &arguments[..] {
+        [mode, ..] if mode == PANICKING => collect_and_panic(),
         // A test filter can't be followed by an absolute path, so no filter is taken for a mode.
         [mode, folder] if Path::new(folder).is_absolute() && mode == "worker" => be_worker(),
         [mode, folder] if Path::new(folder).is_absolute() && mode == HOST => be_host(),
@@ -94,6 +99,7 @@ tests![
     a_sqlite_database_in_place_of_the_copy_is_not_worth_retrying,
     a_database_that_cannot_be_read_is_reported,
     a_program_that_cannot_be_started_is_reported,
+    a_panic_in_any_thread_ends_the_process_without_being_quoted,
 ];
 
 /// A limit that a test waits for.
@@ -106,6 +112,8 @@ const SLOW_OPENING: Duration = Duration::from_secs(1);
 
 const HOST: &str = "host";
 const ASKER: &str = "asker";
+const PANICKING: &str = "--collect-and-panic";
+const SECRET: &str = "Zebra";
 
 /// What the next workers do instead of their work, one line for each.
 fn misbehaviour(folder: &DataFolder) -> PathBuf {
@@ -963,4 +971,39 @@ fn a_program_that_cannot_be_started_is_reported() {
 
     assert_eq!(error, RequestError::NotStarted(io::ErrorKind::NotFound));
     assert!(error.is_retryable());
+}
+
+fn collect_and_panic() {
+    set_up_process();
+    let claim = Claim::take(&Environment::read().unwrap()).unwrap();
+    log_to_files(claim.folders.data.logs(), "lustrumd");
+    let config = Config::read(&claim.folders.config_file(), &claim.folders.default_source).unwrap();
+    let mut daemon = Daemon::start(claim, WORKER_PROGRAM.into(), Limits::default()).unwrap();
+    thread::Builder::new()
+        .name("reader".to_owned())
+        .spawn(|| panic!("{SECRET}"))
+        .unwrap();
+    daemon.collect(&config, Inbox::default()).unwrap();
+}
+
+fn a_panic_in_any_thread_ends_the_process_without_being_quoted() {
+    let home = Home::new();
+
+    let output = isolated(env::current_exe().unwrap())
+        .arg(PANICKING)
+        .env("LUSTRUM_HOME", home.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+
+    let log = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(101), "{log}");
+    assert!(output.stdout.is_empty());
+    for log in [log, logged_by("lustrumd", &home.data())] {
+        assert!(
+            log.contains("supervision.rs:") && log.contains(r#"thread="reader""#),
+            "{log}"
+        );
+        assert!(!log.contains(SECRET), "{log}");
+    }
 }
